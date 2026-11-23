@@ -136,3 +136,4 @@ USING (current_user_role() IN ('director', 'store_accounts', 'purchaser', 'site_
 CREATE POLICY "Read diesel consumption" ON diesel_consumption FOR SELECT USING (true);
 CREATE POLICY "Insert diesel consumption" ON diesel_consumption FOR INSERT 
 WITH CHECK (current_user_role() IN ('site_engineer', 'store_accounts', 'director'));
+

@@ -387,3 +387,4 @@ export const translations = {
     payment_ready: 'भुगतान अनुमोदन की आवश्यकता है'
   }
 };
+

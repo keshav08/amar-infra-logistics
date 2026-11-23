@@ -151,3 +151,4 @@ VALUES
     NOW() - INTERVAL '2 days'
   )
 ON CONFLICT (id) DO NOTHING;
+

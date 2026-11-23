@@ -80,3 +80,4 @@ class OfflineSyncManager {
 }
 
 export const offlineSyncManager = new OfflineSyncManager();
+

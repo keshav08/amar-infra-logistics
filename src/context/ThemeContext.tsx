@@ -7,6 +7,7 @@ type Theme = 'dark' | 'light';
 interface ThemeContextType {
   theme: Theme;
   toggleTheme: () => void;
+  setTheme: (theme: Theme) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -15,41 +16,48 @@ const THEME_STORAGE_KEY = 'siteprocure_theme';
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // Industrial theme defaults to dark for high contrast construction visibility
-  const [theme, setTheme] = useState<Theme>('dark');
+  const [theme, setThemeState] = useState<Theme>('dark');
 
   useEffect(() => {
     try {
       const stored = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-      if (stored === 'light' || stored === 'dark') {
-        setTheme(stored);
+      const initialTheme: Theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+      setThemeState(initialTheme);
+      const root = document.documentElement;
+      if (initialTheme === 'dark') {
+        root.classList.add('dark');
       } else {
-        setTheme('dark');
+        root.classList.remove('dark');
       }
     } catch {
-      // default
+      document.documentElement.classList.add('dark');
     }
   }, []);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+  const setTheme = (newTheme: Theme) => {
+    setThemeState(newTheme);
+    if (typeof document !== 'undefined') {
+      const root = document.documentElement;
+      if (newTheme === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
     }
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
+      localStorage.setItem(THEME_STORAGE_KEY, newTheme);
     } catch {
       // ignore
     }
-  }, [theme]);
+  };
 
   const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    const nextTheme: Theme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

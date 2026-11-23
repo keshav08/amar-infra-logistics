@@ -88,3 +88,4 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
     </div>
   );
 }
+

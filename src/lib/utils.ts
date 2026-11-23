@@ -229,3 +229,4 @@ export function playChime(type: 'notification' | 'approve' | 'reject' | 'success
     // Ignore audio context error if browser blocks autoplay before user gesture
   }
 }
+

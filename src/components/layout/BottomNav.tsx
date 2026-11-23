@@ -38,7 +38,7 @@ export function BottomNav({
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 border-t border-slate-800 backdrop-blur-lg pb-safe">
+    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-slate-200 dark:border-slate-800 backdrop-blur-lg pb-safe">
       <div className="max-w-7xl mx-auto px-2 flex items-center justify-around h-16">
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -49,7 +49,7 @@ export function BottomNav({
               key={item.id}
               onClick={() => onTabChange(item.id)}
               className={`relative flex flex-col items-center justify-center flex-1 h-full py-1 transition-all group min-h-[44px] ${
-                isActive ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
+                isActive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               {/* Active Tab Glow Pill */}
@@ -72,7 +72,7 @@ export function BottomNav({
 
               <span
                 className={`text-[10px] mt-1 font-medium tracking-tight truncate max-w-[64px] ${
-                  isActive ? 'font-bold text-amber-400' : 'text-slate-400'
+                  isActive ? 'font-bold text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {item.label}
@@ -84,3 +84,4 @@ export function BottomNav({
     </nav>
   );
 }
+

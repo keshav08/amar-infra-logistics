@@ -227,3 +227,4 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     </div>
   );
 }
+

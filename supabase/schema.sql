@@ -251,3 +251,4 @@ CREATE INDEX IF NOT EXISTS idx_grn_po ON goods_receipt_notes(po_id);
 CREATE INDEX IF NOT EXISTS idx_payments_po ON payments(po_id);
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);
 CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity_type, entity_id);
+

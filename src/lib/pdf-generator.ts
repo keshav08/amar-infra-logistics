@@ -240,3 +240,4 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
 
   return doc;
 }
+
