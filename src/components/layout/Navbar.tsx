@@ -79,14 +79,14 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
           <div>
             <div className="flex items-center gap-2">
               <span className="font-black text-lg tracking-wider text-slate-900 dark:text-slate-100 font-sans">
-                SITE<span className="text-amber-500">PROCURE</span>
+                AMAR <span className="text-amber-500 font-black">INFRA</span>
               </span>
               <span className="text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30">
-                PROD
+                SITEPROCURE
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block leading-tight">
-              {t('app_tagline')}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block leading-tight font-medium">
+              Amar Infrastructure &amp; Logistics • Site Procurement
             </p>
           </div>
         </div>

@@ -84,7 +84,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-slate-100">SiteProcure Administration</h3>
+              <h3 className="font-bold text-sm text-slate-100">Amar Infra Administration</h3>
               <p className="text-[11px] text-slate-400">Masters, Sites, SLA Thresholds & Reset</p>
             </div>
           </div>

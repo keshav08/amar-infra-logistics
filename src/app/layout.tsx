@@ -19,14 +19,14 @@ const notoDevanagari = Noto_Sans_Devanagari({
 });
 
 export const metadata: Metadata = {
-  title: "SiteProcure • Construction Procurement & Approval System",
+  title: "Amar Infra • Construction Procurement & Approval System",
   description:
-    "Mobile-first construction site material procurement, real-time director approvals, PO issuance, GRN lots, and 3-way match payments.",
+    "Amar Infrastructure & Logistics - Mobile-first construction site material procurement, real-time director approvals, PO issuance, GRN lots, and 3-way match payments.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "SiteProcure",
+    title: "Amar Infra",
   },
 };
 

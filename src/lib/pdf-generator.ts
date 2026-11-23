@@ -24,12 +24,12 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
-  doc.text('SITEPROCURE INFRASTRUCTURE', 14, 12);
+  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
 
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(203, 213, 225); // slate-300
-  doc.text('Construction Logistics & Material Procurement Wing', 14, 18);
+  doc.text('Roads, Highways & Bridges Infrastructure Division', 14, 18);
   doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 23);
 
   // PO Badge right side
@@ -231,12 +231,12 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('SiteProcure Infrastructure', pageWidth - 75, y + 8);
+  doc.text('Amar Singhania (Director)', pageWidth - 75, y + 8);
 
   // Footer
   doc.setFontSize(7);
   doc.setTextColor(148, 163, 184);
-  doc.text('This is a computer generated document issued via SiteProcure Construction Management System.', pageWidth / 2, 290, { align: 'center' });
+  doc.text('This is an official computer generated document issued via Amar Infra Logistics & Procurement System.', pageWidth / 2, 290, { align: 'center' });
 
   return doc;
 }

@@ -104,7 +104,7 @@ export function formatVehicleNumber(raw: string): string {
 // Client-side image compression with timestamp watermark
 export async function compressAndWatermarkImage(
   file: File | Blob,
-  siteName: string = 'SiteProcure'
+  siteName: string = 'Amar Infra'
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -142,7 +142,7 @@ export async function compressAndWatermarkImage(
           dateStyle: 'medium',
           timeStyle: 'medium',
         });
-        const watermarkText = `SiteProcure • ${siteName} • ${timestamp}`;
+        const watermarkText = `Amar Infra • ${siteName} • ${timestamp}`;
 
         const barHeight = Math.max(32, Math.round(height * 0.04));
         ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';

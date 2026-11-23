@@ -114,7 +114,7 @@ export function GRNCreateForm({ preselectedPO, onSuccess, onCancel }: GRNCreateF
 
     try {
       setActiveUploadingSlot(slotKey);
-      const compressed = await compressAndWatermarkImage(file, activePO?.site_name || 'SiteProcure');
+      const compressed = await compressAndWatermarkImage(file, activePO?.site_name || 'Amar Infra');
       const timeStr = new Date().toLocaleString('en-IN', {
         dateStyle: 'medium',
         timeStyle: 'medium',

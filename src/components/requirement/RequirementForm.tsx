@@ -101,7 +101,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       const selectedSite = sites.find((s) => s.id === siteId);
       const compressedDataUrl = await compressAndWatermarkImage(
         file,
-        selectedSite?.code || 'SiteProcure'
+        selectedSite?.code || 'Amar Infra'
       );
       setMediaUrl(compressedDataUrl);
       setInputMode('photo');

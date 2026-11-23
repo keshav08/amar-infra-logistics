@@ -48,7 +48,7 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `SiteProcure_Export_${Date.now()}.csv`);
+    link.setAttribute('download', `AmarInfra_Procurement_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -68,11 +68,11 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
-    doc.text('SITEPROCURE - EXECUTIVE CONSTRUCTION SUMMARY', 14, 12);
+    doc.text('AMAR INFRASTRUCTURE & LOGISTICS - EXECUTIVE SUMMARY', 14, 12);
     doc.setFontSize(8);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(203, 213, 225);
-    doc.text(`Generated on: ${new Date().toLocaleString('en-IN')}`, 14, 18);
+    doc.text(`Generated on: ${new Date().toLocaleString('en-IN')} | Amar Infra Portal`, 14, 18);
 
     let y = 34;
     doc.setTextColor(15, 23, 42);
@@ -111,7 +111,7 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
       y += 6;
     });
 
-    doc.save(`SiteProcure_Executive_Summary_${Date.now()}.pdf`);
+    doc.save(`AmarInfra_Executive_Summary_${Date.now()}.pdf`);
   };
 
   return (

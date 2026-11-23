@@ -4,8 +4,8 @@ export type Language = 'en' | 'hi';
 export const translations = {
   en: {
     // Brand & General
-    app_title: 'SiteProcure',
-    app_tagline: 'Construction Procurement & Approval System',
+    app_title: 'Amar Infra',
+    app_tagline: 'Amar Infrastructure & Logistics • Procurement & Approvals',
     online: 'Online',
     offline: 'Offline (Queued)',
     syncing: 'Syncing changes...',
@@ -196,8 +196,8 @@ export const translations = {
   },
   hi: {
     // Brand & General
-    app_title: 'साइटप्रोक्योर (SiteProcure)',
-    app_tagline: 'निर्माण सामग्री खरीद एवं अनुमोदन प्रणाली',
+    app_title: 'अमर इंफ्रा (Amar Infra)',
+    app_tagline: 'अमर इंफ्रास्ट्रक्चर एवं लॉजिस्टिक्स • सामग्री खरीद एवं अनुमोदन प्रणाली',
     online: 'ऑनलाइन',
     offline: 'ऑफ़लाइन (कतारबद्ध)',
     syncing: 'डेटा सिंक हो रहा है...',

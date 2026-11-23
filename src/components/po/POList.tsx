@@ -83,14 +83,14 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
 
   const handleShareWhatsApp = (po: PurchaseOrder) => {
     const text = encodeURIComponent(
-      `*SITEPROCURE - PURCHASE ORDER ${po.po_number}*\n` +
+      `*AMAR INFRA - PURCHASE ORDER ${po.po_number}*\n` +
       `Site: ${po.site_name}\n` +
       `Vendor: ${po.vendor_name}\n` +
       `Material: ${po.items.map((i) => `${i.item_name} (${i.quantity} ${i.unit})`).join(', ')}\n` +
       `Grand Total: ${formatINR(po.grand_total)}\n` +
       `Expected Delivery: ${formatDate(po.delivery_date)}\n` +
       `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})\n` +
-      `Official computer-generated order by SiteProcure.`
+      `Official computer-generated order by Amar Infrastructure & Logistics.`
     );
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
   };
