@@ -1,0 +1,187 @@
+'use client';
+
+import React from 'react';
+import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { SiteRequirement, PaymentRecord } from '@/types';
+import { formatINR, formatDate, playChime } from '@/lib/utils';
+import {
+  Check,
+  X,
+  AlertTriangle,
+  Clock,
+  ArrowRight,
+  ShieldCheck,
+  CreditCard,
+  ClipboardList,
+} from 'lucide-react';
+
+interface PendingApprovalsWidgetProps {
+  onOpenRequirement: (req: SiteRequirement) => void;
+  onOpenPayment: (pay: PaymentRecord) => void;
+  selectedSiteId?: string;
+}
+
+export function PendingApprovalsWidget({
+  onOpenRequirement,
+  onOpenPayment,
+  selectedSiteId,
+}: PendingApprovalsWidgetProps) {
+  const { currentUser } = useAuth();
+  const { t } = useLanguage();
+
+  const pendingRequirements = dbStore
+    .getRequirements(selectedSiteId)
+    .filter((r) => r.status === 'Submitted');
+
+  const pendingPayments = dbStore
+    .getPayments(selectedSiteId)
+    .filter((p) => p.status === 'Pending');
+
+  const totalPending = pendingRequirements.length + pendingPayments.length;
+
+  if (totalPending === 0) {
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 text-center text-slate-400 flex items-center justify-center gap-2">
+        <Check className="w-4 h-4 text-emerald-400 stroke-[3]" />
+        <span className="text-xs font-semibold">All approvals up to date. Zero bottlenecks.</span>
+      </div>
+    );
+  }
+
+  const handleQuickApproveReq = (e: React.MouseEvent, req: SiteRequirement) => {
+    e.stopPropagation();
+    playChime('approve');
+    dbStore.updateRequirementStatus(
+      req.id,
+      'Approved',
+      'Approved inline from Executive Dashboard',
+      currentUser.name,
+      currentUser.role
+    );
+  };
+
+  const handleQuickRejectReq = (e: React.MouseEvent, req: SiteRequirement) => {
+    e.stopPropagation();
+    playChime('reject');
+    dbStore.updateRequirementStatus(
+      req.id,
+      'Rejected',
+      'Rejected inline from Executive Dashboard',
+      currentUser.name,
+      currentUser.role
+    );
+  };
+
+  const handleQuickApprovePay = (e: React.MouseEvent, pay: PaymentRecord) => {
+    e.stopPropagation();
+    playChime('approve');
+    dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
+  };
+
+  return (
+    <div className="bg-slate-900 border border-amber-500/30 rounded-3xl p-4 sm:p-5 shadow-xl space-y-3.5">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
+          <h3 className="font-bold text-xs sm:text-sm text-slate-100 uppercase tracking-wider">
+            {t('pending_approvals')} ({totalPending})
+          </h3>
+        </div>
+        <span className="text-[11px] text-slate-400">Inline One-Click Decision</span>
+      </div>
+
+      <div className="space-y-2.5">
+        {/* Pending Requirements */}
+        {pendingRequirements.map((req) => (
+          <div
+            key={req.id}
+            onClick={() => onOpenRequirement(req)}
+            className="p-3 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-500/40 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer group"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-bold text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded">
+                  {req.id}
+                </span>
+                <span className="font-bold text-slate-200 text-xs">{req.item_category}</span>
+                {req.priority === 'urgent' && (
+                  <span className="text-[9px] font-bold uppercase bg-rose-500/20 text-rose-400 px-1.5 py-0.5 rounded">
+                    Urgent
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                <span>{req.site_name}</span>
+                <span>•</span>
+                <span>By: {req.requested_by_name}</span>
+                <span>•</span>
+                <span className="text-amber-400 font-semibold">
+                  {req.steel_details
+                    ? `${req.steel_details.total_ton} Tons`
+                    : `${req.item_details?.quantity} ${req.item_details?.unit}`}
+                </span>
+              </div>
+            </div>
+
+            {/* Quick Actions */}
+            <div className="flex items-center gap-1.5 self-end sm:self-auto">
+              <button
+                onClick={(e) => handleQuickRejectReq(e, req)}
+                className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[36px] min-w-[36px] flex items-center justify-center"
+                title="Reject"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <button
+                onClick={(e) => handleQuickApproveReq(e, req)}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow min-h-[36px] flex items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Approve</span>
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {/* Pending Payments */}
+        {pendingPayments.map((pay) => (
+          <div
+            key={pay.id}
+            onClick={() => onOpenPayment(pay)}
+            className="p-3 rounded-2xl bg-slate-950 border border-slate-800 hover:border-purple-500/40 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer group"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-bold text-purple-400 bg-purple-500/10 px-1.5 py-0.5 rounded">
+                  {pay.id}
+                </span>
+                <span className="font-bold text-slate-200 text-xs">Payment Release</span>
+                <span className="text-[10px] text-slate-500">PO: {pay.po_number}</span>
+              </div>
+              <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                <span>{pay.site_name}</span>
+                <span>•</span>
+                <span>Vendor: {pay.vendor_name}</span>
+                <span>•</span>
+                <span className="text-emerald-400 font-bold">{formatINR(pay.amount_to_pay)}</span>
+              </div>
+            </div>
+
+            {/* Quick Action */}
+            <div className="self-end sm:self-auto">
+              <button
+                onClick={(e) => handleQuickApprovePay(e, pay)}
+                className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all shadow min-h-[36px] flex items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Authorise Payment</span>
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

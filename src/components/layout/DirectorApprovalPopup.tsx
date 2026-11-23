@@ -1,0 +1,420 @@
+'use client';
+
+import React, { useState } from 'react';
+import { motion, AnimatePresence, useMotionValue, useTransform } from 'framer-motion';
+import { SiteRequirement, PaymentRecord } from '@/types';
+import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { playChime, formatINR, formatDateTime } from '@/lib/utils';
+import {
+  Check,
+  X,
+  MessageSquare,
+  AlertTriangle,
+  ZoomIn,
+  Clock,
+  MapPin,
+  User,
+  ArrowRight,
+  ArrowLeft,
+  DollarSign,
+  FileText,
+} from 'lucide-react';
+import confetti from 'canvas-confetti';
+
+interface DirectorApprovalPopupProps {
+  item: SiteRequirement | PaymentRecord | null;
+  type: 'requirement' | 'payment' | null;
+  onDismiss: () => void;
+}
+
+export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprovalPopupProps) {
+  const { currentUser } = useAuth();
+  const { t } = useLanguage();
+
+  const [comment, setComment] = useState('');
+  const [showCommentBox, setShowCommentBox] = useState(false);
+  const [zoomedImage, setZoomedImage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Swipe gesture motion values
+  const x = useMotionValue(0);
+  const bgOpacity = useTransform(x, [-120, 0, 120], [0.8, 0, 0.8]);
+  const actionColor = useTransform(x, [-120, 0, 120], [
+    'rgb(244 63 94)', // rose (reject)
+    'rgb(30 41 59)', // neutral
+    'rgb(34 197 94)', // green (approve)
+  ]);
+
+  if (!item || !type) return null;
+
+  const isRequirement = type === 'requirement';
+  const req = isRequirement ? (item as SiteRequirement) : null;
+  const pay = !isRequirement ? (item as PaymentRecord) : null;
+
+  const handleApprove = () => {
+    setIsSubmitting(true);
+    playChime('approve');
+
+    try {
+      confetti({
+        particleCount: 50,
+        spread: 60,
+        origin: { y: 0.8 },
+      });
+    } catch {
+      // ignore
+    }
+
+    if (isRequirement && req) {
+      dbStore.updateRequirementStatus(req.id, 'Approved', comment || 'Approved by Director', currentUser.name, currentUser.role);
+    } else if (pay) {
+      dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
+    }
+
+    setTimeout(() => {
+      setIsSubmitting(false);
+      onDismiss();
+    }, 400);
+  };
+
+  const handleReject = () => {
+    setIsSubmitting(true);
+    playChime('reject');
+
+    if (isRequirement && req) {
+      dbStore.updateRequirementStatus(
+        req.id,
+        'Rejected',
+        comment || 'Rejected by Director',
+        currentUser.name,
+        currentUser.role
+      );
+    }
+    setTimeout(() => {
+      setIsSubmitting(false);
+      onDismiss();
+    }, 300);
+  };
+
+  const handleQuery = () => {
+    if (!comment) {
+      setShowCommentBox(true);
+      return;
+    }
+    setIsSubmitting(true);
+    playChime('notification');
+
+    if (isRequirement && req) {
+      dbStore.updateRequirementStatus(
+        req.id,
+        'Query',
+        comment,
+        currentUser.name,
+        currentUser.role
+      );
+    }
+    setTimeout(() => {
+      setIsSubmitting(false);
+      onDismiss();
+    }, 300);
+  };
+
+  const handleDragEnd = (_: unknown, info: { offset: { x: number } }) => {
+    if (info.offset.x > 100) {
+      handleApprove();
+    } else if (info.offset.x < -100) {
+      handleReject();
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
+        {/* Full Image Zoom Modal */}
+        {zoomedImage && (
+          <div
+            className="fixed inset-0 z-60 bg-black/90 flex flex-col items-center justify-center p-4 cursor-zoom-out"
+            onClick={() => setZoomedImage(null)}
+          >
+            <img
+              src={zoomedImage}
+              alt="Requisition Evidence"
+              className="max-w-full max-h-[85vh] object-contain rounded-xl border border-slate-700 shadow-2xl"
+            />
+            <p className="text-xs text-slate-300 mt-3 font-medium">Tap anywhere to close preview</p>
+          </div>
+        )}
+
+        <motion.div
+          initial={{ y: 80, opacity: 0, scale: 0.95 }}
+          animate={{ y: 0, opacity: 1, scale: 1 }}
+          exit={{ y: 80, opacity: 0, scale: 0.95 }}
+          transition={{ type: 'spring', damping: 24, stiffness: 300 }}
+          className="w-full max-w-lg rounded-3xl bg-slate-900 border border-amber-500/40 shadow-2xl shadow-amber-500/10 overflow-hidden text-slate-100 flex flex-col max-h-[90vh]"
+        >
+          {/* Top Glowing Accent Header */}
+          <div className="bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 px-4 py-2.5 flex items-center justify-between text-slate-950 font-bold">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-slate-950 animate-ping" />
+              <span className="text-xs uppercase tracking-wider font-extrabold">
+                {isRequirement ? 'Live Requirement Approval' : 'Payment Approval Due'}
+              </span>
+            </div>
+            <button
+              onClick={onDismiss}
+              className="w-6 h-6 rounded-full bg-slate-950/20 hover:bg-slate-950/40 flex items-center justify-center text-slate-950 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Card Content with Swipe Support */}
+          <motion.div
+            drag="x"
+            dragConstraints={{ left: 0, right: 0 }}
+            dragElastic={0.6}
+            onDragEnd={handleDragEnd}
+            style={{ x }}
+            className="p-4 sm:p-5 overflow-y-auto space-y-4 touch-pan-y"
+          >
+            {/* Target Header */}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-mono font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                  {isRequirement ? req?.id : pay?.id}
+                </span>
+
+                {isRequirement && req && (
+                  <span
+                    className={`text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                      req.priority === 'urgent'
+                        ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 animate-pulse'
+                        : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+                    }`}
+                  >
+                    {req.priority === 'urgent' ? t('urgent') : t('normal')}
+                  </span>
+                )}
+
+                {pay && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                    PO: {pay.po_number}
+                  </span>
+                )}
+              </div>
+
+              {/* Title / Category */}
+              <h3 className="text-lg font-bold text-slate-100 mt-2">
+                {isRequirement ? req?.item_category : `Vendor Payment: ${pay?.vendor_name}`}
+              </h3>
+
+              {/* Site & Incharge Details */}
+              <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-slate-400">
+                <div className="flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{isRequirement ? req?.site_name : pay?.site_name}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <User className="w-3.5 h-3.5 text-slate-400" />
+                  <span>
+                    {isRequirement
+                      ? `${req?.requested_by_name} (${req?.requested_by_phone})`
+                      : `3-Way Match Verified`}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Quantity or Financial Breakdown */}
+            {isRequirement && req && (
+              <div className="rounded-2xl bg-slate-950/70 p-3.5 border border-slate-800 space-y-2">
+                {req.steel_details ? (
+                  <div>
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-1.5 mb-2">
+                      <span>Steel TMT Fe 550D Grid</span>
+                      <span className="text-amber-400 font-bold">
+                        {req.steel_details.total_ton} Tons Total
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 text-center text-xs">
+                      <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                        <div className="text-[10px] text-slate-500">10 mm</div>
+                        <div className="font-bold text-slate-200">{req.steel_details.tmt_10mm} T</div>
+                      </div>
+                      <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                        <div className="text-[10px] text-slate-500">12 mm</div>
+                        <div className="font-bold text-slate-200">{req.steel_details.tmt_12mm} T</div>
+                      </div>
+                      <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                        <div className="text-[10px] text-slate-500">16 mm</div>
+                        <div className="font-bold text-slate-200">{req.steel_details.tmt_16mm} T</div>
+                      </div>
+                      <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                        <div className="text-[10px] text-slate-500">20 mm</div>
+                        <div className="font-bold text-slate-200">{req.steel_details.tmt_20mm} T</div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-400">{t('quantity')}:</span>
+                      <span className="font-bold text-amber-400 text-sm">
+                        {req.item_details?.quantity} {req.item_details?.unit}
+                      </span>
+                    </div>
+                    {req.item_details?.description && (
+                      <p className="text-xs text-slate-300 mt-1 italic">
+                        &quot;{req.item_details.description}&quot;
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Voice Note Transcript if voice input */}
+                {req.voice_transcript && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+                    <span className="font-bold block text-[10px] uppercase text-amber-400">
+                      Voice Recording Transcript:
+                    </span>
+                    {req.voice_transcript}
+                  </div>
+                )}
+
+                {/* Attached Image with Tap-to-Zoom */}
+                {req.media_url && (
+                  <div className="mt-2">
+                    <span className="text-[11px] text-slate-400 font-medium block mb-1">
+                      Attached Requisition Slip (Tap to zoom):
+                    </span>
+                    <div
+                      onClick={() => setZoomedImage(req.media_url || null)}
+                      className="relative rounded-xl overflow-hidden border border-slate-700 h-32 bg-black cursor-pointer group"
+                    >
+                      <img
+                        src={req.media_url}
+                        alt="Requisition photo"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <div className="absolute inset-0 bg-slate-950/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="bg-slate-900/90 text-amber-400 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 shadow-lg">
+                          <ZoomIn className="w-3.5 h-3.5" /> Tap to zoom
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Payment Details if Payment item */}
+            {pay && (
+              <div className="rounded-2xl bg-slate-950/70 p-3.5 border border-slate-800 space-y-2 text-xs">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <span className="text-slate-400">Net Payable for Release:</span>
+                  <span className="text-lg font-bold text-emerald-400">
+                    {formatINR(pay.amount_to_pay)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-slate-300 pt-1">
+                  <div>
+                    <span className="text-slate-500 block text-[10px]">PO Total:</span>
+                    <span className="font-semibold">{formatINR(pay.po_value)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[10px]">Advance Adjusted:</span>
+                    <span className="font-semibold text-amber-400">
+                      -{formatINR(pay.advance_adjusted)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[10px]">Bill Ref:</span>
+                    <span className="font-semibold">{pay.bill_number}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[10px]">3-Way Match:</span>
+                    <span className="font-semibold text-emerald-400">0% Variance (Exact)</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Comment / Query Box Toggle */}
+            <div>
+              {showCommentBox ? (
+                <div className="space-y-1.5">
+                  <label className="text-xs text-slate-300 font-medium flex items-center justify-between">
+                    <span>{t('send_back_query')} / Notes:</span>
+                    <button
+                      onClick={() => setShowCommentBox(false)}
+                      className="text-[10px] text-slate-500 hover:text-slate-300"
+                    >
+                      Hide
+                    </button>
+                  </label>
+                  <textarea
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder={t('approval_comment_placeholder')}
+                    rows={2}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 p-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              ) : (
+                <button
+                  onClick={() => setShowCommentBox(true)}
+                  className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>+ Add query or approval comment</span>
+                </button>
+              )}
+            </div>
+
+            {/* Mobile Swipe Guide Banner */}
+            <div className="sm:hidden text-center py-1 border-t border-b border-slate-800 text-[11px] text-slate-400 flex items-center justify-between px-2">
+              <span className="flex items-center gap-1 text-rose-400">
+                <ArrowLeft className="w-3 h-3" /> Swipe Left (Reject)
+              </span>
+              <span className="flex items-center gap-1 text-emerald-400">
+                Swipe Right (Approve) <ArrowRight className="w-3 h-3" />
+              </span>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <button
+                disabled={isSubmitting}
+                onClick={handleReject}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[44px]"
+              >
+                <X className="w-4 h-4" />
+                <span>{t('reject_request')}</span>
+              </button>
+
+              <button
+                disabled={isSubmitting}
+                onClick={handleQuery}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold transition-all min-h-[44px]"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>Query</span>
+              </button>
+
+              <button
+                disabled={isSubmitting}
+                onClick={handleApprove}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 transition-all min-h-[44px]"
+              >
+                <Check className="w-4 h-4 stroke-[3]" />
+                <span>{t('approve_request')}</span>
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}

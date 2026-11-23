@@ -1,0 +1,17 @@
+{
+  "name": "SiteProcure - Construction Procurement & Approvals",
+  "short_name": "SiteProcure",
+  "description": "Mobile-first construction site material procurement, PO issuance, GRN, and 3-way match payments system.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#f59e0b",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}
