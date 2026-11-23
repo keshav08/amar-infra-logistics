@@ -21,31 +21,31 @@ export function SiteSwitcherBar({
   const { t } = useLanguage();
 
   return (
-    <div className="w-full overflow-x-auto scrollbar-none py-1">
-      <div className="flex items-center gap-2.5 min-w-max">
+    <div className="w-full overflow-x-auto scrollbar-none py-1.5 scroll-smooth snap-x snap-mandatory -mx-3 px-3 sm:mx-0 sm:px-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-max">
         {/* "All Sites" Tile */}
         <button
           onClick={() => onSelectSite('all')}
-          className={`group flex items-center gap-3 p-3 rounded-2xl border text-left transition-all duration-200 min-h-[58px] ${
+          className={`snap-start group flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-2xl border text-left transition-all duration-200 min-h-[58px] active:scale-[0.98] ${
             selectedSiteId === 'all'
               ? 'bg-amber-500/15 border-amber-500/50 text-slate-100 shadow-lg shadow-amber-500/5 scale-[1.02]'
-              : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
           <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs transition-colors ${
+            className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs transition-colors shrink-0 ${
               selectedSiteId === 'all'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-800 text-slate-300 group-hover:bg-slate-700'
+                ? 'bg-amber-500 text-slate-950 font-black'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 group-hover:bg-slate-200 dark:group-hover:bg-slate-700'
             }`}
           >
             ALL
           </div>
           <div>
-            <div className="font-bold text-xs text-slate-200 leading-tight">
+            <div className="font-bold text-xs text-slate-900 dark:text-slate-200 leading-tight">
               {t('all_sites')}
             </div>
-            <div className="text-[10px] text-slate-400 leading-tight mt-0.5">
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
               {sites.length} Active Sites
             </div>
           </div>
@@ -58,30 +58,30 @@ export function SiteSwitcherBar({
             <button
               key={site.id}
               onClick={() => onSelectSite(site.id)}
-              className={`group flex items-center gap-3 p-3 rounded-2xl border text-left transition-all duration-200 min-h-[58px] ${
+              className={`snap-start group flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-2xl border text-left transition-all duration-200 min-h-[58px] active:scale-[0.98] ${
                 isSelected
                   ? 'bg-amber-500/15 border-amber-500/50 text-slate-100 shadow-lg shadow-amber-500/5 scale-[1.02]'
-                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs transition-colors ${
+                className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs transition-colors shrink-0 ${
                   isSelected
-                    ? 'bg-amber-500 text-slate-950 font-extrabold'
-                    : 'bg-slate-800 text-amber-400/90 group-hover:bg-slate-700'
+                    ? 'bg-amber-500 text-slate-950 font-black'
+                    : 'bg-slate-100 dark:bg-slate-800 text-amber-600 dark:text-amber-400/90 group-hover:bg-slate-200 dark:group-hover:bg-slate-700'
                 }`}
               >
                 {site.code}
               </div>
 
               <div>
-                <div className="font-bold text-xs text-slate-200 truncate max-w-[130px] leading-tight">
+                <div className="font-bold text-xs text-slate-900 dark:text-slate-200 truncate max-w-[125px] sm:max-w-[140px] leading-tight">
                   {site.name}
                 </div>
-                <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
-                  <span className="truncate max-w-[90px]">{site.incharge_name.split(' ')[0]}</span>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
+                  <span className="truncate max-w-[85px]">{site.incharge_name.split(' ')[0]}</span>
                   {site.open_requirements_count !== undefined && site.open_requirements_count > 0 && (
-                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
                   )}
                 </div>
               </div>
@@ -92,15 +92,14 @@ export function SiteSwitcherBar({
         {/* Add Site Tile */}
         <button
           onClick={onAddSite}
-          className="flex items-center gap-2 px-4 py-3 rounded-2xl border border-dashed border-slate-700 hover:border-amber-500/60 bg-slate-900/50 text-slate-400 hover:text-amber-400 text-xs font-bold transition-all min-h-[58px]"
+          className="snap-start flex items-center gap-2 px-3.5 py-2.5 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-amber-500/60 bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-400 hover:text-amber-500 text-xs font-bold transition-all min-h-[58px] active:scale-[0.98]"
         >
-          <div className="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center">
+          <div className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-800 flex items-center justify-center">
             <Plus className="w-4 h-4" />
           </div>
-          <span>{t('add_site')}</span>
+          <span className="whitespace-nowrap">{t('add_site')}</span>
         </button>
       </div>
     </div>
   );
 }
-

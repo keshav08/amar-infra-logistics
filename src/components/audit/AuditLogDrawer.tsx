@@ -18,10 +18,13 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
   const logs = dbStore.getAuditLogs(entityType, entityId);
 
   return (
-    <div className="fixed inset-0 z-60 bg-black/80 backdrop-blur-xs flex justify-end">
-      <div className="w-full max-w-md bg-slate-900 border-l border-slate-800 h-full p-5 shadow-2xl flex flex-col space-y-4 text-slate-100 animate-in slide-in-from-right duration-200">
+    <div className="fixed inset-0 z-60 bg-black/80 backdrop-blur-xs flex items-end sm:items-stretch sm:justify-end">
+      <div className="w-full max-w-md bg-white dark:bg-slate-900 border-t sm:border-t-0 sm:border-l border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-none max-h-[90vh] sm:max-h-full h-full p-4 sm:p-5 shadow-2xl flex flex-col space-y-4 text-slate-900 dark:text-slate-100 animate-in slide-in-from-bottom sm:slide-in-from-right duration-200">
+        {/* Mobile Pull Handle */}
+        <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-1 mb-1 sm:hidden shrink-0" />
+
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
               <History className="w-4 h-4" />

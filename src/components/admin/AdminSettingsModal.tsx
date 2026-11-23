@@ -75,10 +75,13 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   };
 
   return (
-    <div className="fixed inset-0 z-60 bg-black/85 flex items-center justify-center p-3 sm:p-4">
-      <div className="w-full max-w-xl rounded-3xl bg-slate-900 border border-slate-700 shadow-2xl p-5 overflow-y-auto max-h-[92vh] space-y-4 text-slate-100 text-xs">
+    <div className="fixed inset-0 z-60 bg-black/85 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 overflow-y-auto max-h-[92vh] space-y-4 text-slate-900 dark:text-slate-100 text-xs">
+        {/* Mobile Pull Handle */}
+        <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-1 mb-1 sm:hidden shrink-0" />
+
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
               <Settings className="w-4 h-4" />

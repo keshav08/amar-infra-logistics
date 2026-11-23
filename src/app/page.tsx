@@ -136,19 +136,19 @@ function AppContent() {
         {/* TAB 2: SITE MATERIAL REQUIREMENTS */}
         {activeTab === 'requirements' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h1 className="text-lg sm:text-xl font-black text-slate-100">
+                <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                   {t('nav_requirements')}
                 </h1>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Site Engineer Requisitions & Approvals
                 </p>
               </div>
 
               <button
                 onClick={() => setIsCreatingRequirement(!isCreatingRequirement)}
-                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px]"
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95"
               >
                 {isCreatingRequirement ? (
                   <>
@@ -183,12 +183,12 @@ function AppContent() {
         {/* TAB 3: PURCHASE ORDERS (PO) */}
         {activeTab === 'pos' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h1 className="text-lg sm:text-xl font-black text-slate-100">
+                <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                   {t('nav_pos')}
                 </h1>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Authorised Purchase Orders • Multi-item Carts & PDF Generation
                 </p>
               </div>
@@ -199,7 +199,7 @@ function AppContent() {
                     setSourceRequirementForPO(null);
                     setIsCreatingPO(!isCreatingPO);
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px]"
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95"
                 >
                   {isCreatingPO ? (
                     <>
@@ -235,12 +235,12 @@ function AppContent() {
         {/* TAB 4: GOODS RECEIPT NOTE (GRN) */}
         {activeTab === 'grn' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h1 className="text-lg sm:text-xl font-black text-slate-100">
+                <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                   {t('nav_grn')}
                 </h1>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Site Delivery Verification • Vehicle & Lot Tracking
                 </p>
               </div>
@@ -250,7 +250,7 @@ function AppContent() {
                   setPreselectedPOForGRN(null);
                   setIsCreatingGRN(!isCreatingGRN);
                 }}
-                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px]"
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95"
               >
                 {isCreatingGRN ? (
                   <>
@@ -281,11 +281,11 @@ function AppContent() {
         {/* TAB 5: PAYMENTS & 3-WAY MATCH */}
         {activeTab === 'payments' && (
           <div className="space-y-4">
-            <div className="border-b border-slate-800 pb-2">
-              <h1 className="text-lg sm:text-xl font-black text-slate-100">
+            <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                 {t('nav_payments')} & 3-Way Match Verification
               </h1>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Purchase Order vs Delivered GRN vs Vendor Challan Bill
               </p>
             </div>
@@ -300,11 +300,11 @@ function AppContent() {
         {/* TAB 6: CONSUMPTION & STOCK */}
         {activeTab === 'consumption' && (
           <div className="space-y-4">
-            <div className="border-b border-slate-800 pb-2">
-              <h1 className="text-lg sm:text-xl font-black text-slate-100">
+            <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                 {t('nav_consumption')}
               </h1>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Stock Balances, Equipment Diesel Logs & Site Budget Realisation
               </p>
             </div>
@@ -313,6 +313,47 @@ function AppContent() {
           </div>
         )}
       </main>
+
+      {/* Floating Action Button (FAB) on Mobile */}
+      {!isCreatingRequirement && !isCreatingPO && !isCreatingGRN && (
+        <div className="fixed bottom-20 right-4 sm:hidden z-30">
+          {activeTab === 'requirements' && (
+            <button
+              onClick={() => setIsCreatingRequirement(true)}
+              className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
+            >
+              <Plus className="w-5 h-5 stroke-[2.5]" />
+              <span>{t('new_requirement')}</span>
+            </button>
+          )}
+
+          {activeTab === 'pos' && (currentUser.role === 'purchaser' || currentUser.role === 'director') && (
+            <button
+              onClick={() => {
+                setSourceRequirementForPO(null);
+                setIsCreatingPO(true);
+              }}
+              className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
+            >
+              <Plus className="w-5 h-5 stroke-[2.5]" />
+              <span>{t('create_po')}</span>
+            </button>
+          )}
+
+          {activeTab === 'grn' && (
+            <button
+              onClick={() => {
+                setPreselectedPOForGRN(null);
+                setIsCreatingGRN(true);
+              }}
+              className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
+            >
+              <Plus className="w-5 h-5 stroke-[2.5]" />
+              <span>{t('create_grn')}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Global Modals & Drawers */}
 

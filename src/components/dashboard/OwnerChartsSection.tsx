@@ -105,42 +105,42 @@ export function OwnerChartsSection() {
       {/* Top 2 Charts: Spend by Site & Spend by Item */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Chart 1: Spend vs Budget by Site */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-amber-500" />
-              <h3 className="text-xs sm:text-sm font-bold text-slate-100">
+              <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
                 {t('charts_spend_by_site')} (₹ Lakhs)
               </h3>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">Actual vs Allocated Budget</span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Actual vs Allocated Budget</span>
           </div>
 
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={spendBySiteData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
-                <YAxis stroke="#64748b" fontSize={11} tickLine={false} />
+              <BarChart data={spendBySiteData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-800" vertical={false} />
+                <XAxis dataKey="name" stroke="#64748b" fontSize={10} tickLine={false} />
+                <YAxis stroke="#64748b" fontSize={10} tickLine={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
                 <Bar dataKey="spend" name="Actual Spend" fill="#f59e0b" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="budget" name="Total Budget" fill="#334155" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="budget" name="Total Budget" fill="#94a3b8" className="dark:fill-slate-700" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         {/* Chart 2: Spend by Item Master (Donut) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <PieIcon className="w-4 h-4 text-amber-500" />
-              <h3 className="text-xs sm:text-sm font-bold text-slate-100">
+              <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
                 {t('charts_spend_by_item')}
               </h3>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">Total ₹674.5 L</span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Total ₹674.5 L</span>
           </div>
 
           <div className="h-64 w-full flex items-center justify-center">
@@ -150,8 +150,8 @@ export function OwnerChartsSection() {
                   data={spendByItemData}
                   cx="50%"
                   cy="50%"
-                  innerRadius={60}
-                  outerRadius={85}
+                  innerRadius={50}
+                  outerRadius={75}
                   paddingAngle={3}
                   dataKey="value"
                 >
@@ -161,7 +161,7 @@ export function OwnerChartsSection() {
                 </Pie>
                 <Tooltip
                   formatter={(value: any) => [`₹${value} Lakhs`, 'Spend']}
-                  contentStyle={{ backgroundColor: '#020617', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }}
+                  contentStyle={{ backgroundColor: '#020617', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px', color: '#fff' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '6px' }} />
               </PieChart>
@@ -173,24 +173,24 @@ export function OwnerChartsSection() {
       {/* Middle 2 Charts: Price Trends & Vendor Spend */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Chart 3: Price Trend per Item (Steel TMT & Cement) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-xs sm:text-sm font-bold text-slate-100">
+              <TrendingUp className="w-4 h-4 text-emerald-500" />
+              <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
                 {t('charts_price_trends')}
               </h3>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">6 Month Rate History</span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">6 Month Rate History</span>
           </div>
 
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={priceTrendsData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                <XAxis dataKey="month" stroke="#64748b" fontSize={11} tickLine={false} />
-                <YAxis yAxisId="steel" stroke="#f59e0b" fontSize={10} domain={[55000, 61000]} tickLine={false} />
-                <YAxis yAxisId="cement" stroke="#38bdf8" orientation="right" fontSize={10} domain={[370, 410]} tickLine={false} />
+              <LineChart data={priceTrendsData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-800" vertical={false} />
+                <XAxis dataKey="month" stroke="#64748b" fontSize={10} tickLine={false} />
+                <YAxis yAxisId="steel" stroke="#d97706" fontSize={10} domain={[55000, 61000]} tickLine={false} />
+                <YAxis yAxisId="cement" stroke="#0284c7" orientation="right" fontSize={10} domain={[370, 410]} tickLine={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
                 <Line
@@ -217,26 +217,26 @@ export function OwnerChartsSection() {
         </div>
 
         {/* Chart 4: Payables Ageing Buckets */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-purple-400" />
-              <h3 className="text-xs sm:text-sm font-bold text-slate-100">
+              <Clock className="w-4 h-4 text-purple-500" />
+              <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
                 {t('charts_payables_ageing')} (₹ Lakhs)
               </h3>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">Total Due: ₹114.9 L</span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Total Due: ₹114.9 L</span>
           </div>
 
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={payablesAgeingData} layout="vertical" margin={{ top: 10, right: 20, left: 30, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
-                <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} />
-                <YAxis type="category" dataKey="bucket" stroke="#94a3b8" fontSize={10} tickLine={false} />
+              <BarChart data={payablesAgeingData} layout="vertical" margin={{ top: 10, right: 15, left: 15, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-800" horizontal={false} />
+                <XAxis type="number" stroke="#64748b" fontSize={10} tickLine={false} />
+                <YAxis type="category" dataKey="bucket" stroke="#64748b" fontSize={9} tickLine={false} />
                 <Tooltip
                   formatter={(val: any) => [`₹${val} Lakhs`, 'Payable']}
-                  contentStyle={{ backgroundColor: '#020617', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }}
+                  contentStyle={{ backgroundColor: '#020617', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px', color: '#fff' }}
                 />
                 <Bar dataKey="amount" name="Payables" radius={[0, 6, 6, 0]}>
                   {payablesAgeingData.map((entry, idx) => (
@@ -250,25 +250,25 @@ export function OwnerChartsSection() {
       </div>
 
       {/* Chart 5: Procurement Cycle Time Breakdown (Days) */}
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-amber-500" />
-            <h3 className="text-xs sm:text-sm font-bold text-slate-100">
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
               Procurement Velocity: Cycle Time by Milestone (Average Days)
             </h3>
           </div>
-          <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+          <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 w-fit">
             Total Average: 9.5 Days (Industry Leading)
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
           {cycleTimeData.map((c, i) => (
-            <div key={i} className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
-              <span className="text-[10px] text-slate-400 block">{c.stage}</span>
-              <div className="text-lg font-black text-amber-400">{c.days} Days</div>
-              <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+            <div key={i} className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">{c.stage}</span>
+              <div className="text-base sm:text-lg font-black text-amber-600 dark:text-amber-400">{c.days} Days</div>
+              <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                 <div
                   className="bg-amber-500 h-full rounded-full"
                   style={{ width: `${(c.days / 5) * 100}%` }}

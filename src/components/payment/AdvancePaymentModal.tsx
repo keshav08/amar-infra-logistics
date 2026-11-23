@@ -110,10 +110,13 @@ export function AdvancePaymentModal({ requirement, onClose, onSuccess }: Advance
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-3xl bg-slate-900 border border-purple-500/30 shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm">
+      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-purple-500/30 shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 flex flex-col max-h-[92vh]">
+        {/* Mobile Handle */}
+        <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 sm:hidden shrink-0" />
+
         {/* Header */}
-        <div className="bg-gradient-to-r from-purple-900 via-purple-800 to-purple-900 px-5 py-4 flex items-center justify-between border-b border-purple-700/50">
+        <div className="bg-gradient-to-r from-purple-900 via-purple-800 to-purple-900 px-5 py-4 flex items-center justify-between border-b border-purple-700/50 mt-1 sm:mt-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-purple-300">
               <Banknote className="w-4 h-4" />

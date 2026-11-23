@@ -98,7 +98,7 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
   return (
     <div className="space-y-4">
       {/* Search and Filters */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
@@ -106,7 +106,7 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
             placeholder="Search PO Number, Vendor, Site..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-9 pr-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+            className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-500"
           />
         </div>
 
@@ -115,10 +115,10 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all min-h-[36px] ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all min-h-[38px] active:scale-95 ${
                 statusFilter === st
                   ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                  : 'bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800'
+                  : 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-800'
               }`}
             >
               {st === 'all' ? 'All POs' : st}
@@ -129,7 +129,7 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
 
       {/* PO Cards */}
       {filteredPOs.length === 0 ? (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center text-slate-500">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500">
           <p className="text-sm font-medium">No purchase orders found.</p>
         </div>
       ) : (
@@ -137,22 +137,22 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
           {filteredPOs.map((po) => (
             <div
               key={po.id}
-              className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-lg space-y-3.5 transition-all"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-sm hover:shadow-md space-y-3.5 transition-all"
             >
               {/* Header: PO Number & Status */}
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800/80 pb-2.5">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-amber-400">
+                    <span className="font-mono text-sm font-bold text-amber-600 dark:text-amber-400">
                       {po.po_number}
                     </span>
                     {po.requirement_id && (
-                      <span className="text-[10px] text-slate-500 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+                      <span className="text-[10px] text-slate-500 bg-slate-100 dark:bg-slate-950 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800">
                         {po.requirement_id}
                       </span>
                     )}
                   </div>
-                  <span className="text-[11px] text-slate-400 block mt-0.5">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
                     Issued on {formatDate(po.created_at)} by {po.created_by_name}
                   </span>
                 </div>
@@ -220,10 +220,10 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
               </div>
 
               {/* Actions: Download PDF, Share WhatsApp, Audit, Create GRN */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   onClick={() => onOpenAudit('po', po.id)}
-                  className="text-xs text-slate-400 hover:text-amber-400 flex items-center gap-1 font-medium transition-colors"
+                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors min-h-[38px] active:scale-95"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>Audit Log</span>
@@ -232,7 +232,7 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => handleShareWhatsApp(po)}
-                    className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 transition-all min-h-[36px] min-w-[36px] flex items-center justify-center"
+                    className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-all min-h-[40px] min-w-[40px] flex items-center justify-center active:scale-95"
                     title="Share via WhatsApp"
                   >
                     <Share2 className="w-4 h-4" />
@@ -240,7 +240,7 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
 
                   <button
                     onClick={() => handleDownloadPDF(po)}
-                    className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[36px]"
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>PDF</span>
@@ -249,7 +249,7 @@ export function POList({ onOpenAudit, selectedSiteId, onSelectPOForGRN }: POList
                   {po.status !== 'Received' && onSelectPOForGRN && (
                     <button
                       onClick={() => onSelectPOForGRN(po)}
-                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1 transition-all min-h-[36px]"
+                      className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1 transition-all min-h-[40px] shadow active:scale-95"
                     >
                       <span>Receive (GRN)</span>
                     </button>

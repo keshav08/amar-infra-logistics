@@ -116,7 +116,7 @@ export function OwnerKPISection({
   ];
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
       {kpis.map((kpi) => {
         const Icon = kpi.icon;
 
@@ -124,7 +124,9 @@ export function OwnerKPISection({
           <div
             key={kpi.id}
             onClick={() => onNavigateTab(kpi.tab)}
-            className="group relative bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-lg transition-all duration-200 cursor-pointer hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.98] flex flex-col justify-between min-h-[125px]"
+            className={`group relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-3xl p-3.5 sm:p-5 shadow-sm hover:shadow-md transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] flex flex-col justify-between min-h-[120px] sm:min-h-[125px] ${
+              kpi.id === 'diesel' ? 'col-span-2 sm:col-span-1 lg:col-span-1' : ''
+            }`}
           >
             {/* Top row: Icon and drill-down arrow */}
             <div className="flex items-center justify-between">
@@ -134,25 +136,25 @@ export function OwnerKPISection({
                 <Icon className="w-5 h-5" />
               </div>
 
-              <div className="flex items-center gap-1 text-[11px] text-slate-500 group-hover:text-amber-400 transition-colors">
+              <div className="flex items-center gap-1 text-[11px] text-slate-400 group-hover:text-amber-500 transition-colors">
                 <ArrowUpRight className="w-4 h-4 opacity-60 group-hover:opacity-100 transition-opacity" />
               </div>
             </div>
 
             {/* Bottom info */}
             <div className="mt-3">
-              <span className="text-[11px] font-semibold text-slate-400 block truncate">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block truncate">
                 {kpi.title}
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
-                <span className="text-xl sm:text-2xl font-black text-slate-100 tracking-tight">
+                <span className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
                   {kpi.formattedValue}
                 </span>
                 {kpi.isAlert && (
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping inline-block" />
                 )}
               </div>
-              <span className="text-[10px] text-slate-500 block truncate mt-0.5">
+              <span className="text-[10px] text-slate-400 dark:text-slate-500 block truncate mt-0.5">
                 {kpi.subtext}
               </span>
             </div>
