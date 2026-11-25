@@ -186,6 +186,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             <button
               type="button"
               onClick={onOpenSearch}
+              aria-label="Quick Search"
               className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-teal-500/40 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] justify-center active:scale-95"
               title="Quick Search (Ctrl/⌘ + K)"
             >
@@ -198,7 +199,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
 
           {/* Language Toggle (EN / HI) */}
           <button
+            type="button"
             onClick={toggleLanguage}
+            aria-label={language === 'en' ? 'Switch language to Hindi' : 'Switch language to English'}
             className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[44px] justify-center active:scale-95"
             title="Toggle English / हिन्दी"
           >
@@ -208,7 +211,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
 
           {/* Theme Toggle (Dark / Light) */}
           <button
+            type="button"
             onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer active:scale-95"
             title={theme === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
@@ -222,7 +227,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           {/* Admin Settings Button (Director Only) */}
           {currentUser.role === 'director' && (
             <button
+              type="button"
               onClick={onOpenAdmin}
+              aria-label="Manage Sites, Vendors & SLA"
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center active:scale-95"
               title="Manage Sites, Vendors & SLA"
             >
@@ -233,7 +240,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           {/* Notification Bell */}
           <div className="relative">
             <button
+              type="button"
               onClick={() => setShowNotifications(!showNotifications)}
+              aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
+              aria-expanded={showNotifications}
               className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center active:scale-95"
               title="Notifications"
             >
@@ -279,7 +289,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={() => setShowNotifications(false)}
+                      aria-label="Close notifications"
                       className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
                     >
                       <X className="w-4 h-4" />
@@ -332,7 +344,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           {/* Quick Demo Role Switcher */}
           <div className="relative">
             <button
+              type="button"
               onClick={() => setShowRoleDropdown(!showRoleDropdown)}
+              aria-label={`Switch role (${getRoleDisplayName(currentUser.role)})`}
+              aria-expanded={showRoleDropdown}
               className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all min-h-[38px] sm:min-h-[40px] active:scale-95 ${getRoleBadgeColor(
                 currentUser.role
               )}`}

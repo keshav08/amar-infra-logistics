@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
-import { jsPDF } from 'jspdf';
 import {
   CheckCircle2,
   XCircle,
@@ -100,8 +99,9 @@ export function FinalChecklistModal({
     setShowOverrideForm(false);
   };
 
-  const handleDownloadChecklistPDF = () => {
+  const handleDownloadChecklistPDF = async () => {
     try {
+      const { jsPDF } = await import('jspdf');
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const pageWidth = doc.internal.pageSize.getWidth();
 

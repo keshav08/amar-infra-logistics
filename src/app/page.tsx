@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { LanguageProvider, useLanguage } from '@/context/LanguageContext';
 import { ThemeProvider } from '@/context/ThemeContext';
@@ -8,28 +9,92 @@ import { RealtimeProvider, useRealtime } from '@/context/RealtimeContext';
 import { CompanyProvider } from '@/context/CompanyContext';
 import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
-import { GlobalSearchModal } from '@/components/common/GlobalSearchModal';
+import { LightboxProvider } from '@/context/LightboxContext';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
-import { DirectorApprovalPopup } from '@/components/layout/DirectorApprovalPopup';
-import { OwnerDashboard } from '@/components/dashboard/OwnerDashboard';
-import { RequirementForm } from '@/components/requirement/RequirementForm';
-import { RequirementList } from '@/components/requirement/RequirementList';
-import { POCreateForm } from '@/components/po/POCreateForm';
-import { POList } from '@/components/po/POList';
-import { GRNList } from '@/components/grn/GRNList';
-import { ChallanDeliveryView } from '@/components/challan/ChallanDeliveryView';
-import { POOutstandingView } from '@/components/challan/POOutstandingView';
-import { InvoiceUploadModal } from '@/components/invoice/InvoiceUploadModal';
-import { PurchaseReturnModal } from '@/components/returns/PurchaseReturnModal';
-import { PaymentTaskQueue } from '@/components/payment/PaymentTaskQueue';
-import { AdvancePaymentModal } from '@/components/payment/AdvancePaymentModal';
-import { ConsumptionModule } from '@/components/dashboard/ConsumptionModule';
-import { AdminSettingsModal } from '@/components/admin/AdminSettingsModal';
-import { LoginModal } from '@/components/auth/LoginModal';
-import { LightboxProvider } from '@/context/LightboxContext';
-import { ImageLightboxModal } from '@/components/ui/ImageLightboxModal';
-import { AuditLogDrawer } from '@/components/audit/AuditLogDrawer';
+
+const TabLoader = () => (
+  <div className="py-12 flex items-center justify-center text-xs font-medium text-slate-500 dark:text-slate-400">
+    Loading view...
+  </div>
+);
+
+const GlobalSearchModal = dynamic(
+  () => import('@/components/common/GlobalSearchModal').then((m) => m.GlobalSearchModal),
+  { ssr: false }
+);
+const DirectorApprovalPopup = dynamic(
+  () => import('@/components/layout/DirectorApprovalPopup').then((m) => m.DirectorApprovalPopup),
+  { ssr: false }
+);
+const OwnerDashboard = dynamic(
+  () => import('@/components/dashboard/OwnerDashboard').then((m) => m.OwnerDashboard),
+  { ssr: false, loading: TabLoader }
+);
+const RequirementForm = dynamic(
+  () => import('@/components/requirement/RequirementForm').then((m) => m.RequirementForm),
+  { ssr: false, loading: TabLoader }
+);
+const RequirementList = dynamic(
+  () => import('@/components/requirement/RequirementList').then((m) => m.RequirementList),
+  { ssr: false, loading: TabLoader }
+);
+const POCreateForm = dynamic(
+  () => import('@/components/po/POCreateForm').then((m) => m.POCreateForm),
+  { ssr: false, loading: TabLoader }
+);
+const POList = dynamic(
+  () => import('@/components/po/POList').then((m) => m.POList),
+  { ssr: false, loading: TabLoader }
+);
+const GRNList = dynamic(
+  () => import('@/components/grn/GRNList').then((m) => m.GRNList),
+  { ssr: false, loading: TabLoader }
+);
+const ChallanDeliveryView = dynamic(
+  () => import('@/components/challan/ChallanDeliveryView').then((m) => m.ChallanDeliveryView),
+  { ssr: false, loading: TabLoader }
+);
+const POOutstandingView = dynamic(
+  () => import('@/components/challan/POOutstandingView').then((m) => m.POOutstandingView),
+  { ssr: false, loading: TabLoader }
+);
+const InvoiceUploadModal = dynamic(
+  () => import('@/components/invoice/InvoiceUploadModal').then((m) => m.InvoiceUploadModal),
+  { ssr: false }
+);
+const PurchaseReturnModal = dynamic(
+  () => import('@/components/returns/PurchaseReturnModal').then((m) => m.PurchaseReturnModal),
+  { ssr: false }
+);
+const PaymentTaskQueue = dynamic(
+  () => import('@/components/payment/PaymentTaskQueue').then((m) => m.PaymentTaskQueue),
+  { ssr: false, loading: TabLoader }
+);
+const AdvancePaymentModal = dynamic(
+  () => import('@/components/payment/AdvancePaymentModal').then((m) => m.AdvancePaymentModal),
+  { ssr: false }
+);
+const ConsumptionModule = dynamic(
+  () => import('@/components/dashboard/ConsumptionModule').then((m) => m.ConsumptionModule),
+  { ssr: false, loading: TabLoader }
+);
+const AdminSettingsModal = dynamic(
+  () => import('@/components/admin/AdminSettingsModal').then((m) => m.AdminSettingsModal),
+  { ssr: false }
+);
+const LoginModal = dynamic(
+  () => import('@/components/auth/LoginModal').then((m) => m.LoginModal),
+  { ssr: false }
+);
+const ImageLightboxModal = dynamic(
+  () => import('@/components/ui/ImageLightboxModal').then((m) => m.ImageLightboxModal),
+  { ssr: false }
+);
+const AuditLogDrawer = dynamic(
+  () => import('@/components/audit/AuditLogDrawer').then((m) => m.AuditLogDrawer),
+  { ssr: false }
+);
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';

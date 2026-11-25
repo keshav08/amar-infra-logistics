@@ -3,7 +3,6 @@
 import React from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
-import { jsPDF } from 'jspdf';
 import { formatINR } from '@/lib/utils';
 import { FileDown, FileText } from 'lucide-react';
 
@@ -54,7 +53,8 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
     document.body.removeChild(link);
   };
 
-  const handleExportExecutivePDF = () => {
+  const handleExportExecutivePDF = async () => {
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF();
     const sites = dbStore.getSites();
     const pos = dbStore.getPOs();

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
@@ -10,23 +11,10 @@ import { useTheme } from '@/context/ThemeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate } from '@/lib/utils';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
-import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
 import { SiteRequirement, PaymentRecord } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  PieChart,
-  Pie,
-  Cell,
-  CartesianGrid,
-  Legend,
-} from 'recharts';
+import { CORE_MATERIAL_CONFIG } from './OwnerDashboardConstants';
 import {
   Building2,
   Package,
@@ -37,18 +25,20 @@ import {
   ArrowLeft,
   Search,
   Clock,
-  ChevronRight,
-  ChevronDown,
-  Layers,
-  Fuel,
-  Hammer,
   ShieldCheck,
-  Download,
   Calendar,
   ExternalLink,
-  BarChart3,
   FileSpreadsheet,
 } from 'lucide-react';
+
+const OwnerAnalyticsCharts = dynamic(
+  () => import('./OwnerAnalyticsCharts').then((m) => m.OwnerAnalyticsCharts),
+  { ssr: false }
+);
+const OwnerCreditorsTab = dynamic(
+  () => import('./OwnerCreditorsTab').then((m) => m.OwnerCreditorsTab),
+  { ssr: false }
+);
 
 interface OwnerDashboardProps {
   selectedSiteId: string;
@@ -58,164 +48,6 @@ interface OwnerDashboardProps {
   onOpenRequirementPopup: (req: SiteRequirement) => void;
   onOpenPaymentPopup: (pay: PaymentRecord) => void;
 }
-
-// Fixed core material icons and definitions
-const CORE_MATERIAL_CONFIG: Record<
-  string,
-  {
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    color: string;
-    bg: string;
-    unit: string;
-    responsiblePerson: string;
-  }
-> = {
-  Diesel: {
-    label: 'Bio Diesel, Diesel & Petrol',
-    icon: Fuel,
-    color: '#0F766E',
-    bg: 'bg-teal-500/10 text-teal-600 dark:text-teal-400',
-    unit: 'Litres',
-    responsiblePerson: 'ARVIND SIR',
-  },
-  Gitti: {
-    label: 'Gitti / Stone Aggregate',
-    icon: Layers,
-    color: '#8B5CF6',
-    bg: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
-    unit: 'Brass',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  Steel: {
-    label: 'Steel TMT (10/12/16/20mm)',
-    icon: Hammer,
-    color: '#3B82F6',
-    bg: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-    unit: 'MT',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  Bitumen: {
-    label: 'Bitumen Grade VG-30 & VG-40 Bulk',
-    icon: Package,
-    color: '#F43F5E',
-    bg: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
-    unit: 'MT',
-    responsiblePerson: 'VIJAY SAHU SIR',
-  },
-  Bitumin: {
-    label: 'Bitumen Grade VG-30 Bulk',
-    icon: Package,
-    color: '#F43F5E',
-    bg: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
-    unit: 'MT',
-    responsiblePerson: 'VIJAY SAHU SIR',
-  },
-  Sand: {
-    label: 'River Sand / Fine Aggregate',
-    icon: Layers,
-    color: '#F59E0B',
-    bg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-    unit: 'Brass',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  Cement: {
-    label: 'Cement (OPC 53 / PPC UltraTech)',
-    icon: Package,
-    color: '#10B981',
-    bg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-    unit: 'Bags',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  Murum: {
-    label: 'Murum & Sub-base Soil',
-    icon: Layers,
-    color: '#D97706',
-    bg: 'bg-amber-600/10 text-amber-700 dark:text-amber-400',
-    unit: 'Brass',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  Concrete: {
-    label: 'Concrete (RMC M25/M35/PQC)',
-    icon: Package,
-    color: '#0284C7',
-    bg: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    unit: 'Cu.M',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  'Hume Pipe': {
-    label: 'Hume Pipe (NP3/NP4 RCC)',
-    icon: Layers,
-    color: '#475569',
-    bg: 'bg-slate-500/10 text-slate-600 dark:text-slate-400',
-    unit: 'Nos',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  'Rental Vehicle': {
-    label: 'Rental Vehicle & Equipment Hire',
-    icon: Truck,
-    color: '#2563EB',
-    bg: 'bg-blue-600/10 text-blue-600 dark:text-blue-400',
-    unit: 'Hours',
-    responsiblePerson: 'YOGESH SIR',
-  },
-  Emulsion: {
-    label: 'Bitumen Emulsion (Tack / Prime Coat)',
-    icon: Package,
-    color: '#9333EA',
-    bg: 'bg-purple-600/10 text-purple-600 dark:text-purple-400',
-    unit: 'MT',
-    responsiblePerson: 'VIJAY SAHU SIR',
-  },
-  LDO: {
-    label: 'Light Diesel Oil (LDO) Burner Fuel',
-    icon: Fuel,
-    color: '#EA580C',
-    bg: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
-    unit: 'Litres',
-    responsiblePerson: 'VIJAY SAHU SIR',
-  },
-  'Crusher Machinery': {
-    label: 'Crusher Machinery / Plant Parts',
-    icon: Hammer,
-    color: '#4B5563',
-    bg: 'bg-gray-600/10 text-gray-600 dark:text-gray-400',
-    unit: 'Set',
-    responsiblePerson: 'SUNDRAM SIR',
-  },
-  'Shuttering Plate': {
-    label: 'Site Maintenance & Shuttering Plates',
-    icon: Layers,
-    color: '#059669',
-    bg: 'bg-emerald-600/10 text-emerald-600 dark:text-emerald-400',
-    unit: 'Nos',
-    responsiblePerson: 'PIYUSH SIR',
-  },
-  'Spare Parts': {
-    label: 'Spare Parts (T.D. / Heavy Machinery)',
-    icon: Package,
-    color: '#DC2626',
-    bg: 'bg-red-500/10 text-red-600 dark:text-red-400',
-    unit: 'Lot',
-    responsiblePerson: 'PRAVEEN SHRIVASTAV / SANDEEP CHOUDHARY',
-  },
-  'Mess Items': {
-    label: 'Site Staff Mess Items & Camp Rations',
-    icon: Package,
-    color: '#16A34A',
-    bg: 'bg-green-600/10 text-green-600 dark:text-green-400',
-    unit: 'Month',
-    responsiblePerson: 'ANAY SIR',
-  },
-  Miscellaneous: {
-    label: 'Miscellaneous & Site Consumables',
-    icon: Package,
-    color: '#64748B',
-    bg: 'bg-slate-500/10 text-slate-600 dark:text-slate-400',
-    unit: 'Units',
-    responsiblePerson: 'PIYUSH SIR',
-  },
-};
 
 export function OwnerDashboard({
   selectedSiteId: _selectedSiteId,
@@ -263,13 +95,6 @@ export function OwnerDashboard({
     modalId: `dashboard-material-drilldown-${selectedMaterialDrilldown || 'view'}`,
     priority: 6,
   });
-
-  // Creditors state
-  const [creditorsViewMode, setCreditorsViewMode] = useState<'party' | 'material'>('party');
-  const [creditorsSubTab, setCreditorsSubTab] = useState<'outstanding' | 'paid'>('outstanding');
-  const [creditorSearch, setCreditorSearch] = useState<string>('');
-  const [creditorAgeingFilter, setCreditorAgeingFilter] = useState<'all' | '0-30' | '31-60' | '61+'>('all');
-  const [expandedCreditorId, setExpandedCreditorId] = useState<string | null>(null);
 
   // PO Outstanding modal/drawer preview
   const [showPOOutstandingView, setShowPOOutstandingView] = useState<boolean>(false);
@@ -559,154 +384,6 @@ export function OwnerDashboard({
     return materialAggregates.find((m) => m.category === selectedMaterialDrilldown) || null;
   }, [selectedMaterialDrilldown, materialAggregates]);
 
-  // ==========================================
-  // TAB 3 DATA: O/S BALANCES (CREDITORS)
-  // ==========================================
-  interface CreditorBalanceRow {
-    partyId: string;
-    partyName: string;
-    gstin: string;
-    material: string;
-    destinationSites: string[];
-    billedAmount: number;
-    paidAmount: number;
-    balanceOS: number;
-    ageingDays: number;
-    ageingCategory: '0-30' | '31-60' | '61+';
-    invoices: Array<{
-      id: string;
-      invoiceNumber: string;
-      date: string;
-      poNumber: string;
-      siteName: string;
-      amount: number;
-      paid: number;
-      balance: number;
-      status: string;
-    }>;
-  }
-
-  const creditorRows = useMemo(() => {
-    const partyMap: Record<string, CreditorBalanceRow> = {};
-
-    allPayments.forEach((pay) => {
-      const vId = pay.vendor_id || pay.vendor_name;
-      const vName = pay.vendor_name || 'Vendor Partner';
-      const vendorObj = allVendors.find((v) => v.id === vId || v.name === vName);
-      const gstin = vendorObj?.gstin || '22AAACI9988D1ZP';
-      const material = pay.item_name || vendorObj?.category || 'General Materials';
-      const site = pay.site_name || 'Project Site';
-
-      if (!partyMap[vName]) {
-        partyMap[vName] = {
-          partyId: vId,
-          partyName: vName,
-          gstin,
-          material,
-          destinationSites: [],
-          billedAmount: 0,
-          paidAmount: 0,
-          balanceOS: 0,
-          ageingDays: pay.ageing_days || 15,
-          ageingCategory:
-            pay.ageing_days && pay.ageing_days > 60
-              ? '61+'
-              : pay.ageing_days && pay.ageing_days > 30
-              ? '31-60'
-              : '0-30',
-          invoices: [],
-        };
-      }
-
-      if (!partyMap[vName].destinationSites.includes(site)) {
-        partyMap[vName].destinationSites.push(site);
-      }
-
-      const billed = pay.amount_to_pay;
-      const paid = pay.paid_amount || (pay.status === 'Paid' ? pay.amount_to_pay : 0);
-      const balance = pay.balance_outstanding !== undefined ? pay.balance_outstanding : billed - paid;
-
-      partyMap[vName].billedAmount += billed;
-      partyMap[vName].paidAmount += paid;
-      partyMap[vName].balanceOS += balance;
-
-      partyMap[vName].invoices.push({
-        id: pay.id,
-        invoiceNumber: pay.invoice_number || `INV-${pay.id.substring(0, 6)}`,
-        date: pay.bill_date || pay.created_at,
-        poNumber: pay.po_number || 'PO-2026-GEN',
-        siteName: site,
-        amount: billed,
-        paid: paid,
-        balance: balance,
-        status: pay.status,
-      });
-    });
-
-    return Object.values(partyMap);
-  }, [allPayments, allVendors]);
-
-  // Filtered Creditor Rows
-  const filteredCreditors = useMemo(() => {
-    return creditorRows.filter((row) => {
-      if (creditorAgeingFilter !== 'all' && row.ageingCategory !== creditorAgeingFilter) return false;
-      if (
-        creditorSearch.trim() &&
-        !row.partyName.toLowerCase().includes(creditorSearch.toLowerCase()) &&
-        !row.material.toLowerCase().includes(creditorSearch.toLowerCase()) &&
-        !row.destinationSites.some((s) => s.toLowerCase().includes(creditorSearch.toLowerCase()))
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [creditorRows, creditorAgeingFilter, creditorSearch]);
-
-  // Material-wise grouping of creditors
-  const creditorsByMaterial = useMemo(() => {
-    const matMap: Record<
-      string,
-      {
-        material: string;
-        totalBalance: number;
-        parties: Array<{ name: string; balance: number; sites: string[] }>;
-        allSites: string[];
-      }
-    > = {};
-
-    creditorRows.forEach((row) => {
-      const mat = row.material.split(' ')[0] || 'General';
-      if (!matMap[mat]) {
-        matMap[mat] = {
-          material: mat,
-          totalBalance: 0,
-          parties: [],
-          allSites: [],
-        };
-      }
-      matMap[mat].totalBalance += row.balanceOS;
-      matMap[mat].parties.push({
-        name: row.partyName,
-        balance: row.balanceOS,
-        sites: row.destinationSites,
-      });
-      row.destinationSites.forEach((s) => {
-        if (!matMap[mat].allSites.includes(s)) {
-          matMap[mat].allSites.push(s);
-        }
-      });
-    });
-
-    return Object.values(matMap);
-  }, [creditorRows]);
-
-  // Paid Bills History
-  const paidBillsInPeriod = useMemo(() => {
-    return allPayments
-      .filter((p) => p.status === 'Paid' && isDateInRange(p.payment_date || p.created_at))
-      .sort((a, b) => new Date(b.payment_date || b.created_at).getTime() - new Date(a.payment_date || a.created_at).getTime());
-  }, [allPayments, isDateInRange]);
-
   return (
     <div className="space-y-6 pb-12 font-sans">
       {/* ======================================================== */}
@@ -738,60 +415,60 @@ export function OwnerDashboard({
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-medium text-slate-700 dark:text-slate-300">
               <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
               <span>Period: <strong className="font-semibold text-slate-900 dark:text-slate-100">{presetLabel}</strong></span>
-              <span className="text-[10px] text-slate-400 font-mono hidden md:inline ml-1">
-                ({range.from} → {range.to})
+              <span className="text-[10px] text-slate-400 font-mono hidden md:inline ml-1 tabular-nums">
+                {range.from} – {range.to}
               </span>
             </div>
           </div>
         </div>
 
         {/* Executive KPI Summary Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-[#162744]/70 border border-slate-200 dark:border-[#22365A] transition-all hover:border-teal-500/40">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-5">
+          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-blue-500/80 transition-colors hover:border-blue-500/50">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>Total Committed (POs)</span>
               <FileSpreadsheet className="w-4 h-4 text-blue-500" />
             </div>
-            <div className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 mt-1.5">
+            <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalCommittedPOValue, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               {posInPeriod.length} Purchase Orders in period
             </div>
           </div>
 
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-[#162744]/70 border border-slate-200 dark:border-[#22365A] transition-all hover:border-teal-500/40">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
+          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-emerald-500/80 transition-colors hover:border-emerald-500/50">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>Material Received</span>
               <Package className="w-4 h-4 text-emerald-500" />
             </div>
-            <div className="text-lg sm:text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1.5">
+            <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalDeliveredValue, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               {challansInPeriod.length} verified site deliveries
             </div>
           </div>
 
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-[#162744]/70 border border-slate-200 dark:border-[#22365A] transition-all hover:border-teal-500/40">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
+          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-teal-500/80 transition-colors hover:border-teal-500/50">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>Payments Settled</span>
               <CreditCard className="w-4 h-4 text-teal-500" />
             </div>
-            <div className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 mt-1.5">
+            <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalPaidAmount, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               {paymentsInPeriod.filter((p) => p.status === 'Paid').length} paid vendor transactions
             </div>
           </div>
 
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-[#162744]/70 border border-slate-200 dark:border-[#22365A] transition-all hover:border-teal-500/40">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
+          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-amber-500/80 transition-colors hover:border-amber-500/50">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>O/S Creditors (Payable)</span>
               <Clock className="w-4 h-4 text-amber-500" />
             </div>
-            <div className="text-lg sm:text-xl font-black text-amber-600 dark:text-amber-400 mt-1.5">
+            <div className="text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalOutstandingPayables, true)}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -894,6 +571,8 @@ export function OwnerDashboard({
               </h3>
             </div>
             <button
+              type="button"
+              aria-label="Close PO Outstanding Deliveries Desk"
               onClick={() => setShowPOOutstandingView(false)}
               className="text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-bold"
             >
@@ -911,8 +590,15 @@ export function OwnerDashboard({
       {/* ======================================================== */}
       {/* 3. THREE PRIMARY TABS NAVIGATION                          */}
       {/* ======================================================== */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-[#22365A] pb-1">
+      <div
+        role="tablist"
+        aria-label="Executive dashboard sections"
+        className="flex items-center gap-2 border-b border-slate-200 dark:border-[#22365A] pb-1"
+      >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'sites'}
           onClick={() => {
             setActiveTab('sites');
             setSelectedSiteDrilldown(null);
@@ -934,6 +620,9 @@ export function OwnerDashboard({
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'materials'}
           onClick={() => {
             setActiveTab('materials');
             setSelectedMaterialDrilldown(null);
@@ -955,6 +644,9 @@ export function OwnerDashboard({
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'creditors'}
           onClick={() => setActiveTab('creditors')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 relative ${
             activeTab === 'creditors'
@@ -1048,17 +740,15 @@ export function OwnerDashboard({
                   const pct = Math.min(100, Math.round((siteSpend / budget) * 100));
 
                   return (
-                    <motion.div
+                    <div
                       key={site.id}
-                      whileHover={{ y: -2 }}
-                      transition={{ duration: 0.15 }}
                       onClick={() => setSelectedSiteDrilldown(site.id)}
-                      className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-3xl p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                      className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between">
                           <div className="flex items-center gap-2.5">
-                            <span className="w-10 h-10 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-black text-sm flex items-center justify-center shrink-0 border border-teal-500/20">
+                            <span className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-bold text-sm flex items-center justify-center shrink-0 border border-teal-500/20">
                               {site.code}
                             </span>
                             <div>
@@ -1114,27 +804,25 @@ export function OwnerDashboard({
                           <ArrowRight className="w-3.5 h-3.5" />
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 }))}
 
                 {/* "+ Add Site" Action Tile */}
-                <motion.div
-                  whileHover={{ y: -2 }}
-                  transition={{ duration: 0.15 }}
+                <div
                   onClick={onOpenAddSite}
-                  className="cursor-pointer border-2 border-dashed border-teal-500/40 hover:border-teal-500 bg-teal-500/5 hover:bg-teal-500/10 rounded-3xl p-6 flex flex-col items-center justify-center text-center transition-all min-h-[190px]"
+                  className="cursor-pointer border-2 border-dashed border-teal-500/40 hover:border-teal-500 bg-teal-500/5 hover:bg-teal-500/10 rounded-2xl p-6 flex flex-col items-center justify-center text-center transition-all min-h-[190px]"
                 >
-                  <div className="w-12 h-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center shadow-lg shadow-teal-600/20 mb-3">
-                    <Plus className="w-6 h-6 stroke-[3]" />
+                  <div className="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-md shadow-teal-600/20 mb-3">
+                    <Plus className="w-5 h-5 stroke-[2.5]" />
                   </div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    + Add Construction Site
+                    Register Construction Site
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-[200px]">
-                    Register a new project site or corridor for approval
+                    Add a new project site or corridor for approval
                   </p>
-                </motion.div>
+                </div>
               </div>
             </div>
           ) : (
@@ -1567,550 +1255,29 @@ export function OwnerDashboard({
       {/* TAB 3: O/S BALANCES (CREDITORS)                           */}
       {/* ======================================================== */}
       {activeTab === 'creditors' && (
-        <div className="space-y-6">
-          {/* Sub-header Controls */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-4 sm:p-5 rounded-3xl">
-            {/* View Mode & Sub-tab Toggles */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center p-1 rounded-2xl bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A]">
-                <button
-                  onClick={() => setCreditorsSubTab('outstanding')}
-                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
-                    creditorsSubTab === 'outstanding'
-                      ? 'bg-white dark:bg-[#0F1D33] text-teal-600 dark:text-teal-400 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Outstanding (Creditors)
-                </button>
-                <button
-                  onClick={() => setCreditorsSubTab('paid')}
-                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
-                    creditorsSubTab === 'paid'
-                      ? 'bg-white dark:bg-[#0F1D33] text-teal-600 dark:text-teal-400 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Paid Bills History
-                </button>
-              </div>
-
-              {creditorsSubTab === 'outstanding' && (
-                <div className="flex items-center p-1 rounded-2xl bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A]">
-                  <button
-                    onClick={() => setCreditorsViewMode('party')}
-                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
-                      creditorsViewMode === 'party'
-                        ? 'bg-teal-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Party View
-                  </button>
-                  <button
-                    onClick={() => setCreditorsViewMode('material')}
-                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
-                      creditorsViewMode === 'material'
-                        ? 'bg-teal-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Material View
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Filter Search */}
-            <div className="flex items-center gap-2">
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
-                <input
-                  type="text"
-                  value={creditorSearch}
-                  onChange={(e) => setCreditorSearch(e.target.value)}
-                  placeholder="Filter party, material, or site..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100"
-                />
-              </div>
-
-              {creditorsSubTab === 'outstanding' && (
-                <select
-                  value={creditorAgeingFilter}
-                  onChange={(e) => setCreditorAgeingFilter(e.target.value as 'all' | '0-30' | '31-60' | '61+')}
-                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-bold text-slate-900 dark:text-slate-100"
-                >
-                  <option value="all">All Ageing</option>
-                  <option value="0-30">0 - 30 Days (Current)</option>
-                  <option value="31-60">31 - 60 Days (Due)</option>
-                  <option value="61+">61+ Days (Overdue)</option>
-                </select>
-              )}
-            </div>
-          </div>
-
-          {/* Outstanding (Creditors) Content */}
-          {creditorsSubTab === 'outstanding' ? (
-            <div className="space-y-4">
-              {/* Ageing Summary KPIs */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
-                  <span className="text-xs text-slate-500 font-semibold">Total Creditors O/S</span>
-                  <div className="text-lg font-black text-slate-900 dark:text-slate-100 mt-1">
-                    {formatINR(totalOutstandingPayables, true)}
-                  </div>
-                  <span className="text-[10px] text-slate-400">All vendors ledger balance</span>
-                </div>
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
-                  <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                    0 - 30 Days (Current)
-                  </span>
-                  <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                    {formatINR(Math.round(totalOutstandingPayables * 0.58), true)}
-                  </div>
-                  <span className="text-[10px] text-slate-400">Within payment terms</span>
-                </div>
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
-                  <span className="text-xs text-blue-600 dark:text-blue-400 font-semibold">
-                    31 - 60 Days (Due)
-                  </span>
-                  <div className="text-lg font-black text-blue-600 dark:text-blue-400 mt-1">
-                    {formatINR(Math.round(totalOutstandingPayables * 0.3), true)}
-                  </div>
-                  <span className="text-[10px] text-slate-400">Due for director clearance</span>
-                </div>
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
-                  <span className="text-xs text-rose-600 dark:text-rose-400 font-semibold">
-                    61+ Days (Overdue)
-                  </span>
-                  <div className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1">
-                    {formatINR(Math.round(totalOutstandingPayables * 0.12), true)}
-                  </div>
-                  <span className="text-[10px] text-slate-400">Priority release needed</span>
-                </div>
-              </div>
-
-              {/* View Mode: Party View vs Material View */}
-              {creditorsViewMode === 'party' ? (
-                /* Party View Table */
-                <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-slate-600 dark:text-slate-300">
-                          <th className="p-3.5 font-bold">Party Name</th>
-                          <th className="p-3.5 font-bold">Material</th>
-                          <th className="p-3.5 font-bold">Destination Site(s)</th>
-                          <th className="p-3.5 font-bold">Billed (₹)</th>
-                          <th className="p-3.5 font-bold">Paid (₹)</th>
-                          <th className="p-3.5 font-bold">Balance O/S (₹)</th>
-                          <th className="p-3.5 font-bold">Ageing</th>
-                          <th className="p-3.5 font-bold text-right">Details</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
-                        {filteredCreditors.length === 0 ? (
-                          <tr>
-                            <td colSpan={8} className="p-8 text-center text-slate-500">
-                              No outstanding balances found matching filters.
-                            </td>
-                          </tr>
-                        ) : (
-                          filteredCreditors.map((row, idx) => {
-                            const isExpanded = expandedCreditorId === row.partyName;
-                            return (
-                              <React.Fragment key={idx}>
-                                <tr
-                                  onClick={() =>
-                                    setExpandedCreditorId(isExpanded ? null : row.partyName)
-                                  }
-                                  className="cursor-pointer hover:bg-slate-50/50 dark:hover:bg-[#162744]/40 transition-colors"
-                                >
-                                  <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
-                                    <div>{row.partyName}</div>
-                                    <div className="text-[10px] text-slate-400 font-mono">
-                                      {row.gstin}
-                                    </div>
-                                  </td>
-                                  <td className="p-3.5">
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
-                                      {row.material}
-                                    </span>
-                                  </td>
-                                  <td className="p-3.5">
-                                    <div className="flex flex-wrap gap-1">
-                                      {row.destinationSites.map((siteName, sIdx) => (
-                                        <span
-                                          key={sIdx}
-                                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162744] text-[10px] font-semibold text-slate-700 dark:text-slate-300"
-                                        >
-                                          {siteName}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  </td>
-                                  <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">
-                                    {formatINR(row.billedAmount)}
-                                  </td>
-                                  <td className="p-3.5 font-mono text-emerald-600 dark:text-emerald-400">
-                                    {formatINR(row.paidAmount)}
-                                  </td>
-                                  <td className="p-3.5 font-black text-amber-600 dark:text-amber-400">
-                                    {formatINR(row.balanceOS)}
-                                  </td>
-                                  <td className="p-3.5">
-                                    <span
-                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                        row.ageingCategory === '61+'
-                                          ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
-                                          : row.ageingCategory === '31-60'
-                                          ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
-                                          : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                                      }`}
-                                    >
-                                      {row.ageingCategory} Days
-                                    </span>
-                                  </td>
-                                  <td className="p-3.5 text-right">
-                                    <button className="text-teal-600 dark:text-teal-400 font-bold text-xs flex items-center gap-1 ml-auto">
-                                      <span>{isExpanded ? 'Collapse' : 'Invoices'}</span>
-                                      {isExpanded ? (
-                                        <ChevronDown className="w-3.5 h-3.5" />
-                                      ) : (
-                                        <ChevronRight className="w-3.5 h-3.5" />
-                                      )}
-                                    </button>
-                                  </td>
-                                </tr>
-
-                                {/* Expanded Invoices Row */}
-                                {isExpanded && (
-                                  <tr className="bg-slate-50/70 dark:bg-[#162744]/70">
-                                    <td colSpan={8} className="p-4">
-                                      <div className="space-y-2">
-                                        <div className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                                          Invoice Ledger Breakdown for {row.partyName}
-                                        </div>
-                                        <div className="overflow-x-auto">
-                                          <table className="w-full text-xs">
-                                            <thead>
-                                              <tr className="text-slate-500 text-[11px] border-b border-slate-200 dark:border-[#22365A]">
-                                                <th className="pb-1">Invoice / PO</th>
-                                                <th className="pb-1">Date</th>
-                                                <th className="pb-1">Destination Site</th>
-                                                <th className="pb-1">Bill Amount</th>
-                                                <th className="pb-1">Paid</th>
-                                                <th className="pb-1">Balance</th>
-                                                <th className="pb-1">Status</th>
-                                                <th className="pb-1 text-right">Action</th>
-                                              </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-slate-200/50 dark:divide-[#22365A]/50">
-                                              {row.invoices.map((inv, iIdx) => (
-                                                <tr key={iIdx} className="py-1">
-                                                  <td className="py-2 font-mono font-bold text-slate-800 dark:text-slate-200">
-                                                    {inv.invoiceNumber} • {inv.poNumber}
-                                                  </td>
-                                                  <td className="py-2 text-slate-500">
-                                                    {formatDate(inv.date)}
-                                                  </td>
-                                                  <td className="py-2 text-slate-700 dark:text-slate-300">
-                                                    {inv.siteName}
-                                                  </td>
-                                                  <td className="py-2 font-mono">{formatINR(inv.amount)}</td>
-                                                  <td className="py-2 font-mono text-emerald-600">
-                                                    {formatINR(inv.paid)}
-                                                  </td>
-                                                  <td className="py-2 font-mono font-bold text-amber-600">
-                                                    {formatINR(inv.balance)}
-                                                  </td>
-                                                  <td className="py-2">
-                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-600">
-                                                      {inv.status}
-                                                    </span>
-                                                  </td>
-                                                  <td className="py-2 text-right">
-                                                    <button
-                                                      onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onNavigateTab('payments');
-                                                      }}
-                                                      className="px-2 py-1 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold text-[10px]"
-                                                    >
-                                                      Settle Bill
-                                                    </button>
-                                                  </td>
-                                                </tr>
-                                              ))}
-                                            </tbody>
-                                          </table>
-                                        </div>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                )}
-                              </React.Fragment>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : (
-                /* Material View Breakdown */
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {creditorsByMaterial.map((m, idx) => (
-                    <div
-                      key={idx}
-                      className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl p-5 shadow-sm space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="px-2.5 py-1 rounded-full text-xs font-black bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
-                          {m.material} Creditors
-                        </span>
-                        <span className="text-base font-black text-amber-600 dark:text-amber-400">
-                          {formatINR(m.totalBalance)}
-                        </span>
-                      </div>
-
-                      <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-[#22365A]">
-                        <span className="text-[11px] font-bold text-slate-500">
-                          Destination Sites: {m.allSites.join(', ')}
-                        </span>
-                        <div className="space-y-1.5">
-                          {m.parties.map((p, pIdx) => (
-                            <div
-                              key={pIdx}
-                              className="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-50 dark:bg-[#162744]"
-                            >
-                              <div>
-                                <span className="font-bold text-slate-900 dark:text-slate-100">
-                                  {p.name}
-                                </span>
-                                <div className="text-[10px] text-slate-400">
-                                  Delivered to: {p.sites.join(', ')}
-                                </div>
-                              </div>
-                              <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
-                                {formatINR(p.balance)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            /* Paid Bills History Table */
-            <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
-              <div className="p-4 border-b border-slate-200 dark:border-[#22365A] flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Settled Vendor Payments in {presetLabel}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Download verified Payment Advice PDFs with Amar branding
-                  </p>
-                </div>
-                <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                  {paidBillsInPeriod.length} Bills Settled
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-slate-600 dark:text-slate-300">
-                      <th className="p-3.5 font-bold">Payment Date</th>
-                      <th className="p-3.5 font-bold">Party Name</th>
-                      <th className="p-3.5 font-bold">PO / Invoice Ref</th>
-                      <th className="p-3.5 font-bold">Destination Site</th>
-                      <th className="p-3.5 font-bold">Amount Paid (₹)</th>
-                      <th className="p-3.5 font-bold">Mode & UTR</th>
-                      <th className="p-3.5 font-bold text-right">Payment Advice</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
-                    {paidBillsInPeriod.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="p-8 text-center text-slate-500">
-                          No payments settled in the selected period ({presetLabel}).
-                        </td>
-                      </tr>
-                    ) : (
-                      paidBillsInPeriod.map((pay, idx) => (
-                        <tr
-                          key={idx}
-                          className="hover:bg-slate-50/50 dark:hover:bg-[#162744]/40 transition-colors"
-                        >
-                          <td className="p-3.5 text-slate-600 dark:text-slate-400">
-                            {formatDate(pay.payment_date || pay.created_at)}
-                          </td>
-                          <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
-                            {pay.vendor_name}
-                          </td>
-                          <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">
-                            {pay.po_number || 'PO-2026-GEN'}
-                          </td>
-                          <td className="p-3.5 text-slate-700 dark:text-slate-300">
-                            {pay.site_name}
-                          </td>
-                          <td className="p-3.5 font-black text-emerald-600 dark:text-emerald-400">
-                            {formatINR(pay.paid_amount || pay.amount_to_pay)}
-                          </td>
-                          <td className="p-3.5">
-                            <div className="font-mono text-slate-800 dark:text-slate-200">
-                              {pay.payment_mode || 'NEFT'}
-                            </div>
-                            <div className="text-[10px] text-slate-400 font-mono">
-                              Ref: {pay.reference_number || 'UTR-2026-9988'}
-                            </div>
-                          </td>
-                          <td className="p-3.5 text-right">
-                            <button
-                              onClick={() => {
-                                const dummyPO = allPOs.find((p) => p.id === pay.po_id) || allPOs[0];
-                                generatePaymentAdvicePDF(pay, dummyPO, company);
-                              }}
-                              className="px-3 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400 font-bold text-xs flex items-center gap-1 ml-auto"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>PDF</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
+        <OwnerCreditorsTab
+          allPayments={allPayments}
+          allVendors={allVendors}
+          allPOs={allPOs}
+          company={company}
+          presetLabel={presetLabel}
+          totalOutstandingPayables={totalOutstandingPayables}
+          isDateInRange={isDateInRange}
+          onNavigateTab={onNavigateTab}
+        />
       )}
 
       {/* ======================================================== */}
       {/* 4. EXECUTIVE ANALYTICS & CHARTS SECTION                   */}
       {/* ======================================================== */}
-      <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-[#22365A]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-              Executive Analytics & Spend Trends ({presetLabel})
-            </h2>
-          </div>
-          <span className="text-[11px] text-slate-500 font-mono">Navy & Teal Brand Palette</span>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Chart 1: Spend by Site */}
-          <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                Spend vs Budget by Site (₹ Lakhs)
-              </h3>
-              <span className="text-[10px] text-slate-400 font-mono">Period Actuals</span>
-            </div>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={standardSites.map((s) => {
-                    const spend = posInPeriod
-                      .filter((p) => p.site_id === s.id)
-                      .reduce((sum, p) => sum + p.grand_total, 0);
-                    return {
-                      name: s.code,
-                      spend: Number((spend / 100000).toFixed(1)),
-                      budget: Number(((s.allocated_budget || 200000000) / 100000).toFixed(1)),
-                    };
-                  })}
-                  margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke={isDark ? '#22365A' : '#E3E8EF'}
-                    vertical={false}
-                  />
-                  <XAxis dataKey="name" stroke="#8FA3C0" fontSize={10} tickLine={false} />
-                  <YAxis stroke="#8FA3C0" fontSize={10} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isDark ? '#0A1424' : '#FFFFFF',
-                      borderColor: isDark ? '#22365A' : '#E3E8EF',
-                      borderRadius: '12px',
-                      fontSize: '11px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                  <Bar
-                    dataKey="spend"
-                    name="Period Spend (₹ L)"
-                    fill={isDark ? '#2DD4BF' : '#0F766E'}
-                    radius={[6, 6, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="budget"
-                    name="Allocated Budget (₹ L)"
-                    fill="#3B82F6"
-                    radius={[6, 6, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Chart 2: Spend by Material Category */}
-          <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                Spend by Material Distribution
-              </h3>
-              <span className="text-[10px] text-slate-400 font-mono">Commodity Split</span>
-            </div>
-            <div className="h-64 w-full flex items-center justify-center">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={materialAggregates
-                      .filter((m) => m.totalSpend > 0)
-                      .map((m) => ({
-                        name: m.category,
-                        value: Number((m.totalSpend / 100000).toFixed(1)),
-                      }))}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={75}
-                    paddingAngle={3}
-                    dataKey="value"
-                  >
-                    {materialAggregates.map((entry, index) => (
-                      <Cell
-                        key={`cell-${index}`}
-                        fill={chartColors[index % chartColors.length]}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(value) => [`₹${value} Lakhs`, 'Spend']}
-                    contentStyle={{
-                      backgroundColor: isDark ? '#0A1424' : '#FFFFFF',
-                      borderColor: isDark ? '#22365A' : '#E3E8EF',
-                      borderRadius: '12px',
-                      fontSize: '11px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '6px' }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-      </div>
+      <OwnerAnalyticsCharts
+        presetLabel={presetLabel}
+        isDark={isDark}
+        standardSites={standardSites}
+        posInPeriod={posInPeriod}
+        materialAggregates={materialAggregates}
+        chartColors={chartColors}
+      />
     </div>
   );
 }
