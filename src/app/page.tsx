@@ -31,6 +31,7 @@ import { AuditLogDrawer } from '@/components/audit/AuditLogDrawer';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
+import { initFirebaseBrowser } from '@/lib/firebase';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import {
   Plus,
@@ -181,6 +182,7 @@ function AppContent() {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
+    void initFirebaseBrowser();
 
     return () => {
       clearTimeout(syncOnline);

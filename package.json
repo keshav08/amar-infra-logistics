@@ -19,6 +19,7 @@
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
+    "firebase": "^13.4.0",
     "framer-motion": "^14.14.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.77.0",
