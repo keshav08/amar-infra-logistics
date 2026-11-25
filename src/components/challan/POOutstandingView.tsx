@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { useToast } from '@/context/ToastContext';
 import {
   Clock,
   Search,
@@ -15,6 +16,7 @@ interface POOutstandingViewProps {
 
 export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   const { isDateInRange } = usePeriodFilter();
+  const { showToast } = useToast();
 
   const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
   const [selectedParty, setSelectedParty] = useState<string>('all');
@@ -103,8 +105,10 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
 
   const handleSendReminder = (row: OutstandingRow) => {
     setReminderSentMap((prev) => ({ ...prev, [row.poId]: true }));
-    // In real environment, sends notification to purchaser
-    alert(`Dispatch Reminder sent to Authorised Purchaser for ${row.poNumber} (${row.vendorName}): ${row.outstandingQty} ${row.unit} pending delivery to ${row.siteName}.`);
+    showToast(
+      `Dispatch reminder sent for ${row.poNumber} (${row.vendorName}): ${row.outstandingQty} ${row.unit} pending for ${row.siteName}.`,
+      'info'
+    );
   };
 
   // Distinct parties and items for filter dropdowns

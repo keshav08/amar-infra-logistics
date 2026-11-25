@@ -439,16 +439,115 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
           )}
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
               2. Lot Table (Chronological Running Totals)
             </span>
-            <span className="text-[10px] text-teal-600 dark:text-teal-400 font-mono">
-              Outstanding = Required - Σ Sent • Stock = Σ Rec - Σ Sent
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!activePO) return;
+                  setCurrentLines(
+                    (activePO.items || []).map((it) => {
+                      let prevSent = 0;
+                      existingChallansForPO.forEach((c) => {
+                        c.lines.forEach((l) => {
+                          if (l.item_name.toLowerCase().includes(it.item_name.toLowerCase())) {
+                            prevSent += l.qty_sent_site;
+                          }
+                        });
+                      });
+                      const remaining = Math.max(0, it.quantity - prevSent);
+                      return {
+                        po_line_id: it.id,
+                        item_name: it.item_name,
+                        qty_required_po: it.quantity,
+                        qty_received_shop: remaining,
+                        qty_sent_site: remaining,
+                      };
+                    })
+                  );
+                }}
+                className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/20 text-[11px] font-bold transition-colors"
+              >
+                Fill Remaining Qty
+              </button>
+              <span className="hidden sm:inline text-[10px] text-teal-600 dark:text-teal-400 font-mono">
+                Outstanding = Required - Σ Sent • Stock = Σ Rec - Σ Sent
+              </span>
+            </div>
           </div>
 
-          <div className="overflow-x-auto border border-slate-200 dark:border-[#22365A] rounded-xl shadow-sm">
+          {/* Mobile Friendly Lot Cards */}
+          <div className="sm:hidden space-y-2.5">
+            {currentLines.map((line, idx) => {
+              let prevSent = 0;
+              let prevReceived = 0;
+              existingChallansForPO.forEach((c) => {
+                c.lines.forEach((l) => {
+                  if (l.item_name.toLowerCase().includes(line.item_name.toLowerCase())) {
+                    prevSent += l.qty_sent_site;
+                    prevReceived += l.qty_received_shop;
+                  }
+                });
+              });
+              const cumulativeSent = prevSent + (line.qty_sent_site || 0);
+              const cumulativeRec = prevReceived + (line.qty_received_shop || 0);
+              const outstanding = Math.max(0, line.qty_required_po - cumulativeSent);
+              const stock = Math.max(0, cumulativeRec - cumulativeSent);
+
+              return (
+                <div
+                  key={idx}
+                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">{line.item_name}</span>
+                    <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-300">
+                      PO: {line.qty_required_po}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">Rec. From Shop</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={line.qty_received_shop}
+                        onChange={(e) =>
+                          handleLineChange(idx, 'qty_received_shop', parseFloat(e.target.value) || 0)
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">Sent to Site</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={line.qty_sent_site}
+                        onChange={(e) =>
+                          handleLineChange(idx, 'qty_sent_site', parseFloat(e.target.value) || 0)
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-blue-600 dark:text-blue-400"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <span className={outstanding > 0 ? 'text-amber-500 font-bold' : 'text-emerald-500 font-bold'}>
+                      Outstanding: {outstanding.toFixed(1)}
+                    </span>
+                    <span className="text-teal-500 font-bold">Stock: {stock.toFixed(1)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden sm:block overflow-x-auto border border-slate-200 dark:border-[#22365A] rounded-xl shadow-sm">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-100 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
                 <tr>

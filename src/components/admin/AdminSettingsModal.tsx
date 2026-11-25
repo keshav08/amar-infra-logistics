@@ -59,6 +59,9 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [slaHours, setSlaHours] = useState(4);
   const [saveMsg, setSaveMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [decliningSiteId, setDecliningSiteId] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState('');
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   if (!isOpen) return null;
 
@@ -127,21 +130,22 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     setTimeout(() => setSaveMsg(''), 3000);
   };
 
-  const handleRejectSite = (siteId: string) => {
-    const reason = prompt('Please provide a reason for rejecting this site proposal:') || 'Declined by administrator';
+  const handleConfirmRejectSite = (siteId: string) => {
+    const reason = declineReason.trim() || 'Declined by administrator';
     dbStore.rejectSite(siteId, currentUser.name, reason);
     playChime('notification');
+    setDecliningSiteId(null);
+    setDeclineReason('');
     setSaveMsg(`Site proposal declined.`);
     setTimeout(() => setSaveMsg(''), 3000);
   };
 
-  const handleResetData = () => {
-    if (confirm('Reset entire system database to initial demo state? All records will revert.')) {
-      dbStore.resetToDefaults();
-      playChime('notification');
-      setSaveMsg('System database successfully re-seeded to default demo state.');
-      setTimeout(() => setSaveMsg(''), 3000);
-    }
+  const handleConfirmResetData = () => {
+    dbStore.resetToDefaults();
+    playChime('notification');
+    setConfirmingReset(false);
+    setSaveMsg('System database successfully re-seeded to default demo state.');
+    setTimeout(() => setSaveMsg(''), 3000);
   };
 
   return (
@@ -315,22 +319,58 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     )}
 
                     {/* Admin Actions */}
-                    <div className="flex items-center justify-end gap-2 pt-1 border-t border-amber-200 dark:border-amber-800/40">
-                      <button
-                        type="button"
-                        onClick={() => handleRejectSite(site.id)}
-                        className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold transition-all"
-                      >
-                        Decline
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleApproveSite(site.id)}
-                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black shadow transition-all flex items-center gap-1 active:scale-95"
-                      >
-                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                        <span>Approve & Activate Site</span>
-                      </button>
+                    <div className="space-y-2 pt-1 border-t border-amber-200 dark:border-amber-800/40">
+                      {decliningSiteId === site.id ? (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={declineReason}
+                            onChange={(e) => setDeclineReason(e.target.value)}
+                            placeholder="Reason for declining site proposal..."
+                            className="flex-1 h-8 px-2.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-xs"
+                          />
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecliningSiteId(null);
+                                setDeclineReason('');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmRejectSite(site.id)}
+                              className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold"
+                            >
+                              Confirm Decline
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecliningSiteId(site.id);
+                              setDeclineReason('');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold transition-all"
+                          >
+                            Decline
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApproveSite(site.id)}
+                            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black shadow transition-all flex items-center gap-1 active:scale-95"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            <span>Approve & Activate Site</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))
@@ -545,13 +585,37 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             Revert all Requirements, POs, GRNs, payments, and site masters back to clean pre-seeded data.
           </p>
-          <button
-            onClick={handleResetData}
-            className="py-2.5 px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold flex items-center justify-center gap-2 w-full transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Reset Database to Seed State</span>
-          </button>
+          {confirmingReset ? (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                Confirm resetting all local records to seed data?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmResetData}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold"
+                >
+                  Yes, Reset Now
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={() => setConfirmingReset(true)}
+              className="py-2.5 px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold flex items-center justify-center gap-2 w-full transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset Database to Seed State</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

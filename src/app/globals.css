@@ -341,3 +341,16 @@ html:not(.dark) .bg-purple-500\/15 {
   background-color: rgba(168, 85, 247, 0.15) !important;
   color: #6b21a8 !important; /* purple-800 */
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

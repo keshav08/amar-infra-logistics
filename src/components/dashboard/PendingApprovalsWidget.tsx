@@ -28,6 +28,8 @@ export function PendingApprovalsWidget({
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const [, setTick] = useState(0);
+  const [rejectingSiteId, setRejectingSiteId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   useEffect(() => {
     return dbStore.subscribe(() => setTick((v) => v + 1));
@@ -94,11 +96,12 @@ export function PendingApprovalsWidget({
     dbStore.approveSite(siteId, currentUser.name);
   };
 
-  const handleQuickRejectSite = (e: React.MouseEvent, siteId: string) => {
+  const handleConfirmRejectSite = (e: React.MouseEvent, siteId: string) => {
     e.stopPropagation();
     playChime('notification');
-    const reason = prompt('Reason for declining this site proposal:') || 'Declined by administrator';
-    dbStore.rejectSite(siteId, currentUser.name, reason);
+    dbStore.rejectSite(siteId, currentUser.name, rejectReason.trim() || 'Declined by administrator');
+    setRejectingSiteId(null);
+    setRejectReason('');
   };
 
   return (
@@ -147,24 +150,57 @@ export function PendingApprovalsWidget({
             </div>
 
             {/* Quick Actions */}
-            <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
-              <button
-                type="button"
-                onClick={(e) => handleQuickRejectSite(e, site.id)}
-                className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[38px] min-w-[38px] flex items-center justify-center active:scale-95"
-                title="Decline Site"
+            {rejectingSiteId === site.id ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex flex-wrap items-center gap-1.5 self-end sm:self-auto"
               >
-                <X className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => handleQuickApproveSite(e, site.id)}
-                className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition-all shadow min-h-[38px] flex items-center gap-1 active:scale-95"
-              >
-                <Check className="w-3.5 h-3.5 stroke-[3]" />
-                <span>Approve & Activate Site</span>
-              </button>
-            </div>
+                <input
+                  type="text"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Decline reason..."
+                  className="h-8 px-2.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setRejectingSiteId(null)}
+                  className="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleConfirmRejectSite(e, site.id)}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold"
+                >
+                  Confirm
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRejectingSiteId(site.id);
+                    setRejectReason('');
+                  }}
+                  className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[38px] min-w-[38px] flex items-center justify-center active:scale-95"
+                  title="Decline Site"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleQuickApproveSite(e, site.id)}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition-all shadow min-h-[38px] flex items-center gap-1 active:scale-95"
+                >
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  <span>Approve & Activate Site</span>
+                </button>
+              </div>
+            )}
           </div>
         ))}
 

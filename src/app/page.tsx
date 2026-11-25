@@ -7,6 +7,8 @@ import { ThemeProvider } from '@/context/ThemeContext';
 import { RealtimeProvider, useRealtime } from '@/context/RealtimeContext';
 import { CompanyProvider } from '@/context/CompanyContext';
 import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
+import { ToastProvider, useToast } from '@/context/ToastContext';
+import { GlobalSearchModal } from '@/components/common/GlobalSearchModal';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
 import { DirectorApprovalPopup } from '@/components/layout/DirectorApprovalPopup';
@@ -43,6 +45,7 @@ import {
 function AppContent() {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
+  const { showToast } = useToast();
   const {
     activePopupItem,
     popupType,
@@ -80,9 +83,21 @@ function AppContent() {
   const [poSubView, setPoSubView] = useState<'list' | 'outstanding'>('list');
   const [grnSubView, setGrnSubView] = useState<'deliveries' | 'outstanding'>('deliveries');
 
-  // Admin and Audit Modals
+  // Admin, Search and Audit Modals
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [auditTarget, setAuditTarget] = useState<{ type?: string; id?: string } | null>(null);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
 
   // Global dismiss on Escape and Browser Back for sub-views and overlays
   useModalDismiss({
@@ -257,11 +272,12 @@ function AppContent() {
   // Re-calculate badges
   const pendingReqsCount = dbStore.getRequirements().filter((r) => r.status === 'Submitted').length;
   const pendingPaysCount = dbStore.getPayments().filter((p) => p.status === 'Pending' || p.status === 'Approved').length;
+  const pendingChallansCount = dbStore.getPOs().filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       {/* Top Navigation */}
-      <Navbar onOpenAdmin={() => setShowAdminModal(true)} />
+      <Navbar onOpenAdmin={() => setShowAdminModal(true)} onOpenSearch={() => setIsSearchOpen(true)} />
 
       {/* Offline Alert Banner */}
       {!isOnline && (
@@ -480,6 +496,7 @@ function AppContent() {
                 setGrnSubView('deliveries');
                 setIsCreatingGRN(false);
                 setActiveTab('grn');
+                showToast('Delivery Challan recorded and synced to GRN ledger!', 'success');
               }}
               onCancel={() => {
                 setPreselectedPOForGRN(null);
@@ -723,6 +740,14 @@ function AppContent() {
       {/* Session Sign-In / Switch Account Modal */}
       <LoginModal />
 
+      {/* Global Command Search (Ctrl/Cmd + K) */}
+      <GlobalSearchModal
+        isOpen={isSearchOpen}
+        onClose={() => setIsSearchOpen(false)}
+        onNavigateTab={setActiveTab}
+        onNavigateToPO={handleNavigateToPO}
+      />
+
       {/* Mobile Bottom Thumb Navigation */}
       <BottomNav
         activeTab={activeTab}
@@ -734,6 +759,7 @@ function AppContent() {
         }}
         pendingRequirementsCount={pendingReqsCount}
         pendingPaymentsCount={pendingPaysCount}
+        pendingChallansCount={pendingChallansCount}
       />
     </div>
   );
@@ -747,11 +773,13 @@ export default function Home() {
           <CompanyProvider>
             <Suspense fallback={<div className="min-h-screen bg-[#F5F7FA] dark:bg-[#0A1424]" />}>
               <PeriodFilterProvider>
-                <RealtimeProvider>
-                  <LightboxProvider>
-                    <AppContent />
-                  </LightboxProvider>
-                </RealtimeProvider>
+                <ToastProvider>
+                  <RealtimeProvider>
+                    <LightboxProvider>
+                      <AppContent />
+                    </LightboxProvider>
+                  </RealtimeProvider>
+                </ToastProvider>
               </PeriodFilterProvider>
             </Suspense>
           </CompanyProvider>

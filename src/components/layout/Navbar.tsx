@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useRealtime } from '@/context/RealtimeContext';
+import { useModalDismiss } from '@/lib/modal-stack';
 import { PeriodFilterControl } from '@/components/common/PeriodFilterControl';
 import { UserRole, SiteRequirement } from '@/types';
 import {
@@ -20,6 +21,7 @@ import {
   LogIn,
   LogOut,
   Download,
+  Search,
 } from 'lucide-react';
 import { formatDateTime } from '@/lib/utils';
 
@@ -30,9 +32,10 @@ interface BeforeInstallPromptEvent extends Event {
 
 interface NavbarProps {
   onOpenAdmin: () => void;
+  onOpenSearch?: () => void;
 }
 
-export function Navbar({ onOpenAdmin }: NavbarProps) {
+export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
   const { currentUser, switchRole, demoUsers, logout, setIsLoginModalOpen } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
@@ -47,6 +50,20 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
   const [showRoleDropdown, setShowRoleDropdown] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useModalDismiss({
+    isOpen: showNotifications,
+    onDismiss: () => setShowNotifications(false),
+    modalId: 'navbar-notifications-flyout',
+    priority: 12,
+  });
+
+  useModalDismiss({
+    isOpen: showRoleDropdown,
+    onDismiss: () => setShowRoleDropdown(false),
+    modalId: 'navbar-role-flyout',
+    priority: 12,
+  });
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
   const isStrictAuth = process.env.NEXT_PUBLIC_STRICT_AUTH === 'true';
 
@@ -162,6 +179,18 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
             >
               <Download className="w-3.5 h-3.5" />
               <span>{t('install_app')}</span>
+            </button>
+          )}
+          {/* Global Command Search Trigger */}
+          {onOpenSearch && (
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-teal-500/40 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] justify-center active:scale-95"
+              title="Quick Search (Ctrl/⌘ + K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden md:inline text-[11px] font-mono text-slate-400">⌘K</span>
             </button>
           )}
           {/* Global Period Filter Control */}

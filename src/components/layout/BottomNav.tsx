@@ -31,6 +31,7 @@ interface BottomNavProps {
   onTabChange: (tab: ActiveTab) => void;
   pendingRequirementsCount?: number;
   pendingPaymentsCount?: number;
+  pendingChallansCount?: number;
 }
 
 export function BottomNav({
@@ -38,6 +39,7 @@ export function BottomNav({
   onTabChange,
   pendingRequirementsCount = 0,
   pendingPaymentsCount = 0,
+  pendingChallansCount = 0,
 }: BottomNavProps) {
   const { t } = useLanguage();
   const { currentUser } = useAuth();
@@ -47,7 +49,7 @@ export function BottomNav({
     { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), icon: LayoutDashboard },
     { id: 'requirements' as ActiveTab, label: t('nav_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
     { id: 'pos' as ActiveTab, label: t('nav_pos'), icon: FileSpreadsheet },
-    { id: 'challan' as ActiveTab, label: t('nav_challan'), icon: FilePlus2 },
+    { id: 'challan' as ActiveTab, label: t('nav_challan'), icon: FilePlus2, badge: pendingChallansCount },
     { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck },
     { id: 'payments' as ActiveTab, label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
     { id: 'consumption' as ActiveTab, label: t('nav_consumption'), icon: Fuel },

@@ -12,6 +12,7 @@ import {
 } from '@/lib/pdf-generator';
 import { useLightbox } from '@/context/LightboxContext';
 import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import confetti from 'canvas-confetti';
 import {
@@ -69,6 +70,7 @@ export function RequirementLifecycleModal({
 }: RequirementLifecycleModalProps) {
   const { currentUser } = useAuth();
   const { openLightbox } = useLightbox();
+  const { showToast } = useToast();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const [currentReq, setCurrentReq] = useState<SiteRequirement | null>(requirement);
@@ -368,7 +370,7 @@ export function RequirementLifecycleModal({
 
   const handleExecuteRejection = (directorName: string, reason: string) => {
     if (!reason.trim()) {
-      alert('Please enter a rejection reason.');
+      showToast('Please enter a rejection reason before declining.', 'warning');
       return;
     }
     playChime('reject');

@@ -1,0 +1,100 @@
+'use client';
+
+import React, { createContext, useContext, useState, useCallback } from 'react';
+import { CheckCircle2, AlertTriangle, Info, X, ShieldAlert } from 'lucide-react';
+
+export type ToastType = 'success' | 'info' | 'warning' | 'error';
+
+interface ToastItem {
+  id: string;
+  message: string;
+  type: ToastType;
+}
+
+interface ToastContextType {
+  showToast: (message: string, type?: ToastType) => void;
+}
+
+const ToastContext = createContext<ToastContextType>({
+  showToast: () => {},
+});
+
+export function useToast() {
+  return useContext(ToastContext);
+}
+
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const dismiss = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'success') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+      setTimeout(() => dismiss(id), 4200);
+    },
+    [dismiss]
+  );
+
+  const iconFor = (type: ToastType) => {
+    switch (type) {
+      case 'success':
+        return <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />;
+      case 'warning':
+        return <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />;
+      case 'error':
+        return <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0" />;
+      default:
+        return <Info className="w-4 h-4 text-teal-500 shrink-0" />;
+    }
+  };
+
+  const borderFor = (type: ToastType) => {
+    switch (type) {
+      case 'success':
+        return 'border-emerald-500/40';
+      case 'warning':
+        return 'border-amber-500/40';
+      case 'error':
+        return 'border-rose-500/40';
+      default:
+        return 'border-teal-500/40';
+    }
+  };
+
+  return (
+    <ToastContext.Provider value={{ showToast }}>
+      {children}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-20 sm:bottom-auto sm:top-20 right-3 left-3 sm:left-auto z-[90] flex flex-col gap-2 sm:w-96 pointer-events-none"
+        >
+          {toasts.map((item) => (
+            <div
+              key={item.id}
+              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border ${borderFor(
+                item.type
+              )} shadow-2xl text-xs text-slate-900 dark:text-slate-100 animate-in fade-in slide-in-from-bottom-2 duration-150`}
+            >
+              {iconFor(item.type)}
+              <span className="flex-1 font-semibold leading-snug">{item.message}</span>
+              <button
+                type="button"
+                onClick={() => dismiss(item.id)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white shrink-0"
+                aria-label="Dismiss notification"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </ToastContext.Provider>
+  );
+}
+
