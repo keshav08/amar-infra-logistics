@@ -1,4 +1,7 @@
-export type UserRole = 'site_engineer' | 'purchaser' | 'director' | 'store_accounts';
+export type UserRole = 'site_engineer' | 'purchaser' | 'director' | 'store_accounts' | 'project_manager';
+
+export type SeedDirector = 'CBR' | 'MR' | 'NR' | 'SR' | 'Sushil B.' | 'Raghav B.';
+export const SEED_DIRECTORS: SeedDirector[] = ['CBR', 'MR', 'NR', 'SR', 'Sushil B.', 'Raghav B.'];
 
 export interface UserProfile {
   id: string;
@@ -29,11 +32,23 @@ export interface GenericItemQuantity {
   description?: string;
 }
 
+export interface RequirementLineItem {
+  id: string;
+  category: string;
+  item_name: string;
+  quantity: number;
+  unit: string;
+  specs_or_description?: string;
+  steel_details?: SteelQuantities;
+}
+
 export interface SiteRequirement {
   id: string;
   site_id: string;
   site_name: string;
-  item_category: string; // Steel, Cement, Gitti, Sand, Bitumen, Diesel, LDO, Shuttering Plate, Plant Maintenance, Maintenance General, Miscellaneous, Services
+  item_category: string; // Summary string e.g. "Steel, Cement" or "Multi-Category"
+  categories?: string[]; // Array of unique categories e.g. ["Steel", "Cement"]
+  items?: RequirementLineItem[]; // Detailed line items across categories
   input_mode: InputMode;
   steel_details?: SteelQuantities;
   item_details?: GenericItemQuantity;
@@ -44,6 +59,8 @@ export interface SiteRequirement {
   requested_by_id: string;
   requested_by_name: string;
   requested_by_phone: string;
+  project_manager_id?: string;
+  project_manager_name?: string;
   status: RequirementStatus;
   approval_comment?: string;
   reviewed_by?: string;
@@ -70,6 +87,7 @@ export interface POLineItem {
   amount: number;
   freight_amount: number;
   steel_breakdown?: SteelQuantities;
+  category?: string;
 }
 
 export interface PurchaseOrder {
@@ -102,6 +120,28 @@ export interface PurchaseOrder {
   created_at: string;
   updated_at: string;
   pdf_url?: string;
+  revision_number?: number;
+  revisions?: PORevision[];
+  requires_director_reapproval?: boolean;
+}
+
+export interface PORevision {
+  id: string;
+  po_id: string;
+  po_number: string;
+  revision_number: number;
+  revised_by_id: string;
+  revised_by_name: string;
+  revised_at: string;
+  reason: string;
+  changes_json: {
+    field: string;
+    old_value: unknown;
+    new_value: unknown;
+  }[];
+  previous_total: number;
+  new_total: number;
+  required_reapproval: boolean;
 }
 
 export type GRNDiscrepancy = 'exact' | 'short' | 'excess';
@@ -153,7 +193,7 @@ export interface GoodsReceiptNote {
   is_offline_pending?: boolean;
 }
 
-export type PaymentStatus = 'Not Due' | 'Pending' | 'Approved' | 'Paid';
+export type PaymentStatus = 'Not Due' | 'Pending' | 'Approved' | 'Partially Paid' | 'Paid';
 export type PaymentMode = 'NEFT/RTGS' | 'UPI' | 'Cheque' | 'Cash';
 
 export interface ThreeWayMatchResult {
@@ -216,6 +256,16 @@ export interface PaymentRecord {
   payment_date?: string;
   paid_by?: string;
   remarks?: string;
+  paid_amount?: number;
+  balance_outstanding?: number;
+  tds_rate?: number;
+  tds_amount?: number;
+  retention_amount?: number;
+  invoice_number?: string;
+  bill_date?: string;
+  ageing_days?: number;
+  reference_number?: string;
+  item_name?: string;
   created_at: string;
   updated_at: string;
 }
@@ -246,9 +296,17 @@ export interface SiteMaster {
   allocated_budget: number;
   spent_amount: number;
   active: boolean;
+  approval_status?: 'Approved' | 'Pending' | 'Rejected';
+  requested_by_name?: string;
+  requested_by_role?: UserRole;
+  requested_at?: string;
+  approved_by_name?: string;
+  approved_at?: string;
+  rejection_reason?: string;
   open_requirements_count?: number;
   pending_pos_count?: number;
   pending_payments_count?: number;
+  remarks?: string;
 }
 
 export interface ItemMaster {
@@ -259,11 +317,13 @@ export interface ItemMaster {
   description: string;
   is_active: boolean;
   typical_rate: number;
+  responsible_person?: string;
 }
 
 export interface VendorMaster {
   id: string;
   name: string;
+  category?: string;
   gstin: string;
   contact_person: string;
   phone: string;
@@ -277,6 +337,7 @@ export interface VendorMaster {
     rate: number;
     unit: string;
     date: string;
+  challan_date?: string;
   }[];
 }
 
@@ -305,6 +366,7 @@ export interface DieselConsumptionEntry {
   hours_run_or_km: number;
   litres_filled: number;
   date: string;
+  challan_date?: string;
   driver_operator: string;
   slip_no: string;
   kmpl_or_lph: number; // efficiency
@@ -313,8 +375,149 @@ export interface DieselConsumptionEntry {
 
 export interface OfflineAction {
   id: string;
-  action_type: 'CREATE_REQUIREMENT' | 'CREATE_GRN';
+  action_type:
+    | 'CREATE_REQUIREMENT'
+    | 'CREATE_GRN'
+    | 'CREATE_CHALLAN'
+    | 'CREATE_DIESEL_LOG'
+    | 'CREATE_STOCK_ISSUE';
   payload: unknown;
   created_at: string;
 }
+
+export interface ChallanLine {
+  id: string;
+  challan_id: string;
+  po_line_id: string;
+  item_name: string;
+  qty_received_shop: number;
+  qty_required_po: number;
+  qty_sent_site: number;
+  outstanding_qty: number;
+  stock_qty: number;
+}
+
+export interface Challan {
+  id: string;
+  challan_number: string;
+  po_id: string;
+  po_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  site_from_id: string;
+  site_from_name: string;
+  site_to_id: string;
+  site_to_name: string;
+  date: string;
+  challan_date?: string;
+  vehicle_number: string;
+  eway_bill_number?: string;
+  actual_qty: number;
+  lines: ChallanLine[];
+  attachments: GRNAttachments;
+  attachment_timestamps?: AttachmentTimestamps;
+  remarks?: string;
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface InvoiceFile {
+  id: string;
+  invoice_id: string;
+  file_url: string;
+  file_name: string;
+  file_size?: number;
+  uploaded_at: string;
+}
+
+export interface Invoice {
+  id: string;
+  invoice_number: string;
+  po_id: string;
+  po_number: string;
+  challan_id?: string;
+  site_id: string;
+  site_name: string;
+  vendor_id: string;
+  vendor_name: string;
+  date: string;
+  challan_date?: string;
+  amount: number;
+  status: 'Pending' | 'Payment Ready' | 'Paid' | 'Partially Paid';
+  files: InvoiceFile[];
+  uploaded_by_id: string;
+  uploaded_by_name: string;
+  created_at: string;
+}
+
+export interface PurchaseReturnLine {
+  id: string;
+  return_id: string;
+  item_name: string;
+  qty_returned: number;
+  unit: string;
+  unit_rate: number;
+  total_deduction: number;
+}
+
+export interface PurchaseReturn {
+  id: string;
+  return_number: string;
+  po_id: string;
+  po_number: string;
+  challan_id?: string;
+  vendor_id: string;
+  vendor_name: string;
+  site_id: string;
+  site_name: string;
+  date: string;
+  challan_date?: string;
+  reason: 'damaged' | 'wrong_spec' | 'excess';
+  status: 'Raised' | 'Approved' | 'Sent back' | 'Credit received';
+  photos: string[];
+  debit_note_number?: string;
+  debit_note_amount: number;
+  lines: PurchaseReturnLine[];
+  remarks?: string;
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface CompanySettings {
+  id: string;
+  company_name: string;
+  logo_url?: string;
+  address: string;
+  gstin: string;
+  phone: string;
+  email: string;
+  reapproval_threshold_percentage: number;
+  advance_payment_enabled: boolean;
+  updated_at: string;
+}
+
+export interface UserItemPermission {
+  id: string;
+  user_id: string;
+  item_category: string;
+  can_view_payment: boolean;
+}
+
+export interface FinalChecklistStatus {
+  po_id: string;
+  po_number: string;
+  has_requirement: boolean;
+  has_approval: boolean;
+  has_po: boolean;
+  has_challan: boolean;
+  has_invoice: boolean;
+  is_all_passed: boolean;
+  is_director_override?: boolean;
+  director_override_reason?: string;
+  director_override_by?: string;
+  director_override_at?: string;
+}
+
 

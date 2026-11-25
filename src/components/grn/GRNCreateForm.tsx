@@ -7,7 +7,6 @@ import { useLanguage } from '@/context/LanguageContext';
 import { PurchaseOrder, GRNDiscrepancy, GRNAttachments, AttachmentTimestamps } from '@/types';
 import {
   validateIndianVehicleNumber,
-  formatVehicleNumber,
   compressAndWatermarkImage,
   playChime,
 } from '@/lib/utils';
@@ -16,17 +15,11 @@ import {
   Truck,
   Camera,
   CheckCircle2,
-  AlertTriangle,
   AlertCircle,
-  Upload,
-  Calendar,
-  Building,
   Scale,
   FileCheck,
   X,
   Loader2,
-  Clock,
-  Sparkles,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -40,7 +33,6 @@ export function GRNCreateForm({ preselectedPO, onSuccess, onCancel }: GRNCreateF
   const { currentUser } = useAuth();
   const { t } = useLanguage();
 
-  const sites = dbStore.getSites();
   const allPOs = dbStore.getPOs().filter((p) => p.status !== 'Received' && p.status !== 'Cancelled');
   const allGRNs = dbStore.getGRNs();
 
@@ -458,6 +450,7 @@ export function GRNCreateForm({ preselectedPO, onSuccess, onCancel }: GRNCreateF
 
                   {fileData ? (
                     <div className="relative rounded-lg overflow-hidden border border-slate-800 h-24 bg-black">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={fileData} alt={slot.label} className="w-full h-full object-cover" />
                       {timeStr && (
                         <div className="absolute bottom-0 inset-x-0 bg-slate-950/80 px-1 py-0.5 text-[8px] text-amber-400 font-mono truncate">

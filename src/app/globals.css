@@ -3,13 +3,89 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #F5F7FA;
+  --surface: #FFFFFF;
+  --elevated: #FFFFFF;
+  --border: #E3E8EF;
+  --text: #0B1B33;
+  --muted: #5B6B82;
+  --primary: #0F766E;
+  --primary-hover: #115E59;
+  --text-on-primary: #FFFFFF;
+
+  /* Status chips (Light mode) */
+  --chip-pending-text: #B45309;
+  --chip-pending-bg: #FEF3C7;
+  --chip-approved-text: #15803D;
+  --chip-approved-bg: #DCFCE7;
+  --chip-rejected-text: #B91C1C;
+  --chip-rejected-bg: #FEE2E2;
+  --chip-query-text: #6D28D9;
+  --chip-query-bg: #EDE9FE;
+  --chip-po-issued-text: #1D4ED8;
+  --chip-po-issued-bg: #DBEAFE;
+  --chip-partial-text: #0E7490;
+  --chip-partial-bg: #CFFAFE;
 }
 
 .dark {
-  --background: #020617;
-  --foreground: #f8fafc;
+  --background: #0A1424;
+  --surface: #0F1D33;
+  --elevated: #162744;
+  --border: #22365A;
+  --text: #E8EEF7;
+  --muted: #8FA3C0;
+  --primary: #2DD4BF;
+  --primary-hover: #5EEAD4;
+  --text-on-primary: #042F2E;
+
+  /* Status chips (Dark mode) */
+  --chip-pending-text: #FCD34D;
+  --chip-pending-bg: #3A2A06;
+  --chip-approved-text: #4ADE80;
+  --chip-approved-bg: #0F2E1A;
+  --chip-rejected-text: #F87171;
+  --chip-rejected-bg: #3B1212;
+  --chip-query-text: #A78BFA;
+  --chip-query-bg: #231A3F;
+  --chip-po-issued-text: #60A5FA;
+  --chip-po-issued-bg: #10223F;
+  --chip-partial-text: #22D3EE;
+  --chip-partial-bg: #082F3A;
+}
+
+/* Status Chips utility classes */
+.status-chip-pending {
+  color: var(--chip-pending-text) !important;
+  background-color: var(--chip-pending-bg) !important;
+}
+
+.status-chip-approved,
+.status-chip-paid,
+.status-chip-received {
+  color: var(--chip-approved-text) !important;
+  background-color: var(--chip-approved-bg) !important;
+}
+
+.status-chip-rejected,
+.status-chip-overdue {
+  color: var(--chip-rejected-text) !important;
+  background-color: var(--chip-rejected-bg) !important;
+}
+
+.status-chip-query {
+  color: var(--chip-query-text) !important;
+  background-color: var(--chip-query-bg) !important;
+}
+
+.status-chip-po-issued {
+  color: var(--chip-po-issued-text) !important;
+  background-color: var(--chip-po-issued-bg) !important;
+}
+
+.status-chip-partial {
+  color: var(--chip-partial-text) !important;
+  background-color: var(--chip-partial-bg) !important;
 }
 
 * {
@@ -68,26 +144,26 @@ button, a, input, select, textarea {
 
 /* =========================================================
    LIGHT MODE ADAPTIVE STYLES (When .dark is removed)
-   Preserves high contrast, crisp industrial look
+   Navy + Teal theme: Light bg #F5F7FA, surface #FFFFFF, text #0B1B33
    ========================================================= */
 
 html:not(.dark) body,
 html:not(.dark) .min-h-screen,
 html:not(.dark) main {
-  background-color: #f1f5f9 !important; /* slate-100 */
-  color: #0f172a !important; /* slate-900 */
+  background-color: #F5F7FA !important;
+  color: #0B1B33 !important;
 }
 
 /* Page canvas backgrounds */
 html:not(.dark) .bg-slate-950 {
-  background-color: #f8fafc !important; /* slate-50 */
-  color: #0f172a !important;
+  background-color: #F5F7FA !important;
+  color: #0B1B33 !important;
 }
 
 html:not(.dark) .bg-slate-950\/90,
 html:not(.dark) .bg-slate-950\/95 {
   background-color: rgba(255, 255, 255, 0.95) !important;
-  color: #0f172a !important;
+  color: #0B1B33 !important;
 }
 
 html:not(.dark) .bg-slate-950\/80,
@@ -95,58 +171,86 @@ html:not(.dark) .bg-slate-950\/70,
 html:not(.dark) .bg-slate-950\/60,
 html:not(.dark) .bg-slate-950\/50,
 html:not(.dark) .bg-slate-950\/40 {
-  background-color: #f1f5f9 !important; /* slate-100 */
-  color: #0f172a !important;
+  background-color: #F5F7FA !important;
+  color: #0B1B33 !important;
 }
 
 /* Card surfaces */
 html:not(.dark) .bg-slate-900 {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+  background-color: #FFFFFF !important;
+  color: #0B1B33 !important;
+  box-shadow: 0 1px 3px 0 rgba(11, 27, 51, 0.05), 0 1px 2px -1px rgba(11, 27, 51, 0.05);
 }
 
 html:not(.dark) .bg-slate-900\/60,
 html:not(.dark) .bg-slate-900\/50,
 html:not(.dark) .bg-slate-900\/40 {
-  background-color: #f8fafc !important;
+  background-color: #F5F7FA !important;
 }
 
 html:not(.dark) .bg-slate-900\/80 {
-  background-color: #f1f5f9 !important;
+  background-color: #F5F7FA !important;
 }
 
 /* Borders */
 html:not(.dark) .border-slate-800,
 html:not(.dark) .border-slate-800\/80,
 html:not(.dark) .border-slate-800\/60 {
-  border-color: #e2e8f0 !important; /* slate-200 */
+  border-color: #E3E8EF !important;
 }
 
 html:not(.dark) .border-slate-700 {
-  border-color: #cbd5e1 !important; /* slate-300 */
+  border-color: #E3E8EF !important;
 }
 
 html:not(.dark) .hover\:border-slate-700:hover {
-  border-color: #94a3b8 !important;
+  border-color: #CBD5E1 !important;
 }
 
 /* Text colors */
 html:not(.dark) .text-slate-100,
 html:not(.dark) .text-slate-200 {
-  color: #0f172a !important; /* slate-900 */
+  color: #0B1B33 !important;
 }
 
 html:not(.dark) .text-slate-300 {
-  color: #334155 !important; /* slate-700 */
+  color: #2D3E53 !important;
 }
 
 html:not(.dark) .text-slate-400 {
-  color: #64748b !important; /* slate-500 */
+  color: #5B6B82 !important;
 }
 
 html:not(.dark) .text-slate-500 {
-  color: #64748b !important;
+  color: #5B6B82 !important;
+}
+
+/* Dark mode palette enforcement: Navy #0A1424, surface #0F1D33, elevated #162744, border #22365A */
+.dark body,
+.dark .min-h-screen,
+.dark main,
+.dark .bg-slate-950 {
+  background-color: #0A1424 !important;
+  color: #E8EEF7 !important;
+}
+
+.dark .bg-slate-900 {
+  background-color: #0F1D33 !important;
+  border-color: #22365A !important;
+}
+
+.dark .bg-slate-800 {
+  background-color: #162744 !important;
+}
+
+.dark .border-slate-800,
+.dark .border-slate-700 {
+  border-color: #22365A !important;
+}
+
+.dark .text-slate-400,
+.dark .text-slate-500 {
+  color: #8FA3C0 !important;
 }
 
 /* Inputs, Selects, and Textareas */

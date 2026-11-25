@@ -1,38 +1,42 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { LanguageProvider, useLanguage } from '@/context/LanguageContext';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { RealtimeProvider, useRealtime } from '@/context/RealtimeContext';
+import { CompanyProvider } from '@/context/CompanyContext';
+import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { Navbar } from '@/components/layout/Navbar';
-import { BottomNav, ActiveTab } from '@/components/layout/BottomNav';
+import { BottomNav, ActiveTab, ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
 import { DirectorApprovalPopup } from '@/components/layout/DirectorApprovalPopup';
 import { OwnerDashboard } from '@/components/dashboard/OwnerDashboard';
 import { RequirementForm } from '@/components/requirement/RequirementForm';
 import { RequirementList } from '@/components/requirement/RequirementList';
 import { POCreateForm } from '@/components/po/POCreateForm';
 import { POList } from '@/components/po/POList';
-import { GRNCreateForm } from '@/components/grn/GRNCreateForm';
 import { GRNList } from '@/components/grn/GRNList';
+import { ChallanDeliveryView } from '@/components/challan/ChallanDeliveryView';
+import { POOutstandingView } from '@/components/challan/POOutstandingView';
+import { InvoiceUploadModal } from '@/components/invoice/InvoiceUploadModal';
+import { PurchaseReturnModal } from '@/components/returns/PurchaseReturnModal';
 import { PaymentTaskQueue } from '@/components/payment/PaymentTaskQueue';
 import { AdvancePaymentModal } from '@/components/payment/AdvancePaymentModal';
 import { ConsumptionModule } from '@/components/dashboard/ConsumptionModule';
 import { AdminSettingsModal } from '@/components/admin/AdminSettingsModal';
+import { LoginModal } from '@/components/auth/LoginModal';
+import { LightboxProvider } from '@/context/LightboxContext';
+import { ImageLightboxModal } from '@/components/ui/ImageLightboxModal';
 import { AuditLogDrawer } from '@/components/audit/AuditLogDrawer';
 import { offlineSyncManager } from '@/lib/offline-sync';
+import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
-import { SiteRequirement, PurchaseOrder, PaymentRecord } from '@/types';
+import { SiteRequirement, PurchaseOrder } from '@/types';
 import {
   Plus,
   ArrowLeft,
   WifiOff,
   RefreshCw,
-  HardHat,
-  FileSpreadsheet,
-  Truck,
-  CreditCard,
-  ClipboardList,
 } from 'lucide-react';
 
 function AppContent() {
@@ -44,11 +48,15 @@ function AppContent() {
     dismissPopup,
     openPopupForRequirement,
     openPopupForPayment,
+    offlineQueueCount,
+    isSyncing,
+    syncNow,
   } = useRealtime();
 
   // Navigation state
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
+  const [highlightedPOId, setHighlightedPOId] = useState<string | null>(null);
 
   // Sub-views (create mode toggles)
   const [isCreatingRequirement, setIsCreatingRequirement] = useState(false);
@@ -59,24 +67,152 @@ function AppContent() {
   const [sourceRequirementForPO, setSourceRequirementForPO] = useState<SiteRequirement | null>(null);
   const [preselectedPOForGRN, setPreselectedPOForGRN] = useState<PurchaseOrder | null>(null);
   const [advanceModalReq, setAdvanceModalReq] = useState<SiteRequirement | null>(null);
+  const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
+
+  // Invoice & Purchase Return Modals
+  const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
+  const [preselectedPOForInvoice, setPreselectedPOForInvoice] = useState<string | undefined>(undefined);
+  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
+  const [preselectedPOForReturn, setPreselectedPOForReturn] = useState<string | undefined>(undefined);
+
+  // Sub-view toggles for PO and GRN desks
+  const [poSubView, setPoSubView] = useState<'list' | 'outstanding'>('list');
+  const [grnSubView, setGrnSubView] = useState<'deliveries' | 'outstanding'>('deliveries');
 
   // Admin and Audit Modals
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [auditTarget, setAuditTarget] = useState<{ type?: string; id?: string } | null>(null);
 
+  // Global dismiss on Escape and Browser Back for sub-views and overlays
+  useModalDismiss({
+    isOpen: isCreatingRequirement,
+    onDismiss: () => setIsCreatingRequirement(false),
+    modalId: 'create-requirement-subview',
+    priority: 5,
+  });
+
+  useModalDismiss({
+    isOpen: isCreatingPO,
+    onDismiss: () => {
+      setIsCreatingPO(false);
+      setSourceRequirementForPO(null);
+    },
+    modalId: 'create-po-subview',
+    priority: 5,
+  });
+
+  useModalDismiss({
+    isOpen: isCreatingGRN,
+    onDismiss: () => {
+      setIsCreatingGRN(false);
+      setPreselectedPOForGRN(null);
+    },
+    modalId: 'create-grn-subview',
+    priority: 5,
+  });
+
+  useModalDismiss({
+    isOpen: poSubView === 'outstanding',
+    onDismiss: () => setPoSubView('list'),
+    modalId: 'po-outstanding-subview',
+    priority: 4,
+  });
+
+  useModalDismiss({
+    isOpen: grnSubView === 'outstanding',
+    onDismiss: () => setGrnSubView('deliveries'),
+    modalId: 'grn-outstanding-subview',
+    priority: 4,
+  });
+
+  useModalDismiss({
+    isOpen: showAdminModal,
+    onDismiss: () => setShowAdminModal(false),
+    modalId: 'admin-modal',
+    priority: 10,
+  });
+
+  useModalDismiss({
+    isOpen: Boolean(auditTarget),
+    onDismiss: () => setAuditTarget(null),
+    modalId: 'audit-target-modal',
+    priority: 15,
+  });
+
+  useModalDismiss({
+    isOpen: isInvoiceModalOpen,
+    onDismiss: () => {
+      setIsInvoiceModalOpen(false);
+      setPreselectedPOForInvoice(undefined);
+    },
+    modalId: 'invoice-modal',
+    priority: 10,
+  });
+
+  useModalDismiss({
+    isOpen: isReturnModalOpen,
+    onDismiss: () => {
+      setIsReturnModalOpen(false);
+      setPreselectedPOForReturn(undefined);
+    },
+    modalId: 'return-modal',
+    priority: 10,
+  });
+
+  useModalDismiss({
+    isOpen: isAdvanceModalOpen,
+    onDismiss: () => {
+      setIsAdvanceModalOpen(false);
+      setAdvanceModalReq(null);
+    },
+    modalId: 'advance-modal',
+    priority: 10,
+  });
+
   // Offline detection
   const [isOnline, setIsOnline] = useState(true);
-  const [storeVersion, setStoreVersion] = useState(0);
+  const [_storeVersion, setStoreVersion] = useState(0);
 
   useEffect(() => {
-    setIsOnline(offlineSyncManager.isOnline());
+    const syncOnline = setTimeout(() => setIsOnline(offlineSyncManager.isOnline()), 0);
     const unsubOnline = offlineSyncManager.subscribe((online) => setIsOnline(online));
     const unsubStore = dbStore.subscribe(() => setStoreVersion((v) => v + 1));
+
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
     return () => {
+      clearTimeout(syncOnline);
       unsubOnline();
       unsubStore();
     };
   }, []);
+
+  // Automatically align primary workflow tab and site scope when active role switches
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const allowed = ROLE_VISIBLE_TABS[currentUser.role] || ROLE_VISIBLE_TABS.director;
+      if (currentUser.role === 'site_engineer') {
+        setActiveTab('requirements');
+        if (currentUser.site_id) {
+          setSelectedSiteId(currentUser.site_id);
+        }
+      } else if (currentUser.role === 'purchaser') {
+        setActiveTab('pos');
+      } else if (currentUser.role === 'store_accounts') {
+        setActiveTab('payments');
+      } else if (currentUser.role === 'director') {
+        setActiveTab('dashboard');
+      } else {
+        setActiveTab((prev) => (allowed.includes(prev) ? prev : allowed[0]));
+      }
+      setIsCreatingRequirement(false);
+      setIsCreatingPO(false);
+      setIsCreatingGRN(false);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [currentUser.role, currentUser.site_id]);
 
   // Handlers
   const handleOpenCreatePO = (req?: SiteRequirement) => {
@@ -91,8 +227,26 @@ function AppContent() {
     setActiveTab('grn');
   };
 
-  const handleOpenAdvanceModal = (req: SiteRequirement) => {
-    setAdvanceModalReq(req);
+  const handleNavigateToPO = (poId: string) => {
+    setActiveTab('pos');
+    setPoSubView('list');
+    setIsCreatingPO(false);
+    setHighlightedPOId(poId);
+  };
+
+  const handleOpenAdvanceModal = (req?: SiteRequirement) => {
+    setAdvanceModalReq(req || null);
+    setIsAdvanceModalOpen(true);
+  };
+
+  const handleOpenInvoiceModal = (poId?: string) => {
+    setPreselectedPOForInvoice(poId);
+    setIsInvoiceModalOpen(true);
+  };
+
+  const handleOpenPurchaseReturnModal = (poId?: string) => {
+    setPreselectedPOForReturn(poId);
+    setIsReturnModalOpen(true);
   };
 
   const handleOpenAudit = (entityType: string, entityId: string) => {
@@ -119,8 +273,26 @@ function AppContent() {
         </div>
       )}
 
+      {/* Pending Offline Sync Banner when back online */}
+      {isOnline && offlineQueueCount > 0 && (
+        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center justify-center gap-3">
+          <span>
+            {offlineQueueCount} offline submission(s) waiting to sync with Neon Postgres.
+          </span>
+          <button
+            type="button"
+            onClick={() => void syncNow()}
+            disabled={isSyncing}
+            className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] flex items-center gap-1 transition-all"
+          >
+            <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-36 sm:pb-44">
         {/* TAB 1: OWNER DASHBOARD */}
         {activeTab === 'dashboard' && (
           <OwnerDashboard
@@ -174,6 +346,10 @@ function AppContent() {
                 onOpenAudit={handleOpenAudit}
                 onCreatePO={handleOpenCreatePO}
                 onOpenAdvanceModal={handleOpenAdvanceModal}
+                onSelectPOForGRN={handleOpenCreateGRN}
+                onNavigateToPO={handleNavigateToPO}
+                onOpenInvoiceUpload={handleOpenInvoiceModal}
+                onNavigateToTab={(tab) => setActiveTab(tab as ActiveTab)}
                 selectedSiteId={selectedSiteId}
               />
             )}
@@ -216,17 +392,55 @@ function AppContent() {
               )}
             </div>
 
+            {/* Sub-view switcher: PO Register vs PO Outstanding */}
+            {!isCreatingPO && (
+              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                <button
+                  onClick={() => setPoSubView('list')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    poSubView === 'list'
+                      ? 'bg-teal-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Purchase Orders Register
+                </button>
+                <button
+                  onClick={() => setPoSubView('outstanding')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    poSubView === 'outstanding'
+                      ? 'bg-teal-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  PO Outstanding Deliveries Desk
+                </button>
+              </div>
+            )}
+
             {isCreatingPO ? (
               <POCreateForm
                 sourceRequirement={sourceRequirementForPO}
                 onSuccess={() => setIsCreatingPO(false)}
                 onCancel={() => setIsCreatingPO(false)}
               />
+            ) : poSubView === 'outstanding' ? (
+              <POOutstandingView
+                onSelectPO={(poId) => {
+                  setPoSubView('list');
+                  setHighlightedPOId(poId);
+                }}
+              />
             ) : (
               <POList
                 onOpenAudit={handleOpenAudit}
                 selectedSiteId={selectedSiteId}
                 onSelectPOForGRN={handleOpenCreateGRN}
+                onOpenInvoiceUpload={handleOpenInvoiceModal}
+                onOpenPurchaseReturn={handleOpenPurchaseReturnModal}
+                onOpenOutstandingView={() => setPoSubView('outstanding')}
+                highlightedPOId={highlightedPOId}
+                onClearHighlight={() => setHighlightedPOId(null)}
               />
             )}
           </div>
@@ -255,22 +469,54 @@ function AppContent() {
                 {isCreatingGRN ? (
                   <>
                     <ArrowLeft className="w-4 h-4" />
-                    <span>View GRN List</span>
+                    <span>View Delivery List</span>
                   </>
                 ) : (
                   <>
                     <Plus className="w-4 h-4" />
-                    <span>{t('create_grn')}</span>
+                    <span>+ Record Challan Delivery</span>
                   </>
                 )}
               </button>
             </div>
 
+            {/* Sub-view switcher: GRN Deliveries vs PO Outstanding */}
+            {!isCreatingGRN && (
+              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                <button
+                  onClick={() => setGrnSubView('deliveries')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    grnSubView === 'deliveries'
+                      ? 'bg-teal-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Challan / GRN Deliveries Log
+                </button>
+                <button
+                  onClick={() => setGrnSubView('outstanding')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    grnSubView === 'outstanding'
+                      ? 'bg-teal-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Pending Deliveries to Send
+                </button>
+              </div>
+            )}
+
             {isCreatingGRN ? (
-              <GRNCreateForm
+              <ChallanDeliveryView
                 preselectedPO={preselectedPOForGRN}
                 onSuccess={() => setIsCreatingGRN(false)}
                 onCancel={() => setIsCreatingGRN(false)}
+              />
+            ) : grnSubView === 'outstanding' ? (
+              <POOutstandingView
+                onSelectPO={(_poId) => {
+                  setGrnSubView('deliveries');
+                }}
               />
             ) : (
               <GRNList onOpenAudit={handleOpenAudit} selectedSiteId={selectedSiteId} />
@@ -293,6 +539,9 @@ function AppContent() {
             <PaymentTaskQueue
               onOpenAudit={handleOpenAudit}
               selectedSiteId={selectedSiteId}
+              onOpenAdvanceModal={handleOpenAdvanceModal}
+              onCreatePO={handleOpenCreatePO}
+              onOpenInvoiceUpload={handleOpenInvoiceModal}
             />
           </div>
         )}
@@ -364,12 +613,50 @@ function AppContent() {
         onDismiss={dismissPopup}
       />
 
+      {/* Vendor Invoice Upload Modal (3-Way Side-by-Side View) */}
+      {isInvoiceModalOpen && (
+        <InvoiceUploadModal
+          isOpen={isInvoiceModalOpen}
+          onClose={() => {
+            setIsInvoiceModalOpen(false);
+            setPreselectedPOForInvoice(undefined);
+          }}
+          onSuccess={() => {
+            setIsInvoiceModalOpen(false);
+            setPreselectedPOForInvoice(undefined);
+          }}
+          preselectedPOId={preselectedPOForInvoice}
+        />
+      )}
+
+      {/* Purchase Return / Debit Note Modal */}
+      {isReturnModalOpen && (
+        <PurchaseReturnModal
+          isOpen={isReturnModalOpen}
+          onClose={() => {
+            setIsReturnModalOpen(false);
+            setPreselectedPOForReturn(undefined);
+          }}
+          onSuccess={() => {
+            setIsReturnModalOpen(false);
+            setPreselectedPOForReturn(undefined);
+          }}
+          preselectedPOId={preselectedPOForReturn}
+        />
+      )}
+
       {/* Advance Payment Modal */}
-      {advanceModalReq && (
+      {isAdvanceModalOpen && (
         <AdvancePaymentModal
           requirement={advanceModalReq}
-          onClose={() => setAdvanceModalReq(null)}
-          onSuccess={() => setAdvanceModalReq(null)}
+          onClose={() => {
+            setIsAdvanceModalOpen(false);
+            setAdvanceModalReq(null);
+          }}
+          onSuccess={() => {
+            setIsAdvanceModalOpen(false);
+            setAdvanceModalReq(null);
+          }}
         />
       )}
 
@@ -386,6 +673,12 @@ function AppContent() {
         entityType={auditTarget?.type}
         entityId={auditTarget?.id}
       />
+
+      {/* Interactive Document & Slip Lightbox Modal */}
+      <ImageLightboxModal />
+
+      {/* Session Sign-In / Switch Account Modal */}
+      <LoginModal />
 
       {/* Mobile Bottom Thumb Navigation */}
       <BottomNav
@@ -408,9 +701,17 @@ export default function Home() {
     <AuthProvider>
       <LanguageProvider>
         <ThemeProvider>
-          <RealtimeProvider>
-            <AppContent />
-          </RealtimeProvider>
+          <CompanyProvider>
+            <Suspense fallback={<div className="min-h-screen bg-[#F5F7FA] dark:bg-[#0A1424]" />}>
+              <PeriodFilterProvider>
+                <RealtimeProvider>
+                  <LightboxProvider>
+                    <AppContent />
+                  </LightboxProvider>
+                </RealtimeProvider>
+              </PeriodFilterProvider>
+            </Suspense>
+          </CompanyProvider>
         </ThemeProvider>
       </LanguageProvider>
     </AuthProvider>

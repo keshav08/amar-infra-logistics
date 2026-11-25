@@ -1,25 +1,25 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion, AnimatePresence, useMotionValue, useTransform } from 'framer-motion';
-import { SiteRequirement, PaymentRecord } from '@/types';
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence, useMotionValue } from 'framer-motion';
+import { SiteRequirement, PaymentRecord, SEED_DIRECTORS } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useLightbox } from '@/context/LightboxContext';
+import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDateTime } from '@/lib/utils';
 import {
   Check,
   X,
   MessageSquare,
-  AlertTriangle,
   ZoomIn,
-  Clock,
   MapPin,
   User,
   ArrowRight,
   ArrowLeft,
-  DollarSign,
-  FileText,
+  Crown,
+  HardHat,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -32,26 +32,48 @@ interface DirectorApprovalPopupProps {
 export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprovalPopupProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
+  const { openLightbox } = useLightbox();
 
   const [comment, setComment] = useState('');
   const [showCommentBox, setShowCommentBox] = useState(false);
-  const [zoomedImage, setZoomedImage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [approvedByDirector, setApprovedByDirector] = useState<string>(() => {
+    if (currentUser.role === 'director') {
+      const match = SEED_DIRECTORS.find((d) => currentUser.name.includes(d));
+      return match || SEED_DIRECTORS[0];
+    }
+    return SEED_DIRECTORS[0];
+  });
 
   // Swipe gesture motion values
   const x = useMotionValue(0);
-  const bgOpacity = useTransform(x, [-120, 0, 120], [0.8, 0, 0.8]);
-  const actionColor = useTransform(x, [-120, 0, 120], [
-    'rgb(244 63 94)', // rose (reject)
-    'rgb(30 41 59)', // neutral
-    'rgb(34 197 94)', // green (approve)
-  ]);
-
-  if (!item || !type) return null;
 
   const isRequirement = type === 'requirement';
   const req = isRequirement ? (item as SiteRequirement) : null;
   const pay = !isRequirement ? (item as PaymentRecord) : null;
+
+  // Dismiss on Escape and Browser Back
+  useModalDismiss({
+    isOpen: Boolean(item && type),
+    onDismiss,
+    modalId: `director-approval-popup-${req?.id || pay?.id || 'alert'}`,
+    priority: 15,
+  });
+
+  // Auto-dismiss popup once the PO is created for this requirement
+  useEffect(() => {
+    if (!isRequirement || !req) return;
+    const unsub = dbStore.subscribe(() => {
+      const allPOs = dbStore.getPOs();
+      const poFound = allPOs.some((p) => p.requirement_id === req.id);
+      if (poFound) {
+        onDismiss();
+      }
+    });
+    return unsub;
+  }, [isRequirement, req, onDismiss]);
+
+  if (!item || !type) return null;
 
   const handleApprove = () => {
     setIsSubmitting(true);
@@ -68,7 +90,10 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     }
 
     if (isRequirement && req) {
-      dbStore.updateRequirementStatus(req.id, 'Approved', comment || 'Approved by Director', currentUser.name, currentUser.role);
+      const approvalNote = comment
+        ? `${comment} (Approved by Director ${approvedByDirector})`
+        : `Approved by Director ${approvedByDirector}`;
+      dbStore.updateRequirementStatus(req.id, 'Approved', approvalNote, currentUser.name, currentUser.role);
     } else if (pay) {
       dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
     }
@@ -132,21 +157,6 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
   return (
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
-        {/* Full Image Zoom Modal */}
-        {zoomedImage && (
-          <div
-            className="fixed inset-0 z-60 bg-black/90 flex flex-col items-center justify-center p-4 cursor-zoom-out"
-            onClick={() => setZoomedImage(null)}
-          >
-            <img
-              src={zoomedImage}
-              alt="Requisition Evidence"
-              className="max-w-full max-h-[85vh] object-contain rounded-xl border border-slate-700 shadow-2xl"
-            />
-            <p className="text-xs text-slate-300 mt-3 font-medium">Tap anywhere to close preview</p>
-          </div>
-        )}
-
         <motion.div
           initial={{ y: 80, opacity: 0, scale: 0.95 }}
           animate={{ y: 0, opacity: 1, scale: 1 }}
@@ -162,12 +172,24 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 {isRequirement ? 'Live Requirement Approval' : 'Payment Approval Due'}
               </span>
             </div>
-            <button
-              onClick={onDismiss}
-              className="w-6 h-6 rounded-full bg-slate-950/20 hover:bg-slate-950/40 flex items-center justify-center text-slate-950 transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onDismiss}
+                className="px-2 py-0.5 rounded-lg bg-slate-950/20 hover:bg-slate-950/40 text-[11px] font-black text-slate-950 flex items-center gap-1 transition-colors"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                onClick={onDismiss}
+                className="w-6 h-6 rounded-full bg-slate-950/20 hover:bg-slate-950/40 flex items-center justify-center text-slate-950 transition-colors"
+                title="Dismiss (Esc)"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Card Content with Swipe Support */}
@@ -224,16 +246,55 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                       : `3-Way Match Verified`}
                   </span>
                 </div>
+                {isRequirement && req?.project_manager_name && (
+                  <div className="flex items-center gap-1 text-teal-400 font-semibold">
+                    <HardHat className="w-3.5 h-3.5 text-teal-400" />
+                    <span>PM: {req.project_manager_name}</span>
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Quantity or Financial Breakdown */}
             {isRequirement && req && (
               <div className="rounded-2xl bg-slate-950/70 p-3.5 border border-slate-800 space-y-2">
-                {req.steel_details ? (
+                {req.items && req.items.length > 1 ? (
+                  /* MULTI-ITEM / MULTI-CATEGORY BREAKDOWN */
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-1.5">
+                      <span>Multi-Item Requisition Package ({req.items.length} Materials)</span>
+                      <span className="text-amber-400 font-bold">
+                        {req.categories ? req.categories.join(' • ') : req.item_category}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                      {req.items.map((it, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 rounded-xl bg-slate-900/90 border border-slate-800/80 flex items-center justify-between text-xs"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="font-bold text-slate-200 truncate">
+                              {it.item_name || it.category}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              Category: <span className="text-amber-400 font-medium">{it.category}</span>
+                              {it.specs_or_description ? ` • ${it.specs_or_description}` : ''}
+                            </div>
+                          </div>
+                          <div className="font-mono font-bold text-amber-400 text-xs shrink-0 text-right">
+                            {it.category === 'Steel' && it.steel_details
+                              ? `${it.steel_details.total_ton} MT`
+                              : `${it.quantity} ${it.unit}`}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : req.steel_details ? (
                   <div>
                     <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-1.5 mb-2">
-                      <span>Steel TMT Fe 550D Grid</span>
+                      <span>Steel TMT Grid (10/12/16/20mm)</span>
                       <span className="text-amber-400 font-bold">
                         {req.steel_details.total_ton} Tons Total
                       </span>
@@ -290,9 +351,19 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                       Attached Requisition Slip (Tap to zoom):
                     </span>
                     <div
-                      onClick={() => setZoomedImage(req.media_url || null)}
+                      onClick={() => {
+                        if (req.media_url) {
+                          openLightbox({
+                            url: req.media_url,
+                            title: `${req.id} • ${req.item_category} Requisition Slip`,
+                            subtitle: `${req.site_name} • Requested by ${req.requested_by_name}`,
+                            timestamp: req.created_at ? formatDateTime(req.created_at) : undefined,
+                          });
+                        }
+                      }}
                       className="relative rounded-xl overflow-hidden border border-slate-700 h-32 bg-black cursor-pointer group"
                     >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={req.media_url}
                         alt="Requisition photo"
@@ -300,7 +371,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                       />
                       <div className="absolute inset-0 bg-slate-950/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                         <div className="bg-slate-900/90 text-amber-400 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 shadow-lg">
-                          <ZoomIn className="w-3.5 h-3.5" /> Tap to zoom
+                          <ZoomIn className="w-3.5 h-3.5" /> Tap to zoom &amp; inspect
                         </div>
                       </div>
                     </div>
@@ -338,6 +409,42 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <span className="font-semibold text-emerald-400">0% Variance (Exact)</span>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Approved by Director Selection (Mandatory) */}
+            {isRequirement && (
+              <div className="space-y-1.5 p-3 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs">
+                <label className="text-xs font-bold text-slate-200 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Crown className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Approved by Director *</span>
+                  </span>
+                  {currentUser.role === 'director' ? (
+                    <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                      Auto-filled (You)
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      Purchaser Recording
+                    </span>
+                  )}
+                </label>
+                <select
+                  value={approvedByDirector}
+                  onChange={(e) => setApprovedByDirector(e.target.value)}
+                  className="w-full h-10 rounded-xl bg-slate-900 border border-slate-700 px-3 text-xs font-bold text-white focus:outline-none focus:border-amber-500"
+                  required
+                >
+                  {SEED_DIRECTORS.map((d) => (
+                    <option key={d} value={d}>
+                      Director {d}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-400">
+                  Select which director sanctioned this procurement (CBR, MR, NR, SR, Sushil B., Raghav B.).
+                </p>
               </div>
             )}
 

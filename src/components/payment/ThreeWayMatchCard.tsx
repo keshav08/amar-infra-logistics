@@ -4,7 +4,7 @@ import React from 'react';
 import { ThreeWayMatchResult } from '@/types';
 import { formatINR } from '@/lib/utils';
 import { useLanguage } from '@/context/LanguageContext';
-import { CheckCircle2, AlertTriangle, ShieldCheck, Scale, FileText, Truck, FileSpreadsheet } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Scale, FileText, Truck, FileSpreadsheet } from 'lucide-react';
 
 interface ThreeWayMatchCardProps {
   match: ThreeWayMatchResult;

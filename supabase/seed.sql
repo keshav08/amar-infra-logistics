@@ -48,10 +48,10 @@ ON CONFLICT DO NOTHING;
 -- 4. Demo User Profiles
 INSERT INTO user_profiles (id, name, phone, role, site_id, avatar_url)
 VALUES
-  ('u1111111-1111-1111-1111-111111111111', 'Ramesh Mohanty (Site Eng.)', '+91 98765 43210', 'site_engineer', 'a1111111-1111-1111-1111-111111111111', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80'),
-  ('u2222222-2222-2222-2222-222222222222', 'Alok Khandelwal (Purchaser)', '+91 98261 44556', 'purchaser', NULL, 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80'),
-  ('u3333333-3333-3333-3333-333333333333', 'Amar Singhania (Director / Owner)', '+91 98261 00001', 'director', NULL, 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&auto=format&fit=crop&q=80'),
-  ('u4444444-4444-4444-4444-444444444444', 'Pradeep Tiwari (Store / Accounts)', '+91 98261 77889', 'store_accounts', NULL, 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=120&auto=format&fit=crop&q=80')
+  ('b1111111-1111-1111-1111-111111111111', 'Ramesh Mohanty (Site Eng.)', '+91 98765 43210', 'site_engineer', 'a1111111-1111-1111-1111-111111111111', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80'),
+  ('b2222222-2222-2222-2222-222222222222', 'Alok Khandelwal (Purchaser)', '+91 98261 44556', 'purchaser', NULL, 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80'),
+  ('b3333333-3333-3333-3333-333333333333', 'Amar Singhania (Director / Owner)', '+91 98261 00001', 'director', NULL, 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&auto=format&fit=crop&q=80'),
+  ('b4444444-4444-4444-4444-444444444444', 'Pradeep Tiwari (Store / Accounts)', '+91 98261 77889', 'store_accounts', NULL, 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=120&auto=format&fit=crop&q=80')
 ON CONFLICT (phone) DO NOTHING;
 
 -- 5. Seed Requirements across statuses
@@ -69,7 +69,7 @@ VALUES
     NULL,
     'urgent',
     '2026-11-26',
-    'u1111111-1111-1111-1111-111111111111',
+    'b1111111-1111-1111-1111-111111111111',
     'Ramesh Mohanty',
     '+91 98765 43210',
     'Approved',
@@ -87,7 +87,7 @@ VALUES
     '{"item_name": "OPC 53 Grade UltraTech", "quantity": 1200, "unit": "Bags", "description": "Deck slab concreting batch 4"}'::jsonb,
     'urgent',
     '2026-11-25',
-    'u1111111-1111-1111-1111-111111111111',
+    'b1111111-1111-1111-1111-111111111111',
     'Sunil Deshmukh',
     '+91 94252 88776',
     'Submitted',
@@ -105,7 +105,7 @@ VALUES
     '{"item_name": "High Speed Diesel (HSD)", "quantity": 12000, "unit": "Litres", "description": "3 days supply for WMM plant and excavators"}'::jsonb,
     'normal',
     '2026-11-27',
-    'u1111111-1111-1111-1111-111111111111',
+    'b1111111-1111-1111-1111-111111111111',
     'Vikram Singh Verma',
     '+91 98261 11223',
     'Approved',
@@ -123,7 +123,7 @@ VALUES
     '{"item_name": "Batching Plant Mixer Liner Plates & Arm Set", "quantity": 1, "unit": "Set", "description": "Liner plates worn out causing mix delay"}'::jsonb,
     'urgent',
     '2026-11-25',
-    'u1111111-1111-1111-1111-111111111111',
+    'b1111111-1111-1111-1111-111111111111',
     'Amit Sharma',
     '+91 97555 43219',
     'Query',
@@ -141,7 +141,7 @@ VALUES
     '{"item_name": "Crushed Basalt 20mm Aggregate", "quantity": 150, "unit": "Brass", "description": "Required for culvert concrete next week"}'::jsonb,
     'normal',
     '2026-11-30',
-    'u1111111-1111-1111-1111-111111111111',
+    'b1111111-1111-1111-1111-111111111111',
     'Dinesh Sahu',
     '+91 91112 34567',
     'Rejected',

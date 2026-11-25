@@ -1,6 +1,8 @@
 # SiteProcure 🏗️
 
 > **Production-Quality, Mobile-First Construction Site Procurement & Approval System with Executive Owner Dashboard**
+>
+> 📖 **Comprehensive Operational Architecture & Role Workflows**: See [OPERATIONAL_WORKFLOW.md](file:///Users/keshavmaheshwari/Documents/WebDev/amar-infra-logistics/OPERATIONAL_WORKFLOW.md) for the complete 7-stage procurement guide, Mermaid flowcharts, role-to-tab visibility matrices, and anti-double billing rules.
 
 SiteProcure streamlines the end-to-end material supply chain for multi-site construction infrastructure projects: from field engineers raising material requisitions with camera compression and voice notes, to authorized purchasers issuing purchase orders (POs), site in-charges recording lot deliveries with Goods Receipt Notes (GRNs) and weighbridge kata slips, to 3-way match payment verification and live executive monitoring across all project sites.
 

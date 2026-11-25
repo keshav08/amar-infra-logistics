@@ -4,8 +4,8 @@ import React from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
 import { jsPDF } from 'jspdf';
-import { formatINR, formatDate } from '@/lib/utils';
-import { FileDown, FileText, Download } from 'lucide-react';
+import { formatINR } from '@/lib/utils';
+import { FileDown, FileText } from 'lucide-react';
 
 interface ExportToolbarProps {
   selectedSiteId?: string;
@@ -58,7 +58,6 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
     const doc = new jsPDF();
     const sites = dbStore.getSites();
     const pos = dbStore.getPOs();
-    const payments = dbStore.getPayments();
 
     doc.setFillColor(15, 23, 42);
     doc.rect(0, 0, 210, 24, 'F');

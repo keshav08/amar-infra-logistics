@@ -1,0 +1,726 @@
+'use client';
+
+import React, { useState } from 'react';
+import { PurchaseOrder, ChallanLine, GRNAttachments, AttachmentTimestamps } from '@/types';
+import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { useLightbox } from '@/context/LightboxContext';
+import { offlineSyncManager } from '@/lib/offline-sync';
+import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import {
+  validateIndianVehicleNumber,
+  validateIndianEWayBill,
+  formatVehicleNumber,
+  compressAndWatermarkImage,
+  formatDate,
+} from '@/lib/utils';
+import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
+import {
+  Truck,
+  AlertTriangle,
+  Scale,
+  Loader2,
+  ArrowRight,
+  Upload,
+  X,
+  Eye,
+} from 'lucide-react';
+import confetti from 'canvas-confetti';
+
+interface ChallanDeliveryViewProps {
+  preselectedPO?: PurchaseOrder | null;
+  onSuccess?: () => void;
+  onCancel?: () => void;
+}
+
+export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: ChallanDeliveryViewProps) {
+  const { currentUser } = useAuth();
+  const { t } = useLanguage();
+  const { openLightbox } = useLightbox();
+
+  const sites = dbStore.getSites();
+  const allPOs = dbStore.getPOs().filter((p) => p.status !== 'Received' && p.status !== 'Cancelled');
+  const allChallans = dbStore.getChallans();
+
+  // PO Reference selection
+  const [selectedPOId, setSelectedPOId] = useState<string>(
+    preselectedPO?.id || (allPOs[0]?.id || '')
+  );
+
+  const activePO = allPOs.find((p) => p.id === selectedPOId) || preselectedPO || allPOs[0];
+
+  // Site From and Site To
+  const [siteFrom, setSiteFrom] = useState<string>(
+    activePO?.vendor_name ? `${activePO.vendor_name} Mill Yard` : 'Central Vendor Yard'
+  );
+  const [siteToId, setSiteToId] = useState<string>(activePO?.site_id || (sites[0]?.id || ''));
+  const [deliveryDate, setDeliveryDate] = useState<string>(new Date().toISOString().substring(0, 10));
+
+  // Vehicle & Actual Qty
+  const [vehicleNumber, setVehicleNumber] = useState<string>('CG-04-JB-8821');
+  const [ewayBillNumber, setEwayBillNumber] = useState<string>('');
+  const [vehicleError, setVehicleError] = useState<string>('');
+  const [kataGross, setKataGross] = useState<number>(42.5);
+  const [kataTare, setKataTare] = useState<number>(14.2);
+  const [skipMissingPhotos, setSkipMissingPhotos] = useState<boolean>(false);
+  const [remarks, setRemarks] = useState<string>('Delivered at site bay. Weight verified on Dharamkanta.');
+
+  // Attachments
+  const [attachments, setAttachments] = useState<GRNAttachments>({});
+  const [, setTimestamps] = useState<AttachmentTimestamps>({});
+  const [activeUploadingSlot, setActiveUploadingSlot] = useState<string | null>(null);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Existing chronological challans for this PO
+  const existingChallansForPO = allChallans.filter((c) => c.po_id === activePO?.id);
+
+  // Editable Lot Inputs for this current Challan
+  const initialLineState = (activePO?.items || []).map((it) => {
+    // Cumulative sent so far
+    let prevSent = 0;
+    existingChallansForPO.forEach((c) => {
+      c.lines.forEach((l) => {
+        if (l.item_name.toLowerCase().includes(it.item_name.toLowerCase())) {
+          prevSent += l.qty_sent_site;
+        }
+      });
+    });
+
+    const defaultSent = Math.max(0, it.quantity - prevSent);
+    const defaultReceived = defaultSent; // default matches sent
+
+    return {
+      po_line_id: it.id,
+      item_name: it.item_name,
+      qty_required_po: it.quantity,
+      qty_received_shop: defaultReceived,
+      qty_sent_site: defaultSent,
+    };
+  });
+
+  const [currentLines, setCurrentLines] = useState(initialLineState);
+
+  // Recalculate lines when PO changes
+  React.useEffect(() => {
+    if (!activePO) return;
+    const t = setTimeout(() => {
+      setSiteToId(activePO.site_id);
+      setSiteFrom(`${activePO.vendor_name} Mill Yard`);
+      const lines = (activePO.items || []).map((it) => {
+        let prevSent = 0;
+        existingChallansForPO.forEach((c) => {
+          c.lines.forEach((l) => {
+            if (l.item_name.toLowerCase().includes(it.item_name.toLowerCase())) {
+              prevSent += l.qty_sent_site;
+            }
+          });
+        });
+        const defaultSent = Math.max(0, it.quantity - prevSent);
+        return {
+          po_line_id: it.id,
+          item_name: it.item_name,
+          qty_required_po: it.quantity,
+          qty_received_shop: defaultSent,
+          qty_sent_site: defaultSent,
+        };
+      });
+      setCurrentLines(lines);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [activePO, existingChallansForPO]);
+
+  const handleLineChange = (index: number, field: 'qty_received_shop' | 'qty_sent_site', val: number) => {
+    setCurrentLines((prev) => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], [field]: val };
+      return copy;
+    });
+  };
+
+  const handleVehicleChange = (val: string) => {
+    setVehicleNumber(val);
+    if (val.trim().length > 4) {
+      const isValid = validateIndianVehicleNumber(val);
+      if (!isValid) {
+        setVehicleError('Invalid Indian registration format (e.g. CG-04-JB-8821)');
+      } else {
+        setVehicleError('');
+      }
+    }
+  };
+
+  const handleFileUpload = async (slot: keyof GRNAttachments, file: File) => {
+    setActiveUploadingSlot(slot);
+    try {
+      const targetSite = sites.find((s) => s.id === siteToId);
+      const siteCode = targetSite ? targetSite.code : 'SITE';
+      const compressedDataUrl = await compressAndWatermarkImage(
+        file,
+        siteCode,
+        siteToId,
+        vehicleNumber || 'CG04'
+      );
+      const uploadedUrl = await uploadDocumentToCloud(compressedDataUrl, {
+        fileName: `challan-${slot}-${vehicleNumber || 'truck'}.jpg`,
+        folder: 'challan-evidence',
+      });
+      setAttachments((prev) => ({ ...prev, [slot]: uploadedUrl }));
+      setTimestamps((prev) => ({ ...prev, [slot]: new Date().toISOString() }));
+    } catch (err) {
+      console.error('Image compression failed:', err);
+    } finally {
+      setActiveUploadingSlot(null);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (!activePO) {
+      setErrorMsg('Please select a valid Purchase Order.');
+      return;
+    }
+
+    if (vehicleNumber.trim().length > 4 && !validateIndianVehicleNumber(vehicleNumber)) {
+      setErrorMsg('Please enter a valid vehicle registration number (e.g. CG-04-JB-8821).');
+      return;
+    }
+
+    if (ewayBillNumber.trim() && !validateIndianEWayBill(ewayBillNumber)) {
+      setErrorMsg('GST E-Way Bill number must be a valid 12-digit numeric code (e.g. 421009881234).');
+      return;
+    }
+
+    const uploadedCount = Object.values(attachments).filter(Boolean).length;
+    if (uploadedCount < 6 && !skipMissingPhotos) {
+      setErrorMsg(`Please upload all 6 mandatory gate proof photos (${uploadedCount}/6 uploaded) or check the emergency dispatch override below.`);
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const targetSite = sites.find((s) => s.id === siteToId);
+      const challanNumber = `CHAL/${activePO.po_number.replace('PO-', '')}/${existingChallansForPO.length + 1}`;
+
+      // Calculate Running Totals per PO line
+      const challanLines: ChallanLine[] = currentLines.map((line, idx) => {
+        // Find previous cumulative sent and received across earlier challans
+        let prevSent = 0;
+        let prevReceived = 0;
+        existingChallansForPO.forEach((c) => {
+          c.lines.forEach((l) => {
+            if (l.item_name.toLowerCase().includes(line.item_name.toLowerCase())) {
+              prevSent += l.qty_sent_site;
+              prevReceived += l.qty_received_shop;
+            }
+          });
+        });
+
+        const cumSent = prevSent + line.qty_sent_site;
+        const cumReceived = prevReceived + line.qty_received_shop;
+        const outstanding = Math.max(0, line.qty_required_po - cumSent);
+        const stock = Math.max(0, cumReceived - cumSent);
+
+        return {
+          id: `cl-${Date.now()}-${idx}`,
+          challan_id: '',
+          po_line_id: line.po_line_id,
+          item_name: line.item_name,
+          qty_received_shop: line.qty_received_shop,
+          qty_required_po: line.qty_required_po,
+          qty_sent_site: line.qty_sent_site,
+          outstanding_qty: outstanding,
+          stock_qty: stock,
+        };
+      });
+
+      const computedNetWeight = Math.max(0, Number((kataGross - kataTare).toFixed(2)));
+      const dispatchedSum = challanLines.reduce((sum, l) => sum + (l.qty_sent_site || 0), 0);
+      const dynamicActualQty = computedNetWeight > 0 ? computedNetWeight : dispatchedSum;
+
+      const challanPayload = {
+        challan_number: challanNumber,
+        po_id: activePO.id,
+        po_number: activePO.po_number,
+        vendor_id: activePO.vendor_id,
+        vendor_name: activePO.vendor_name,
+        site_from_id: 'shop-vendor',
+        site_from_name: siteFrom,
+        site_to_id: siteToId,
+        site_to_name: targetSite ? targetSite.name : activePO.site_name,
+        date: deliveryDate,
+        vehicle_number: formatVehicleNumber(vehicleNumber),
+        eway_bill_number: ewayBillNumber.replace(/\s+/g, '').trim() || undefined,
+        actual_qty: dynamicActualQty,
+        lines: challanLines,
+        attachments,
+        remarks,
+        created_by_id: currentUser.id,
+        created_by_name: currentUser.name,
+      };
+
+      if (!offlineSyncManager.isOnline()) {
+        offlineSyncManager.enqueue('CREATE_CHALLAN', challanPayload);
+      }
+
+      dbStore.addChallan(
+        challanPayload,
+        currentUser.name,
+        currentUser.role
+      );
+
+      try {
+        confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
+      } catch {}
+
+      setIsSubmitting(false);
+      if (onSuccess) onSuccess();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to record Delivery Challan.');
+      setIsSubmitting(false);
+    }
+  };
+
+  const uploadSlots: { key: keyof GRNAttachments; label: string; desc: string }[] = [
+    { key: 'site_slip', label: '1. Site Receiving Slip *', desc: 'Signed site indent' },
+    { key: 'bill', label: '2. Vendor Bill / Challan *', desc: 'Driver tax copy' },
+    { key: 'vehicle_photo_front', label: '3. Vehicle Front View *', desc: 'Visible license plate' },
+    { key: 'vehicle_photo_back', label: '4. Vehicle Back / Cargo *', desc: 'Loaded bed view' },
+    { key: 'weighbridge_parchi', label: '5. Kata Parchi *', desc: 'Gross & Tare slips' },
+    { key: 'receipt_register', label: '6. Receipt Register *', desc: 'Security logbook' },
+  ];
+
+  return (
+    <div className="space-y-4 max-w-4xl mx-auto">
+      {/* Workflow Stepper */}
+      <WorkflowStepper currentStep="challan" />
+
+      <form onSubmit={handleSubmit} className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 text-slate-800 dark:text-slate-100">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#22365A] pb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
+              <Truck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <span>{t('challan_entry_title')}</span>
+                {activePO && (
+                  <span className="text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono">
+                    Against {activePO.po_number}
+                  </span>
+                )}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t('challan_entry_subtitle')}
+              </p>
+            </div>
+          </div>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* Section 1: Header - PO Reference, From & To, Date */}
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3">
+          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+            1. Challan Header &amp; Route Information
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Target PO Reference *
+              </label>
+              <select
+                value={selectedPOId}
+                onChange={(e) => setSelectedPOId(e.target.value)}
+                className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
+                required
+              >
+                {allPOs.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.po_number} ({p.vendor_name})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Site Address From (Shop/Vendor) *
+              </label>
+              <input
+                type="text"
+                value={siteFrom}
+                onChange={(e) => setSiteFrom(e.target.value)}
+                placeholder="e.g. JSPL Mandir Hasaud Yard"
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Site Address To (Destination Site) *
+              </label>
+              <select
+                value={siteToId}
+                onChange={(e) => setSiteToId(e.target.value)}
+                className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                required
+              >
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} - {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Challan Delivery Date *
+              </label>
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                required
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Section 2: Lot Table (One row per lot, chronological running totals) */}
+        <div className="space-y-2">
+          {existingChallansForPO.length > 0 && (
+            <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs space-y-2">
+              <div className="flex items-center justify-between font-bold text-teal-700 dark:text-teal-400">
+                <div className="flex items-center gap-1.5">
+                  <Truck className="w-4 h-4 shrink-0" />
+                  <span>Previous Deliveries on this PO: {existingChallansForPO.length} Challan(s) Already Recorded</span>
+                </div>
+                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-800 dark:text-teal-300 font-bold">
+                  Now Recording Lot #{existingChallansForPO.length + 1}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-[11px]">
+                {existingChallansForPO.map((c, cIdx) => (
+                  <div key={c.id || cIdx} className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{c.challan_number}</span>
+                      <span className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">{c.actual_qty} MT</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center justify-between">
+                      <span>Veh: {c.vehicle_number}</span>
+                      <span>{formatDate(c.date)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              2. Lot Table (Chronological Running Totals)
+            </span>
+            <span className="text-[10px] text-teal-600 dark:text-teal-400 font-mono">
+              Outstanding = Required - Σ Sent • Stock = Σ Rec - Σ Sent
+            </span>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 dark:border-[#22365A] rounded-xl shadow-sm">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-100 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+                <tr>
+                  <th className="p-2.5 font-bold">Item Description</th>
+                  <th className="p-2.5 font-bold text-right">Required (PO)</th>
+                  <th className="p-2.5 font-bold text-right">Rec. From Shop</th>
+                  <th className="p-2.5 font-bold text-right">Sent to Site</th>
+                  <th className="p-2.5 font-bold text-right">Outstanding</th>
+                  <th className="p-2.5 font-bold text-right">Stock</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {currentLines.map((line, idx) => {
+                  let prevSent = 0;
+                  let prevReceived = 0;
+                  existingChallansForPO.forEach((c) => {
+                    c.lines.forEach((l) => {
+                      if (l.item_name.toLowerCase().includes(line.item_name.toLowerCase())) {
+                        prevSent += l.qty_sent_site;
+                        prevReceived += l.qty_received_shop;
+                      }
+                    });
+                  });
+
+                  const cumulativeSent = prevSent + (line.qty_sent_site || 0);
+                  const cumulativeRec = prevReceived + (line.qty_received_shop || 0);
+                  const outstanding = Math.max(0, line.qty_required_po - cumulativeSent);
+                  const stock = Math.max(0, cumulativeRec - cumulativeSent);
+
+                  return (
+                    <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">
+                        {line.item_name}
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
+                        {line.qty_required_po}
+                      </td>
+                      <td className="p-2.5 text-right">
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          value={line.qty_received_shop}
+                          onChange={(e) =>
+                            handleLineChange(idx, 'qty_received_shop', parseFloat(e.target.value) || 0)
+                          }
+                          className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-teal-600 dark:text-teal-400"
+                        />
+                      </td>
+                      <td className="p-2.5 text-right">
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          value={line.qty_sent_site}
+                          onChange={(e) =>
+                            handleLineChange(idx, 'qty_sent_site', parseFloat(e.target.value) || 0)
+                          }
+                          className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-blue-600 dark:text-blue-400"
+                        />
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold">
+                        <span className={outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'}>
+                          {outstanding.toFixed(1)}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-teal-500">
+                        {stock.toFixed(1)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Section 3: Receiving Details - Vehicle, Weights & Remarks */}
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Vehicle Number *
+            </label>
+            <input
+              type="text"
+              value={vehicleNumber}
+              onChange={(e) => handleVehicleChange(e.target.value)}
+              placeholder="CG-04-JB-8821"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold uppercase"
+              required
+            />
+            {vehicleError && <p className="text-[10px] text-rose-500 mt-1">{vehicleError}</p>}
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Kata Gross Weight (MT)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              value={kataGross}
+              onChange={(e) => setKataGross(parseFloat(e.target.value) || 0)}
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Kata Tare Weight (MT)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              value={kataTare}
+              onChange={(e) => setKataTare(parseFloat(e.target.value) || 0)}
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Net Weighed Qty (MT)
+            </label>
+            <div className="h-10 px-3 rounded-xl border border-teal-500/30 bg-teal-500/10 flex items-center justify-between font-bold text-teal-700 dark:text-teal-300">
+              <span>{Math.max(0, kataGross - kataTare).toFixed(2)} MT</span>
+              <Scale className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              GST E-Way Bill No. (Optional)
+            </label>
+            <input
+              type="text"
+              value={ewayBillNumber}
+              onChange={(e) => setEwayBillNumber(e.target.value)}
+              placeholder="e.g. 421009881234"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs"
+            />
+          </div>
+        </div>
+
+        {/* Section 4: 6 Mandatory Image Attachments */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              4. Photographic Gate Proofs (6 Mandatory Angles)
+            </label>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+              {Object.values(attachments).filter(Boolean).length} / 6 Uploaded
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+            {uploadSlots.map((slot) => {
+              const photoUrl = attachments[slot.key];
+              const hasFile = Boolean(photoUrl);
+              const isUploading = activeUploadingSlot === slot.key;
+
+              return (
+                <div
+                  key={slot.key}
+                  className={`p-2 rounded-xl border text-center transition-all relative ${
+                    hasFile
+                      ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                      : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-500 hover:border-teal-500'
+                  }`}
+                >
+                  <span className="text-[10px] font-bold block truncate mb-1.5">{slot.label}</span>
+                  <div className="flex flex-col items-center justify-center min-h-[52px]">
+                    {hasFile && photoUrl ? (
+                      <div className="relative group w-full flex flex-col items-center gap-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={photoUrl}
+                          alt={slot.label}
+                          onClick={() =>
+                            openLightbox({ url: photoUrl, title: `${activePO?.po_number || 'Challan'} • ${slot.label}` })
+                          }
+                          className="w-12 h-12 rounded-lg object-cover border border-emerald-500/40 cursor-pointer hover:scale-105 transition-transform"
+                        />
+                        <div className="flex items-center gap-1 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openLightbox({ url: photoUrl, title: `${activePO?.po_number || 'Challan'} • ${slot.label}` })
+                            }
+                            className="text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5 font-semibold"
+                          >
+                            <Eye className="w-3 h-3" /> View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAttachments((prev) => {
+                                const next = { ...prev };
+                                delete next[slot.key];
+                                return next;
+                              })
+                            }
+                            className="text-rose-500 hover:text-rose-700 ml-1"
+                            title="Remove photo"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : isUploading ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-teal-500" />
+                    ) : (
+                      <label className="cursor-pointer flex flex-col items-center gap-1">
+                        <Upload className="w-5 h-5 text-slate-400 hover:text-teal-500" />
+                        <span className="text-[9px] text-slate-400">{slot.desc}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={(e) => {
+                            if (e.target.files?.[0]) handleFileUpload(slot.key, e.target.files[0]);
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {Object.values(attachments).filter(Boolean).length < 6 && (
+            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={skipMissingPhotos}
+                onChange={(e) => setSkipMissingPhotos(e.target.checked)}
+                className="rounded border-amber-500 text-amber-600"
+              />
+              <span className="font-semibold">
+                Allow emergency site dispatch without all 6 gate photos (requires audit remark)
+              </span>
+            </label>
+          )}
+        </div>
+
+        {/* Remarks */}
+        <div>
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+            Receiving Remarks
+          </label>
+          <input
+            type="text"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+            placeholder="Gate inspection & weighbridge notes"
+          />
+        </div>
+
+        {/* Submit Button */}
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#22365A]">
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="px-6 py-2.5 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 shadow-md transition-all active:scale-95 flex items-center gap-1.5"
+          >
+            <span>{t('save_challan')}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+

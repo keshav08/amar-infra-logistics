@@ -19,19 +19,22 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('dark');
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-      const initialTheme: Theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
-      setThemeState(initialTheme);
-      const root = document.documentElement;
-      if (initialTheme === 'dark') {
-        root.classList.add('dark');
-      } else {
-        root.classList.remove('dark');
+    const t = setTimeout(() => {
+      try {
+        const stored = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
+        const initialTheme: Theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+        setThemeState(initialTheme);
+        const root = document.documentElement;
+        if (initialTheme === 'dark') {
+          root.classList.add('dark');
+        } else {
+          root.classList.remove('dark');
+        }
+      } catch {
+        document.documentElement.classList.add('dark');
       }
-    } catch {
-      document.documentElement.classList.add('dark');
-    }
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const setTheme = (newTheme: Theme) => {

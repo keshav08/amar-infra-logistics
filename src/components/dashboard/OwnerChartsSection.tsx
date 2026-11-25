@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, {} from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -17,15 +17,42 @@ import {
   Legend,
 } from 'recharts';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatINR } from '@/lib/utils';
 import {
   BarChart3,
   PieChart as PieIcon,
   TrendingUp,
   Clock,
   Layers,
-  Calendar,
 } from 'lucide-react';
+
+interface ChartTooltipPayloadEntry {
+  name?: string;
+  value?: string | number;
+}
+
+function CustomTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: ChartTooltipPayloadEntry[];
+  label?: string;
+}) {
+  if (active && payload && payload.length) {
+    return (
+      <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl shadow-xl text-xs text-slate-100">
+        <p className="font-bold text-amber-400">{label}</p>
+        {payload.map((p, idx) => (
+          <p key={idx} className="text-slate-300">
+            {p.name}: <strong className="text-white">{p.value}</strong>
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return null;
+}
 
 export function OwnerChartsSection() {
   const { t } = useLanguage();
@@ -35,7 +62,7 @@ export function OwnerChartsSection() {
     { name: 'CG3 Flyover', spend: 218.0, budget: 320.0 },
     { name: 'ODI Highway', spend: 142.5, budget: 250.0 },
     { name: 'RJN Bypass', spend: 94.2, budget: 180.0 },
-    { name: 'Narayanpur', spend: 71.5, budget: 150.0 },
+    { name: 'NRP Road', spend: 71.5, budget: 150.0 },
     { name: 'Kodwa Solar', spend: 48.3, budget: 120.0 },
   ];
 
@@ -47,15 +74,6 @@ export function OwnerChartsSection() {
     { name: 'Gitti / Aggregate', value: 65.8, color: '#8b5cf6' }, // purple-500
     { name: 'Bitumen VG-30', value: 54.2, color: '#ec4899' }, // pink-500
     { name: 'Others / Spares', value: 48.6, color: '#64748b' }, // slate-500
-  ];
-
-  // Vendor Spend Distribution
-  const vendorSpendData = [
-    { vendor: 'JSPL Steel', amount: 245.5 },
-    { vendor: 'UltraTech Cement', amount: 168.0 },
-    { vendor: 'IOCL POL Depot', amount: 92.4 },
-    { vendor: 'Maa Chandi Crushers', amount: 65.8 },
-    { vendor: 'Bharat Bitumen', amount: 54.2 },
   ];
 
   // Material Price Trends over past 6 months (Steel ₹/MT & Cement ₹/Bag)
@@ -83,22 +101,6 @@ export function OwnerChartsSection() {
     { bucket: '31 - 60 Days', amount: 18.2, color: '#f59e0b' },
     { bucket: '60+ Days (Overdue)', amount: 6.5, color: '#f43f5e' },
   ];
-
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl shadow-xl text-xs text-slate-100">
-          <p className="font-bold text-amber-400">{label}</p>
-          {payload.map((p: any, idx: number) => (
-            <p key={idx} className="text-slate-300">
-              {p.name}: <strong className="text-white">{p.value}</strong>
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
 
   return (
     <div className="space-y-4">
@@ -160,7 +162,7 @@ export function OwnerChartsSection() {
                   ))}
                 </Pie>
                 <Tooltip
-                  formatter={(value: any) => [`₹${value} Lakhs`, 'Spend']}
+                  formatter={(value) => [`₹${value ?? 0} Lakhs`, 'Spend']}
                   contentStyle={{ backgroundColor: '#020617', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px', color: '#fff' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '6px' }} />
@@ -235,7 +237,7 @@ export function OwnerChartsSection() {
                 <XAxis type="number" stroke="#64748b" fontSize={10} tickLine={false} />
                 <YAxis type="category" dataKey="bucket" stroke="#64748b" fontSize={9} tickLine={false} />
                 <Tooltip
-                  formatter={(val: any) => [`₹${val} Lakhs`, 'Payable']}
+                  formatter={(val) => [`₹${val ?? 0} Lakhs`, 'Payable']}
                   contentStyle={{ backgroundColor: '#020617', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px', color: '#fff' }}
                 />
                 <Bar dataKey="amount" name="Payables" radius={[0, 6, 6, 0]}>

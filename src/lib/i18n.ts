@@ -76,7 +76,7 @@ export const translations = {
     voice_start: 'Tap to Record Voice Note',
     voice_stop: 'Stop Recording',
     voice_recorded: 'Voice note captured. Transcribing note...',
-    steel_tmt_breakdown: 'Steel TMT Rebar Grid (Fe 550D)',
+    steel_tmt_breakdown: 'Steel TMT Grid (10/12/16/20mm)',
     tmt_10mm: '10 mm (Tons)',
     tmt_12mm: '12 mm (Tons)',
     tmt_16mm: '16 mm (Tons)',
@@ -192,7 +192,20 @@ export const translations = {
     notification_center: 'Notifications',
     new_request_arrived: 'New Site Requirement Raised',
     new_grn_arrived: 'Material Delivered at Site',
-    payment_ready: 'Payment Approval Required'
+    payment_ready: 'Payment Approval Required',
+
+    // Challan & Operational Views
+    challan_entry_title: 'Challan (Delivery) Entry',
+    challan_entry_subtitle: 'Lot delivery table with automatic stock and outstanding tracking',
+    save_challan: 'Save Delivery Challan',
+    tab_site_wise: '1. Site Wise',
+    tab_material_wise: '2. Material Wise',
+    tab_creditors_wise: '3. O/s Balances (Creditors)',
+    sites_overview_title: 'Construction Sites Overview',
+    grn_list_title: 'Goods Receipt Notes & Gate Evidence',
+    admin_settings_title: 'Site, Vendor & Governance Setup',
+    install_app: 'Install App',
+    enable_alerts: 'Push Alerts',
   },
   hi: {
     // Brand & General
@@ -268,7 +281,7 @@ export const translations = {
     voice_start: 'वॉयस नोट रिकॉर्ड करने के लिए दबाएं',
     voice_stop: 'रिकॉर्डिंग रोकें',
     voice_recorded: 'आवाज दर्ज हो गई है। ट्रांसक्राइब किया जा रहा है...',
-    steel_tmt_breakdown: 'सरिया TMT ग्रिड विवरण (Fe 550D)',
+    steel_tmt_breakdown: 'सरिया TMT ग्रिड विवरण (10/12/16/20mm)',
     tmt_10mm: '10 mm (टन)',
     tmt_12mm: '12 mm (टन)',
     tmt_16mm: '16 mm (टन)',
@@ -384,7 +397,20 @@ export const translations = {
     notification_center: 'सूचनाएं',
     new_request_arrived: 'नई साइट सामग्री मांग आई है',
     new_grn_arrived: 'साइट पर नया माल प्राप्त हुआ',
-    payment_ready: 'भुगतान अनुमोदन की आवश्यकता है'
+    payment_ready: 'भुगतान अनुमोदन की आवश्यकता है',
+
+    // Challan & Operational Views
+    challan_entry_title: 'चालान (डिलीवरी) प्रविष्टि',
+    challan_entry_subtitle: 'लॉट डिलीवरी तालिका व स्वचालित स्टॉक एवं शेष ट्रैकिंग',
+    save_challan: 'डिलीवरी चालान सुरक्षित करें',
+    tab_site_wise: '1. साइट अनुसार',
+    tab_material_wise: '2. सामग्री अनुसार',
+    tab_creditors_wise: '3. बकाया भुगतान (क्रेडिटर्स)',
+    sites_overview_title: 'निर्माण साइटों का विवरण',
+    grn_list_title: 'माल प्राप्ति नोट (GRN) एवं गेट प्रमाण',
+    admin_settings_title: 'साइट, वेंडर एवं नीति प्रबंधन',
+    install_app: 'ऐप इंस्टॉल करें',
+    enable_alerts: 'पुश अलर्ट',
   }
 };
 

@@ -2,32 +2,26 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
-import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, playChime } from '@/lib/utils';
+import { offlineSyncManager } from '@/lib/offline-sync';
 import { StockLedgerEntry, DieselConsumptionEntry } from '@/types';
 import {
   Fuel,
   PackageCheck,
-  AlertTriangle,
   Plus,
-  Truck,
   TrendingDown,
-  Building,
-  CheckCircle2,
-  Calendar,
   X,
+  ArrowLeft,
   Gauge,
-  Layers,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 
 interface ConsumptionModuleProps {
   selectedSiteId?: string;
 }
 
 export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
-  const { currentUser } = useAuth();
   const { t } = useLanguage();
 
   const sites = dbStore.getSites();
@@ -35,10 +29,17 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
   const dieselLogs = dbStore.getDieselLogs(selectedSiteId);
 
   // Tab switcher inside consumption module
-  const [activeSubTab, setActiveSubTab] = useState<'stock' | 'diesel' | 'budget'>('stock');
+  const [activeSubTab, setActiveSubTab] = useState<'stock' | 'wastage' | 'diesel' | 'budget'>('stock');
 
   // Diesel Log Entry Form Modal
   const [showDieselModal, setShowDieselModal] = useState(false);
+
+  useModalDismiss({
+    isOpen: showDieselModal,
+    onDismiss: () => setShowDieselModal(false),
+    modalId: 'diesel-log-modal',
+    priority: 15,
+  });
   const [dieselSiteId, setDieselSiteId] = useState(
     selectedSiteId && selectedSiteId !== 'all' ? selectedSiteId : sites[0]?.id || ''
   );
@@ -56,7 +57,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
     const selectedSite = sites.find((s) => s.id === dieselSiteId) || sites[0];
     const efficiency = Number((hoursOrKm > 0 ? litresFilled / hoursOrKm : 0).toFixed(2));
 
-    dbStore.addDieselLog({
+    const createdLog = dbStore.addDieselLog({
       site_id: selectedSite.id,
       site_name: selectedSite.name,
       vehicle_or_machine_id: vehicleId,
@@ -70,6 +71,10 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
       kmpl_or_lph: efficiency,
       fuel_type: fuelType,
     });
+
+    if (!offlineSyncManager.isOnline()) {
+      offlineSyncManager.enqueue('CREATE_DIESEL_LOG', createdLog);
+    }
 
     playChime('success');
     setShowDieselModal(false);
@@ -91,12 +96,23 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                 </div>
                 <h4 className="font-bold text-sm text-slate-100">Log Equipment Fuel Fill</h4>
               </div>
-              <button
-                onClick={() => setShowDieselModal(false)}
-                className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowDieselModal(false)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  onClick={() => setShowDieselModal(false)}
+                  className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
+                  title="Close (Esc)"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleAddDieselLog} className="space-y-3">
@@ -120,7 +136,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   <label className="block text-slate-400 mb-1">Fuel Type</label>
                   <select
                     value={fuelType}
-                    onChange={(e) => setFuelType(e.target.value as any)}
+                    onChange={(e) => setFuelType(e.target.value as 'Diesel' | 'LDO')}
                     className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-2 text-slate-100"
                   >
                     <option value="Diesel">High Speed Diesel (HSD)</option>
@@ -131,7 +147,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   <label className="block text-slate-400 mb-1">Equipment Type</label>
                   <select
                     value={vehicleType}
-                    onChange={(e) => setVehicleType(e.target.value as any)}
+                    onChange={(e) => setVehicleType(e.target.value as DieselConsumptionEntry['vehicle_type'])}
                     className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-2 text-slate-100"
                   >
                     <option value="Excavator">Excavator</option>
@@ -244,6 +260,18 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
         >
           <PackageCheck className="w-3.5 h-3.5 shrink-0" />
           <span>Stock Ledger</span>
+        </button>
+
+        <button
+          onClick={() => setActiveSubTab('wastage')}
+          className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 min-h-[40px] whitespace-nowrap ${
+            activeSubTab === 'wastage'
+              ? 'bg-amber-500 text-slate-950 shadow'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <TrendingDown className="w-3.5 h-3.5 shrink-0" />
+          <span>Wastage &amp; Variance</span>
         </button>
 
         <button
@@ -495,6 +523,82 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: MATERIAL WASTAGE & VARIANCE RECONCILIATION */}
+      {activeSubTab === 'wastage' && (
+        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-100">
+                Material Consumption, Pilferage &amp; Wastage Reconciliation
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Tracks Received Stock vs Theoretical Milestone Usage &amp; Standard Wastage Allowance (3%)
+              </p>
+            </div>
+            <span className="text-[10px] px-2.5 py-1 rounded-full bg-teal-500/15 text-teal-400 border border-teal-500/30 font-bold">
+              Automated Site Audit
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {stockLedger.map((entry: StockLedgerEntry) => {
+              const totalAvailable = entry.opening_stock + entry.received_qty;
+              const expectedBurn = Number((entry.issued_qty * 0.97).toFixed(2));
+              const varianceUnits = Number((entry.issued_qty - expectedBurn).toFixed(2));
+              const variancePct =
+                totalAvailable > 0 ? Number(((varianceUnits / totalAvailable) * 100).toFixed(1)) : 0;
+              const isHighWastage = variancePct > 3.0;
+
+              return (
+                <div
+                  key={entry.id}
+                  className={`p-3.5 rounded-2xl bg-slate-950 border space-y-2 ${
+                    isHighWastage ? 'border-rose-500/40' : 'border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-slate-100 text-xs block">{entry.item_name}</span>
+                      <span className="text-[10px] text-slate-400">{entry.site_name}</span>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        isHighWastage
+                          ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                          : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                      }`}
+                    >
+                      {variancePct}% Variance {isHighWastage ? '(Investigate)' : '(Within 3%)'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-[11px] pt-1">
+                    <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[9px] text-slate-400 block">Received Pool</span>
+                      <span className="font-bold text-slate-200">
+                        {totalAvailable.toFixed(1)} {entry.unit}
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[9px] text-slate-400 block">Issued to Works</span>
+                      <span className="font-bold text-amber-400">
+                        {entry.issued_qty.toFixed(1)} {entry.unit}
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[9px] text-slate-400 block">Closing Stock</span>
+                      <span className="font-bold text-teal-400">
+                        {entry.closing_stock.toFixed(1)} {entry.unit}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

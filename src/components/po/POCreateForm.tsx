@@ -4,24 +4,18 @@ import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { SiteRequirement, POLineItem, SteelQuantities, VendorMaster } from '@/types';
-import { formatINR, playChime } from '@/lib/utils';
+import { SiteRequirement, POLineItem } from '@/types';
+import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVariance } from '@/lib/utils';
 import { generatePOPDF } from '@/lib/pdf-generator';
 import {
   FileSpreadsheet,
   Plus,
   Trash2,
-  Calendar,
-  Building,
-  User,
-  Phone,
-  Truck,
-  CheckCircle2,
-  Download,
-  Share2,
   X,
   AlertCircle,
   Loader2,
+  ClipboardList,
+  Banknote,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -38,19 +32,30 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   const sites = dbStore.getSites();
   const vendors = dbStore.getVendors();
   const itemsMaster = dbStore.getItems();
+  const allRequirements = dbStore.getRequirements();
   const advancePayments = dbStore.getAdvancePayments();
 
-  // Find linked advance payment if any
-  const linkedAdvance = sourceRequirement
+  // Active requirement selection state
+  const [selectedReqId, setSelectedReqId] = useState<string>(
+    sourceRequirement?.id || allRequirements[0]?.id || ''
+  );
+
+  const activeRequirement =
+    (sourceRequirement && sourceRequirement.id === selectedReqId
+      ? sourceRequirement
+      : allRequirements.find((r) => r.id === selectedReqId)) || allRequirements[0];
+
+  // Find linked advance payment for the active requirement if any
+  const linkedAdvance = activeRequirement
     ? advancePayments.find(
-        (a) => a.requirement_id === sourceRequirement.id && a.status === 'Paid'
+        (a) => a.requirement_id === activeRequirement.id && a.status === 'Paid'
       )
     : undefined;
   const advanceAmount = linkedAdvance ? linkedAdvance.amount : 0;
 
-  // Selected Site
-  const initialSite = sourceRequirement
-    ? sites.find((s) => s.id === sourceRequirement.site_id) || sites[0]
+  // Selected Site (defaults to the requirement's site)
+  const initialSite = activeRequirement
+    ? sites.find((s) => s.id === activeRequirement.site_id) || sites[0]
     : sites[0];
 
   const [siteId, setSiteId] = useState<string>(initialSite?.id || '');
@@ -74,47 +79,105 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   );
   const [remarks, setRemarks] = useState<string>('Priority project milestone delivery.');
 
-  // Cart of Line Items
-  const initialItems: POLineItem[] = sourceRequirement
-    ? [
-        {
-          id: 'item-1',
-          item_name: sourceRequirement.item_category,
-          specifications: sourceRequirement.steel_details
-            ? `TMT Fe 550D Grid (${sourceRequirement.steel_details.total_ton} Tons)`
-            : sourceRequirement.item_details?.description || 'Standard Spec',
-          quantity: sourceRequirement.steel_details
-            ? sourceRequirement.steel_details.total_ton
-            : sourceRequirement.item_details?.quantity || 10,
-          unit: sourceRequirement.steel_details ? 'MT' : sourceRequirement.item_details?.unit || 'Nos',
-          rate: sourceRequirement.steel_details ? 57800 : 385,
-          gst_percent: sourceRequirement.item_category === 'Diesel' ? 0 : 18,
-          amount: sourceRequirement.steel_details
-            ? Math.round(sourceRequirement.steel_details.total_ton * 57800)
-            : Math.round((sourceRequirement.item_details?.quantity || 10) * 385),
-          freight_amount: 15000,
-          steel_breakdown: sourceRequirement.steel_details,
-        },
-      ]
-    : [
-        {
-          id: 'item-1',
-          item_name: 'OPC 53 Grade Cement',
-          specifications: 'Standard 50kg Bags',
-          quantity: 500,
-          unit: 'Bags',
-          rate: 380,
-          gst_percent: 18,
-          amount: 190000,
-          freight_amount: 8000,
-        },
-      ];
+  // Helper to build line items matching a requirement (handles single and multi-category requirements)
+  const buildLineItemsForReq = (req: SiteRequirement): POLineItem[] => {
+    if (!req) return [];
+    if (req.items && req.items.length > 0) {
+      return req.items.map((it, idx) => {
+        const isSteel = it.category === 'Steel' && !!it.steel_details;
+        const qty = isSteel ? it.steel_details!.total_ton : it.quantity || 10;
+        const unit = isSteel ? 'MT' : it.unit || 'Nos';
+        const rate = isSteel ? 57800 : it.category === 'Diesel' ? 92.1 : it.category === 'Cement' ? 385 : it.category === 'Gitti' ? 850 : 550;
+        const gst = it.category === 'Diesel' ? 0 : 18;
+        return {
+          id: `item-${idx + 1}`,
+          item_name: it.item_name || it.category,
+          specifications: isSteel
+            ? `TMT Steel Grid (${it.steel_details!.total_ton} Tons)`
+            : it.specs_or_description || `${it.category} Standard Spec`,
+          quantity: qty,
+          unit,
+          rate,
+          gst_percent: gst,
+          amount: Math.round(qty * rate),
+          freight_amount: isSteel ? 15000 : 8000,
+          steel_breakdown: it.steel_details,
+        };
+      });
+    }
 
-  const [lineItems, setLineItems] = useState<POLineItem[]>(initialItems);
+    return [
+      {
+        id: 'item-1',
+        item_name: req.item_category,
+        specifications: req.steel_details
+          ? `TMT Steel Grid (${req.steel_details.total_ton} Tons)`
+          : req.item_details?.description || `${req.item_category} Standard Spec`,
+        quantity: req.steel_details
+          ? req.steel_details.total_ton
+          : req.item_details?.quantity || 10,
+        unit: req.steel_details ? 'MT' : req.item_details?.unit || 'Nos',
+        rate: req.steel_details ? 57800 : req.item_category === 'Diesel' ? 92.1 : 385,
+        gst_percent: req.item_category === 'Diesel' ? 0 : 18,
+        amount: req.steel_details
+          ? Math.round(req.steel_details.total_ton * 57800)
+          : req.item_category === 'Diesel'
+          ? Math.round((req.item_details?.quantity || 10) * 92.1)
+          : Math.round((req.item_details?.quantity || 10) * 385),
+        freight_amount: req.steel_details ? 15000 : 8000,
+        steel_breakdown: req.steel_details,
+      },
+    ];
+  };
+
+  const [lineItems, setLineItems] = useState<POLineItem[]>(buildLineItemsForReq(activeRequirement));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Handle site change
+  // If no requirements exist in the system, enforce business policy: PO cannot exist without a requirement
+  if (allRequirements.length === 0) {
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center space-y-4 max-w-lg mx-auto">
+        <AlertCircle className="w-12 h-12 text-amber-500 mx-auto" />
+        <h3 className="text-base font-bold text-white">No Material Requirements Found</h3>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          Under <strong>Amar Infra</strong> operational policy, every Purchase Order must always be issued against an approved site material requirement.
+        </p>
+        <p className="text-xs text-slate-500">
+          Please have the site engineer raise a requirement or check your approvals first.
+        </p>
+        {onCancel && (
+          <button
+            onClick={onCancel}
+            className="px-5 py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-white hover:bg-slate-700 transition-colors"
+          >
+            Go Back
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // Handle switching requirement
+  const handleSelectRequirement = (newReqId: string) => {
+    setSelectedReqId(newReqId);
+    const req = allRequirements.find((r) => r.id === newReqId);
+    if (!req) return;
+
+    // Auto-update site details
+    const matchedSite = sites.find((s) => s.id === req.site_id);
+    if (matchedSite) {
+      setSiteId(matchedSite.id);
+      setSiteAddress(matchedSite.address);
+      setInchargeName(matchedSite.incharge_name);
+      setInchargeMobile(matchedSite.incharge_phone);
+    }
+
+    // Auto-populate line items from requirement
+    setLineItems(buildLineItemsForReq(req));
+  };
+
+  // Handle manual site change
   const handleSiteChange = (newSiteId: string) => {
     setSiteId(newSiteId);
     const matched = sites.find((s) => s.id === newSiteId);
@@ -193,6 +256,11 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     e.preventDefault();
     setErrorMsg('');
 
+    if (!activeRequirement || !selectedReqId) {
+      setErrorMsg('Under Amar Infra operational policy, every Purchase Order must be issued against an approved site material requirement.');
+      return;
+    }
+
     const selectedVendor = vendors.find((v) => v.id === vendorId);
     const selectedSite = sites.find((s) => s.id === siteId);
 
@@ -211,7 +279,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     try {
       const newPO = dbStore.createPO(
         {
-          requirement_id: sourceRequirement?.id || '',
+          requirement_id: activeRequirement.id,
           site_id: selectedSite.id,
           site_name: selectedSite.name,
           site_address: siteAddress,
@@ -361,7 +429,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
         </div>
       )}
 
-      {/* Header */}
+      {/* Form Header */}
       <div className="flex items-center justify-between pb-4 border-b border-slate-800">
         <div className="flex items-center gap-2.5">
           <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-500">
@@ -370,9 +438,9 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base sm:text-lg font-bold text-slate-100">{t('create_po')}</h2>
-              {sourceRequirement && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  Ref: {sourceRequirement.id}
+              {activeRequirement && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold">
+                  Against: {activeRequirement.id}
                 </span>
               )}
             </div>
@@ -399,10 +467,73 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         )}
 
-        {/* Site Details Card */}
+        {/* STEP 1: MANDATORY SOURCE MATERIAL REQUIREMENT SELECTOR */}
+        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="font-extrabold text-amber-400 text-xs flex items-center gap-1.5 uppercase tracking-wide">
+              <ClipboardList className="w-4 h-4 text-amber-400" />
+              <span>1. Target Material Requirement (Mandatory) *</span>
+            </span>
+            {activeRequirement && (
+              <span
+                className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
+                  activeRequirement.status === 'Approved'
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                }`}
+              >
+                {activeRequirement.status === 'Approved' ? '✓ Director Approved' : activeRequirement.status}
+              </span>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-slate-300 mb-1 text-[11px] font-semibold">
+              Select Requirement to Order Against *
+            </label>
+            <select
+              value={selectedReqId}
+              onChange={(e) => handleSelectRequirement(e.target.value)}
+              className="w-full h-11 rounded-xl bg-slate-950 border border-amber-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-amber-400 cursor-pointer"
+              required
+            >
+              {allRequirements.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.id} • {r.site_name} • {r.item_category} [{r.status}] (Requested by: {r.requested_by_name})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {activeRequirement && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-300 border-t border-amber-500/20">
+              <span>
+                Site: <strong className="text-white">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-300">{activeRequirement.item_category}</strong>
+              </span>
+              <span>
+                Required by: <strong className="text-slate-200">{formatDate(activeRequirement.required_by_date)}</strong>
+              </span>
+            </div>
+          )}
+
+          {/* Advance Payment Notice if already disbursed */}
+          {linkedAdvance && (
+            <div className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-300 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-1.5 font-bold">
+                <Banknote className="w-4 h-4 text-purple-400" />
+                <span>Advance Disbursed: {formatINR(linkedAdvance.amount)} (UTR: {linkedAdvance.utr_reference})</span>
+              </div>
+              <span className="text-[10px] text-purple-300/80 bg-purple-500/20 px-2 py-0.5 rounded font-bold">
+                Auto-Deducted from PO
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* STEP 2: SITE DELIVERY DESTINATION & INCHARGE */}
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
           <span className="font-bold text-amber-400 block text-xs">
-            1. Site Delivery Destination & Incharge
+            2. Site Delivery Destination & Incharge
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -454,10 +585,10 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         </div>
 
-        {/* Vendor Selection Card */}
+        {/* STEP 3: VENDOR SELECTION */}
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-amber-400 text-xs">2. Supplier / Vendor Party</span>
+            <span className="font-bold text-amber-400 text-xs">3. Supplier / Vendor Party</span>
             <button
               type="button"
               onClick={() => setShowAddVendorModal(true)}
@@ -484,7 +615,20 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">GSTIN & Contact</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-slate-400">GSTIN & Contact</label>
+                {selectedVendor?.gstin && (
+                  <span
+                    className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                      validateIndianGSTIN(selectedVendor.gstin)
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {validateIndianGSTIN(selectedVendor.gstin) ? 'Valid 15-Digit GSTIN ✓' : 'Check GSTIN Format'}
+                  </span>
+                )}
+              </div>
               <input
                 type="text"
                 disabled
@@ -507,10 +651,10 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           )}
         </div>
 
-        {/* Material Items Cart */}
+        {/* STEP 4: MATERIAL ITEMS CART */}
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-amber-400 text-xs">3. Material Line Items (Cart)</span>
+            <span className="font-bold text-amber-400 text-xs">4. Material Line Items (Cart)</span>
             <button
               type="button"
               onClick={addLineItem}
@@ -615,6 +759,23 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                     />
                   </div>
                 </div>
+                {(() => {
+                  const matchedMaster = itemsMaster.find((m) =>
+                    item.item_name.toLowerCase().includes(m.name.toLowerCase()) ||
+                    item.item_name.toLowerCase().includes(m.category.toLowerCase())
+                  );
+                  const baseline = matchedMaster?.typical_rate || selectedVendor?.last_rates?.[0]?.rate || 0;
+                  const variance = calculateRateVariance(item.rate, baseline, 10);
+                  if (!variance.isHighVariance) return null;
+                  return (
+                    <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-300 flex items-center gap-1.5 font-semibold">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>
+                        Rate Variance Alert: Quoted rate ₹{item.rate.toLocaleString('en-IN')} is +{variance.variancePct}% above typical baseline (₹{baseline.toLocaleString('en-IN')}).
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>
@@ -653,7 +814,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         </div>
 
-        {/* Expected Delivery Date & Remarks */}
+        {/* STEP 5: EXPECTED DELIVERY & REMARKS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-slate-400 mb-1">{t('delivery_date')} *</label>
@@ -663,7 +824,8 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               onChange={(e) => setDeliveryDate(e.target.value)}
               className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500"
               required
-            />
+            >
+            </input>
           </div>
           <div>
             <label className="block text-slate-400 mb-1">Remarks / Dispatch Notes</label>
@@ -676,7 +838,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         </div>
 
-        {/* Terms and Conditions */}
+        {/* STEP 6: TERMS & CONDITIONS */}
         <div>
           <label className="block text-slate-400 mb-1">{t('terms_conditions')}</label>
           <textarea
@@ -691,7 +853,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full py-3.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm uppercase tracking-wider shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 min-h-[48px]"
+          className="w-full py-3.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm uppercase tracking-wider shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 min-h-[48px] active:scale-95"
         >
           {isSubmitting ? (
             <>
@@ -701,7 +863,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           ) : (
             <>
               <FileSpreadsheet className="w-5 h-5 stroke-[2.5]" />
-              <span>Issue PO & Download PDF</span>
+              <span>Issue Purchase Order (Linked to {activeRequirement.id})</span>
             </>
           )}
         </button>

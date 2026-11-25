@@ -1,0 +1,286 @@
+'use client';
+
+import React, { useState } from 'react';
+import { dbStore } from '@/lib/db-store';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import {
+  Clock,
+  Search,
+  Send,
+} from 'lucide-react';
+
+interface POOutstandingViewProps {
+  onSelectPO?: (poId: string) => void;
+}
+
+export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
+  const { isDateInRange } = usePeriodFilter();
+
+  const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
+  const [selectedParty, setSelectedParty] = useState<string>('all');
+  const [selectedItem, setSelectedItem] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [reminderSentMap, setReminderSentMap] = useState<Record<string, boolean>>({});
+
+  const sites = dbStore.getSites();
+  const allPOs = dbStore.getPOs();
+  const allChallans = dbStore.getChallans();
+
+  // Calculate pending-to-send items grouped by PO line
+  interface OutstandingRow {
+    poId: string;
+    poNumber: string;
+    siteId: string;
+    siteName: string;
+    vendorId: string;
+    vendorName: string;
+    itemName: string;
+    unit: string;
+    requiredQty: number;
+    cumulativeSentQty: number;
+    outstandingQty: number;
+    stockQty: number;
+    poDate: string;
+  }
+
+  const outstandingRows: OutstandingRow[] = [];
+
+  allPOs.forEach((po) => {
+    if (po.status === 'Cancelled') return;
+    if (!isDateInRange(po.created_at)) return;
+
+    const poChallans = allChallans.filter((c) => c.po_id === po.id);
+
+    po.items.forEach((item) => {
+      let sent = 0;
+      let rec = 0;
+      poChallans.forEach((c) => {
+        c.lines.forEach((l) => {
+          if (l.item_name.toLowerCase().includes(item.item_name.toLowerCase())) {
+            sent += l.qty_sent_site;
+            rec += l.qty_received_shop;
+          }
+        });
+      });
+
+      const outstanding = Math.max(0, item.quantity - sent);
+      const stock = Math.max(0, rec - sent);
+
+      // Only show rows that still have pending quantity to send
+      if (outstanding > 0 || po.status !== 'Received') {
+        outstandingRows.push({
+          poId: po.id,
+          poNumber: po.po_number,
+          siteId: po.site_id,
+          siteName: po.site_name,
+          vendorId: po.vendor_id,
+          vendorName: po.vendor_name,
+          itemName: item.item_name,
+          unit: item.unit,
+          requiredQty: item.quantity,
+          cumulativeSentQty: sent,
+          outstandingQty: outstanding,
+          stockQty: stock,
+          poDate: po.created_at,
+        });
+      }
+    });
+  });
+
+  // Filter rows
+  const filteredRows = outstandingRows.filter((r) => {
+    const matchSite = selectedSiteId === 'all' || r.siteId === selectedSiteId;
+    const matchParty = selectedParty === 'all' || r.vendorName === selectedParty;
+    const matchItem = selectedItem === 'all' || r.itemName.toLowerCase().includes(selectedItem.toLowerCase());
+    const matchSearch =
+      searchQuery === '' ||
+      r.poNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      r.vendorName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      r.siteName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      r.itemName.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchSite && matchParty && matchItem && matchSearch;
+  });
+
+  const handleSendReminder = (row: OutstandingRow) => {
+    setReminderSentMap((prev) => ({ ...prev, [row.poId]: true }));
+    // In real environment, sends notification to purchaser
+    alert(`Dispatch Reminder sent to Authorised Purchaser for ${row.poNumber} (${row.vendorName}): ${row.outstandingQty} ${row.unit} pending delivery to ${row.siteName}.`);
+  };
+
+  // Distinct parties and items for filter dropdowns
+  const parties = Array.from(new Set(allPOs.map((p) => p.vendor_name)));
+  const items = Array.from(new Set(outstandingRows.map((r) => r.itemName)));
+
+  return (
+    <div className="space-y-4 text-slate-800 dark:text-slate-100">
+      {/* Top Banner & Filter Strip */}
+      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-[#22365A] pb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center font-bold">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm sm:text-base">PO Outstanding Deliveries</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Live pending-to-send lines tracked across active Purchase Orders &amp; Challans
+              </p>
+            </div>
+          </div>
+          <div className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 self-start sm:self-auto">
+            {filteredRows.length} Lines Pending Dispatch
+          </div>
+        </div>
+
+        {/* 4 Filter Dropdowns: Site, Party, Item, Search */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filter by Site</label>
+            <select
+              value={selectedSiteId}
+              onChange={(e) => setSelectedSiteId(e.target.value)}
+              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+            >
+              <option value="all">All Project Sites</option>
+              {sites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.code} - {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filter by Party</label>
+            <select
+              value={selectedParty}
+              onChange={(e) => setSelectedParty(e.target.value)}
+              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+            >
+              <option value="all">All Vendors / Parties</option>
+              {parties.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filter by Item</label>
+            <select
+              value={selectedItem}
+              onChange={(e) => setSelectedItem(e.target.value)}
+              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+            >
+              <option value="all">All Materials</option>
+              {items.map((it) => (
+                <option key={it} value={it}>
+                  {it}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Search Keyword</label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
+              <input
+                type="text"
+                placeholder="Search PO, vendor, site..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full h-9 pl-8 pr-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-medium"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Outstanding Table */}
+      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+        {filteredRows.length === 0 ? (
+          <div className="p-12 text-center text-slate-500 text-xs">
+            No pending items found matching active period and filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+                <tr>
+                  <th className="p-3 font-bold">PO Ref</th>
+                  <th className="p-3 font-bold">Party Name</th>
+                  <th className="p-3 font-bold">Delivery Site</th>
+                  <th className="p-3 font-bold">Item Description</th>
+                  <th className="p-3 font-bold text-right">Required (PO)</th>
+                  <th className="p-3 font-bold text-right">Sent So Far</th>
+                  <th className="p-3 font-bold text-right">Pending O/S</th>
+                  <th className="p-3 font-bold text-right">Stock</th>
+                  <th className="p-3 font-bold text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredRows.map((r, idx) => {
+                  const isReminderSent = reminderSentMap[r.poId];
+                  return (
+                    <tr
+                      key={idx}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                      onClick={() => {
+                        if (onSelectPO) onSelectPO(r.poId);
+                      }}
+                    >
+                      <td className="p-3 font-mono font-bold text-teal-600 dark:text-teal-400">
+                        {r.poNumber}
+                      </td>
+                      <td className="p-3 font-semibold text-slate-900 dark:text-slate-100">
+                        {r.vendorName}
+                      </td>
+                      <td className="p-3 text-slate-600 dark:text-slate-300">
+                        {r.siteName}
+                      </td>
+                      <td className="p-3 font-medium">
+                        {r.itemName}
+                      </td>
+                      <td className="p-3 text-right font-mono text-slate-600 dark:text-slate-300">
+                        {r.requiredQty} {r.unit}
+                      </td>
+                      <td className="p-3 text-right font-mono font-bold text-blue-500">
+                        {r.cumulativeSentQty} {r.unit}
+                      </td>
+                      <td className="p-3 text-right font-mono font-black text-amber-500">
+                        {r.outstandingQty} {r.unit}
+                      </td>
+                      <td className="p-3 text-right font-mono text-teal-500">
+                        {r.stockQty} {r.unit}
+                      </td>
+                      <td
+                        className="p-3 text-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          onClick={() => handleSendReminder(r)}
+                          disabled={isReminderSent}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 mx-auto transition-all ${
+                            isReminderSent
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                              : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm'
+                          }`}
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>{isReminderSent ? 'Reminder Sent' : 'Send Reminder'}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+

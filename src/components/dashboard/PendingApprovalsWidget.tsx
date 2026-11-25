@@ -1,35 +1,37 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { SiteRequirement, PaymentRecord } from '@/types';
-import { formatINR, formatDate, playChime } from '@/lib/utils';
+import { formatINR, playChime } from '@/lib/utils';
 import {
   Check,
   X,
-  AlertTriangle,
-  Clock,
-  ArrowRight,
-  ShieldCheck,
-  CreditCard,
-  ClipboardList,
 } from 'lucide-react';
+import confetti from 'canvas-confetti';
 
 interface PendingApprovalsWidgetProps {
   onOpenRequirement: (req: SiteRequirement) => void;
   onOpenPayment: (pay: PaymentRecord) => void;
+  onOpenAddSite?: () => void;
   selectedSiteId?: string;
 }
 
 export function PendingApprovalsWidget({
   onOpenRequirement,
   onOpenPayment,
+  onOpenAddSite,
   selectedSiteId,
 }: PendingApprovalsWidgetProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    return dbStore.subscribe(() => setTick((v) => v + 1));
+  }, []);
 
   const pendingRequirements = dbStore
     .getRequirements(selectedSiteId)
@@ -39,7 +41,10 @@ export function PendingApprovalsWidget({
     .getPayments(selectedSiteId)
     .filter((p) => p.status === 'Pending');
 
-  const totalPending = pendingRequirements.length + pendingPayments.length;
+  // Pending expandable sites (visible to Director for approval)
+  const pendingSites = currentUser.role === 'director' ? dbStore.getPendingSites() : [];
+
+  const totalPending = pendingRequirements.length + pendingPayments.length + pendingSites.length;
 
   if (totalPending === 0) {
     return (
@@ -80,6 +85,22 @@ export function PendingApprovalsWidget({
     dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
   };
 
+  const handleQuickApproveSite = (e: React.MouseEvent, siteId: string) => {
+    e.stopPropagation();
+    playChime('approve');
+    try {
+      confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+    } catch {}
+    dbStore.approveSite(siteId, currentUser.name);
+  };
+
+  const handleQuickRejectSite = (e: React.MouseEvent, siteId: string) => {
+    e.stopPropagation();
+    playChime('notification');
+    const reason = prompt('Reason for declining this site proposal:') || 'Declined by administrator';
+    dbStore.rejectSite(siteId, currentUser.name, reason);
+  };
+
   return (
     <div className="bg-white dark:bg-slate-900 border border-amber-500/30 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3.5">
       <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
@@ -93,6 +114,60 @@ export function PendingApprovalsWidget({
       </div>
 
       <div className="space-y-2.5">
+        {/* Pending Sites Awaiting Admin Approval */}
+        {pendingSites.map((site) => (
+          <div
+            key={site.id}
+            onClick={() => onOpenAddSite && onOpenAddSite()}
+            className="p-3 rounded-2xl bg-amber-500/5 dark:bg-amber-950/20 border border-amber-500/40 hover:border-amber-500 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer group active:scale-[0.99]"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-black text-amber-950 dark:text-amber-300 bg-amber-500/20 px-2 py-0.5 rounded border border-amber-500/30">
+                  {site.code}
+                </span>
+                <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">
+                  New Construction Site Proposal
+                </span>
+                <span className="text-[9px] font-black uppercase bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">
+                  Admin Sign-off Required
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-200">{site.name}</span>
+                <span>•</span>
+                <span>{site.state}</span>
+                <span>•</span>
+                <span>Proposed by: {site.requested_by_name || 'Project Team'}</span>
+                <span>•</span>
+                <span className="text-amber-600 dark:text-amber-400 font-bold">
+                  Budget: {formatINR(site.allocated_budget)}
+                </span>
+              </div>
+            </div>
+
+            {/* Quick Actions */}
+            <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
+              <button
+                type="button"
+                onClick={(e) => handleQuickRejectSite(e, site.id)}
+                className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[38px] min-w-[38px] flex items-center justify-center active:scale-95"
+                title="Decline Site"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleQuickApproveSite(e, site.id)}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition-all shadow min-h-[38px] flex items-center gap-1 active:scale-95"
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Approve & Activate Site</span>
+              </button>
+            </div>
+          </div>
+        ))}
+
         {/* Pending Requirements */}
         {pendingRequirements.map((req) => (
           <div
@@ -118,7 +193,9 @@ export function PendingApprovalsWidget({
                 <span>By: {req.requested_by_name}</span>
                 <span>•</span>
                 <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                  {req.steel_details
+                  {req.items && req.items.length > 1
+                    ? `${req.items.length} Materials Package (${req.items.map((i) => i.category).slice(0, 3).join(', ')}${req.items.length > 3 ? '...' : ''})`
+                    : req.steel_details
                     ? `${req.steel_details.total_ton} Tons`
                     : `${req.item_details?.quantity} ${req.item_details?.unit}`}
                 </span>

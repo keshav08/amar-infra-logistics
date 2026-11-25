@@ -3,7 +3,8 @@
 import React from 'react';
 import { dbStore } from '@/lib/db-store';
 import { formatDateTime } from '@/lib/utils';
-import { History, X, User, ArrowRight, ShieldCheck } from 'lucide-react';
+import { useModalDismiss } from '@/lib/modal-stack';
+import { History, X, ArrowLeft, User, ArrowRight } from 'lucide-react';
 
 interface AuditLogDrawerProps {
   isOpen: boolean;
@@ -13,6 +14,14 @@ interface AuditLogDrawerProps {
 }
 
 export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditLogDrawerProps) {
+  // Dismiss on Escape and Browser Back
+  useModalDismiss({
+    isOpen,
+    onDismiss: onClose,
+    modalId: `audit-drawer-${entityType || 'all'}-${entityId || 'log'}`,
+    priority: 15,
+  });
+
   if (!isOpen) return null;
 
   const logs = dbStore.getAuditLogs(entityType, entityId);
@@ -36,12 +45,24 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1 transition-all"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
+              title="Close (Esc)"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Timeline Log List */}

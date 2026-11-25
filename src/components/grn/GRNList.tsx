@@ -1,20 +1,19 @@
 'use client';
 
 import React, { useState } from 'react';
-import { GoodsReceiptNote, GRNAttachments } from '@/types';
+import { GoodsReceiptNote } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatDate, formatDateTime } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils';
+import { useLightbox } from '@/context/LightboxContext';
+import { useModalDismiss } from '@/lib/modal-stack';
 import {
-  Truck,
-  CheckCircle2,
-  AlertTriangle,
   Image as ImageIcon,
   History,
   Search,
   Scale,
   X,
-  ExternalLink,
+  ArrowLeft,
 } from 'lucide-react';
 
 interface GRNListProps {
@@ -24,8 +23,16 @@ interface GRNListProps {
 
 export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
   const { t } = useLanguage();
+  const { openLightbox } = useLightbox();
   const [searchQuery, setSearchQuery] = useState('');
   const [viewingAttachments, setViewingAttachments] = useState<GoodsReceiptNote | null>(null);
+
+  useModalDismiss({
+    isOpen: Boolean(viewingAttachments),
+    onDismiss: () => setViewingAttachments(null),
+    modalId: `grn-attachments-${viewingAttachments?.id || 'modal'}`,
+    priority: 15,
+  });
 
   const allGRNs = dbStore.getGRNs(selectedSiteId);
 
@@ -58,12 +65,23 @@ export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
                   Vehicle: {viewingAttachments.vehicle_number} • Lot {viewingAttachments.lot_number}
                 </p>
               </div>
-              <button
-                onClick={() => setViewingAttachments(null)}
-                className="p-1.5 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setViewingAttachments(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1 transition-all"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{t('back')}</span>
+                </button>
+                <button
+                  onClick={() => setViewingAttachments(null)}
+                  className="p-1.5 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
+                  title="Close (Esc)"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -77,13 +95,32 @@ export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
                 return (
                   <div
                     key={key}
-                    className="p-2 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5"
+                    onClick={() => {
+                      openLightbox({
+                        url,
+                        title: `${viewingAttachments.id} • ${key.replace(/_/g, ' ').toUpperCase()}`,
+                        subtitle: `Vehicle: ${viewingAttachments.vehicle_number} • Lot ${viewingAttachments.lot_number} • ${viewingAttachments.site_name}`,
+                        timestamp: time,
+                      });
+                    }}
+                    className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 cursor-pointer hover:border-amber-500/60 transition-all group"
                   >
-                    <span className="text-[11px] font-bold text-slate-300 capitalize block truncate">
-                      {key.replace(/_/g, ' ')}
-                    </span>
-                    <div className="rounded-lg overflow-hidden border border-slate-800 h-40 bg-black">
-                      <img src={url} alt={key} className="w-full h-full object-cover" />
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-300 capitalize truncate">
+                        {key.replace(/_/g, ' ')}
+                      </span>
+                      <span className="text-[9px] text-amber-400 group-hover:underline flex items-center gap-0.5">
+                        <ImageIcon className="w-3 h-3" /> Zoom
+                      </span>
+                    </div>
+                    <div className="rounded-lg overflow-hidden border border-slate-800 h-40 bg-black relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={url} alt={key} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                      <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                        <span className="bg-slate-900/90 text-amber-400 text-[10px] px-2 py-0.5 rounded-full font-mono">
+                          Tap to Inspect
+                        </span>
+                      </div>
                     </div>
                     {time && (
                       <span className="text-[9px] text-amber-400 font-mono block truncate">

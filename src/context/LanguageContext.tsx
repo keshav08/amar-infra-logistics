@@ -18,14 +18,17 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>('en');
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(LANG_STORAGE_KEY) as Language;
-      if (stored === 'en' || stored === 'hi') {
-        setLanguageState(stored);
+    const t = setTimeout(() => {
+      try {
+        const stored = localStorage.getItem(LANG_STORAGE_KEY) as Language;
+        if (stored === 'en' || stored === 'hi') {
+          setLanguageState(stored);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const setLanguage = (lang: Language) => {

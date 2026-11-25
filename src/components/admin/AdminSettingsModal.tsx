@@ -2,19 +2,23 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { playChime } from '@/lib/utils';
+import { useModalDismiss } from '@/lib/modal-stack';
+import { playChime, formatINR, formatDate } from '@/lib/utils';
 import {
   X,
+  ArrowLeft,
   Settings,
   Plus,
   Building,
   RotateCcw,
   CheckCircle2,
   Clock,
-  Shield,
-  Trash2,
+  AlertCircle,
+  Check,
 } from 'lucide-react';
+import confetti from 'canvas-confetti';
 
 interface AdminSettingsModalProps {
   isOpen: boolean;
@@ -23,12 +27,25 @@ interface AdminSettingsModalProps {
 
 export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps) {
   const { t } = useLanguage();
+  const { currentUser } = useAuth();
 
-  const sites = dbStore.getSites();
-  const vendors = dbStore.getVendors();
+  // Dismiss on Escape and Browser Back
+  useModalDismiss({
+    isOpen,
+    onDismiss: onClose,
+    modalId: 'admin-settings-modal',
+    priority: 10,
+  });
 
-  // New site form
-  const [showAddSite, setShowAddSite] = useState(false);
+  const approvedSites = dbStore.getSites(true);
+  const pendingSites = dbStore.getPendingSites();
+
+  // Sub-tab view in Sites Management: 'pending' | 'active' | 'add'
+  const [siteViewTab, setSiteViewTab] = useState<'pending' | 'active' | 'add'>(
+    pendingSites.length > 0 ? 'pending' : 'active'
+  );
+
+  // New site form state
   const [siteName, setSiteName] = useState('');
   const [siteCode, setSiteCode] = useState('');
   const [siteState, setSiteState] = useState('Chhattisgarh');
@@ -36,33 +53,86 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [inchargeName, setInchargeName] = useState('');
   const [inchargePhone, setInchargePhone] = useState('+91 ');
   const [budget, setBudget] = useState(150000000);
+  const [autoApproveAsAdmin, setAutoApproveAsAdmin] = useState(currentUser.role === 'director');
 
   // SLA setting
   const [slaHours, setSlaHours] = useState(4);
   const [saveMsg, setSaveMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   if (!isOpen) return null;
 
   const handleCreateSite = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!siteName || !siteCode) return;
+    setErrorMsg('');
 
-    dbStore.addSite({
-      name: siteName,
-      code: siteCode.toUpperCase(),
-      state: siteState,
-      address: siteAddress || `${siteName}, ${siteState}`,
-      incharge_name: inchargeName || 'Site Manager',
-      incharge_phone: inchargePhone,
-      allocated_budget: budget,
-      spent_amount: 0,
-      active: true,
-    });
+    if (!siteName.trim() || !siteCode.trim()) {
+      setErrorMsg('Site project name and code are required.');
+      return;
+    }
+
+    const cleanCode = siteCode.trim().toUpperCase();
+    if (cleanCode.length > 5) {
+      setErrorMsg('Site code should be 3-4 letters (e.g. BIL, JGD).');
+      return;
+    }
+
+    const isDirector = currentUser.role === 'director';
+    const shouldAutoApprove = isDirector && autoApproveAsAdmin;
+
+    dbStore.addSite(
+      {
+        name: siteName.trim(),
+        code: cleanCode,
+        state: siteState,
+        address: siteAddress.trim() || `${siteName.trim()}, ${siteState}`,
+        incharge_name: inchargeName.trim() || 'Site Incharge',
+        incharge_phone: inchargePhone.trim(),
+        allocated_budget: budget,
+        spent_amount: 0,
+        active: shouldAutoApprove,
+      },
+      currentUser.name,
+      currentUser.role,
+      shouldAutoApprove
+    );
 
     playChime('success');
-    setShowAddSite(false);
+    if (shouldAutoApprove) {
+      try {
+        confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+      } catch {}
+      setSaveMsg(`Construction site "${siteName}" (${cleanCode}) created and activated successfully.`);
+      setSiteViewTab('active');
+    } else {
+      setSaveMsg(`Site proposal for "${siteName}" (${cleanCode}) submitted for Director / Admin approval.`);
+      setSiteViewTab('pending');
+    }
+
     setSiteName('');
     setSiteCode('');
+    setSiteAddress('');
+    setInchargeName('');
+    setInchargePhone('+91 ');
+    setTimeout(() => setSaveMsg(''), 4000);
+  };
+
+  const handleApproveSite = (siteId: string) => {
+    dbStore.approveSite(siteId, currentUser.name);
+    playChime('approve');
+    try {
+      confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+    } catch {}
+    setSaveMsg(`Site proposal approved and activated for operations.`);
+    setTimeout(() => setSaveMsg(''), 3000);
+  };
+
+  const handleRejectSite = (siteId: string) => {
+    const reason = prompt('Please provide a reason for rejecting this site proposal:') || 'Declined by administrator';
+    dbStore.rejectSite(siteId, currentUser.name, reason);
+    playChime('notification');
+    setSaveMsg(`Site proposal declined.`);
+    setTimeout(() => setSaveMsg(''), 3000);
   };
 
   const handleResetData = () => {
@@ -76,7 +146,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
 
   return (
     <div className="fixed inset-0 z-60 bg-black/85 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 overflow-y-auto max-h-[92vh] space-y-4 text-slate-900 dark:text-slate-100 text-xs">
+      <div className="w-full max-w-2xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 overflow-y-auto max-h-[92vh] space-y-4 text-slate-900 dark:text-slate-100 text-xs">
         {/* Mobile Pull Handle */}
         <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-1 mb-1 sm:hidden shrink-0" />
 
@@ -87,120 +157,375 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-slate-100">Amar Infra Administration</h3>
-              <p className="text-[11px] text-slate-400">Masters, Sites, SLA Thresholds & Reset</p>
+              <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                {t('admin_settings_title')}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Expand Construction Sites, Admin Approval Gates & System Masters
+              </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              title="Close (Esc)"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {saveMsg && (
-          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4" />
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center gap-2 font-semibold animate-pulse">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{saveMsg}</span>
           </div>
         )}
 
-        {/* Section 1: Manage Sites */}
-        <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-amber-400 text-xs">Active Construction Sites ({sites.length})</span>
-            <button
-              onClick={() => setShowAddSite(!showAddSite)}
-              className="text-amber-400 hover:underline flex items-center gap-1 font-bold"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{showAddSite ? 'Cancel' : '+ Add Site'}</span>
-            </button>
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 flex items-center gap-2 font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* SECTION 1: EXPANDABLE CONSTRUCTION SITES & ADMIN APPROVALS */}
+        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+            <div>
+              <span className="font-extrabold text-slate-900 dark:text-slate-100 text-xs flex items-center gap-1.5 uppercase tracking-wide">
+                <Building className="w-4 h-4 text-amber-500" />
+                <span>Construction Sites Lifecycle</span>
+              </span>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Sites can be expanded across states. All new sites require Admin approval.
+              </p>
+            </div>
+
+            {/* Sub-view switcher */}
+            <div className="flex items-center gap-1 p-0.5 bg-slate-200/80 dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSiteViewTab('pending')}
+                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                  siteViewTab === 'pending'
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Pending</span>
+                {pendingSites.length > 0 && (
+                  <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${
+                    siteViewTab === 'pending' ? 'bg-slate-950 text-amber-400' : 'bg-rose-500 text-white'
+                  }`}>
+                    {pendingSites.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSiteViewTab('active')}
+                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                  siteViewTab === 'active'
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Active ({approvedSites.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSiteViewTab('add')}
+                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                  siteViewTab === 'add'
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+ Add Site</span>
+              </button>
+            </div>
           </div>
 
-          {showAddSite && (
-            <form onSubmit={handleCreateSite} className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2">
+          {/* VIEW A: PENDING SITES AWAITING ADMIN APPROVAL */}
+          {siteViewTab === 'pending' && (
+            <div className="space-y-2.5">
+              {pendingSites.length === 0 ? (
+                <div className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-1">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
+                  <p className="font-bold text-slate-800 dark:text-slate-200">All Construction Sites Approved</p>
+                  <p className="text-[11px] text-slate-400">There are no construction sites awaiting administrative review.</p>
+                </div>
+              ) : (
+                pendingSites.map((site) => (
+                  <div
+                    key={site.id}
+                    className="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/60 space-y-2.5"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-lg bg-amber-500 text-slate-950 font-mono font-black text-xs">
+                          {site.code}
+                        </span>
+                        <span className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
+                          {site.name}
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1 self-start sm:self-auto">
+                        <Clock className="w-3 h-3" />
+                        <span>Awaiting Admin Approval</span>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">Location & State:</span>
+                        <span className="font-semibold">{site.address} ({site.state})</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">Site Incharge:</span>
+                        <span className="font-semibold">{site.incharge_name} • {site.incharge_phone}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">Allocated Budget:</span>
+                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          {formatINR(site.allocated_budget)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {site.requested_by_name && (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 italic">
+                        Proposed by {site.requested_by_name} {site.requested_at ? `on ${formatDate(site.requested_at)}` : ''}
+                      </p>
+                    )}
+
+                    {/* Admin Actions */}
+                    <div className="flex items-center justify-end gap-2 pt-1 border-t border-amber-200 dark:border-amber-800/40">
+                      <button
+                        type="button"
+                        onClick={() => handleRejectSite(site.id)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold transition-all"
+                      >
+                        Decline
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApproveSite(site.id)}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black shadow transition-all flex items-center gap-1 active:scale-95"
+                      >
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Approve & Activate Site</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* VIEW B: ACTIVE APPROVED SITES */}
+          {siteViewTab === 'active' && (
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+              {approvedSites.map((s) => (
+                <div
+                  key={s.id}
+                  className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="min-w-[34px] px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-mono font-bold text-amber-600 dark:text-amber-400 text-center text-xs shrink-0">
+                      {s.code}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
+                        {s.name}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate block">
+                        Incharge: {s.incharge_name} • {s.state}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <span className="text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300 block">
+                      {formatINR(s.allocated_budget)}
+                    </span>
+                    <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">
+                      ✓ Approved & Active
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* VIEW C: ADD / PROPOSE NEW SITE FORM */}
+          {siteViewTab === 'add' && (
+            <form onSubmit={handleCreateSite} className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800">
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  New Construction Site Registration
+                </span>
+                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
+                  {currentUser.role === 'director' ? 'Admin Action' : 'Requires Admin Approval'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-slate-400 block mb-1">Site Code *</label>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    Site Code (3-4 Letters) *
+                  </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. BIL"
+                    maxLength={5}
+                    placeholder="e.g. JGD, BLS, BMG"
                     value={siteCode}
                     onChange={(e) => setSiteCode(e.target.value.toUpperCase())}
-                    className="w-full h-9 rounded-lg bg-slate-950 border border-slate-800 px-2 font-mono text-slate-100"
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 font-mono text-slate-900 dark:text-slate-100 font-bold uppercase focus:border-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-400 block mb-1">Site Project Name *</label>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    Construction Project Name *
+                  </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Bilaspur Express Link"
+                    placeholder="e.g. Jagdalpur Bypass Corridor"
                     value={siteName}
                     onChange={(e) => setSiteName(e.target.value)}
-                    className="w-full h-9 rounded-lg bg-slate-950 border border-slate-800 px-2 text-slate-100"
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 font-semibold focus:border-amber-500"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-slate-400 block mb-1">Incharge Name</label>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    State *
+                  </label>
+                  <select
+                    value={siteState}
+                    onChange={(e) => setSiteState(e.target.value)}
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="Chhattisgarh">Chhattisgarh</option>
+                    <option value="Odisha">Odisha</option>
+                    <option value="Madhya Pradesh">Madhya Pradesh</option>
+                    <option value="Jharkhand">Jharkhand</option>
+                    <option value="Maharashtra">Maharashtra</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    Site Location / Address
+                  </label>
                   <input
                     type="text"
-                    placeholder="Eng. Name"
+                    placeholder="e.g. NH-30 Chainage 45-80km"
+                    value={siteAddress}
+                    onChange={(e) => setSiteAddress(e.target.value)}
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    Site Incharge Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. R. K. Verma"
                     value={inchargeName}
                     onChange={(e) => setInchargeName(e.target.value)}
-                    className="w-full h-9 rounded-lg bg-slate-950 border border-slate-800 px-2 text-slate-100"
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-400 block mb-1">Incharge Phone</label>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    Incharge Phone
+                  </label>
                   <input
                     type="text"
                     value={inchargePhone}
                     onChange={(e) => setInchargePhone(e.target.value)}
-                    className="w-full h-9 rounded-lg bg-slate-950 border border-slate-800 px-2 text-slate-100"
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
+                    Allocated Budget (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="1000000"
+                    value={budget}
+                    onChange={(e) => setBudget(parseFloat(e.target.value) || 0)}
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 font-mono"
                   />
                 </div>
               </div>
 
+              {/* Admin auto-approve toggle */}
+              {currentUser.role === 'director' ? (
+                <div className="flex items-center gap-2 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                  <input
+                    type="checkbox"
+                    id="autoApproveCheck"
+                    checked={autoApproveAsAdmin}
+                    onChange={(e) => setAutoApproveAsAdmin(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-500 rounded"
+                  />
+                  <label htmlFor="autoApproveCheck" className="text-emerald-700 dark:text-emerald-300 font-semibold cursor-pointer">
+                    Approve and activate site immediately as Director / Admin
+                  </label>
+                </div>
+              ) : (
+                <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-[11px]">
+                  <strong>Admin Gate Notice:</strong> This proposal will be submitted to Amar Agarwal (Director) for approval before becoming active.
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-md transition-all active:scale-95"
               >
-                Save Site
+                {currentUser.role === 'director' && autoApproveAsAdmin
+                  ? 'Register & Activate Construction Site'
+                  : 'Submit Construction Site for Admin Approval'}
               </button>
             </form>
           )}
-
-          <div className="space-y-1.5 max-h-40 overflow-y-auto">
-            {sites.map((s) => (
-              <div
-                key={s.id}
-                className="p-2 rounded-xl bg-slate-900 border border-slate-800/80 flex items-center justify-between"
-              >
-                <div>
-                  <span className="font-bold text-slate-200">{s.name}</span>
-                  <span className="text-[10px] text-amber-400 font-mono ml-2">({s.code})</span>
-                </div>
-                <span className="text-[10px] text-slate-400">Incharge: {s.incharge_name}</span>
-              </div>
-            ))}
-          </div>
         </div>
 
-        {/* Section 2: SLA Configuration */}
-        <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+        {/* SECTION 2: SLA THRESHOLD */}
+        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-amber-400 text-xs">Approval SLA Threshold</span>
-            <span className="font-mono text-amber-400 font-bold">{slaHours} Hours</span>
+            <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">
+              Requisition Approval SLA Threshold
+            </span>
+            <span className="font-mono text-amber-600 dark:text-amber-400 font-extrabold">{slaHours} Hours</span>
           </div>
-          <p className="text-[11px] text-slate-400">
-            Requirements pending longer than this threshold trigger priority escalation badges.
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Requisitions pending longer than this threshold trigger priority escalation alerts.
           </p>
           <input
             type="range"
@@ -208,19 +533,21 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             max="24"
             value={slaHours}
             onChange={(e) => setSlaHours(parseInt(e.target.value))}
-            className="w-full accent-amber-500"
+            className="w-full accent-amber-500 cursor-pointer"
           />
         </div>
 
-        {/* Section 3: Re-seed / Reset Data */}
-        <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
-          <span className="font-bold text-rose-400 text-xs">Reset Demonstration State</span>
-          <p className="text-[11px] text-slate-400">
-            Revert all Requirements, POs, GRNs, and payments back to clean pre-seeded data for presentation.
+        {/* SECTION 3: SYSTEM RESET */}
+        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+          <span className="font-bold text-rose-600 dark:text-rose-400 text-xs">
+            Reset Demonstration Database
+          </span>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Revert all Requirements, POs, GRNs, payments, and site masters back to clean pre-seeded data.
           </p>
           <button
             onClick={handleResetData}
-            className="py-2.5 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 font-bold flex items-center justify-center gap-2 w-full"
+            className="py-2.5 px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold flex items-center justify-center gap-2 w-full transition-colors cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             <span>Reset Database to Seed State</span>
@@ -230,4 +557,3 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     </div>
   );
 }
-

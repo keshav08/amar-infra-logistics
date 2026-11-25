@@ -4,10 +4,22 @@
   "description": "Amar Infrastructure & Logistics site procurement, PO issuance, GRN, and 3-way match payments system.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#f59e0b",
+  "background_color": "#0F1D33",
+  "theme_color": "#0F766E",
   "orientation": "portrait",
   "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/favicon.ico",
       "sizes": "64x64 32x32 24x24 16x16",
@@ -15,4 +27,3 @@
     }
   ]
 }
-

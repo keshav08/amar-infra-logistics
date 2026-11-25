@@ -104,7 +104,9 @@ export function formatVehicleNumber(raw: string): string {
 // Client-side image compression with timestamp watermark
 export async function compressAndWatermarkImage(
   file: File | Blob,
-  siteName: string = 'Amar Infra'
+  siteName: string = 'Amar Infra',
+  extraDetail?: string,
+  extraRef?: string
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -142,7 +144,8 @@ export async function compressAndWatermarkImage(
           dateStyle: 'medium',
           timeStyle: 'medium',
         });
-        const watermarkText = `Amar Infra • ${siteName} • ${timestamp}`;
+        const extraInfo = [extraDetail, extraRef].filter(Boolean).join(' • ');
+        const watermarkText = `Amar Infra • ${siteName}${extraInfo ? ` • ${extraInfo}` : ''} • ${timestamp}`;
 
         const barHeight = Math.max(32, Math.round(height * 0.04));
         ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
@@ -165,68 +168,40 @@ export async function compressAndWatermarkImage(
   });
 }
 
-// Web Audio API Synth Chimes (Real-time pop-up alert & Action Haptics)
-export function playChime(type: 'notification' | 'approve' | 'reject' | 'success') {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
+// Indian GSTIN Validator (15-character standard format: 22AAACI9988D1ZP)
+export function validateIndianGSTIN(gstin: string): boolean {
+  if (!gstin) return false;
+  const clean = gstin.trim().toUpperCase();
+  const regex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+  return regex.test(clean);
+}
 
-    if (type === 'notification') {
-      // Construction alert chime: two crisp bell tones (880Hz -> 1320Hz)
-      const osc1 = ctx.createOscillator();
-      const gain1 = ctx.createGain();
-      osc1.type = 'triangle';
-      osc1.frequency.setValueAtTime(880, ctx.currentTime);
-      gain1.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-      osc1.connect(gain1);
-      gain1.connect(ctx.destination);
-      osc1.start();
-      osc1.stop(ctx.currentTime + 0.35);
+// Indian GST e-Way Bill Validator (12-digit numeric standard format)
+export function validateIndianEWayBill(eway: string): boolean {
+  if (!eway) return false;
+  const clean = eway.replace(/\s+/g, '').trim();
+  return /^\d{12}$/.test(clean);
+}
 
-      const osc2 = ctx.createOscillator();
-      const gain2 = ctx.createGain();
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(1320, ctx.currentTime + 0.12);
-      gain2.gain.setValueAtTime(0.2, ctx.currentTime + 0.12);
-      gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55);
-      osc2.connect(gain2);
-      gain2.connect(ctx.destination);
-      osc2.start(ctx.currentTime + 0.12);
-      osc2.stop(ctx.currentTime + 0.55);
-    } else if (type === 'approve' || type === 'success') {
-      // Harmonic chord: C5 -> E5 -> G5
-      const freqs = [523.25, 659.25, 783.99];
-      freqs.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.06);
-        gain.gain.setValueAtTime(0.12, ctx.currentTime + idx * 0.06);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45 + idx * 0.06);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + idx * 0.06);
-        osc.stop(ctx.currentTime + 0.5 + idx * 0.06);
-      });
-    } else if (type === 'reject') {
-      // Low dual warning buzz
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, ctx.currentTime);
-      osc.frequency.linearRampToValueAtTime(180, ctx.currentTime + 0.25);
-      gain.gain.setValueAtTime(0.1, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
-    }
-  } catch {
-    // Ignore audio context error if browser blocks autoplay before user gesture
+// Compare quoted rate against baseline rate to highlight price spikes
+export function calculateRateVariance(
+  rate: number,
+  baselineRate: number,
+  thresholdPercent: number = 10
+): { variancePct: number; isHighVariance: boolean } {
+  if (!baselineRate || baselineRate <= 0 || !rate || rate <= 0) {
+    return { variancePct: 0, isHighVariance: false };
   }
+  const variancePct = ((rate - baselineRate) / baselineRate) * 100;
+  return {
+    variancePct: Number(variancePct.toFixed(1)),
+    isHighVariance: variancePct > thresholdPercent,
+  };
+}
+
+// Web Audio API Synth Chimes - Sound disabled per user request
+export function playChime(_type?: 'notification' | 'approve' | 'reject' | 'success') {
+  // Sound completely muted/disabled across the application
+  return;
 }
 

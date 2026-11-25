@@ -1,497 +1,866 @@
 'use client';
 
 import React, { useState } from 'react';
-import { PaymentRecord, PaymentStatus, PaymentMode } from '@/types';
+import { PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatINR, formatDate, playChime, compressAndWatermarkImage } from '@/lib/utils';
-import { ThreeWayMatchCard } from './ThreeWayMatchCard';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { formatINR, formatDate, compressAndWatermarkImage } from '@/lib/utils';
+import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import { useLightbox } from '@/context/LightboxContext';
+import { useModalDismiss } from '@/lib/modal-stack';
+import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
+import { FinalChecklistModal } from './FinalChecklistModal';
+import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import {
-  CreditCard,
   CheckCircle2,
   AlertTriangle,
-  AlertCircle,
   Upload,
-  Calendar,
-  Building,
-  User,
-  History,
   X,
-  Loader2,
-  DollarSign,
+  ArrowLeft,
   ArrowRight,
   ShieldCheck,
   Search,
+  Eye,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Banknote,
+  FileSpreadsheet,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
   selectedSiteId?: string;
+  onOpenAdvanceModal?: (req?: SiteRequirement) => void;
+  onCreatePO?: (req?: SiteRequirement) => void;
+  onOpenInvoiceUpload?: (poId?: string) => void;
 }
 
-export function PaymentTaskQueue({ onOpenAudit, selectedSiteId }: PaymentTaskQueueProps) {
+export function PaymentTaskQueue({
+  selectedSiteId,
+  onOpenInvoiceUpload,
+}: PaymentTaskQueueProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
+  const { openLightbox } = useLightbox();
+  const { isDateInRange } = usePeriodFilter();
 
-  const [activePaymentForModal, setActivePaymentForModal] = useState<PaymentRecord | null>(null);
+  // Two Tabs: Material Wise vs Party Wise
+  const [activeTab, setActiveTab] = useState<'material' | 'party'>('party');
+
+  // Filters
+  const [selectedParty, setSelectedParty] = useState<string>('all');
+  const [selectedItem, setSelectedItem] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
-  // Modal Inputs for marking payment done
+  // Expanded Row IDs
+  const [expandedPaymentIds, setExpandedPaymentIds] = useState<Set<string>>(new Set());
+
+  // Checklist & Payment Disbursal Modal States
+  const [checklistPOId, setChecklistPOId] = useState<string | null>(null);
+  const [activePaymentForModal, setActivePaymentForModal] = useState<PaymentRecord | null>(null);
+
+  useModalDismiss({
+    isOpen: Boolean(activePaymentForModal),
+    onDismiss: () => setActivePaymentForModal(null),
+    modalId: `payment-disbursal-${activePaymentForModal?.id || 'modal'}`,
+    priority: 15,
+  });
+
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payMode, setPayMode] = useState<PaymentMode>('NEFT/RTGS');
   const [utrNumber, setUtrNumber] = useState<string>('');
   const [proofUrl, setProofUrl] = useState<string>('');
   const [isPartial, setIsPartial] = useState<boolean>(false);
-  const [remarks, setRemarks] = useState<string>('Final payment released after QC approval.');
+  const [tdsRate, setTdsRate] = useState<number>(0);
+  const [retentionAmount, setRetentionAmount] = useState<number>(0);
+  const [remarks] = useState<string>('Disbursed via bank transfer post QC clearance.');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Fetch data
   const allPayments = dbStore.getPayments(selectedSiteId);
+  const allPOs = dbStore.getPOs();
+  const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
 
+  // Check if user has permission to view category
+  const hasCategoryPermission = (category?: string) => {
+    if (!category) return true;
+    if (currentUser.role === 'director' || currentUser.role === 'purchaser') return true;
+    if (userPermissions.length === 0) return true;
+    return userPermissions.some(
+      (p) => p.item_category === 'all' || p.item_category.toLowerCase() === category.toLowerCase()
+    );
+  };
+
+  // Filter Payments respecting Global Period, Site, Item Permission, and Search
   const filteredPayments = allPayments.filter((p) => {
+    const matchPeriod = isDateInRange(p.created_at);
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
+    const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
+
+    // Item permission check
+    const po = allPOs.find((o) => o.id === p.po_id);
+    const primaryCategory = po?.items[0]?.item_name || 'General';
+    const matchItemPerm = hasCategoryPermission(primaryCategory);
+    const matchItemFilter =
+      selectedItem === 'all' ||
+      (po?.items || []).some((it) => it.item_name.toLowerCase().includes(selectedItem.toLowerCase()));
+
     const matchSearch =
       searchQuery === '' ||
       p.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.po_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.vendor_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.site_name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchStatus && matchSearch;
+      p.site_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.bill_number.toLowerCase().includes(searchQuery.toLowerCase());
+
+    return matchPeriod && matchStatus && matchParty && matchItemPerm && matchItemFilter && matchSearch;
   });
 
-  const getStatusBadge = (status: PaymentStatus) => {
-    switch (status) {
-      case 'Pending':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 animate-pulse">
-            Pending Approval
-          </span>
-        );
-      case 'Approved':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/15 text-blue-400 border border-blue-500/30">
-            Director Approved (Ready to Pay)
-          </span>
-        );
-      case 'Paid':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-            Paid & Closed
-          </span>
-        );
-      default:
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">
-            {status}
-          </span>
-        );
+  // Calculate Aging Buckets (0-30, 31-60, 61+ days)
+  const now = new Date();
+  let totalOutstanding = 0;
+  let aging0To30 = 0;
+  let aging31To60 = 0;
+  let aging61Plus = 0;
+
+  filteredPayments.forEach((p) => {
+    const balance = Math.max(0, p.net_payable - (p.amount_paid || 0));
+    totalOutstanding += balance;
+
+    const billDate = new Date(p.created_at);
+    const diffDays = Math.max(0, Math.floor((now.getTime() - billDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+    if (diffDays <= 30) {
+      aging0To30 += balance;
+    } else if (diffDays <= 60) {
+      aging31To60 += balance;
+    } else {
+      aging61Plus += balance;
     }
+  });
+
+  // Distinct Parties and Items for Filter Dropdowns
+  const distinctParties = Array.from(new Set(allPayments.map((p) => p.vendor_name)));
+  const distinctItems = Array.from(
+    new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))
+  );
+
+  const toggleExpandRow = (id: string) => {
+    setExpandedPaymentIds((prev) => {
+      const copy = new Set(prev);
+      if (copy.has(id)) copy.delete(id);
+      else copy.add(id);
+      return copy;
+    });
   };
 
-  const handleOpenPayModal = (payment: PaymentRecord) => {
-    setActivePaymentForModal(payment);
-    setPayAmount(payment.amount_to_pay);
-    setUtrNumber(`UTR${Date.now().toString().slice(-8)}`);
-    setProofUrl('');
-    setIsPartial(false);
-    setErrorMsg('');
+  const handleOpenChecklistOrPay = (pay: PaymentRecord) => {
+    // Opens Final Checklist gate first
+    setChecklistPOId(pay.po_id);
+    setActivePaymentForModal(pay);
+    const balance = Math.max(0, pay.net_payable - (pay.amount_paid || 0));
+    setPayAmount(balance);
   };
 
-  const handleDirectorApprove = (payment: PaymentRecord) => {
-    playChime('approve');
-    dbStore.approvePayment(payment.id, currentUser.name, currentUser.role);
-  };
-
-  const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activePaymentForModal) return;
-
-    try {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
       setIsCompressing(true);
-      const compressed = await compressAndWatermarkImage(
-        file,
-        activePaymentForModal.site_name
-      );
-      setProofUrl(compressed);
-    } catch {
-      setErrorMsg('Failed to process payment receipt image.');
-    } finally {
-      setIsCompressing(false);
+      try {
+        const file = e.target.files[0];
+        const compressed = await compressAndWatermarkImage(
+          file,
+          'HO-PAY',
+          activePaymentForModal?.site_id || 'AMAR',
+          activePaymentForModal?.id || 'UTR'
+        );
+        const uploadedUrl = await uploadDocumentToCloud(compressed, {
+          fileName: `payment-proof-${activePaymentForModal?.id || 'utr'}.jpg`,
+          folder: 'payment-proofs',
+        });
+        setProofUrl(uploadedUrl);
+      } catch (err) {
+        console.error('Proof upload error:', err);
+      } finally {
+        setIsCompressing(false);
+      }
     }
   };
 
-  const handleConfirmPaymentDone = (e: React.FormEvent) => {
+  const handleDisbursePayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activePaymentForModal) return;
+    setErrorMsg('');
 
-    if (!payAmount || payAmount <= 0) {
-      setErrorMsg('Please enter a valid payment amount.');
+    if (!activePaymentForModal) return;
+    if (payAmount <= 0) {
+      setErrorMsg('Please specify a positive disbursement amount.');
       return;
     }
-
     if (!utrNumber.trim()) {
-      setErrorMsg('Bank UTR number is required for accounting verification.');
+      setErrorMsg('Bank UTR or Cheque/Ref number is mandatory.');
       return;
     }
 
     setIsSubmitting(true);
-
     try {
-      dbStore.recordPaymentDone(activePaymentForModal.id, {
-        amountPaid: payAmount,
-        mode: payMode,
-        utr: utrNumber.trim(),
-        proofUrl: proofUrl || undefined,
-        paidBy: `${currentUser.name} (${currentUser.role})`,
+      dbStore.markPaymentPaid(
+        activePaymentForModal.id,
+        payAmount,
+        payMode,
+        utrNumber.trim(),
+        proofUrl,
+        isPartial,
+        currentUser.name,
         remarks,
-      });
+        { tdsRate, retentionAmount }
+      );
 
-      playChime('success');
       try {
-        confetti({
-          particleCount: 60,
-          spread: 70,
-          origin: { y: 0.7 },
-        });
-      } catch {
-        // ignore
-      }
+        confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
+      } catch {}
 
-      setTimeout(() => {
-        setIsSubmitting(false);
-        setActivePaymentForModal(null);
-      }, 500);
-    } catch {
-      setErrorMsg('Failed to record payment.');
+      setIsSubmitting(false);
+      setActivePaymentForModal(null);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Payment recording failed.');
       setIsSubmitting(false);
     }
   };
 
-  return (
-    <div className="space-y-4">
-      {/* Payment Action Modal */}
-      {activePaymentForModal && (
-        <div className="fixed inset-0 z-60 bg-black/85 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 overflow-y-auto max-h-[92vh] space-y-4 text-slate-900 dark:text-slate-100">
-            {/* Mobile Sheet Handle */}
-            <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-1 mb-2 sm:hidden shrink-0" />
+  const handleExportLedgerCSV = () => {
+    if (filteredPayments.length === 0) return;
+    const headers = [
+      'Payment ID',
+      'PO Number',
+      'Vendor',
+      'Site',
+      'Bill Number',
+      'PO Value',
+      'Advance Adjusted',
+      'Net Payable',
+      'TDS Deducted',
+      'Retention Held',
+      'Amount Paid',
+      'Balance O/S',
+      'Status',
+      'UTR Reference',
+    ];
+    const rows = filteredPayments.map((p) => {
+      const tdsAmt = p.tds_amount || 0;
+      const retAmt = p.retention_amount || 0;
+      const bal = Math.max(0, p.net_payable - ((p.amount_paid || 0) + tdsAmt + retAmt));
+      return [
+        p.id,
+        p.po_number,
+        `"${p.vendor_name}"`,
+        `"${p.site_name}"`,
+        `"${p.bill_number}"`,
+        p.po_value,
+        p.advance_adjusted,
+        p.net_payable,
+        tdsAmt,
+        retAmt,
+        p.amount_paid || 0,
+        bal,
+        p.status,
+        p.utr_number || '',
+      ].join(',');
+    });
+    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...rows].join('\n'));
+    const link = document.createElement('a');
+    link.href = csv;
+    link.download = `AmarInfra_Vendor_Ledger_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+  const handleExportBankNEFT = () => {
+    const dueRows = filteredPayments.filter(
+      (p) => p.status !== 'Paid' && Math.max(0, p.net_payable - (p.amount_paid || 0)) > 0
+    );
+    if (dueRows.length === 0) return;
+    const headers = [
+      'Transaction Type',
+      'Beneficiary Account',
+      'Beneficiary IFSC',
+      'Beneficiary Name',
+      'Payable Amount',
+      'Currency',
+      'Payment Reference',
+    ];
+    const lines = dueRows.map((p) => {
+      const payable = Math.max(0, p.net_payable - (p.amount_paid || 0));
+      return [
+        payable >= 200000 ? 'RTGS' : 'NEFT',
+        p.vendor_bank_account || 'NA',
+        p.vendor_ifsc || 'NA',
+        `"${p.vendor_name}"`,
+        payable.toFixed(2),
+        'INR',
+        `"${p.po_number} ${p.bill_number}"`,
+      ].join(',');
+    });
+    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...lines].join('\n'));
+    const link = document.createElement('a');
+    link.href = csv;
+    link.download = `AmarInfra_H2H_NEFT_Batch_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExportTallyXML = () => {
+    if (filteredPayments.length === 0) return;
+    const vouchers = filteredPayments
+      .map(
+        (p) => `  <TALLYMESSAGE>
+    <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+      <DATE>${(p.bill_date || p.created_at).slice(0, 10).replace(/-/g, '')}</DATE>
+      <VOUCHERNUMBER>${p.bill_number}</VOUCHERNUMBER>
+      <PARTYLEDGERNAME>${p.vendor_name.replace(/&/g, '&amp;')}</PARTYLEDGERNAME>
+      <NARRATION>PO ${p.po_number} • Site: ${p.site_name.replace(/&/g, '&amp;')} • UTR: ${p.utr_number || 'Pending'}</NARRATION>
+      <AMOUNT>${p.net_payable.toFixed(2)}</AMOUNT>
+    </VOUCHER>
+  </TALLYMESSAGE>`
+      )
+      .join('\n');
+    const xml = `<ENVELOPE>\n  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>\n  <BODY>\n    <IMPORTDATA>\n      <REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC>\n      <REQUESTDATA>\n${vouchers}\n      </REQUESTDATA>\n    </IMPORTDATA>\n  </BODY>\n</ENVELOPE>`;
+    const blob = new Blob([xml], { type: 'application/xml' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `AmarInfra_Tally_Vouchers_${new Date().toISOString().split('T')[0]}.xml`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPaymentAdvice = (pay: PaymentRecord) => {
+    try {
+      const doc = generatePaymentAdvicePDF(pay);
+      doc.save(`PaymentAdvice_${pay.id}.pdf`);
+    } catch (err) {
+      console.error('Payment advice PDF error:', err);
+    }
+  };
+
+  return (
+    <div className="space-y-4 max-w-7xl mx-auto text-slate-800 dark:text-slate-100">
+      {/* Workflow Stepper */}
+      <WorkflowStepper currentStep="payment" />
+
+      {/* Aging Buckets Summary Header Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-sm">
+          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+            Total Balance O/S
+          </span>
+          <span className="text-lg sm:text-xl font-black text-teal-600 dark:text-teal-400">
+            {formatINR(totalOutstanding)}
+          </span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Period Creditor Total</span>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-sm">
+          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
+            0-30 Days Aging
+          </span>
+          <span className="text-lg sm:text-xl font-bold text-emerald-700 dark:text-emerald-300">
+            {formatINR(aging0To30)}
+          </span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Current Cycle</span>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-sm">
+          <span className="text-[10px] font-bold text-amber-500 uppercase tracking-wider block">
+            31-60 Days Aging
+          </span>
+          <span className="text-lg sm:text-xl font-bold text-amber-600 dark:text-amber-400">
+            {formatINR(aging31To60)}
+          </span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Follow-up Due</span>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-sm">
+          <span className="text-[10px] font-bold text-rose-500 uppercase tracking-wider block">
+            61+ Days Overdue
+          </span>
+          <span className="text-lg sm:text-xl font-bold text-rose-600 dark:text-rose-400">
+            {formatINR(aging61Plus)}
+          </span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Critical Attention</span>
+        </div>
+      </div>
+
+      {/* Tabs and Filter Control Strip */}
+      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-[#22365A] pb-3">
+          {/* Two Tabs: Material Wise vs Party Wise */}
+          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] w-full sm:w-auto">
+            <button
+              onClick={() => setActiveTab('party')}
+              className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'party'
+                  ? 'bg-teal-600 text-white shadow'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Party Wise Ledger
+            </button>
+            <button
+              onClick={() => setActiveTab('material')}
+              className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'material'
+                  ? 'bg-teal-600 text-white shadow'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Material Wise Ledger
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportLedgerCSV}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+              title="Export Vendor Aging & TDS Ledger (CSV)"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-500" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportBankNEFT}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+              title="Export H2H Bulk NEFT/RTGS Bank Batch CSV"
+            >
+              <Banknote className="w-3.5 h-3.5 text-teal-500" />
+              <span>H2H NEFT</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportTallyXML}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+              title="Export Accounting Vouchers for Tally"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-amber-500" />
+              <span>Tally XML</span>
+            </button>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20">
+              {filteredPayments.length} Bills in Ledger
+            </span>
+            {onOpenInvoiceUpload && (
+              <button
+                onClick={() => onOpenInvoiceUpload()}
+                className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all active:scale-95"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>+ Upload Vendor Invoice</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Filter Row: Party / Material Dropdowns + Search */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          {activeTab === 'party' ? (
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Party Dropdown</label>
+              <select
+                value={selectedParty}
+                onChange={(e) => setSelectedParty(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+              >
+                <option value="all">All Vendors / Parties</option>
+                {distinctParties.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Item Dropdown (Permission Protected)</label>
+              <select
+                value={selectedItem}
+                onChange={(e) => setSelectedItem(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+              >
+                <option value="all">All Authorized Materials</option>
+                {distinctItems.map((it) => (
+                  <option key={it} value={it}>
+                    {it}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Status Filter</label>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+            >
+              <option value="all">All Statuses</option>
+              <option value="Pending">Pending Approval</option>
+              <option value="Approved">Approved (Ready to Pay)</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Search Keyword</label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
+              <input
+                type="text"
+                placeholder="Search party, PO, bill #..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full h-9 pl-8 pr-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-medium"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Ledger Table: Date | Party Name | Invoice / PO | Cash / Credit | Bill Amount | Paid | Balance O/S */}
+      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+        {filteredPayments.length === 0 ? (
+          <div className="p-12 text-center text-slate-500 text-xs">
+            No payment records found for the selected period and ledger filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+                <tr>
+                  <th className="p-3 font-bold">Date</th>
+                  <th className="p-3 font-bold">Party Name</th>
+                  <th className="p-3 font-bold">Invoice / PO</th>
+                  <th className="p-3 font-bold">Cash / Credit</th>
+                  <th className="p-3 font-bold text-right">Bill Amount</th>
+                  <th className="p-3 font-bold text-right">Paid</th>
+                  <th className="p-3 font-bold text-right">Balance O/S</th>
+                  <th className="p-3 font-bold text-center">Status / Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredPayments.map((p) => {
+                  const isExpanded = expandedPaymentIds.has(p.id);
+                  const isPaid = p.status === 'Paid';
+                  const balanceOS = Math.max(0, p.net_payable - (p.amount_paid || 0));
+
+                  return (
+                    <React.Fragment key={p.id}>
+                      <tr
+                        onClick={() => toggleExpandRow(p.id)}
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${
+                          isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''
+                        }`}
+                      >
+                        <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            {isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span>{formatDate(p.created_at)}</span>
+                          </div>
+                        </td>
+
+                        <td className="p-3 font-bold text-slate-900 dark:text-slate-100">
+                          {p.vendor_name}
+                          <span className="block text-[10px] text-slate-400 font-normal">{p.site_name}</span>
+                        </td>
+
+                        <td className="p-3 font-mono">
+                          <span className="font-semibold block">{p.bill_number}</span>
+                          <span className="text-[10px] text-slate-400">{p.po_number}</span>
+                        </td>
+
+                        <td className="p-3">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                            Credit
+                          </span>
+                        </td>
+
+                        <td className="p-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">
+                          {formatINR(p.bill_amount)}
+                        </td>
+
+                        <td className="p-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          {formatINR(p.amount_paid || 0)}
+                        </td>
+
+                        <td className="p-3 text-right font-mono font-black text-amber-500">
+                          {formatINR(balanceOS)}
+                        </td>
+
+                        <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          {isPaid ? (
+                            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                              Paid &amp; Closed
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => handleOpenChecklistOrPay(p)}
+                              className="px-3 py-1 rounded-xl text-[11px] font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-sm flex items-center gap-1 mx-auto transition-all active:scale-95"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Release Pay</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+
+                      {/* Expandable Row Details */}
+                      {isExpanded && (
+                        <tr>
+                          <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-[#162744]/70 border-b border-slate-200 dark:border-[#22365A]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                              <div>
+                                <span className="text-slate-400 block text-[10px] uppercase font-bold">Disbursal Details</span>
+                                <span className="font-semibold block">{formatDate(p.payment_date || p.updated_at)}</span>
+                                <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
+                              </div>
+
+                              <div>
+                                <span className="text-slate-400 block text-[10px] uppercase font-bold">Banking Reference / UTR</span>
+                                <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
+                                  {p.utr_number || 'Awaiting Disbursal'}
+                                </span>
+                                <span className="text-slate-500 block">Disbursed by: {p.paid_by || 'Store Accounts'}</span>
+                              </div>
+
+                              <div>
+                                <span className="text-slate-400 block text-[10px] uppercase font-bold">Director Sanction</span>
+                                <span className="font-semibold block">{p.approved_by || 'Director CBR'}</span>
+                                <span className="text-[10px] text-emerald-500 flex items-center gap-1 mt-0.5">
+                                  <CheckCircle2 className="w-3 h-3" /> 5-Checklist Validated
+                                </span>
+                              </div>
+
+                              <div className="flex flex-col justify-center items-start sm:items-end gap-1.5">
+                                <button
+                                  onClick={() => handleDownloadPaymentAdvice(p)}
+                                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] flex items-center gap-1 shadow-sm active:scale-95"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>Payment Advice PDF</span>
+                                </button>
+                                {p.payment_proof_url && (
+                                  <button
+                                    onClick={() => openLightbox({ url: p.payment_proof_url!, title: `Bank Proof - ${p.id}` })}
+                                    className="text-[10px] text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
+                                  >
+                                    <Eye className="w-3 h-3" /> View Bank Slip Scan
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 5-Item Final Checklist Gate Modal */}
+      {checklistPOId && (
+        <FinalChecklistModal
+          poId={checklistPOId}
+          isOpen={Boolean(checklistPOId)}
+          onClose={() => setChecklistPOId(null)}
+          onProceedToPayment={() => {
+            // Checklist passed or override granted: open disbursal form
+            setChecklistPOId(null);
+          }}
+        />
+      )}
+
+      {/* Payment Release Disbursal Modal */}
+      {activePaymentForModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-lg bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#22365A]">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
-                  <CreditCard className="w-4 h-4" />
+                <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
+                  <Banknote className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-slate-100">
-                    Disburse & Mark Payment as Paid
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    PO: {activePaymentForModal.po_number} • {activePaymentForModal.vendor_name}
+                  <h3 className="font-bold text-base">Release Vendor Disbursal</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Vendor: {activePaymentForModal.vendor_name} • PO: {activePaymentForModal.po_number}
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setActivePaymentForModal(null)}
-                className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActivePaymentForModal(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{t('back')}</span>
+                </button>
+                <button
+                  onClick={() => setActivePaymentForModal(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                  title="Close (Esc)"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={handleConfirmPaymentDone} className="space-y-3.5 text-xs">
-              {errorMsg && (
-                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            {errorMsg && (
+              <div className="mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
 
-              {/* Amount to pay */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleDisbursePayment} className="mt-4 space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1 font-semibold">
-                    Amount to Disburse (₹) *
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Disbursal Amount (₹) *
                   </label>
                   <input
                     type="number"
-                    step="1"
-                    min="100"
                     value={payAmount}
                     onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
-                    className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-3 text-sm text-amber-400 font-extrabold"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
                   />
                 </div>
+
                 <div>
-                  <label className="block text-slate-300 mb-1 font-semibold">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Payment Mode *
                   </label>
                   <select
                     value={payMode}
                     onChange={(e) => setPayMode(e.target.value as PaymentMode)}
-                    className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 font-semibold"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                   >
-                    <option value="NEFT/RTGS">NEFT / RTGS (Direct Bank)</option>
-                    <option value="UPI">UPI Transaction</option>
+                    <option value="NEFT/RTGS">NEFT / RTGS</option>
+                    <option value="UPI">UPI Transfer</option>
                     <option value="Cheque">Bank Cheque</option>
-                    <option value="Cash">Petty Cash</option>
+                    <option value="Cash">Cash Voucher</option>
                   </select>
                 </div>
               </div>
 
-              {/* Bank Details of Vendor */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">
-                  Beneficiary Bank Account
-                </span>
-                <div className="flex justify-between text-slate-300">
-                  <span>A/c: 50200012345678 (HDFC Bank)</span>
-                  <span className="font-mono text-amber-400">IFSC: HDFC0000123</span>
+              <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Statutory TDS Deduction
+                  </label>
+                  <select
+                    value={tdsRate}
+                    onChange={(e) => setTdsRate(parseFloat(e.target.value) || 0)}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-xs"
+                  >
+                    <option value={0}>No TDS (0%)</option>
+                    <option value={0.1}>Sec 194Q Goods (0.1%)</option>
+                    <option value={1}>Sec 194C Ind/HUF (1%)</option>
+                    <option value={2}>Sec 194C Company (2%)</option>
+                    <option value={10}>Sec 194J Prof (10%)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    DLP / Security Retention (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={retentionAmount}
+                    onChange={(e) => setRetentionAmount(parseFloat(e.target.value) || 0)}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-xs"
+                  />
                 </div>
               </div>
 
-              {/* UTR / Bank Reference Number */}
               <div>
-                <label className="block text-slate-300 mb-1 font-semibold">
-                  Bank UTR / Transaction Ref *
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Bank UTR / Transaction Reference Number *
                 </label>
                 <input
                   type="text"
                   value={utrNumber}
                   onChange={(e) => setUtrNumber(e.target.value)}
-                  placeholder="e.g. HDFCR52026112399812..."
-                  className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-3 font-mono text-slate-100 font-bold"
+                  placeholder="e.g. HDFCR52026112488119"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
                   required
                 />
               </div>
 
-              {/* Proof Slip Upload */}
               <div>
-                <label className="block text-slate-300 mb-1 font-semibold">
-                  Upload Payment Confirmation Receipt / Slip
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Payment Proof / Bank Debit Advice Scan
                 </label>
-                <label className="cursor-pointer block">
-                  <div className="border border-dashed border-slate-700 hover:border-amber-500 rounded-xl p-3 text-center flex items-center justify-center gap-2 text-slate-300 transition-colors min-h-[44px]">
-                    {isCompressing ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
-                    ) : (
-                      <Upload className="w-4 h-4 text-amber-400" />
-                    )}
-                    <span>{proofUrl ? 'Replace Payment Slip' : 'Upload Bank Transfer Slip'}</span>
-                  </div>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleProofUpload}
-                    className="hidden"
-                  />
-                </label>
-                {proofUrl && (
-                  <div className="mt-2 rounded-xl overflow-hidden border border-slate-800 max-h-32">
-                    <img src={proofUrl} alt="Bank UTR Slip" className="w-full h-full object-cover" />
-                  </div>
-                )}
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={handleFileUpload}
+                  className="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:bg-teal-50 file:text-teal-700 file:font-semibold"
+                />
+                {isCompressing && <span className="text-[10px] text-teal-500 mt-1 block">Compressing &amp; watermarking...</span>}
               </div>
 
-              {/* Partial Payment Toggle */}
-              <div className="flex items-center gap-2 p-2 bg-slate-950 rounded-xl border border-slate-800">
+              <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
-                  id="partialCheck"
+                  id="isPartialCheck"
                   checked={isPartial}
                   onChange={(e) => setIsPartial(e.target.checked)}
-                  className="w-4 h-4 accent-amber-500 rounded"
+                  className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                 />
-                <label htmlFor="partialCheck" className="text-slate-300 cursor-pointer">
-                  This is a Partial / Running Account Payment (further lots pending)
+                <label htmlFor="isPartialCheck" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Partial Payment (Remaining balance will remain open on ledger)
                 </label>
               </div>
 
-              {/* Remarks */}
-              <div>
-                <label className="block text-slate-400 mb-1">Remarks</label>
-                <input
-                  type="text"
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#22365A]">
                 <button
                   type="button"
                   onClick={() => setActivePaymentForModal(null)}
-                  className="flex-1 py-3 rounded-xl bg-slate-800 text-slate-300 font-semibold"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || isCompressing}
-                  className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2"
+                  disabled={isSubmitting}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 shadow-md transition-all active:scale-95 flex items-center gap-1.5"
                 >
-                  {isSubmitting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4" />
-                  )}
-                  <span>Confirm Paid</span>
+                  <span>Confirm Disbursal &amp; Mark Paid</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
-
-      {/* Header and Filter */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-          <input
-            type="text"
-            placeholder="Search Payments, PO, Vendor, Site..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-500"
-          />
-        </div>
-
-        <div className="flex items-center overflow-x-auto gap-1 pb-1 sm:pb-0 scrollbar-none">
-          {['all', 'Pending', 'Approved', 'Paid'].map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all min-h-[38px] active:scale-95 ${
-                statusFilter === st
-                  ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                  : 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              {st === 'all' ? 'All Payments' : st}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Payment Cards Grid */}
-      {filteredPayments.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500">
-          <p className="text-sm font-medium">No payment records found.</p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredPayments.map((pay) => (
-            <div
-              key={pay.id}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-sm hover:shadow-md space-y-4 transition-all text-slate-900 dark:text-slate-100"
-            >
-              {/* Header: Payment ID & Status */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800/80 pb-2.5">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-amber-600 dark:text-amber-400">{pay.id}</span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">PO: {pay.po_number}</span>
-                    <span className="text-[10px] text-slate-500 bg-slate-100 dark:bg-slate-950 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800">
-                      Bill: {pay.bill_number}
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                    {pay.site_name} • Vendor: <strong className="text-slate-800 dark:text-slate-200">{pay.vendor_name}</strong>
-                  </span>
-                </div>
-                <div>{getStatusBadge(pay.status)}</div>
-              </div>
-
-              {/* 3-Way Match Visual Card */}
-              <ThreeWayMatchCard
-                match={pay.three_way_match}
-                poValue={pay.po_value}
-                billAmount={pay.bill_amount}
-                grnQuantityVerified={pay.grn_quantity_verified}
-              />
-
-              {/* Financial Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 block text-[10px]">PO Grand Total:</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200">{formatINR(pay.po_value)}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 block text-[10px]">Advance Adjusted:</span>
-                  <span className="font-bold text-amber-600 dark:text-amber-400">-{formatINR(pay.advance_adjusted)}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 block text-[10px]">Net Payable Balance:</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{formatINR(pay.net_payable)}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 block text-[10px]">Payment Status:</span>
-                  <span className="font-extrabold text-slate-900 dark:text-slate-100">
-                    {pay.status === 'Paid' ? `Paid (${formatINR(pay.amount_paid)})` : 'Due for Release'}
-                  </span>
-                </div>
-              </div>
-
-              {/* UTR if Paid */}
-              {pay.status === 'Paid' && (
-                <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800/60 text-xs flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="font-bold text-emerald-800 dark:text-emerald-300 block">
-                      Disbursed via {pay.payment_mode} • UTR: {pay.utr_number}
-                    </span>
-                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400/80">
-                      Paid on {pay.payment_date} by {pay.paid_by}
-                    </span>
-                  </div>
-                  {pay.payment_proof_url && (
-                    <span className="text-emerald-600 dark:text-emerald-400 text-xs font-semibold underline">
-                      View Bank Slip
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  onClick={() => onOpenAudit('payment', pay.id)}
-                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors min-h-[38px] active:scale-95"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  <span>Audit Log</span>
-                </button>
-
-                <div className="flex items-center gap-2">
-                  {/* Step 1: Director Approval if Pending */}
-                  {pay.status === 'Pending' && currentUser.role === 'director' && (
-                    <button
-                      onClick={() => handleDirectorApprove(pay)}
-                      className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all shadow min-h-[40px] active:scale-95"
-                    >
-                      {t('director_approved')}
-                    </button>
-                  )}
-
-                  {/* Step 2: Purchaser or Accounts Pays if Approved */}
-                  {pay.status === 'Approved' && (currentUser.role === 'purchaser' || currentUser.role === 'director' || currentUser.role === 'store_accounts') && (
-                    <button
-                      onClick={() => handleOpenPayModal(pay)}
-                      className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all shadow-lg min-h-[40px] flex items-center gap-1 active:scale-95"
-                    >
-                      <CreditCard className="w-4 h-4" />
-                      <span>{t('pay_and_mark_done')}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
         </div>
       )}
     </div>

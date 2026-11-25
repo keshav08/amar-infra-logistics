@@ -2,6 +2,8 @@
 
 import React from 'react';
 import { useLanguage } from '@/context/LanguageContext';
+import { useAuth } from '@/context/AuthContext';
+import { UserRole } from '@/types';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -12,6 +14,16 @@ import {
 } from 'lucide-react';
 
 export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'grn' | 'payments' | 'consumption';
+
+// Visible options for each role, strictly adhering to the Master Owner Sequence:
+// 1. Dashboard -> 2. Requirements -> 3. POs -> 4. GRN -> 5. Payments -> 6. Consumption
+export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
+  director: ['dashboard', 'requirements', 'pos', 'grn', 'payments', 'consumption'],
+  purchaser: ['requirements', 'pos', 'grn', 'payments'],
+  store_accounts: ['pos', 'grn', 'payments', 'consumption'],
+  site_engineer: ['requirements', 'grn', 'consumption'],
+  project_manager: ['dashboard', 'requirements', 'pos', 'grn', 'consumption'],
+};
 
 interface BottomNavProps {
   activeTab: ActiveTab;
@@ -27,15 +39,21 @@ export function BottomNav({
   pendingPaymentsCount = 0,
 }: BottomNavProps) {
   const { t } = useLanguage();
+  const { currentUser } = useAuth();
 
-  const navItems: { id: ActiveTab; label: string; icon: React.ElementType; badge?: number }[] = [
-    { id: 'dashboard', label: t('nav_dashboard'), icon: LayoutDashboard },
-    { id: 'requirements', label: t('nav_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
-    { id: 'pos', label: t('nav_pos'), icon: FileSpreadsheet },
-    { id: 'grn', label: t('nav_grn'), icon: Truck },
-    { id: 'payments', label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
-    { id: 'consumption', label: t('nav_consumption'), icon: Fuel },
+  // Master sequence of tabs (Owner lifecycle sequence)
+  const masterNavItems = [
+    { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), icon: LayoutDashboard },
+    { id: 'requirements' as ActiveTab, label: t('nav_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
+    { id: 'pos' as ActiveTab, label: t('nav_pos'), icon: FileSpreadsheet },
+    { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck },
+    { id: 'payments' as ActiveTab, label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
+    { id: 'consumption' as ActiveTab, label: t('nav_consumption'), icon: Fuel },
   ];
+
+  // Filter visible tabs strictly according to role while preserving the exact Owner sequence
+  const allowedTabs = ROLE_VISIBLE_TABS[currentUser.role] || ROLE_VISIBLE_TABS.director;
+  const navItems = masterNavItems.filter((item) => allowedTabs.includes(item.id));
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-slate-200 dark:border-slate-800 backdrop-blur-lg pb-safe select-none shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
@@ -49,12 +67,12 @@ export function BottomNav({
               key={item.id}
               onClick={() => onTabChange(item.id)}
               className={`relative flex flex-col items-center justify-center flex-1 h-full py-1 transition-all group min-h-[44px] active:scale-95 touch-manipulation ${
-                isActive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                isActive ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              {/* Active Tab Glow Pill */}
+              {/* Active Tab Indicator */}
               {isActive && (
-                <span className="absolute top-0 w-8 sm:w-10 h-1 rounded-full bg-amber-500 shadow-lg shadow-amber-500/50" />
+                <span className="absolute top-0 w-8 sm:w-10 h-0.5 rounded-full bg-teal-600 dark:bg-teal-400" />
               )}
 
               <div className="relative">
@@ -72,7 +90,7 @@ export function BottomNav({
 
               <span
                 className={`text-[9px] min-[380px]:text-[10px] mt-1 font-medium tracking-tight truncate max-w-[52px] min-[380px]:max-w-[64px] ${
-                  isActive ? 'font-bold text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
+                  isActive ? 'font-bold text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {item.label}

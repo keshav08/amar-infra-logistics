@@ -1,46 +1,101 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useRealtime } from '@/context/RealtimeContext';
-import { offlineSyncManager } from '@/lib/offline-sync';
-import { UserRole } from '@/types';
+import { PeriodFilterControl } from '@/components/common/PeriodFilterControl';
+import { UserRole, SiteRequirement } from '@/types';
 import {
   Bell,
+  BellRing,
   Sun,
   Moon,
   Globe,
   HardHat,
-  ShieldAlert,
-  Wifi,
-  WifiOff,
-  UserCheck,
   CheckCircle2,
   X,
   Settings,
+  LogIn,
+  LogOut,
+  Download,
 } from 'lucide-react';
 import { formatDateTime } from '@/lib/utils';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 interface NavbarProps {
   onOpenAdmin: () => void;
 }
 
 export function Navbar({ onOpenAdmin }: NavbarProps) {
-  const { currentUser, switchRole, demoUsers } = useAuth();
+  const { currentUser, switchRole, demoUsers, logout, setIsLoginModalOpen } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
-  const { notifications, unreadCount, markAsRead, markAllAsRead, openPopupForRequirement } = useRealtime();
+  const {
+    notifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    openPopupForRequirement,
+  } = useRealtime();
 
-  const [isOnline, setIsOnline] = useState<boolean>(true);
   const [showRoleDropdown, setShowRoleDropdown] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [pushEnabled, setPushEnabled] = useState<boolean>(false);
+  const isStrictAuth = process.env.NEXT_PUBLIC_STRICT_AUTH === 'true';
 
-  React.useEffect(() => {
-    setIsOnline(offlineSyncManager.isOnline());
-    return offlineSyncManager.subscribe((online) => setIsOnline(online));
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  const handleEnablePush = async () => {
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return;
+
+      let subscriptionPayload: Record<string, unknown> = {
+        endpoint: `browser://${currentUser.id}-${Date.now()}`,
+      };
+      if ('serviceWorker' in navigator && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
+        const reg = await navigator.serviceWorker.ready;
+        const existing = await reg.pushManager.getSubscription();
+        const sub =
+          existing ||
+          (await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
+          }));
+        subscriptionPayload = sub.toJSON() as Record<string, unknown>;
+      }
+      await fetch('/api/notifications/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'subscribe', subscription: subscriptionPayload }),
+      });
+      setPushEnabled(true);
+    } catch {
+      // Ignore permission rejection or unsupported browser push manager
+    }
+  };
 
   const getRoleBadgeColor = (role: UserRole) => {
     switch (role) {
@@ -52,6 +107,8 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
         return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
       case 'store_accounts':
         return 'bg-purple-500/15 text-purple-400 border-purple-500/30';
+      case 'project_manager':
+        return 'bg-teal-500/15 text-teal-400 border-teal-500/30';
     }
   };
 
@@ -65,6 +122,8 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
         return t('role_site_engineer');
       case 'store_accounts':
         return t('role_store_accounts');
+      case 'project_manager':
+        return 'Project Manager';
     }
   };
 
@@ -73,16 +132,16 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand */}
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-500 shadow-lg shadow-amber-500/10 shrink-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-teal-600/15 border border-teal-600/30 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
             <HardHat className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <span className="font-black text-base sm:text-lg tracking-wider text-slate-900 dark:text-slate-100 font-sans whitespace-nowrap">
-                AMAR <span className="text-amber-500 font-black">INFRA</span>
+                AMAR <span className="text-teal-600 dark:text-teal-400 font-black">INFRA</span>
               </span>
-              <span className="hidden min-[380px]:inline-block text-[9px] sm:text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 whitespace-nowrap">
-                SITEPROCURE
+              <span className="hidden min-[380px]:inline-block text-[9px] sm:text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
+                SiteProcure
               </span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block leading-tight font-medium truncate">
@@ -92,18 +151,21 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
         </div>
 
         {/* Right Action Icons & Controls */}
-        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-          {/* Online/Offline Status Pill */}
-          <div
-            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
-              isOnline
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-800/60'
-                : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 border-rose-300 dark:border-rose-800/60 animate-pulse'
-            }`}
-          >
-            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            <span>{isOnline ? t('online') : t('offline')}</span>
-          </div>
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Install PWA CTA when browser supports installation */}
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-sm transition-all active:scale-95 min-h-[38px]"
+              title="Install Amar Infra App"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t('install_app')}</span>
+            </button>
+          )}
+          {/* Global Period Filter Control */}
+          <PeriodFilterControl />
 
           {/* Language Toggle (EN / HI) */}
           <button
@@ -111,7 +173,7 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
             className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[44px] justify-center active:scale-95"
             title="Toggle English / हिन्दी"
           >
-            <Globe className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+            <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
             <span className="text-[11px] sm:text-xs">{language === 'en' ? 'हिन्दी' : 'EN'}</span>
           </button>
 
@@ -122,20 +184,22 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
             title={theme === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
             {theme === 'dark' ? (
-              <Sun className="w-4 h-4 text-amber-500" />
+              <Sun className="w-4 h-4 text-amber-400" />
             ) : (
-              <Moon className="w-4 h-4 text-blue-600" />
+              <Moon className="w-4 h-4 text-slate-600" />
             )}
           </button>
 
-          {/* Admin Settings Button */}
-          <button
-            onClick={onOpenAdmin}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-amber-500 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center active:scale-95"
-            title="Manage Sites, Vendors & SLA"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          {/* Admin Settings Button (Director Only) */}
+          {currentUser.role === 'director' && (
+            <button
+              onClick={onOpenAdmin}
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center active:scale-95"
+              title="Manage Sites, Vendors & SLA"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Notification Bell */}
           <div className="relative">
@@ -165,6 +229,18 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleEnablePush}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition-colors ${
+                        pushEnabled
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                          : 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
+                      }`}
+                    >
+                      <BellRing className="w-3 h-3" />
+                      <span>{pushEnabled ? 'Alerts On' : t('enable_alerts')}</span>
+                    </button>
                     {unreadCount > 0 && (
                       <button
                         onClick={markAllAsRead}
@@ -194,7 +270,7 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
                         onClick={() => {
                           markAsRead(notif.id);
                           if (notif.data && notif.type === 'NEW_REQUIREMENT') {
-                            openPopupForRequirement(notif.data as any);
+                            openPopupForRequirement(notif.data as SiteRequirement);
                             setShowNotifications(false);
                           }
                         }}
@@ -203,7 +279,14 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{notif.title}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {notif.type === 'NEW_SITE_PROPOSAL' && (
+                              <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
+                                SITE APPROVAL
+                              </span>
+                            )}
+                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{notif.title}</p>
+                          </div>
                           <span className="text-[10px] text-slate-500 whitespace-nowrap">
                             {formatDateTime(notif.timestamp)}
                           </span>
@@ -236,33 +319,66 @@ export function Navbar({ onOpenAdmin }: NavbarProps) {
             {/* Role Switcher Menu */}
             {showRoleDropdown && (
               <div className="absolute right-0 mt-2 w-[calc(100vw-24px)] min-[420px]:w-64 max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-2 z-50 text-slate-900 dark:text-slate-100">
-                <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                  Switch Active Role (Demo)
-                </div>
-                <div className="mt-1 space-y-1">
-                  {demoUsers.map((u) => {
-                    const isSelected = u.role === currentUser.role;
-                    return (
-                      <button
-                        key={u.id}
-                        onClick={() => {
-                          switchRole(u.role);
-                          setShowRoleDropdown(false);
-                        }}
-                        className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center justify-between transition-colors ${
-                          isSelected
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold border border-amber-500/30'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <div>
-                          <div className="font-semibold">{u.name}</div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">{getRoleDisplayName(u.role)}</div>
-                        </div>
-                        {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-500" />}
-                      </button>
-                    );
-                  })}
+                {!isStrictAuth && (
+                  <>
+                    <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                        Switch Active Role (Demo)
+                      </div>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
+                        1-click preview of role-configured workflows.
+                      </p>
+                    </div>
+                    <div className="mt-1 space-y-1">
+                      {demoUsers.map((u) => {
+                        const isSelected = u.role === currentUser.role;
+                        return (
+                          <button
+                            key={u.id}
+                            onClick={() => {
+                              switchRole(u.role);
+                              setShowRoleDropdown(false);
+                            }}
+                            className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center justify-between transition-colors ${
+                              isSelected
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold border border-amber-500/30'
+                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <div>
+                              <div className="font-semibold">{u.name}</div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">{getRoleDisplayName(u.role)}</div>
+                            </div>
+                            {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-500" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+                <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5 px-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRoleDropdown(false);
+                      setIsLoginModalOpen(true);
+                    }}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>OTP Login</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRoleDropdown(false);
+                      logout();
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                    title="Sign Out"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}

@@ -10,7 +10,6 @@ import {
   CreditCard,
   Fuel,
   ArrowUpRight,
-  TrendingUp,
 } from 'lucide-react';
 
 interface OwnerKPISectionProps {
