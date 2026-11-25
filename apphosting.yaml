@@ -1,0 +1,58 @@
+# Firebase App Hosting Configuration
+runConfig:
+  cpu: 1
+  memoryMiB: 1024
+  minInstances: 0
+  maxInstances: 10
+  concurrency: 80
+
+env:
+  - variable: DATABASE_URL
+    secret: DATABASE_URL
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: DATABASE_URL_UNPOOLED
+    secret: DATABASE_URL_UNPOOLED
+    availability:
+      - RUNTIME
+  - variable: NEON_REALTIME_URL
+    secret: NEON_REALTIME_URL
+    availability:
+      - RUNTIME
+  - variable: NEON_REALTIME_SECRET
+    secret: NEON_REALTIME_SECRET
+    availability:
+      - RUNTIME
+  - variable: NEON_AUTH_BASE_URL
+    secret: NEON_AUTH_BASE_URL
+    availability:
+      - RUNTIME
+  - variable: NEON_AUTH_JWKS_URL
+    secret: NEON_AUTH_JWKS_URL
+    availability:
+      - RUNTIME
+  - variable: NEON_AI_GATEWAY_TOKEN
+    secret: NEON_AI_GATEWAY_TOKEN
+    availability:
+      - RUNTIME
+  - variable: NEON_AI_GATEWAY_BASE_URL
+    secret: NEON_AI_GATEWAY_BASE_URL
+    availability:
+      - RUNTIME
+  - variable: AWS_ACCESS_KEY_ID
+    secret: AWS_ACCESS_KEY_ID
+    availability:
+      - RUNTIME
+  - variable: AWS_SECRET_ACCESS_KEY
+    secret: AWS_SECRET_ACCESS_KEY
+    availability:
+      - RUNTIME
+  - variable: AWS_ENDPOINT_URL_S3
+    secret: AWS_ENDPOINT_URL_S3
+    availability:
+      - RUNTIME
+  - variable: AWS_REGION
+    secret: AWS_REGION
+    availability:
+      - RUNTIME
