@@ -1,4 +1,4 @@
-export type UserRole = 'site_engineer' | 'purchaser' | 'director' | 'store_accounts' | 'project_manager';
+export type UserRole = 'director' | 'site_engineer' | 'purchase_head' | 'purchaser';
 
 export type SeedDirector = 'CBR' | 'MR' | 'NR' | 'SR' | 'Sushil B.' | 'Raghav B.';
 export const SEED_DIRECTORS: SeedDirector[] = ['CBR', 'MR', 'NR', 'SR', 'Sushil B.', 'Raghav B.'];
@@ -74,7 +74,7 @@ export interface SiteRequirement {
   is_offline_pending?: boolean;
 }
 
-export type POStatus = 'Issued' | 'Partially Received' | 'Received' | 'Cancelled';
+export type POStatus = 'Pending Approval' | 'Issued' | 'Partially Received' | 'Received' | 'Cancelled';
 
 export interface POLineItem {
   id: string;
@@ -115,6 +115,9 @@ export interface PurchaseOrder {
   terms_and_conditions: string;
   remarks?: string;
   status: POStatus;
+  challan_required?: boolean;
+  approved_by_name?: string;
+  approved_at?: string;
   created_by_name: string;
   created_by_id: string;
   created_at: string;

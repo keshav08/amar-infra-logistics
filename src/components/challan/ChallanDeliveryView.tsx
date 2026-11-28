@@ -40,7 +40,15 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const { openLightbox } = useLightbox();
 
   const sites = dbStore.getSites();
-  const allPOs = dbStore.getPOs().filter((p) => p.status !== 'Received' && p.status !== 'Cancelled');
+  const allPOs = dbStore
+    .getPOs()
+    .filter(
+      (p) =>
+        p.status !== 'Pending Approval' &&
+        p.status !== 'Received' &&
+        p.status !== 'Cancelled' &&
+        p.challan_required !== false
+    );
   const allChallans = dbStore.getChallans();
 
   // PO Reference selection
@@ -57,13 +65,15 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const [siteToId, setSiteToId] = useState<string>(activePO?.site_id || (sites[0]?.id || ''));
   const [deliveryDate, setDeliveryDate] = useState<string>(new Date().toISOString().substring(0, 10));
 
-  // Vehicle & Actual Qty
+  // Vehicle, Particular & Actual Qty
+  const [particular, setParticular] = useState<string>(
+    activePO?.items?.map((it) => it.item_name).join(', ') || ''
+  );
   const [vehicleNumber, setVehicleNumber] = useState<string>('CG-04-JB-8821');
   const [ewayBillNumber, setEwayBillNumber] = useState<string>('');
   const [vehicleError, setVehicleError] = useState<string>('');
   const [kataGross, setKataGross] = useState<number>(42.5);
   const [kataTare, setKataTare] = useState<number>(14.2);
-  const [skipMissingPhotos, setSkipMissingPhotos] = useState<boolean>(false);
   const [remarks, setRemarks] = useState<string>('Delivered at site bay. Weight verified on Dharamkanta.');
 
   // Attachments
@@ -109,6 +119,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     const t = setTimeout(() => {
       setSiteToId(activePO.site_id);
       setSiteFrom(`${activePO.vendor_name} Mill Yard`);
+      setParticular(activePO.items?.map((it) => it.item_name).join(', ') || '');
       const lines = (activePO.items || []).map((it) => {
         let prevSent = 0;
         existingChallansForPO.forEach((c) => {
@@ -180,8 +191,18 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     e.preventDefault();
     setErrorMsg('');
 
-    if (!activePO) {
-      setErrorMsg('Please select a valid Purchase Order.');
+    if (!siteFrom.trim()) {
+      setErrorMsg('Please enter From (Source / Shop / Vendor).');
+      return;
+    }
+
+    if (!siteToId.trim()) {
+      setErrorMsg('Please select To (Destination Site).');
+      return;
+    }
+
+    if (!vehicleNumber.trim()) {
+      setErrorMsg('Please enter Vehicle Number.');
       return;
     }
 
@@ -190,14 +211,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       return;
     }
 
-    if (ewayBillNumber.trim() && !validateIndianEWayBill(ewayBillNumber)) {
-      setErrorMsg('GST E-Way Bill number must be a valid 12-digit numeric code (e.g. 421009881234).');
+    if (!particular.trim()) {
+      setErrorMsg('Please enter Particular (material / item description).');
       return;
     }
 
-    const uploadedCount = Object.values(attachments).filter(Boolean).length;
-    if (uploadedCount < 6 && !skipMissingPhotos) {
-      setErrorMsg(`Please upload all 6 mandatory gate proof photos (${uploadedCount}/6 uploaded) or check the emergency dispatch override below.`);
+    if (ewayBillNumber.trim() && !validateIndianEWayBill(ewayBillNumber)) {
+      setErrorMsg('GST E-Way Bill number must be a valid 12-digit numeric code (e.g. 421009881234).');
       return;
     }
 
@@ -205,39 +225,54 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
     try {
       const targetSite = sites.find((s) => s.id === siteToId);
-      const challanNumber = `CHAL/${activePO.po_number.replace('PO-', '')}/${existingChallansForPO.length + 1}`;
+      const poRefCode = activePO ? activePO.po_number.replace('PO-', '') : 'DIRECT';
+      const challanNumber = `CHAL/${poRefCode}/${existingChallansForPO.length + 1}`;
 
-      // Calculate Running Totals per PO line
-      const challanLines: ChallanLine[] = currentLines.map((line, idx) => {
-        // Find previous cumulative sent and received across earlier challans
-        let prevSent = 0;
-        let prevReceived = 0;
-        existingChallansForPO.forEach((c) => {
-          c.lines.forEach((l) => {
-            if (l.item_name.toLowerCase().includes(line.item_name.toLowerCase())) {
-              prevSent += l.qty_sent_site;
-              prevReceived += l.qty_received_shop;
-            }
-          });
-        });
+      // Calculate Running Totals per PO line, or fallback to Particular line if standalone
+      const challanLines: ChallanLine[] =
+        currentLines.length > 0
+          ? currentLines.map((line, idx) => {
+              let prevSent = 0;
+              let prevReceived = 0;
+              existingChallansForPO.forEach((c) => {
+                c.lines.forEach((l) => {
+                  if (l.item_name.toLowerCase().includes(line.item_name.toLowerCase())) {
+                    prevSent += l.qty_sent_site;
+                    prevReceived += l.qty_received_shop;
+                  }
+                });
+              });
 
-        const cumSent = prevSent + line.qty_sent_site;
-        const cumReceived = prevReceived + line.qty_received_shop;
-        const outstanding = Math.max(0, line.qty_required_po - cumSent);
-        const stock = Math.max(0, cumReceived - cumSent);
+              const cumSent = prevSent + line.qty_sent_site;
+              const cumReceived = prevReceived + line.qty_received_shop;
+              const outstanding = Math.max(0, line.qty_required_po - cumSent);
+              const stock = Math.max(0, cumReceived - cumSent);
 
-        return {
-          id: `cl-${Date.now()}-${idx}`,
-          challan_id: '',
-          po_line_id: line.po_line_id,
-          item_name: line.item_name,
-          qty_received_shop: line.qty_received_shop,
-          qty_required_po: line.qty_required_po,
-          qty_sent_site: line.qty_sent_site,
-          outstanding_qty: outstanding,
-          stock_qty: stock,
-        };
-      });
+              return {
+                id: `cl-${Date.now()}-${idx}`,
+                challan_id: '',
+                po_line_id: line.po_line_id,
+                item_name: line.item_name,
+                qty_received_shop: line.qty_received_shop,
+                qty_required_po: line.qty_required_po,
+                qty_sent_site: line.qty_sent_site,
+                outstanding_qty: outstanding,
+                stock_qty: stock,
+              };
+            })
+          : [
+              {
+                id: `cl-direct-${poRefCode}-${existingChallansForPO.length + 1}`,
+                challan_id: '',
+                po_line_id: 'direct-1',
+                item_name: particular.trim(),
+                qty_received_shop: 1,
+                qty_required_po: 1,
+                qty_sent_site: 1,
+                outstanding_qty: 0,
+                stock_qty: 0,
+              },
+            ];
 
       const computedNetWeight = Math.max(0, Number((kataGross - kataTare).toFixed(2)));
       const dispatchedSum = challanLines.reduce((sum, l) => sum + (l.qty_sent_site || 0), 0);
@@ -245,21 +280,21 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
       const challanPayload = {
         challan_number: challanNumber,
-        po_id: activePO.id,
-        po_number: activePO.po_number,
-        vendor_id: activePO.vendor_id,
-        vendor_name: activePO.vendor_name,
+        po_id: activePO?.id || '',
+        po_number: activePO?.po_number || 'STANDALONE',
+        vendor_id: activePO?.vendor_id || 'direct',
+        vendor_name: activePO?.vendor_name || siteFrom.trim(),
         site_from_id: 'shop-vendor',
-        site_from_name: siteFrom,
+        site_from_name: siteFrom.trim(),
         site_to_id: siteToId,
-        site_to_name: targetSite ? targetSite.name : activePO.site_name,
-        date: deliveryDate,
+        site_to_name: targetSite ? targetSite.name : activePO?.site_name || 'Project Site',
+        date: deliveryDate || new Date().toISOString().substring(0, 10),
         vehicle_number: formatVehicleNumber(vehicleNumber),
         eway_bill_number: ewayBillNumber.replace(/\s+/g, '').trim() || undefined,
         actual_qty: dynamicActualQty,
         lines: challanLines,
         attachments,
-        remarks,
+        remarks: remarks || particular.trim(),
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
       };
@@ -287,12 +322,12 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   };
 
   const uploadSlots: { key: keyof GRNAttachments; label: string; desc: string }[] = [
-    { key: 'site_slip', label: '1. Site Receiving Slip *', desc: 'Signed site indent' },
-    { key: 'bill', label: '2. Vendor Bill / Challan *', desc: 'Driver tax copy' },
-    { key: 'vehicle_photo_front', label: '3. Vehicle Front View *', desc: 'Visible license plate' },
-    { key: 'vehicle_photo_back', label: '4. Vehicle Back / Cargo *', desc: 'Loaded bed view' },
-    { key: 'weighbridge_parchi', label: '5. Kata Parchi *', desc: 'Gross & Tare slips' },
-    { key: 'receipt_register', label: '6. Receipt Register *', desc: 'Security logbook' },
+    { key: 'site_slip', label: '1. Site Receiving Slip', desc: 'Signed site indent' },
+    { key: 'bill', label: '2. Vendor Bill / Challan', desc: 'Driver tax copy' },
+    { key: 'vehicle_photo_front', label: '3. Vehicle Front View', desc: 'Visible license plate' },
+    { key: 'vehicle_photo_back', label: '4. Vehicle Back / Cargo', desc: 'Loaded bed view' },
+    { key: 'weighbridge_parchi', label: '5. Kata Parchi', desc: 'Gross & Tare slips' },
+    { key: 'receipt_register', label: '6. Receipt Register', desc: 'Security logbook' },
   ];
 
   return (
@@ -346,14 +381,14 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Target PO Reference *
+                Target PO Reference (Optional)
               </label>
               <select
                 value={selectedPOId}
                 onChange={(e) => setSelectedPOId(e.target.value)}
                 className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-                required
               >
+                <option value="">Standalone / No PO</option>
                 {allPOs.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.po_number} ({p.vendor_name})
@@ -364,7 +399,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Site Address From (Shop/Vendor) *
+                From (Shop / Vendor) *
               </label>
               <input
                 type="text"
@@ -378,7 +413,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Site Address To (Destination Site) *
+                To (Destination Site) *
               </label>
               <select
                 value={siteToId}
@@ -396,14 +431,27 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Challan Delivery Date *
+                Particular *
+              </label>
+              <input
+                type="text"
+                value={particular}
+                onChange={(e) => setParticular(e.target.value)}
+                placeholder="e.g. TMT Steel 12mm / Cement 500 Bags"
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Challan Delivery Date (Optional)
               </label>
               <input
                 type="date"
                 value={deliveryDate}
                 onChange={(e) => setDeliveryDate(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
-                required
               />
             </div>
           </div>
@@ -692,11 +740,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           </div>
         </div>
 
-        {/* Section 4: 6 Mandatory Image Attachments */}
+        {/* Section 4: Optional Image Attachments */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-              4. Photographic Gate Proofs (6 Mandatory Angles)
+              4. Photographic Gate Proofs (Optional)
             </label>
             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
               {Object.values(attachments).filter(Boolean).length} / 6 Uploaded
@@ -778,19 +826,6 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               );
             })}
           </div>
-          {Object.values(attachments).filter(Boolean).length < 6 && (
-            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={skipMissingPhotos}
-                onChange={(e) => setSkipMissingPhotos(e.target.checked)}
-                className="rounded border-amber-500 text-amber-600"
-              />
-              <span className="font-semibold">
-                Allow emergency site dispatch without all 6 gate photos (requires audit remark)
-              </span>
-            </label>
-          )}
         </div>
 
         {/* Remarks */}

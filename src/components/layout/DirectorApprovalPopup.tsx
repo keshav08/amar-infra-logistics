@@ -73,7 +73,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     return unsub;
   }, [isRequirement, req, onDismiss]);
 
-  if (!item || !type) return null;
+  if (!item || type !== 'payment') return null;
 
   const handleApprove = () => {
     setIsSubmitting(true);

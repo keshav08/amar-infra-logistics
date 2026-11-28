@@ -170,11 +170,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       // Play alert chime
       playChime('notification');
 
-      // If new requirement or payment due, display spring slide-in popup
-      if (payload.type === 'NEW_REQUIREMENT') {
-        setActivePopupItem(payload.data as SiteRequirement);
-        setPopupType('requirement');
-      } else if (payload.type === 'PAYMENT_DUE') {
+      // If payment due, display spring slide-in popup (requirements no longer require approval)
+      if (payload.type === 'PAYMENT_DUE') {
         setActivePopupItem(payload.data as PaymentRecord);
         setPopupType('payment');
       }

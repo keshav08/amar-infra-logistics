@@ -42,3 +42,9 @@ next-env.d.ts
 .neon
 /resources
 /src/scratch
+
+# firebase & local agent skills
+/.firebase/
+/.agents/
+.skills.json
+skills-lock.json

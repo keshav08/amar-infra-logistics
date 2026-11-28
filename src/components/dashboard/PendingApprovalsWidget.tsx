@@ -35,9 +35,7 @@ export function PendingApprovalsWidget({
     return dbStore.subscribe(() => setTick((v) => v + 1));
   }, []);
 
-  const pendingRequirements = dbStore
-    .getRequirements(selectedSiteId)
-    .filter((r) => r.status === 'Submitted');
+  const pendingRequirements: SiteRequirement[] = [];
 
   const pendingPayments = dbStore
     .getPayments(selectedSiteId)

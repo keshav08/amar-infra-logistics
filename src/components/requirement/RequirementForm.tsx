@@ -100,7 +100,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Dynamically ensure every site's designated incharge/contact person is registered as a Project Manager
   const projectManagers = React.useMemo(() => {
-    const demoPMs = DEMO_USERS.filter((u) => u.role === 'project_manager');
+    const demoPMs = DEMO_USERS.filter((u) => u.role === 'site_engineer');
     const allPMs = [...demoPMs];
     sites.forEach((s) => {
       if (s.incharge_name) {
@@ -116,7 +116,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             id: `pm-site-${s.id}`,
             name: `${s.incharge_name} (${s.code} Incharge)`,
             phone: s.incharge_phone ? clean10DigitPhone(s.incharge_phone) : '9826100000',
-            role: 'project_manager',
+            role: 'site_engineer',
             site_id: s.id,
             site_name: s.name,
           });
@@ -670,7 +670,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       requested_by_id: currentUser.id,
       requested_by_name: currentUser.name,
       requested_by_phone: currentUser.phone,
-      status: 'Submitted' as const,
+      status: 'Approved' as const,
     };
 
     try {

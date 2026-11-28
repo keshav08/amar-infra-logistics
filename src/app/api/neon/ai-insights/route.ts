@@ -26,10 +26,10 @@ export async function GET(request: Request) {
       targetTab?: string;
     }> = [];
 
-    // A. SLA Escalation check (Pending Requisitions older than 24 hours)
-    const pendingReqs = requirements.filter((r) => r.status === 'Submitted');
+    // A. Open Requisitions without a PO older than 24 hours
+    const openReqs = requirements.filter((r) => (r.status === 'Approved' || r.status === 'Submitted') && !r.po_id);
     const now = Date.now();
-    const overdueReqs = pendingReqs.filter((r) => {
+    const overdueReqs = openReqs.filter((r) => {
       const createdTime = new Date(r.created_at).getTime();
       return now - createdTime > 24 * 60 * 60 * 1000;
     });
@@ -41,8 +41,8 @@ export async function GET(request: Request) {
         id: 'ins-sla-1',
         category: 'sla',
         severity: 'alert',
-        title: 'SLA Delay: Urgent Approval Pending',
-        description: `Requisition ${oldest.id} (${oldest.item_category} for ${oldest.site_name}) has been waiting ${hoursAgo}h without director signoff.`,
+        title: 'SLA Delay: PO Issuance Pending',
+        description: `Requisition ${oldest.id} (${oldest.item_category} for ${oldest.site_name}) has been waiting ${hoursAgo}h for PO issuance.`,
         metric: `${overdueReqs.length} Overdue`,
         source: oldest.site_name,
         targetTab: 'requirements',
@@ -61,7 +61,7 @@ export async function GET(request: Request) {
           description: `${highestBurnLog.vehicle_or_machine_id} (${highestBurnLog.vehicle_name}) at ${highestBurnLog.site_name} logged ${highestBurnLog.litres_filled} L in a single shift.`,
           metric: `${highestBurnLog.litres_filled} Litres`,
           source: highestBurnLog.site_name,
-          targetTab: 'consumption',
+          targetTab: 'dashboard',
         });
       }
     }
@@ -149,7 +149,7 @@ export async function GET(request: Request) {
         const prompt = `You are the Executive Procurement AI Copilot for Amar Infrastructure & Logistics.
 Here is the current operational snapshot:
 - Sites: ${sites.map((s) => `${s.code} (${Math.round((s.spent_amount / s.allocated_budget) * 100)}% budget spent)`).join(', ')}
-- Pending Requisitions: ${pendingReqs.length}
+- Open Requisitions (awaiting PO): ${openReqs.length}
 - Active POs: ${pos.filter((p) => p.status === 'Issued').length}
 - Diesel consumption logged: ${dieselLogs.reduce((acc, d) => acc + d.litres_filled, 0)} Litres
 - Payment variance issues: ${variancePayments.length}
@@ -298,15 +298,16 @@ Payments: ${payments.filter((p) => p.status === 'Pending').length} pending direc
       const totalDiesel = dieselLogs.reduce((acc, d) => acc + d.litres_filled, 0);
       fallbackAnswer = `Across active sites, **${totalDiesel.toLocaleString()} Litres** of diesel have been issued. The highest recorded consumption was **${topMachine?.litres_filled || 280} L** on **${topMachine?.vehicle_or_machine_id || 'EX-210 Excavator'}** at **${topMachine?.site_name || 'Kodwa'}**. Recommendation: review operating hours vs GPS telemetry to ensure fuel efficiency.`;
     } else if (qLower.includes('pending') || qLower.includes('approval') || qLower.includes('sla')) {
-      const pending = requirements.filter((r) => r.status === 'Submitted');
-      fallbackAnswer = `There are currently **${pending.length} pending material requisitions** awaiting Director sign-off, totaling items across ${[...new Set(pending.map((p) => p.site_name))].join(', ') || 'sites'}. Highest priority is **${pending.find((p) => p.priority === 'urgent')?.id || 'REQ-2026-004'}**. Tap the **Requirements** tab to approve or reject with 1-click.`;
+      const openReqsCount = requirements.filter((r) => (r.status === 'Approved' || r.status === 'Submitted') && !r.po_id);
+      const pendingPay = payments.filter((p) => p.status === 'Pending');
+      fallbackAnswer = `There are currently **${openReqsCount.length} open requisitions ready for PO issuance** and **${pendingPay.length} payments awaiting Director release** across ${[...new Set(openReqsCount.map((p) => p.site_name))].join(', ') || 'sites'}. Tap the **Payments** tab to release vendor payouts or **Requirements** to issue POs.`;
     } else if (qLower.includes('steel') || qLower.includes('rate') || qLower.includes('price')) {
       fallbackAnswer = `TMT Steel procurement rates are currently averaging between **₹59,200 and ₹62,000 per MT** across JSPL and Jindal Steel. Recent deliveries to Rajnandgaon (RJN) achieved the lowest contracted rate (₹59,200/MT). Recommendation: leverage volume pooling across CG3 and Kodwa to negotiate at least ₹1,800/MT lower on upcoming orders.`;
     } else if (qLower.includes('budget') || qLower.includes('spent') || qLower.includes('money')) {
       const highSpendSite = [...sites].sort((a, b) => b.spent_amount / b.allocated_budget - a.spent_amount / a.allocated_budget)[0];
       fallbackAnswer = `Project spend is highest at **${highSpendSite.name}** at **${Math.round((highSpendSite.spent_amount / highSpendSite.allocated_budget) * 100)}%** of allocated budget (₹${(highSpendSite.spent_amount / 10000000).toFixed(2)} Cr spent). Overall company procurement budget utilization is in safe margins with healthy cash flow.`;
     } else {
-      fallbackAnswer = `Executive Summary for Amar Infra: All 5 sites (${sites.map((s) => s.code).join(', ')}) are actively synchronized with Neon Postgres. We have **${requirements.filter((r) => r.status === 'Submitted').length} requisitions awaiting director approval**, **${payments.filter((p) => p.status === 'Pending').length} payments due**, and **₹${(sites.reduce((acc, s) => acc + s.spent_amount, 0) / 10000000).toFixed(2)} Cr** in active infrastructure commitments.`;
+      fallbackAnswer = `Executive Summary for Amar Infra: All 5 sites (${sites.map((s) => s.code).join(', ')}) are actively synchronized with Neon Postgres. We have **${requirements.filter((r) => !r.po_id).length} requisitions ready for PO**, **${payments.filter((p) => p.status === 'Pending').length} payments due**, and **₹${(sites.reduce((acc, s) => acc + s.spent_amount, 0) / 10000000).toFixed(2)} Cr** in active infrastructure commitments.`;
     }
 
     return NextResponse.json({

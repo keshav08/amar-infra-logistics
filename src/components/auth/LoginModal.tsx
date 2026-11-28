@@ -7,7 +7,7 @@ import { UserRole } from '@/types';
 import { HardHat, Phone, KeyRound, ShieldCheck, X, ArrowLeft, LogIn, Loader2 } from 'lucide-react';
 
 export function LoginModal() {
-  const { isLoggedIn, isLoginModalOpen, setIsLoginModalOpen, loginWithPhone, demoUsers, switchRole } = useAuth();
+  const { isLoggedIn, isLoginModalOpen, setIsLoginModalOpen, loginWithPhone, switchRole } = useAuth();
 
   const [phone, setPhone] = useState('+91 98261 00001');
   const [otp, setOtp] = useState('1234');
@@ -143,11 +143,10 @@ export function LoginModal() {
               onChange={(e) => setSelectedRole(e.target.value as UserRole)}
               className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
             >
-              {demoUsers.map((u) => (
-                <option key={u.id} value={u.role}>
-                  {u.name} ({u.role.replace('_', ' ').toUpperCase()})
-                </option>
-              ))}
+              <option value="director">Admin / Director — Full Access</option>
+              <option value="site_engineer">Site Engineer — Requirement Upload</option>
+              <option value="purchase_head">Purchase Head — PO Approval (Yogesh Sir)</option>
+              <option value="purchaser">Purchase Associate — PO, Challan, Invoice, Payment Update</option>
             </select>
           </div>
 

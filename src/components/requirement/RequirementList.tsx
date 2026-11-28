@@ -6,7 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
-import { formatDate, playChime } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
 import { RequirementLifecycleModal } from './RequirementLifecycleModal';
 import {
   Clock,
@@ -203,28 +203,6 @@ export function RequirementList({
     }
   };
 
-  const handleQuickApprove = (req: SiteRequirement) => {
-    playChime('approve');
-    dbStore.updateRequirementStatus(
-      req.id,
-      'Approved',
-      'Approved via quick action by Director',
-      currentUser.name,
-      currentUser.role
-    );
-  };
-
-  const handleQuickReject = (req: SiteRequirement) => {
-    playChime('reject');
-    dbStore.updateRequirementStatus(
-      req.id,
-      'Rejected',
-      'Rejected via quick action',
-      currentUser.name,
-      currentUser.role
-    );
-  };
-
   return (
     <div className="space-y-4">
       {/* Filter and Search Bar */}
@@ -244,21 +222,16 @@ export function RequirementList({
 
           {/* Status Tabs */}
           <div className="flex items-center overflow-x-auto gap-1 pb-1 sm:pb-0 scrollbar-none">
-            {['all', 'Submitted', 'Approved', 'Query', 'Rejected'].map((status) => (
+            {['all', 'Approved', 'Query', 'Rejected'].map((status) => (
               <button
                 key={status}
                 onClick={() => setActiveStatusFilter(status)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all min-h-[36px] active:scale-95 ${
-                  activeStatusFilter === status
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all min-h-[36px] active:scale-95 ${activeStatusFilter === status
                     ? 'bg-teal-600 text-white font-bold shadow-xs'
                     : 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-800'
-                }`}
+                  }`}
               >
-                {status === 'all'
-                  ? 'All'
-                  : status === 'Submitted'
-                  ? 'Pending'
-                  : status}
+                {status === 'all' ? 'All' : status}
               </button>
             ))}
           </div>
@@ -274,7 +247,9 @@ export function RequirementList({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredRequirements.map((req) => {
             const isDirectorOrPurchaser =
-              currentUser.role === 'director' || currentUser.role === 'purchaser';
+              currentUser.role === 'director' ||
+              currentUser.role === 'purchase_head' ||
+              currentUser.role === 'purchaser';
 
             return (
               <div
@@ -284,9 +259,8 @@ export function RequirementList({
               >
                 {/* Priority Stripe Accent */}
                 <div
-                  className={`absolute top-0 left-0 right-0 h-1 ${
-                    req.priority === 'urgent' ? 'bg-rose-500' : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
+                  className={`absolute top-0 left-0 right-0 h-1 ${req.priority === 'urgent' ? 'bg-rose-500' : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
                 />
 
                 {/* Top Row: ID, Priority, Status */}
@@ -517,30 +491,6 @@ export function RequirementList({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {/* Inline Director Approval if Submitted */}
-                    {req.status === 'Submitted' && currentUser.role === 'director' && (
-                      <>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleQuickReject(req);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[40px] active:scale-95"
-                        >
-                          Reject
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleQuickApprove(req);
-                          }}
-                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow min-h-[40px] active:scale-95"
-                        >
-                          Approve
-                        </button>
-                      </>
-                    )}
-
                     {/* Purchaser Actions if Approved */}
                     {req.status === 'Approved' && !req.po_id && isDirectorOrPurchaser && (
                       <>

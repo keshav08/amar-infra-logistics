@@ -48,7 +48,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   const outstandingRows: OutstandingRow[] = [];
 
   allPOs.forEach((po) => {
-    if (po.status === 'Cancelled') return;
+    if (po.status === 'Cancelled' || po.status === 'Pending Approval' || po.challan_required === false) return;
     if (!isDateInRange(po.created_at)) return;
 
     const poChallans = allChallans.filter((c) => c.po_id === po.id);

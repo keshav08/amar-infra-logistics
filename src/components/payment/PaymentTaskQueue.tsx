@@ -91,7 +91,12 @@ export function PaymentTaskQueue({
   // Check if user has permission to view category
   const hasCategoryPermission = (category?: string) => {
     if (!category) return true;
-    if (currentUser.role === 'director' || currentUser.role === 'purchaser') return true;
+    if (
+      currentUser.role === 'director' ||
+      currentUser.role === 'purchase_head' ||
+      currentUser.role === 'purchaser'
+    )
+      return true;
     if (userPermissions.length === 0) return true;
     return userPermissions.some(
       (p) => p.item_category === 'all' || p.item_category.toLowerCase() === category.toLowerCase()

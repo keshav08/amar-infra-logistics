@@ -164,6 +164,22 @@ async function main() {
   if (purWrite.status !== 403) {
     throw new Error(`Expected 403 for purchaser payment settlement, got ${purWrite.status}`);
   }
+
+  // Purchase Head editing master site governance -> 403
+  const phLogin = await fetch(`${BASE_URL}/api/auth/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'purchase_head', otp: '1234' }),
+  });
+  const phCookie = (phLogin.headers.get('set-cookie') || '').split(';')[0];
+  const phSiteWrite = await fetch(`${BASE_URL}/api/neon/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: phCookie },
+    body: JSON.stringify({ collection: 'siteprocure_sites', record: { id: 'site-e2e' } }),
+  });
+  if (phSiteWrite.status !== 403) {
+    throw new Error(`Expected 403 for purchase_head site governance mutation, got ${phSiteWrite.status}`);
+  }
   console.log('✓ Live 6-digit OTP challenge, cookie verification, 401 tamper & 403 RBAC assertions passed.');
 
   const chrome = spawn(
@@ -215,7 +231,49 @@ async function main() {
     }
     console.log('✓ Initial Director Dashboard rendered cleanly.');
 
-    // 2. Open Requirements Tab -> Open Lifecycle Modal -> Dismiss via Escape key
+    // 2. Assert Bottom Nav Order (Upload Invoice post-GRN & Consumption removed)
+    const bottomNavLabels = await client.eval(`
+      Array.from(document.querySelectorAll('nav[aria-label="Primary navigation"] button')).map(b => b.innerText.trim())
+    `);
+    const grnIdx = bottomNavLabels.findIndex((l) => l.includes('GRN') || l.includes('Goods Receipt'));
+    const invIdx = bottomNavLabels.findIndex((l) => l.includes('Invoice'));
+    const hasConsumption = bottomNavLabels.some((l) => l.includes('Consumption'));
+    if (grnIdx === -1 || invIdx !== grnIdx + 1 || hasConsumption) {
+      throw new Error(`Unexpected BottomNav structure: ${JSON.stringify(bottomNavLabels)}`);
+    }
+    console.log('✓ BottomNav verified: Upload Invoice is post-GRN and Consumption is removed.');
+
+    // 3. Verify POs tab has both POs & Approve PO queues + Challan tab required fields
+    await client.eval(`
+      (() => {
+        const poTab = Array.from(document.querySelectorAll('nav[aria-label="Primary navigation"] button')).find(b => b.innerText.includes('Purchase Orders'));
+        if (!poTab) throw new Error('Purchase Orders nav button not found');
+        poTab.click();
+      })()
+    `);
+    await sleep(900);
+    const poText = await client.eval('document.body.innerText');
+    if (!poText.includes('Approve PO')) {
+      throw new Error('Expected Approve PO section inside Purchase Orders view.');
+    }
+    console.log('✓ Purchase Orders & Approve PO queue verified.');
+
+    // 4. Verify Challan tab requires From, To, Vehicle Number, and Particular
+    await client.eval(`
+      (() => {
+        const challanTab = Array.from(document.querySelectorAll('nav[aria-label="Primary navigation"] button')).find(b => b.innerText.includes('Challan'));
+        if (!challanTab) throw new Error('Add Challan nav button not found');
+        challanTab.click();
+      })()
+    `);
+    await sleep(900);
+    const challanText = await client.eval('document.body.innerText');
+    if (!challanText.includes('From (Shop / Vendor) *') || !challanText.includes('Particular *')) {
+      throw new Error('Expected From & Particular required fields on Challan tab.');
+    }
+    console.log('✓ Challan tab minimal required fields verified.');
+
+    // 5. Open Requirements Tab -> Open Lifecycle Modal -> Dismiss via Escape key
     await client.eval(`
       (() => {
         const btns = Array.from(document.querySelectorAll('button'));
@@ -246,7 +304,7 @@ async function main() {
       console.log('✓ Requirement Lifecycle opened & dismissed on Escape.');
     }
 
-    // 3. Test OTP Login flow inside browser context -> Verify signed session cookie
+    // 6. Test OTP Login flow inside browser context -> Verify signed session cookie
     const otpSession = await client.eval(`
       (async () => {
         const otpRes = await fetch('/api/auth/session', {

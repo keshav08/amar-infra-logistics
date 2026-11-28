@@ -74,9 +74,12 @@ export function FinalChecklistModal({
     {
       id: 'challan',
       title: '4. Delivery Challan & GRN Kata Uploaded',
-      description: 'Physical material received at site with weighbridge Kata parchi',
+      description:
+        po?.challan_required === false
+          ? 'Challan waived on PO (Direct Invoice / Service PO)'
+          : 'Physical material received at site with weighbridge Kata parchi',
       passed: status.has_challan,
-      refId: 'Challan / GRN Uploaded',
+      refId: po?.challan_required === false ? 'Challan Not Required' : 'Challan / GRN Uploaded',
     },
     {
       id: 'invoice',

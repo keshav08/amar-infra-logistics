@@ -6,7 +6,6 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { SiteRequirement, POLineItem } from '@/types';
 import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVariance } from '@/lib/utils';
-import { generatePOPDF } from '@/lib/pdf-generator';
 import {
   FileSpreadsheet,
   Plus,
@@ -78,6 +77,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     '1. Material must conform to IS specifications.\n2. GST Invoice, Weighbridge kata slip and Mill Test Certificate mandatory with delivery.\n3. Payment release 30 days after site GRN verification.'
   );
   const [remarks, setRemarks] = useState<string>('Priority project milestone delivery.');
+  const [challanRequired, setChallanRequired] = useState<boolean>(true);
 
   // Helper to build line items matching a requirement (handles single and multi-category requirements)
   const buildLineItemsForReq = (req: SiteRequirement): POLineItem[] => {
@@ -277,7 +277,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     setIsSubmitting(true);
 
     try {
-      const newPO = dbStore.createPO(
+      dbStore.createPO(
         {
           requirement_id: activeRequirement.id,
           site_id: selectedSite.id,
@@ -300,7 +300,8 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           delivery_date: deliveryDate,
           terms_and_conditions: terms,
           remarks,
-          status: 'Issued',
+          status: 'Pending Approval',
+          challan_required: challanRequired,
           created_by_id: currentUser.id,
           created_by_name: currentUser.name,
         },
@@ -319,20 +320,12 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
         // ignore
       }
 
-      // Generate & auto download PDF for user convenience
       setTimeout(() => {
-        try {
-          const doc = generatePOPDF(newPO);
-          doc.save(`${newPO.po_number}.pdf`);
-        } catch (err) {
-          console.warn('Auto PDF download fallback:', err);
-        }
-
         setIsSubmitting(false);
         if (onSuccess) onSuccess();
-      }, 700);
+      }, 450);
     } catch {
-      setErrorMsg('Failed to issue Purchase Order.');
+      setErrorMsg('Failed to submit Purchase Order for approval.');
       setIsSubmitting(false);
     }
   };
@@ -838,7 +831,45 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         </div>
 
-        {/* STEP 6: TERMS & CONDITIONS */}
+        {/* STEP 6: DELIVERY CHALLAN REQUIREMENT */}
+        <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="font-bold text-amber-400 block text-xs">
+                6. Is Delivery Challan Required for this PO? *
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Choose No for service, transport, or direct-invoice POs that skip site challan/kata entry.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setChallanRequired(true)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                  challanRequired
+                    ? 'bg-teal-600 text-white border-teal-500 shadow-sm'
+                    : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                Yes, Required
+              </button>
+              <button
+                type="button"
+                onClick={() => setChallanRequired(false)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                  !challanRequired
+                    ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
+                    : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                No, Not Required
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* STEP 7: TERMS & CONDITIONS */}
         <div>
           <label className="block text-slate-400 mb-1">{t('terms_conditions')}</label>
           <textarea
@@ -858,12 +889,12 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           {isSubmitting ? (
             <>
               <Loader2 className="w-5 h-5 animate-spin" />
-              <span>Issuing PO & Generating PDF...</span>
+              <span>Submitting PO for Approval...</span>
             </>
           ) : (
             <>
               <FileSpreadsheet className="w-5 h-5 stroke-[2.5]" />
-              <span>Issue Purchase Order (Linked to {activeRequirement.id})</span>
+              <span>Submit PO for Approval (Linked to {activeRequirement.id})</span>
             </>
           )}
         </button>

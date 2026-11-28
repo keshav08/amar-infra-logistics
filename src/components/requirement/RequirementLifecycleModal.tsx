@@ -184,10 +184,10 @@ export function RequirementLifecycleModal({
   }
   const pendingQty = Math.max(0, totalOrdered - totalReceived);
 
-  // Determine stage status
-  const isApproved = activeReq.status === 'Approved';
+  // Determine stage status (requirements no longer require manual approval)
+  const isApproved = activeReq.status === 'Approved' || activeReq.status === 'Submitted';
   const isRejected = activeReq.status === 'Rejected';
-  const isSubmitted = activeReq.status === 'Submitted';
+  const isSubmitted = false;
 
   const hasPO = Boolean(linkedPO);
   const hasChallan = linkedChallans.length > 0;

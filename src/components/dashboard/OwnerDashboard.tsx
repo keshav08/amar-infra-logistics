@@ -107,7 +107,6 @@ export function OwnerDashboard({
   const allPOs = dbStore.getPOs();
   const allChallans = dbStore.getChallans();
   const allPayments = dbStore.getPayments();
-  const allRequirements = dbStore.getRequirements();
   const allDieselLogs = dbStore.getDieselLogs();
   const allVendors = dbStore.getVendors();
   const allItems = dbStore.getItems();
@@ -118,11 +117,9 @@ export function OwnerDashboard({
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
 
-  // 3. Pending Approvals Calculations
-  const pendingRequirements = allRequirements.filter((r) => r.status === 'Submitted');
+  // 3. Pending Approvals Calculations (payment & site approvals only)
   const pendingPayments = allPayments.filter((p) => p.status === 'Pending' || p.status === 'Approved');
-  const totalPendingApprovals =
-    pendingRequirements.length + pendingPayments.length + pendingSites.length;
+  const totalPendingApprovals = pendingPayments.length + pendingSites.length;
 
   // 4. Executive KPIs (Period Responsive)
   const totalCommittedPOValue = useMemo(
@@ -498,19 +495,20 @@ export function OwnerDashboard({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {pendingRequirements.length} Requisitions • {pendingPayments.length} Payables
+                {pendingPayments.length} Payables
                 {pendingSites.length > 0 ? ` • ${pendingSites.length} Sites` : ''}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
-            {pendingRequirements.length > 0 && (
+            {pendingPayments.length > 0 && (
               <button
-                onClick={() => onNavigateTab('requirements')}
+                type="button"
+                onClick={() => onNavigateTab('payments')}
                 className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-all"
               >
-                Review
+                Payables
               </button>
             )}
             {pendingSites.length > 0 && (

@@ -1,0 +1,290 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const { memoryStorage } = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+  vi.stubGlobal('localStorage', mockStorage);
+  vi.stubGlobal('navigator', { onLine: false });
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    localStorage: mockStorage,
+    atob: globalThis.atob.bind(globalThis),
+    btoa: globalThis.btoa.bind(globalThis),
+  });
+  return { memoryStorage: store };
+});
+
+import { dbStore } from '@/lib/db-store';
+import { offlineSyncManager } from '@/lib/offline-sync';
+import {
+  formatINR,
+  formatVehicleNumber,
+  validateIndianGSTIN,
+  calculateRateVariance,
+} from '@/lib/utils';
+
+describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', () => {
+  beforeEach(() => {
+    memoryStorage.clear();
+    dbStore.resetToDefaults();
+  });
+
+  it('governs site creation, pending approval queue, approval activation, and rejection', () => {
+    const proposed = dbStore.addSite(
+      {
+        code: 'TEST-01',
+        name: 'Raipur Ring Road Pkg 5',
+        state: 'Chhattisgarh',
+        address: 'NH-53 Raipur',
+        incharge_name: 'Kiran Verma',
+        incharge_phone: '9826199999',
+        allocated_budget: 50000000,
+        spent_amount: 0,
+        active: false,
+      },
+      'Yogesh Sir',
+      'purchase_head',
+      false
+    );
+
+    expect(proposed.approval_status).toBe('Pending');
+    expect(dbStore.getPendingSites().some((s) => s.id === proposed.id)).toBe(true);
+    expect(dbStore.getSites(true).some((s) => s.id === proposed.id)).toBe(false);
+
+    const approved = dbStore.approveSite(proposed.id, 'Amar Singhania');
+    expect(approved?.approval_status).toBe('Approved');
+    expect(approved?.active).toBe(true);
+    expect(dbStore.getSites(true).some((s) => s.id === proposed.id)).toBe(true);
+
+    const proposedTwo = dbStore.addSite(
+      {
+        code: 'TEST-02',
+        name: 'Bilaspur Bypass',
+        state: 'Chhattisgarh',
+        address: 'Bilaspur',
+        incharge_name: 'Raju',
+        incharge_phone: '9826188888',
+        allocated_budget: 10000000,
+        spent_amount: 0,
+        active: false,
+      },
+      'Yogesh Sir',
+      'purchase_head',
+      false
+    );
+    const rejected = dbStore.rejectSite(proposedTwo.id, 'Amar Singhania', 'Duplicate corridor');
+    expect(rejected?.approval_status).toBe('Rejected');
+    expect(rejected?.active).toBe(false);
+  });
+
+  it('links advance payments to requirements and newly created POs', () => {
+    const sites = dbStore.getSites();
+    const vendors = dbStore.getVendors();
+    const req = dbStore.createRequirement({
+      site_id: sites[0].id,
+      site_name: sites[0].name,
+      item_category: 'Bitumen',
+      input_mode: 'typed',
+      item_details: { item_name: 'VG-30 Bitumen', quantity: 20, unit: 'MT' },
+      priority: 'urgent',
+      required_by_date: '2026-12-20',
+      requested_by_id: 'user-se-1',
+      requested_by_name: 'Ramesh Mohanty',
+      requested_by_phone: '9876543210',
+      status: 'Approved',
+    });
+
+    const adv = dbStore.createAdvancePayment({
+      requirement_id: req.id,
+      site_id: sites[0].id,
+      site_name: sites[0].name,
+      vendor_id: vendors[0].id,
+      vendor_name: vendors[0].name,
+      amount: 250000,
+      payment_mode: 'NEFT/RTGS',
+      utr_reference: 'UTR-ADV-2026-01',
+      paid_at: '2026-11-28',
+      paid_by: 'Alok Khandelwal',
+      status: 'Paid',
+    });
+
+    expect(dbStore.getRequirementById(req.id)?.advance_payment_id).toBe(adv.id);
+
+    const po = dbStore.createPO({
+      requirement_id: req.id,
+      site_id: sites[0].id,
+      site_name: sites[0].name,
+      site_address: sites[0].address,
+      site_incharge_name: sites[0].incharge_name,
+      site_incharge_mobile: sites[0].incharge_phone,
+      vendor_id: vendors[0].id,
+      vendor_name: vendors[0].name,
+      vendor_gstin: vendors[0].gstin,
+      vendor_phone: vendors[0].phone,
+      vendor_address: vendors[0].address,
+      items: [
+        {
+          id: 'item-1',
+          item_name: 'VG-30 Bitumen',
+          specifications: 'Bulk Tanker',
+          quantity: 20,
+          unit: 'MT',
+          rate: 48000,
+          gst_percent: 18,
+          amount: 960000,
+          freight_amount: 0,
+        },
+      ],
+      total_base_amount: 960000,
+      total_tax_amount: 172800,
+      total_freight: 0,
+      grand_total: 1132800,
+      advance_amount_paid: 250000,
+      balance_payable: 882800,
+      delivery_date: '2026-12-22',
+      terms_and_conditions: 'Standard',
+      status: 'Pending Approval',
+      created_by_id: 'user-purchaser',
+      created_by_name: 'Alok Khandelwal',
+    });
+
+    const linkedAdv = dbStore.getAdvancePayments(sites[0].id).find((a) => a.id === adv.id);
+    expect(linkedAdv?.po_id).toBe(po.id);
+    expect(dbStore.getRequirementById(req.id)?.po_id).toBe(po.id);
+  });
+
+  it('tracks PO revision thresholds (<=10% vs >10%) and director checklist override', () => {
+    const existingPO = dbStore.getPOs()[0];
+    expect(existingPO).toBeDefined();
+
+    // <= 10% increase should not trigger re-approval
+    const minorEdit = dbStore.editPO(
+      existingPO.id,
+      { grand_total: Math.round(existingPO.grand_total * 1.05), remarks: 'Freight tweak' },
+      'Minor toll adjustment',
+      'user-purchaser',
+      'Alok Khandelwal',
+      'purchaser'
+    );
+    expect(minorEdit.requires_director_reapproval).toBe(false);
+    expect(minorEdit.revision_number).toBe((existingPO.revision_number || 0) + 1);
+
+    // > 10% increase triggers re-approval and clears on reapproveRevisedPO
+    const majorEdit = dbStore.editPO(
+      existingPO.id,
+      { grand_total: Math.round(minorEdit.grand_total * 1.25) },
+      'Additional tonnage requested',
+      'user-purchaser',
+      'Alok Khandelwal',
+      'purchaser'
+    );
+    expect(majorEdit.requires_director_reapproval).toBe(true);
+    const reapproved = dbStore.reapproveRevisedPO(existingPO.id, 'Yogesh Sir', 'Cleared after site check');
+    expect(reapproved?.requires_director_reapproval).toBe(false);
+
+    // Checklist override marks incomplete PO as passed with audit metadata
+    const freshPO = dbStore.createPO({
+      requirement_id: 'REQ-OVERRIDE-1',
+      site_id: existingPO.site_id,
+      site_name: existingPO.site_name,
+      site_address: existingPO.site_address,
+      site_incharge_name: existingPO.site_incharge_name,
+      site_incharge_mobile: existingPO.site_incharge_mobile,
+      vendor_id: existingPO.vendor_id,
+      vendor_name: existingPO.vendor_name,
+      vendor_gstin: existingPO.vendor_gstin,
+      vendor_phone: existingPO.vendor_phone,
+      vendor_address: existingPO.vendor_address,
+      items: existingPO.items,
+      total_base_amount: existingPO.total_base_amount,
+      total_tax_amount: existingPO.total_tax_amount,
+      total_freight: 0,
+      grand_total: existingPO.grand_total,
+      advance_amount_paid: 0,
+      balance_payable: existingPO.grand_total,
+      delivery_date: '2026-12-25',
+      terms_and_conditions: 'Net 30',
+      status: 'Issued',
+      challan_required: true,
+      created_by_id: 'user-purchaser',
+      created_by_name: 'Alok Khandelwal',
+    });
+    expect(dbStore.getFinalChecklistStatus(freshPO.id).is_all_passed).toBe(false);
+    dbStore.overrideFinalChecklist(freshPO.id, 'Emergency breakdown release', 'Amar Singhania');
+    const overridden = dbStore.getFinalChecklistStatus(freshPO.id);
+    expect(overridden.is_all_passed).toBe(true);
+    expect(overridden.is_director_override).toBe(true);
+    expect(overridden.director_override_by).toBe('Amar Singhania');
+  });
+
+  it('creates purchase returns with debit notes and keeps failed offline actions queued', async () => {
+    const payment = dbStore.getPayments()[0];
+    const po = dbStore.getPOs().find((p) => p.id === payment?.po_id) || dbStore.getPOs()[0];
+    const initialNetPayable = payment.net_payable;
+
+    const ret = dbStore.addPurchaseReturn(
+      {
+        return_number: 'RET-2026-99',
+        po_id: po.id,
+        po_number: po.po_number,
+        site_id: po.site_id,
+        site_name: po.site_name,
+        vendor_id: po.vendor_id,
+        vendor_name: po.vendor_name,
+        date: '2026-11-28',
+        reason: 'damaged',
+        photos: [],
+        remarks: 'Damaged bars',
+        lines: [
+          {
+            id: 'retl-1',
+            return_id: 'ret-temp',
+            item_name: po.items[0]?.item_name || 'Steel',
+            qty_returned: 2,
+            unit: 'MT',
+            unit_rate: 50000,
+            total_deduction: 118000,
+          },
+        ],
+        debit_note_amount: 10000,
+        status: 'Raised',
+        created_by_id: 'user-purchaser',
+        created_by_name: 'Alok Khandelwal',
+      },
+      'Alok Khandelwal',
+      'purchaser'
+    );
+
+    expect(ret.debit_note_number).toMatch(/^DN-2026-\d{4}$/);
+    const updatedPay = dbStore.getPayments().find((p) => p.id === payment.id);
+    expect(updatedPay?.net_payable).toBe(Math.max(0, initialNetPayable - 10000));
+
+    // Offline replay failure keeps item in queue
+    offlineSyncManager.enqueue('CREATE_CHALLAN', { challan_number: 'CHAL-RETRY' });
+    vi.stubGlobal('navigator', { onLine: true });
+    const failedReplay = await offlineSyncManager.replayQueue(async () => false);
+    expect(failedReplay).toEqual({ processed: 0, remaining: 1 });
+    vi.stubGlobal('navigator', { onLine: false });
+  });
+
+  it('handles utility formatters and validator edge cases cleanly', () => {
+    expect(formatINR(15000000, true)).toBe('₹1.50 Cr');
+    expect(formatINR(250000, true)).toBe('₹2.50 L');
+    expect(formatVehicleNumber('cg04jb8821')).toBe('CG-04-JB-8821');
+    expect(validateIndianGSTIN('invalid-gstin')).toBe(false);
+    expect(calculateRateVariance(60000, 0, 10)).toEqual({ variancePct: 0, isHighVariance: false });
+    expect(calculateRateVariance(63000, 60000, 10)).toEqual({ variancePct: 5, isHighVariance: false });
+  });
+});

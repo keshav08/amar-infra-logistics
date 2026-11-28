@@ -10,20 +10,19 @@ import {
   FileSpreadsheet,
   FilePlus2,
   Truck,
+  FileUp,
   CreditCard,
-  Fuel,
 } from 'lucide-react';
 
-export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'payments' | 'consumption';
+export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'invoice' | 'payments';
 
 // Visible options for each role, strictly adhering to the Master Owner Sequence:
-// 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Payments -> 7. Consumption
+// 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Upload Invoice -> 7. Payments
 export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
-  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'payments', 'consumption'],
-  purchaser: ['requirements', 'pos', 'challan', 'grn', 'payments'],
-  store_accounts: ['pos', 'challan', 'grn', 'payments', 'consumption'],
-  site_engineer: ['requirements', 'challan', 'grn', 'consumption'],
-  project_manager: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'consumption'],
+  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
+  site_engineer: ['requirements', 'pos', 'grn'],
+  purchase_head: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
+  purchaser: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
 };
 
 interface BottomNavProps {
@@ -51,8 +50,8 @@ export function BottomNav({
     { id: 'pos' as ActiveTab, label: t('nav_pos'), icon: FileSpreadsheet },
     { id: 'challan' as ActiveTab, label: t('nav_challan'), icon: FilePlus2, badge: pendingChallansCount },
     { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck },
+    { id: 'invoice' as ActiveTab, label: t('nav_invoice'), icon: FileUp },
     { id: 'payments' as ActiveTab, label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
-    { id: 'consumption' as ActiveTab, label: t('nav_consumption'), icon: Fuel },
   ];
 
   // Filter visible tabs strictly according to role while preserving the exact Owner sequence

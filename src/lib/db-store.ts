@@ -606,11 +606,21 @@ class DatabaseStore {
     const padded = String(count).padStart(3, '0');
     const id = `REQ-2026-${padded}`;
 
+    const now = new Date().toISOString();
+    const resolvedStatus: RequirementStatus =
+      reqData.status === 'Draft' ? 'Draft' : 'Approved';
+
     const newReq: SiteRequirement = {
       id,
       ...reqData,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      status: resolvedStatus,
+      reviewed_by:
+        resolvedStatus === 'Approved'
+          ? reqData.reviewed_by || 'Direct Submission (Auto-Approved)'
+          : reqData.reviewed_by,
+      reviewed_at: resolvedStatus === 'Approved' ? reqData.reviewed_at || now : reqData.reviewed_at,
+      created_at: now,
+      updated_at: now,
     };
 
     this.requirements = [newReq, ...this.requirements];
@@ -627,12 +637,12 @@ class DatabaseStore {
       comment: `Raised requirement for ${newReq.item_category} (${newReq.priority.toUpperCase()})`,
     });
 
-    // Broadcast real-time pop-up notification for Director & Purchaser
-    if (newReq.status === 'Submitted') {
+    // Broadcast notification for Purchaser & Director (no approval gate)
+    if (newReq.status !== 'Draft') {
       this.broadcastNotification({
         type: 'NEW_REQUIREMENT',
         title: `New Requirement: ${newReq.item_category}`,
-        message: `${newReq.requested_by_name} raised request at ${newReq.site_name}`,
+        message: `${newReq.requested_by_name} raised request at ${newReq.site_name} (Ready for PO)`,
         data: newReq,
       });
     }
@@ -795,16 +805,51 @@ class DatabaseStore {
     this.logAudit({
       entity_type: 'po',
       entity_id: id,
-      action: 'ISSUED',
-      to_status: 'Issued',
+      action: newPO.status === 'Pending Approval' ? 'CREATED' : 'ISSUED',
+      to_status: newPO.status,
       actor_id: newPO.created_by_id,
       actor_name: creatorName,
       actor_role: creatorRole,
-      comment: `Issued Purchase Order ${poNumber} to ${newPO.vendor_name} for ₹${newPO.grand_total.toLocaleString('en-IN')}`,
+      comment:
+        newPO.status === 'Pending Approval'
+          ? `Submitted Purchase Order ${poNumber} (${newPO.vendor_name}) for PO Approval`
+          : `Issued Purchase Order ${poNumber} to ${newPO.vendor_name} for ₹${newPO.grand_total.toLocaleString('en-IN')}`,
     });
 
     this.notify();
     return newPO;
+  }
+
+  public approvePO(
+    id: string,
+    actorName: string = 'Yogesh Sir',
+    actorRole: UserRole = 'purchase_head'
+  ): PurchaseOrder | undefined {
+    const po = this.pos.find((p) => p.id === id || p.po_number === id);
+    if (!po) return undefined;
+
+    const oldStatus = po.status;
+    const now = new Date().toISOString();
+    po.status = 'Issued';
+    po.approved_by_name = actorName;
+    po.approved_at = now;
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'APPROVED',
+      from_status: oldStatus,
+      to_status: 'Issued',
+      actor_id: 'approver',
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment: `PO ${po.po_number} approved by ${actorName} and moved to Active POs`,
+    });
+
+    this.notify();
+    return po;
   }
 
   public updatePOStatus(id: string, status: POStatus, comment?: string): PurchaseOrder | undefined {
@@ -1495,9 +1540,9 @@ class DatabaseStore {
     const override = this.checklistOverrides[poId];
 
     const hasRequirement = Boolean(req || po?.requirement_id);
-    const hasApproval = Boolean(req ? req.status === 'Approved' : true);
+    const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
-    const hasChallan = challans.length > 0;
+    const hasChallan = po?.challan_required === false || challans.length > 0;
     const hasInvoice = invoices.length > 0;
     const isAllPassed = hasRequirement && hasApproval && hasPO && hasChallan && hasInvoice;
 

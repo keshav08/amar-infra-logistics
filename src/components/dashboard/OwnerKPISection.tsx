@@ -18,7 +18,7 @@ interface OwnerKPISectionProps {
   materialValueReceived: number;
   pendingPayablesAmount: number;
   dieselConsumptionLitres: number;
-  onNavigateTab: (tab: 'requirements' | 'pos' | 'grn' | 'payments' | 'consumption') => void;
+  onNavigateTab: (tab: 'requirements' | 'pos' | 'grn' | 'payments' | 'dashboard') => void;
 }
 
 export function OwnerKPISection({
@@ -110,7 +110,7 @@ export function OwnerKPISection({
       color: 'cyan',
       accentBg: 'bg-cyan-500/15',
       accentText: 'text-cyan-400',
-      tab: 'consumption' as const,
+      tab: 'dashboard' as const,
     },
   ];
 

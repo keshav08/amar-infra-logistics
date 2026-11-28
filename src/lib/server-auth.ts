@@ -118,7 +118,7 @@ export function authorizeSyncMutation(
     }
   }
 
-  if (session.role === 'store_accounts') {
+  if (session.role === 'purchase_head') {
     const governanceEdit = items.some(
       (it) =>
         it.collection === 'siteprocure_sites' ||
@@ -129,7 +129,7 @@ export function authorizeSyncMutation(
       return {
         allowed: false,
         status: 403,
-        error: 'Role store_accounts cannot modify master site or company configuration.',
+        error: 'Role purchase_head cannot modify master site or company configuration.',
       };
     }
   }

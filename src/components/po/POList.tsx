@@ -47,8 +47,10 @@ export function POList({
   const { currentUser } = useAuth();
   const { isDateInRange } = usePeriodFilter();
   const [searchQuery, setSearchQuery] = useState('');
+  const [poSection, setPoSection] = useState<'pos' | 'approve'>('pos');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [activeEditPO, setActiveEditPO] = useState<PurchaseOrder | null>(null);
+  const [newlyApprovedId, setNewlyApprovedId] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (!highlightedPOId) return;
@@ -72,9 +74,13 @@ export function POList({
   const allPOs = dbStore.getPOs(selectedSiteId);
   const allChallans = dbStore.getChallans();
 
-  const filteredPOs = allPOs.filter((po) => {
+  const pendingApprovalPOs = allPOs.filter((po) => po.status === 'Pending Approval');
+  const approvedPOs = allPOs.filter((po) => po.status !== 'Pending Approval');
+  const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
+
+  const filteredPOs = (poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {
     const matchPeriod = isDateInRange(po.created_at);
-    const matchStatus = statusFilter === 'all' || po.status === statusFilter;
+    const matchStatus = poSection === 'approve' || statusFilter === 'all' || po.status === statusFilter;
     const matchSearch =
       searchQuery === '' ||
       po.po_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -82,6 +88,14 @@ export function POList({
       po.site_name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchPeriod && matchStatus && matchSearch;
   });
+
+  const handleApprovePO = (po: PurchaseOrder) => {
+    playChime('approve');
+    dbStore.approvePO(po.id, currentUser.name, currentUser.role);
+    setNewlyApprovedId(po.id);
+    setPoSection('pos');
+    setStatusFilter('all');
+  };
 
   const getLineLotTracking = (poId: string, itemName: string, orderedQty: number) => {
     const poChallans = allChallans.filter((c) => c.po_id === poId);
@@ -106,6 +120,12 @@ export function POList({
 
   const getStatusBadge = (status: POStatus) => {
     switch (status) {
+      case 'Pending Approval':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/30 animate-pulse">
+            Pending PO Approval
+          </span>
+        );
       case 'Issued':
         return (
           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/15 text-blue-400 border border-blue-500/30">
@@ -163,6 +183,45 @@ export function POList({
         <WorkflowStepper currentStep="po" />
       </div>
 
+      {/* POs vs Approve PO Queue Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setPoSection('pos')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              poSection === 'pos'
+                ? 'bg-teal-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            POs ({approvedPOs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPoSection('approve')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              poSection === 'approve'
+                ? 'bg-amber-500 text-slate-950 shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <span>Approve PO</span>
+            {pendingApprovalPOs.length > 0 && (
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                  poSection === 'approve'
+                    ? 'bg-slate-950 text-amber-400'
+                    : 'bg-amber-500 text-slate-950'
+                }`}
+              >
+                {pendingApprovalPOs.length}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
       {/* Search and Filters */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
         <div className="relative flex-1">
@@ -186,7 +245,8 @@ export function POList({
               <span>Outstanding Deliveries</span>
             </button>
           )}
-          {['all', 'Issued', 'Partially Received', 'Received'].map((st) => (
+          {poSection === 'pos' &&
+            ['all', 'Issued', 'Partially Received', 'Received'].map((st) => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
@@ -210,7 +270,7 @@ export function POList({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredPOs.map((po) => {
-            const isHighlighted = highlightedPOId === po.id;
+            const isHighlighted = highlightedPOId === po.id || newlyApprovedId === po.id;
             const isGstinValid = validateIndianGSTIN(po.vendor_gstin);
             return (
             <div
@@ -235,6 +295,11 @@ export function POList({
                     {po.requires_director_reapproval && (
                       <span className="text-[10px] font-bold text-rose-500 bg-rose-500/15 px-2 py-0.5 rounded border border-rose-500/30 animate-pulse">
                         ⚠️ Re-Approval Req.
+                      </span>
+                    )}
+                    {po.challan_required === false && (
+                      <span className="text-[10px] font-bold text-slate-300 bg-slate-700/60 px-2 py-0.5 rounded border border-slate-600/60">
+                        No Challan Req.
                       </span>
                     )}
                     {po.requirement_id ? (
@@ -364,75 +429,112 @@ export function POList({
                   <span>Audit Log</span>
                 </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => handleShareWhatsApp(po)}
-                    className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-all min-h-[40px] min-w-[40px] flex items-center justify-center active:scale-95"
-                    title="Share via WhatsApp"
-                  >
-                    <Share2 className="w-4 h-4" />
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {po.status === 'Pending Approval' ? (
+                    <>
+                      {canApprovePO ? (
+                        <button
+                          type="button"
+                          onClick={() => handleApprovePO(po)}
+                          className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md transition-all min-h-[40px] active:scale-95"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Approve PO &amp; Move to POs</span>
+                        </button>
+                      ) : (
+                        <span className="px-3 py-1.5 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/30 text-xs font-bold">
+                          Awaiting Purchase Head Approval
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveEditPO(po)}
+                        className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                        <span>Edit PO</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleShareWhatsApp(po)}
+                        className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-all min-h-[40px] min-w-[40px] flex items-center justify-center active:scale-95"
+                        title="Share via WhatsApp"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
 
-                  <button
-                    onClick={() => handleDownloadPDF(po)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>PDF</span>
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPDF(po)}
+                        className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </button>
 
-                  {onOpenInvoiceUpload && (
-                    <button
-                      onClick={() => onOpenInvoiceUpload(po.id)}
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 transition-all min-h-[40px] active:scale-95"
-                      title="Upload Vendor Tax Invoice"
-                    >
-                      <FileUp className="w-3.5 h-3.5" />
-                      <span>Invoice</span>
-                    </button>
-                  )}
+                      {onOpenInvoiceUpload && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenInvoiceUpload(po.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 transition-all min-h-[40px] active:scale-95"
+                          title="Upload Vendor Tax Invoice"
+                        >
+                          <FileUp className="w-3.5 h-3.5" />
+                          <span>Invoice</span>
+                        </button>
+                      )}
 
-                  {onOpenPurchaseReturn && (
-                    <button
-                      onClick={() => onOpenPurchaseReturn(po.id)}
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition-all min-h-[40px] active:scale-95"
-                      title="Raise Purchase Return / Debit Note"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Return</span>
-                    </button>
-                  )}
+                      {onOpenPurchaseReturn && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPurchaseReturn(po.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition-all min-h-[40px] active:scale-95"
+                          title="Raise Purchase Return / Debit Note"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Return</span>
+                        </button>
+                      )}
 
-                  {po.requires_director_reapproval && currentUser.role === 'director' && (
-                    <button
-                      onClick={() => {
-                        playChime('approve');
-                        dbStore.reapproveRevisedPO(po.id, currentUser.name);
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow transition-all min-h-[40px] active:scale-95"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approve Revision</span>
-                    </button>
-                  )}
+                      {po.requires_director_reapproval &&
+                        (currentUser.role === 'director' || currentUser.role === 'purchase_head') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playChime('approve');
+                              dbStore.reapproveRevisedPO(po.id, currentUser.name);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow transition-all min-h-[40px] active:scale-95"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Approve Revision</span>
+                          </button>
+                        )}
 
-                  {po.status !== 'Received' && (
-                    <button
-                      onClick={() => setActiveEditPO(po)}
-                      className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
-                    >
-                      <Edit className="w-3.5 h-3.5" />
-                      <span>Edit PO</span>
-                    </button>
-                  )}
+                      {po.status !== 'Received' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveEditPO(po)}
+                          className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
+                        >
+                          <Edit className="w-3.5 h-3.5" />
+                          <span>Edit PO</span>
+                        </button>
+                      )}
 
-                  {po.status !== 'Received' && onSelectPOForGRN && (
-                    <button
-                      onClick={() => onSelectPOForGRN(po)}
-                      className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1 transition-all min-h-[40px] shadow active:scale-95"
-                    >
-                      <span>Receive (GRN)</span>
-                    </button>
+                      {po.status !== 'Received' && po.challan_required !== false && onSelectPOForGRN && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectPOForGRN(po)}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1 transition-all min-h-[40px] shadow active:scale-95"
+                        >
+                          <span>Receive (GRN)</span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

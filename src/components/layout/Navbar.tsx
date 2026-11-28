@@ -7,7 +7,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useRealtime } from '@/context/RealtimeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { PeriodFilterControl } from '@/components/common/PeriodFilterControl';
-import { UserRole, SiteRequirement } from '@/types';
+import { UserRole } from '@/types';
 import {
   Bell,
   BellRing,
@@ -38,7 +38,6 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
     unreadCount,
     markAsRead,
     markAllAsRead,
-    openPopupForRequirement,
   } = useRealtime();
 
   const [showRoleDropdown, setShowRoleDropdown] = useState<boolean>(false);
@@ -95,14 +94,12 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
     switch (role) {
       case 'director':
         return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
-      case 'purchaser':
-        return 'bg-blue-500/15 text-blue-400 border-blue-500/30';
       case 'site_engineer':
         return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
-      case 'store_accounts':
-        return 'bg-purple-500/15 text-purple-400 border-purple-500/30';
-      case 'project_manager':
+      case 'purchase_head':
         return 'bg-teal-500/15 text-teal-400 border-teal-500/30';
+      case 'purchaser':
+        return 'bg-blue-500/15 text-blue-400 border-blue-500/30';
     }
   };
 
@@ -110,14 +107,12 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
     switch (role) {
       case 'director':
         return t('role_director');
-      case 'purchaser':
-        return t('role_purchaser');
       case 'site_engineer':
         return t('role_site_engineer');
-      case 'store_accounts':
-        return t('role_store_accounts');
-      case 'project_manager':
-        return 'Project Manager';
+      case 'purchase_head':
+        return t('role_purchase_head');
+      case 'purchaser':
+        return t('role_purchaser');
     }
   };
 
@@ -275,10 +270,6 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                         key={notif.id}
                         onClick={() => {
                           markAsRead(notif.id);
-                          if (notif.data && notif.type === 'NEW_REQUIREMENT') {
-                            openPopupForRequirement(notif.data as SiteRequirement);
-                            setShowNotifications(false);
-                          }
                         }}
                         className={`p-2.5 rounded-xl transition-all cursor-pointer ${
                           notif.read ? 'bg-transparent opacity-75' : 'bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800/80 border-l-2 border-amber-500'
@@ -339,13 +330,22 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                       </p>
                     </div>
                     <div className="mt-1 space-y-1">
-                      {demoUsers.map((u) => {
-                        const isSelected = u.role === currentUser.role;
+                      {(
+                        [
+                          { role: 'director' as UserRole, scope: 'Full Admin & Governance' },
+                          { role: 'site_engineer' as UserRole, scope: 'Requirement upload' },
+                          { role: 'purchase_head' as UserRole, scope: 'PO approval (Yogesh Sir)' },
+                          { role: 'purchaser' as UserRole, scope: 'PO, Challan, Invoice, Payment Update' },
+                        ]
+                      ).map(({ role, scope }) => {
+                        const repUser = demoUsers.find((u) => u.role === role);
+                        const isSelected = role === currentUser.role;
                         return (
                           <button
-                            key={u.id}
+                            key={role}
+                            type="button"
                             onClick={() => {
-                              switchRole(u.role);
+                              switchRole(role);
                               setShowRoleDropdown(false);
                             }}
                             className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center justify-between transition-colors ${
@@ -355,10 +355,12 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                             }`}
                           >
                             <div>
-                              <div className="font-semibold">{u.name}</div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400">{getRoleDisplayName(u.role)}</div>
+                              <div className="font-semibold">{getRoleDisplayName(role)}</div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                {repUser ? `${repUser.name} • ${scope}` : scope}
+                              </div>
                             </div>
-                            {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-500" />}
+                            {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-500 shrink-0" />}
                           </button>
                         );
                       })}

@@ -63,6 +63,10 @@ const InvoiceUploadModal = dynamic(
   () => import('@/components/invoice/InvoiceUploadModal').then((m) => m.InvoiceUploadModal),
   { ssr: false }
 );
+const InvoiceUploadPanel = dynamic(
+  () => import('@/components/invoice/InvoiceUploadPanel').then((m) => m.InvoiceUploadPanel),
+  { ssr: false, loading: TabLoader }
+);
 const PurchaseReturnModal = dynamic(
   () => import('@/components/returns/PurchaseReturnModal').then((m) => m.PurchaseReturnModal),
   { ssr: false }
@@ -74,10 +78,6 @@ const PaymentTaskQueue = dynamic(
 const AdvancePaymentModal = dynamic(
   () => import('@/components/payment/AdvancePaymentModal').then((m) => m.AdvancePaymentModal),
   { ssr: false }
-);
-const ConsumptionModule = dynamic(
-  () => import('@/components/dashboard/ConsumptionModule').then((m) => m.ConsumptionModule),
-  { ssr: false, loading: TabLoader }
 );
 const AdminSettingsModal = dynamic(
   () => import('@/components/admin/AdminSettingsModal').then((m) => m.AdminSettingsModal),
@@ -280,10 +280,8 @@ function AppContent() {
         if (currentUser.site_id) {
           setSelectedSiteId(currentUser.site_id);
         }
-      } else if (currentUser.role === 'purchaser') {
+      } else if (currentUser.role === 'purchaser' || currentUser.role === 'purchase_head') {
         setActiveTab('pos');
-      } else if (currentUser.role === 'store_accounts') {
-        setActiveTab('payments');
       } else if (currentUser.role === 'director') {
         setActiveTab('dashboard');
       } else {
@@ -334,8 +332,8 @@ function AppContent() {
     setAuditTarget({ type: entityType, id: entityId });
   };
 
-  // Re-calculate badges
-  const pendingReqsCount = dbStore.getRequirements().filter((r) => r.status === 'Submitted').length;
+  // Re-calculate badges (requirements go straight to PO without approval gate)
+  const pendingReqsCount = 0;
   const pendingPaysCount = dbStore.getPayments().filter((p) => p.status === 'Pending' || p.status === 'Approved').length;
   const pendingChallansCount = dbStore.getPOs().filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length;
 
@@ -503,7 +501,10 @@ function AppContent() {
             {isCreatingPO ? (
               <POCreateForm
                 sourceRequirement={sourceRequirementForPO}
-                onSuccess={() => setIsCreatingPO(false)}
+                onSuccess={() => {
+                  setIsCreatingPO(false);
+                  showToast('PO submitted to Approve PO queue for Purchase Head approval.', 'success');
+                }}
                 onCancel={() => setIsCreatingPO(false)}
               />
             ) : poSubView === 'outstanding' ? (
@@ -649,6 +650,30 @@ function AppContent() {
           </div>
         )}
 
+        {/* TAB 4B: UPLOAD VENDOR INVOICE (POST GRN) */}
+        {activeTab === 'invoice' && (
+          <div className="space-y-4">
+            <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
+                {t('nav_invoice')}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Upload Vendor Tax Invoice against PO / GRN &amp; Move to Payment-Ready
+              </p>
+            </div>
+
+            <InvoiceUploadPanel
+              mode="tab"
+              selectedSiteId={selectedSiteId}
+              preselectedPOId={preselectedPOForInvoice}
+              onSuccess={() => {
+                setPreselectedPOForInvoice(undefined);
+                showToast('Vendor Invoice uploaded & queued for 3-Way Match Payment!', 'success');
+              }}
+            />
+          </div>
+        )}
+
         {/* TAB 5: PAYMENTS & 3-WAY MATCH */}
         {activeTab === 'payments' && (
           <div className="space-y-4">
@@ -668,22 +693,6 @@ function AppContent() {
               onCreatePO={handleOpenCreatePO}
               onOpenInvoiceUpload={handleOpenInvoiceModal}
             />
-          </div>
-        )}
-
-        {/* TAB 6: CONSUMPTION & STOCK */}
-        {activeTab === 'consumption' && (
-          <div className="space-y-4">
-            <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
-              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
-                {t('nav_consumption')}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Stock Balances, Equipment Diesel Logs & Site Budget Realisation
-              </p>
-            </div>
-
-            <ConsumptionModule selectedSiteId={selectedSiteId} />
           </div>
         )}
       </main>

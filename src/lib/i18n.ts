@@ -37,10 +37,10 @@ export const translations = {
     three_way_match: '3-Way Match (PO vs GRN vs Bill)',
 
     // Roles
-    role_site_engineer: 'Site Engineer / Incharge',
-    role_purchaser: 'Purchaser (Authorised)',
-    role_director: 'Director / Owner',
-    role_store_accounts: 'Store / Accounts',
+    role_director: 'Admin / Director',
+    role_site_engineer: 'Site Engineer',
+    role_purchase_head: 'Purchase Head',
+    role_purchaser: 'Purchase Associate',
 
     // Statuses
     status_draft: 'Draft',
@@ -62,6 +62,7 @@ export const translations = {
     nav_pos: 'Purchase Orders',
     nav_challan: 'Add Challan',
     nav_grn: 'Goods Receipt (GRN)',
+    nav_invoice: 'Upload Invoice',
     nav_payments: 'Payments',
     nav_consumption: 'Consumption & Stock',
 
@@ -243,10 +244,10 @@ export const translations = {
     three_way_match: '3-वे मिलान (PO vs GRN vs बिल)',
 
     // Roles
-    role_site_engineer: 'साइट इंजीनियर / इंचार्ज',
-    role_purchaser: 'अधिकृत खरीददार (Purchaser)',
-    role_director: 'निदेशक / मालिक (Director)',
-    role_store_accounts: 'स्टोर / लेखा (Accounts)',
+    role_director: 'एडमिन / निदेशक',
+    role_site_engineer: 'साइट इंजीनियर',
+    role_purchase_head: 'परचेज हेड (PO अनुमोदन)',
+    role_purchaser: 'परचेज एसोसिएट',
 
     // Statuses
     status_draft: 'ड्राफ्ट',
@@ -268,6 +269,7 @@ export const translations = {
     nav_pos: 'परचेज ऑर्डर (PO)',
     nav_challan: 'चालान जोड़ें',
     nav_grn: 'माल प्राप्ति (GRN)',
+    nav_invoice: 'बिल अपलोड',
     nav_payments: 'भुगतान (Payments)',
     nav_consumption: 'स्टॉक व खपत',
 
