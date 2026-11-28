@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ActiveTab } from '../layout/BottomNav';
+import { apiFetch } from '@/lib/api-client';
 
 interface Insight {
   id: string;
@@ -54,7 +55,7 @@ export function AiProcurementInsightsStrip({
   const fetchInsights = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/neon/ai-insights?siteId=${selectedSiteId}`);
+      const res = await apiFetch(`/api/neon/ai-insights?siteId=${selectedSiteId}`);
       if (res.ok) {
         const data = await res.json();
         if (data.insights) {
@@ -85,7 +86,7 @@ export function AiProcurementInsightsStrip({
     setIsQuerying(true);
 
     try {
-      const res = await fetch('/api/neon/ai-insights', {
+      const res = await apiFetch('/api/neon/ai-insights', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: q, siteId: selectedSiteId }),

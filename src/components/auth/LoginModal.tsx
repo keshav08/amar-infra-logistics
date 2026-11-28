@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
+import { apiFetch } from '@/lib/api-client';
 import { UserRole } from '@/types';
 import { HardHat, Phone, KeyRound, ShieldCheck, X, ArrowLeft, LogIn, Loader2 } from 'lucide-react';
 
@@ -22,7 +23,7 @@ export function LoginModal() {
     setOtpHint('');
     setSendingOtp(true);
     try {
-      const res = await fetch('/api/auth/session', {
+      const res = await apiFetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'request_otp', phone, role: selectedRole }),

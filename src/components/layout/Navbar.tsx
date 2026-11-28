@@ -6,6 +6,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useRealtime } from '@/context/RealtimeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
+import { apiFetch } from '@/lib/api-client';
 import { PeriodFilterControl } from '@/components/common/PeriodFilterControl';
 import { UserRole } from '@/types';
 import {
@@ -79,7 +80,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           }));
         subscriptionPayload = sub.toJSON() as Record<string, unknown>;
       }
-      await fetch('/api/notifications/push', {
+      await apiFetch('/api/notifications/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'subscribe', subscription: subscriptionPayload }),

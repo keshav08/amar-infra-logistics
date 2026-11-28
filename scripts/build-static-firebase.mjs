@@ -5,17 +5,26 @@ import path from 'node:path';
 const rootDir = process.cwd();
 const apiDir = path.join(rootDir, 'src', 'app', 'api');
 const backupDir = path.join(rootDir, '.api_static_backup');
+const proxyFile = path.join(rootDir, 'src', 'proxy.ts');
+const proxyBackupFile = path.join(rootDir, '.proxy_static_backup.ts');
 const nextTypesDir = path.join(rootDir, '.next');
 
 function main() {
   const hasApi = fs.existsSync(apiDir);
+  const hasProxy = fs.existsSync(proxyFile);
   if (fs.existsSync(backupDir)) {
     fs.rmSync(backupDir, { recursive: true, force: true });
+  }
+  if (fs.existsSync(proxyBackupFile)) {
+    fs.rmSync(proxyBackupFile, { force: true });
   }
 
   try {
     if (hasApi) {
       fs.renameSync(apiDir, backupDir);
+    }
+    if (hasProxy) {
+      fs.renameSync(proxyFile, proxyBackupFile);
     }
     // Clear stale typed route cache pointing to src/app/api
     if (fs.existsSync(nextTypesDir)) {
@@ -24,7 +33,12 @@ function main() {
 
     execSync('npx next build', {
       stdio: 'inherit',
-      env: { ...process.env, STATIC_EXPORT: 'true' },
+      env: {
+        ...process.env,
+        STATIC_EXPORT: 'true',
+        NEXT_PUBLIC_API_BASE_URL:
+          process.env.NEXT_PUBLIC_API_BASE_URL || 'https://amar-infra-logistics.vercel.app',
+      },
     });
   } finally {
     if (fs.existsSync(backupDir)) {
@@ -33,8 +47,13 @@ function main() {
       }
       fs.renameSync(backupDir, apiDir);
     }
+    if (fs.existsSync(proxyBackupFile)) {
+      if (fs.existsSync(proxyFile)) {
+        fs.rmSync(proxyFile, { force: true });
+      }
+      fs.renameSync(proxyBackupFile, proxyFile);
+    }
   }
 }
 
 main();
-

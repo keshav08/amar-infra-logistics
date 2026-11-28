@@ -1,6 +1,7 @@
 'use client';
 
 import { saveOfflineMedia, listOfflineMediaKeys, getOfflineMedia, deleteOfflineMedia } from './idb-storage';
+import { apiFetch } from './api-client';
 
 /**
  * Uploads compressed data URLs (site indent slips, weighbridge parchi, tax invoices)
@@ -23,7 +24,7 @@ export async function uploadDocumentToCloud(
   }
 
   try {
-    const res = await fetch('/api/neon/upload', {
+    const res = await apiFetch('/api/neon/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -60,7 +61,7 @@ export async function flushOfflineMediaUploads(): Promise<number> {
         await deleteOfflineMedia(key);
         continue;
       }
-      const res = await fetch('/api/neon/upload', {
+      const res = await apiFetch('/api/neon/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(parsed),

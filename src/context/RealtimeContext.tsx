@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { dbStore } from '@/lib/db-store';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { playChime } from '@/lib/utils';
+import { apiFetch } from '@/lib/api-client';
 import { SiteRequirement, PaymentRecord } from '@/types';
 
 export interface AppNotification {
@@ -104,7 +105,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     const connectRealtime = async () => {
       try {
         if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
-        const res = await fetch('/api/neon/realtime');
+        const res = await apiFetch('/api/neon/realtime');
         if (!res.ok || disposed) return;
         const cfg = (await res.json()) as {
           enabled?: boolean;

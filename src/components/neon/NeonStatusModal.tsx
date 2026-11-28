@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useModalDismiss } from '@/lib/modal-stack';
+import { apiFetch } from '@/lib/api-client';
 import {
   Database,
   Cloud,
@@ -49,7 +50,7 @@ export function NeonStatusModal({ isOpen, onClose }: NeonStatusModalProps) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/neon/status');
+      const res = await apiFetch('/api/neon/status');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setStatusData(data);

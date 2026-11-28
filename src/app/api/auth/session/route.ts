@@ -116,9 +116,14 @@ export async function POST(request: Request) {
         expiresInSeconds: 300,
         ...(isStrictAuthEnabled() ? {} : { devOtp: generatedOtp }),
       });
+      const isHttps =
+        request.url.startsWith('https://') ||
+        request.headers.get('x-forwarded-proto') === 'https';
+
       response.cookies.set(OTP_CHALLENGE_COOKIE, challengeToken, {
         httpOnly: true,
-        sameSite: 'lax',
+        sameSite: isHttps ? 'none' : 'lax',
+        secure: isHttps,
         path: '/',
         maxAge: 300,
       });
@@ -156,9 +161,14 @@ export async function POST(request: Request) {
       user: matchedUser,
     });
 
+    const isHttps =
+      request.url.startsWith('https://') ||
+      request.headers.get('x-forwarded-proto') === 'https';
+
     response.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: isHttps ? 'none' : 'lax',
+      secure: isHttps,
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });

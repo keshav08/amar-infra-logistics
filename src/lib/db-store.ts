@@ -21,6 +21,7 @@ import {
   UserItemPermission,
   FinalChecklistStatus,
 } from '@/types';
+import { apiFetch } from './api-client';
 import {
   INITIAL_SITES,
   INITIAL_ITEMS,
@@ -239,7 +240,7 @@ class DatabaseStore {
           collection: collectionKey,
           record,
         }));
-        const res = await fetch('/api/neon/sync', {
+        const res = await apiFetch('/api/neon/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items }),
@@ -258,7 +259,7 @@ class DatabaseStore {
       const url = this.lastHydratedAt
         ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
         : '/api/neon/sync';
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await apiFetch(url, { cache: 'no-store' });
       if (!res.ok) return false;
       const json = await res.json();
       if (!json?.success || !json.collections) return false;

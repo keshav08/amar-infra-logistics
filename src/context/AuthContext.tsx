@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserProfile, UserRole } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
+import { apiFetch } from '@/lib/api-client';
 
 interface AuthContextType {
   currentUser: UserProfile;
@@ -51,7 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsLoggedIn(true);
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
     if (typeof window !== 'undefined') {
-      void fetch('/api/auth/session', {
+      void apiFetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: user.phone, role, otp: '1234' }),
@@ -63,7 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!otp || otp.trim().length < 4) return false;
 
     try {
-      const res = await fetch('/api/auth/session', {
+      const res = await apiFetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone, otp, role }),
@@ -100,7 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsLoginModalOpen(true);
     if (typeof window !== 'undefined') {
       localStorage.removeItem(AUTH_STORAGE_KEY);
-      void fetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
+      void apiFetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
     }
   };
 
