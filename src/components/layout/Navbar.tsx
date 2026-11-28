@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
@@ -20,15 +20,9 @@ import {
   Settings,
   LogIn,
   LogOut,
-  Download,
   Search,
 } from 'lucide-react';
 import { formatDateTime } from '@/lib/utils';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 interface NavbarProps {
   onOpenAdmin: () => void;
@@ -49,7 +43,6 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
 
   const [showRoleDropdown, setShowRoleDropdown] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useModalDismiss({
     isOpen: showNotifications,
@@ -66,22 +59,6 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
   });
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
   const isStrictAuth = process.env.NEXT_PUBLIC_STRICT_AUTH === 'true';
-
-  useEffect(() => {
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-  }, []);
-
-  const handleInstallPwa = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
-    setInstallPrompt(null);
-  };
 
   const handleEnablePush = async () => {
     try {
@@ -169,18 +146,6 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
 
         {/* Right Action Icons & Controls */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          {/* Install PWA CTA when browser supports installation */}
-          {installPrompt && (
-            <button
-              type="button"
-              onClick={handleInstallPwa}
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-sm transition-all active:scale-95 min-h-[38px]"
-              title="Install Amar Infra App"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{t('install_app')}</span>
-            </button>
-          )}
           {/* Global Command Search Trigger */}
           {onOpenSearch && (
             <button

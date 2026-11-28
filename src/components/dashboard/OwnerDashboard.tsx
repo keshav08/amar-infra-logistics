@@ -742,7 +742,16 @@ export function OwnerDashboard({
                   return (
                     <div
                       key={site.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Open ${site.name} (${site.code}) item breakdown`}
                       onClick={() => setSelectedSiteDrilldown(site.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedSiteDrilldown(site.id);
+                        }
+                      }}
                       className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
                     >
                       <div className="space-y-3">
@@ -810,7 +819,16 @@ export function OwnerDashboard({
 
                 {/* "+ Add Site" Action Tile */}
                 <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Register Construction Site"
                   onClick={onOpenAddSite}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenAddSite();
+                    }
+                  }}
                   className="cursor-pointer border-2 border-dashed border-teal-500/40 hover:border-teal-500 bg-teal-500/5 hover:bg-teal-500/10 rounded-2xl p-6 flex flex-col items-center justify-center text-center transition-all min-h-[190px]"
                 >
                   <div className="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-md shadow-teal-600/20 mb-3">
@@ -1047,12 +1065,19 @@ export function OwnerDashboard({
                   filteredMaterialAggregates.map((mat) => {
                   const Icon = mat.icon;
                   return (
-                    <motion.div
+                    <div
                       key={mat.category}
-                      whileHover={{ y: -2 }}
-                      transition={{ duration: 0.15 }}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Open ${mat.category} site split breakdown`}
                       onClick={() => setSelectedMaterialDrilldown(mat.category)}
-                      className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-3xl p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedMaterialDrilldown(mat.category);
+                        }
+                      }}
+                      className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between">
@@ -1126,10 +1151,10 @@ export function OwnerDashboard({
                         </span>
                         <div className="flex items-center gap-1 font-bold text-teal-600 dark:text-teal-400 group-hover:translate-x-1 transition-transform">
                           <span>Split Breakdown</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
+                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 }))}
               </div>
@@ -1142,13 +1167,15 @@ export function OwnerDashboard({
               className="space-y-5"
             >
               {/* Back to All Materials Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-4 sm:p-5 rounded-3xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-4 sm:p-5 rounded-2xl">
                 <div className="flex items-center gap-3">
                   <button
+                    type="button"
+                    aria-label="Back to all materials"
                     onClick={() => setSelectedMaterialDrilldown(null)}
                     className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#162744] dark:hover:bg-[#22365A] text-slate-800 dark:text-slate-200 transition-all"
                   >
-                    <ArrowLeft className="w-5 h-5" />
+                    <ArrowLeft className="w-5 h-5" aria-hidden="true" />
                   </button>
                   <div>
                     <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">

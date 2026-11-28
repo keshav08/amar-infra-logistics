@@ -87,6 +87,7 @@ export function BottomNav({
 
               <div className="relative">
                 <Icon
+                  aria-hidden="true"
                   className={`w-5 h-5 transition-transform duration-200 ${
                     isActive ? 'scale-110 stroke-[2.5]' : 'group-hover:scale-105'
                   }`}
