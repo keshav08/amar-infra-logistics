@@ -41,52 +41,33 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
     dbStore.resetToDefaults();
   });
 
-  it('governs site creation, pending approval queue, approval activation, and rejection', () => {
-    const proposed = dbStore.addSite(
-      {
-        code: 'TEST-01',
-        name: 'Raipur Ring Road Pkg 5',
-        state: 'Chhattisgarh',
-        address: 'NH-53 Raipur',
-        incharge_name: 'Kiran Verma',
-        incharge_phone: '9826199999',
-        allocated_budget: 50000000,
-        spent_amount: 0,
-        active: false,
-      },
-      'Yogesh Sir',
-      'purchase_head',
-      false
-    );
+  it('restricts new site creation to Admin (Director) only', () => {
+    const baseSite = {
+      code: 'TEST-01',
+      name: 'Raipur Ring Road Pkg 5',
+      state: 'Chhattisgarh',
+      address: 'NH-53 Raipur',
+      incharge_name: 'Kiran Verma',
+      incharge_phone: '9826199999',
+      allocated_budget: 50000000,
+      spent_amount: 0,
+      active: false,
+    };
 
-    expect(proposed.approval_status).toBe('Pending');
-    expect(dbStore.getPendingSites().some((s) => s.id === proposed.id)).toBe(true);
-    expect(dbStore.getSites(true).some((s) => s.id === proposed.id)).toBe(false);
+    expect(() =>
+      dbStore.addSite(baseSite, 'Yogesh Sir', 'purchase_head', false)
+    ).toThrow(/Only Admin \(Director\) can create new sites/);
+    expect(() =>
+      dbStore.addSite(baseSite, 'Ramesh Mohanty', 'site_engineer', false)
+    ).toThrow(/Only Admin \(Director\) can create new sites/);
+    expect(() =>
+      dbStore.addSite(baseSite, 'Alok Khandelwal', 'purchaser', false)
+    ).toThrow(/Only Admin \(Director\) can create new sites/);
 
-    const approved = dbStore.approveSite(proposed.id, 'Amar Singhania');
-    expect(approved?.approval_status).toBe('Approved');
-    expect(approved?.active).toBe(true);
-    expect(dbStore.getSites(true).some((s) => s.id === proposed.id)).toBe(true);
-
-    const proposedTwo = dbStore.addSite(
-      {
-        code: 'TEST-02',
-        name: 'Bilaspur Bypass',
-        state: 'Chhattisgarh',
-        address: 'Bilaspur',
-        incharge_name: 'Raju',
-        incharge_phone: '9826188888',
-        allocated_budget: 10000000,
-        spent_amount: 0,
-        active: false,
-      },
-      'Yogesh Sir',
-      'purchase_head',
-      false
-    );
-    const rejected = dbStore.rejectSite(proposedTwo.id, 'Amar Singhania', 'Duplicate corridor');
-    expect(rejected?.approval_status).toBe('Rejected');
-    expect(rejected?.active).toBe(false);
+    const created = dbStore.addSite(baseSite, 'Amar Singhania', 'director', true);
+    expect(created.approval_status).toBe('Approved');
+    expect(created.active).toBe(true);
+    expect(dbStore.getSites(true).some((s) => s.id === created.id)).toBe(true);
   });
 
   it('links advance payments to requirements and newly created POs', () => {
@@ -103,8 +84,10 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
-      status: 'Approved',
+      status: 'Submitted',
     });
+    expect(req.status).toBe('Submitted');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Purchase Head approved', 'Yogesh Sir', 'purchase_head');
 
     const adv = dbStore.createAdvancePayment({
       requirement_id: req.id,
@@ -195,8 +178,22 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
     expect(reapproved?.requires_director_reapproval).toBe(false);
 
     // Checklist override marks incomplete PO as passed with audit metadata
+    const overrideReq = dbStore.createRequirement({
+      site_id: existingPO.site_id,
+      site_name: existingPO.site_name,
+      item_category: 'Steel',
+      input_mode: 'typed',
+      item_details: { item_name: 'TMT Steel', quantity: 10, unit: 'MT' },
+      priority: 'normal',
+      required_by_date: '2026-12-25',
+      requested_by_id: 'user-se-1',
+      requested_by_name: 'Ramesh Mohanty',
+      requested_by_phone: '9876543210',
+      status: 'Submitted',
+    });
+    dbStore.updateRequirementStatus(overrideReq.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
     const freshPO = dbStore.createPO({
-      requirement_id: 'REQ-OVERRIDE-1',
+      requirement_id: overrideReq.id,
       site_id: existingPO.site_id,
       site_name: existingPO.site_name,
       site_address: existingPO.site_address,

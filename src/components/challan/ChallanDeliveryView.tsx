@@ -8,6 +8,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import { isInHouseStoreCategory } from '@/lib/inhouse-store';
 import {
   validateIndianVehicleNumber,
   validateIndianEWayBill,
@@ -56,13 +57,74 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     preselectedPO?.id || (allPOs[0]?.id || '')
   );
 
-  const activePO = allPOs.find((p) => p.id === selectedPOId) || preselectedPO || allPOs[0];
+  const isInHouseReqSelection = selectedPOId.startsWith('req:');
+  const approvedInHouseReqs = dbStore
+    .getRequirements()
+    .filter((r) => r.status === 'Approved' && !r.po_id && isInHouseStoreCategory(r.item_category));
+  const activeInHouseReq = isInHouseReqSelection
+    ? approvedInHouseReqs.find((r) => r.id === selectedPOId.slice(4))
+    : undefined;
+  const activePO =
+    selectedPOId && !isInHouseReqSelection
+      ? allPOs.find((p) => p.id === selectedPOId) ||
+        (preselectedPO?.id === selectedPOId ? preselectedPO : undefined)
+      : undefined;
+  const linkedRequirement =
+    activeInHouseReq ||
+    (activePO?.requirement_id ? dbStore.getRequirementById(activePO.requirement_id) : undefined);
 
-  // Site From and Site To
+  // Approved Shop / Vendor options filtered by the item(s) for which the PO/Requirement is issued
+  const allVendors = dbStore.getVendors();
+  const poVendorOptions = (() => {
+    if (activeInHouseReq) {
+      return [
+        {
+          id: 'inhouse-central-store',
+          name: 'In-House Central Store',
+          category: activeInHouseReq.item_category,
+          assigned_owner: 'Central Store',
+          gstin: '',
+          contact_person: 'Store Incharge',
+          phone: '',
+          email: '',
+          address: '',
+          bank_name: '',
+          account_number: '',
+          ifsc: '',
+          last_rates: [],
+        },
+        ...dbStore.getVendorsForCategory(activeInHouseReq.item_category),
+      ];
+    }
+    if (!activePO) return allVendors;
+    const queries = [
+      ...(linkedRequirement?.item_category ? [linkedRequirement.item_category] : []),
+      ...(activePO.items || []).map((it) => it.item_name),
+    ];
+    const matchedMap = new Map<string, (typeof allVendors)[number]>();
+    queries.forEach((q) => {
+      dbStore.getVendorsForCategory(q).forEach((v) => {
+        matchedMap.set(v.id, v);
+      });
+    });
+    const list = matchedMap.size > 0 ? Array.from(matchedMap.values()) : [...allVendors];
+    if (
+      activePO.vendor_name &&
+      !list.some((v) => v.name.toLowerCase() === activePO.vendor_name.toLowerCase())
+    ) {
+      const exact = allVendors.find((v) => v.id === activePO.vendor_id);
+      if (exact) list.unshift(exact);
+    }
+    return list;
+  })();
+
+  // Site From and Site To (Destination locked to requirement/PO site when linked)
+  const lockedSiteId = linkedRequirement?.site_id || activePO?.site_id || '';
   const [siteFrom, setSiteFrom] = useState<string>(
-    activePO?.vendor_name ? `${activePO.vendor_name} Mill Yard` : 'Central Vendor Yard'
+    activePO?.vendor_name || poVendorOptions[0]?.name || ''
   );
-  const [siteToId, setSiteToId] = useState<string>(activePO?.site_id || (sites[0]?.id || ''));
+  const [siteToId, setSiteToId] = useState<string>(lockedSiteId || (sites[0]?.id || ''));
+  const effectiveSiteToId = lockedSiteId || siteToId;
   const [deliveryDate, setDeliveryDate] = useState<string>(new Date().toISOString().substring(0, 10));
 
   // Vehicle, Particular & Actual Qty
@@ -113,12 +175,31 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
   const [currentLines, setCurrentLines] = useState(initialLineState);
 
-  // Recalculate lines when PO changes
+  // Recalculate lines when PO or In-House Store Requirement changes
   React.useEffect(() => {
+    if (activeInHouseReq) {
+      const t = setTimeout(() => {
+        setSiteToId(activeInHouseReq.site_id);
+        setSiteFrom('In-House Central Store');
+        const itemLabel = activeInHouseReq.item_details?.item_name || activeInHouseReq.item_category;
+        const qty = activeInHouseReq.item_details?.quantity || 1;
+        setParticular(itemLabel);
+        setCurrentLines([
+          {
+            po_line_id: `req-${activeInHouseReq.id}`,
+            item_name: itemLabel,
+            qty_required_po: qty,
+            qty_received_shop: qty,
+            qty_sent_site: qty,
+          },
+        ]);
+      }, 0);
+      return () => clearTimeout(t);
+    }
     if (!activePO) return;
     const t = setTimeout(() => {
       setSiteToId(activePO.site_id);
-      setSiteFrom(`${activePO.vendor_name} Mill Yard`);
+      setSiteFrom(activePO.vendor_name || '');
       setParticular(activePO.items?.map((it) => it.item_name).join(', ') || '');
       const lines = (activePO.items || []).map((it) => {
         let prevSent = 0;
@@ -141,7 +222,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       setCurrentLines(lines);
     }, 0);
     return () => clearTimeout(t);
-  }, [activePO, existingChallansForPO]);
+  }, [activePO, activeInHouseReq, existingChallansForPO]);
 
   const handleLineChange = (index: number, field: 'qty_received_shop' | 'qty_sent_site', val: number) => {
     setCurrentLines((prev) => {
@@ -166,7 +247,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const handleFileUpload = async (slot: keyof GRNAttachments, file: File) => {
     setActiveUploadingSlot(slot);
     try {
-      const targetSite = sites.find((s) => s.id === siteToId);
+      const targetSite = sites.find((s) => s.id === effectiveSiteToId);
       const siteCode = targetSite ? targetSite.code : 'SITE';
       const compressedDataUrl = await compressAndWatermarkImage(
         file,
@@ -224,7 +305,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     setIsSubmitting(true);
 
     try {
-      const targetSite = sites.find((s) => s.id === siteToId);
+      const targetSite = sites.find((s) => s.id === effectiveSiteToId);
       const poRefCode = activePO ? activePO.po_number.replace('PO-', '') : 'DIRECT';
       const challanNumber = `CHAL/${poRefCode}/${existingChallansForPO.length + 1}`;
 
@@ -281,13 +362,14 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       const challanPayload = {
         challan_number: challanNumber,
         po_id: activePO?.id || '',
-        po_number: activePO?.po_number || 'STANDALONE',
-        vendor_id: activePO?.vendor_id || 'direct',
+        po_number: activePO?.po_number || (activeInHouseReq ? 'IN-HOUSE-STORE' : 'STANDALONE'),
+        requirement_id: activeInHouseReq?.id || activePO?.requirement_id,
+        vendor_id: activePO?.vendor_id || (activeInHouseReq ? 'inhouse-central-store' : 'direct'),
         vendor_name: activePO?.vendor_name || siteFrom.trim(),
         site_from_id: 'shop-vendor',
         site_from_name: siteFrom.trim(),
-        site_to_id: siteToId,
-        site_to_name: targetSite ? targetSite.name : activePO?.site_name || 'Project Site',
+        site_to_id: effectiveSiteToId,
+        site_to_name: targetSite ? targetSite.name : linkedRequirement?.site_name || activePO?.site_name || 'Project Site',
         date: deliveryDate || new Date().toISOString().substring(0, 10),
         vehicle_number: formatVehicleNumber(vehicleNumber),
         eway_bill_number: ewayBillNumber.replace(/\s+/g, '').trim() || undefined,
@@ -342,11 +424,21 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               <Truck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold flex items-center gap-2">
+              <h2 className="text-base font-bold flex flex-wrap items-center gap-2">
                 <span>{t('challan_entry_title')}</span>
                 {activePO && (
                   <span className="text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono">
-                    Against {activePO.po_number}
+                    PO: {activePO.po_number}
+                  </span>
+                )}
+                {(activeInHouseReq?.id || activePO?.requirement_id) && (
+                  <span className="text-xs px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono">
+                    Req: {activeInHouseReq?.id || activePO?.requirement_id}
+                  </span>
+                )}
+                {activeInHouseReq && (
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold">
+                    In-House Store (REQ → Challan → GRN)
                   </span>
                 )}
               </h2>
@@ -381,7 +473,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Target PO Reference (Optional)
+                Target PO / In-House Requirement
               </label>
               <select
                 value={selectedPOId}
@@ -389,44 +481,77 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
               >
                 <option value="">Standalone / No PO</option>
-                {allPOs.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.po_number} ({p.vendor_name})
-                  </option>
-                ))}
+                {approvedInHouseReqs.length > 0 && (
+                  <optgroup label="In-House Store Requirements (REQ → Challan → GRN)">
+                    {approvedInHouseReqs.map((r) => (
+                      <option key={`req:${r.id}`} value={`req:${r.id}`}>
+                        {r.id} • {r.item_category} ({r.site_name})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Approved Purchase Orders">
+                  {allPOs.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.po_number}
+                      {p.requirement_id ? ` • ${p.requirement_id}` : ''} ({p.vendor_name})
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                From (Shop / Vendor) *
+                From (Shop / Vendor) * ({poVendorOptions.length})
               </label>
-              <input
-                type="text"
+              <select
                 value={siteFrom}
                 onChange={(e) => setSiteFrom(e.target.value)}
-                placeholder="e.g. JSPL Mandir Hasaud Yard"
-                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                 required
-              />
+              >
+                {poVendorOptions.map((v) => (
+                  <option key={v.id} value={v.name}>
+                    {v.name}
+                    {v.assigned_owner && v.assigned_owner !== 'General' ? ` (${v.assigned_owner})` : ''}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                 To (Destination Site) *
+                {lockedSiteId && (
+                  <span className="ml-1.5 text-[9px] font-bold text-teal-600 dark:text-teal-400">
+                    (Fixed from Requirement)
+                  </span>
+                )}
               </label>
-              <select
-                value={siteToId}
-                onChange={(e) => setSiteToId(e.target.value)}
-                className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
-                required
-              >
-                {sites.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} - {s.name}
-                  </option>
-                ))}
-              </select>
+              {lockedSiteId ? (
+                <div className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 font-semibold flex items-center truncate cursor-not-allowed">
+                  {(() => {
+                    const lockedSite = sites.find((s) => s.id === lockedSiteId);
+                    return lockedSite
+                      ? `${lockedSite.code} - ${lockedSite.name}`
+                      : linkedRequirement?.site_name || activePO?.site_name || lockedSiteId;
+                  })()}
+                </div>
+              ) : (
+                <select
+                  value={effectiveSiteToId}
+                  onChange={(e) => setSiteToId(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                  required
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.code} - {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -455,6 +580,44 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               />
             </div>
           </div>
+
+          {activePO && (
+            <div className="p-3 rounded-xl bg-white dark:bg-slate-900/80 border border-teal-500/30 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                  Purchase Order
+                </span>
+                <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
+                  {activePO.po_number}
+                </span>
+                <span className="text-slate-500 dark:text-slate-400 block text-[11px] truncate">
+                  Vendor: {activePO.vendor_name} • Due: {formatDate(activePO.delivery_date)}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                  Linked Requirement
+                </span>
+                {activePO.requirement_id ? (
+                  <>
+                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
+                      {activePO.requirement_id}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400 block text-[11px] truncate">
+                      {linkedRequirement
+                        ? `${linkedRequirement.item_category} • Requested by ${linkedRequirement.requested_by_name}`
+                        : `Site: ${activePO.site_name}`}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400 text-[11px] italic">
+                    Direct / Unlinked PO
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Section 2: Lot Table (One row per lot, chronological running totals) */}

@@ -5,7 +5,9 @@ import { dbStore } from '@/lib/db-store';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { playChime } from '@/lib/utils';
 import { apiFetch } from '@/lib/api-client';
-import { SiteRequirement, PaymentRecord } from '@/types';
+import { useAuth } from '@/context/AuthContext';
+import { shouldDeliverNotification } from '@/lib/notification-routing';
+import { SiteRequirement, PaymentRecord, UserRole } from '@/types';
 
 export interface AppNotification {
   id: string;
@@ -15,6 +17,9 @@ export interface AppNotification {
   data: unknown;
   timestamp: string;
   read: boolean;
+  targetRoles?: UserRole[];
+  targetUserIds?: string[];
+  targetNames?: string[];
 }
 
 interface RealtimeContextType {
@@ -37,6 +42,7 @@ const RealtimeContext = createContext<RealtimeContextType | undefined>(undefined
 const NOTIFS_STORAGE_KEY = 'siteprocure_notifications';
 
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
+  const { currentUser } = useAuth();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [activePopupItem, setActivePopupItem] = useState<SiteRequirement | PaymentRecord | null>(null);
   const [popupType, setPopupType] = useState<'requirement' | 'payment' | null>(null);
@@ -160,6 +166,9 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         data: payload.data,
         timestamp: new Date().toISOString(),
         read: false,
+        targetRoles: payload.targetRoles,
+        targetUserIds: payload.targetUserIds,
+        targetNames: payload.targetNames,
       };
 
       setNotifications((prev) => {
@@ -168,13 +177,15 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         return updated;
       });
 
-      // Play alert chime
-      playChime('notification');
+      if (shouldDeliverNotification(newNotif, currentUser)) {
+        // Play alert chime only if this notification is for the current user
+        playChime('notification');
 
-      // If payment due, display spring slide-in popup (requirements no longer require approval)
-      if (payload.type === 'PAYMENT_DUE') {
-        setActivePopupItem(payload.data as PaymentRecord);
-        setPopupType('payment');
+        // If payment due, display spring slide-in popup
+        if (payload.type === 'PAYMENT_DUE') {
+          setActivePopupItem(payload.data as PaymentRecord);
+          setPopupType('payment');
+        }
       }
     });
 
@@ -191,7 +202,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       unsubQueue();
       unsubscribe();
     };
-  }, [saveNotifs]);
+  }, [saveNotifs, currentUser]);
 
   const syncNow = useCallback(async () => {
     setIsSyncing(true);
@@ -234,12 +245,15 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     setPopupType('payment');
   };
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const visibleNotifications = notifications.filter((n) =>
+    shouldDeliverNotification(n, currentUser)
+  );
+  const unreadCount = visibleNotifications.filter((n) => !n.read).length;
 
   return (
     <RealtimeContext.Provider
       value={{
-        notifications,
+        notifications: visibleNotifications,
         unreadCount,
         markAsRead,
         markAllAsRead,

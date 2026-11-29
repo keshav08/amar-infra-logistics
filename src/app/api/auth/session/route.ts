@@ -76,7 +76,7 @@ async function resolveDirectoryUser(phone: string, role?: string): Promise<UserP
   return (
     DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits)) ||
     (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
-    DEMO_USERS[2]
+    DEMO_USERS[0]
   );
 }
 

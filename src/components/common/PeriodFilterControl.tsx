@@ -5,9 +5,28 @@ import { usePeriodFilter, PRESET_LABELS, PeriodPreset } from '@/context/PeriodFi
 import { Calendar, ChevronDown, Check, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-export function PeriodFilterControl() {
+interface PeriodFilterControlProps {
+  isOpen?: boolean;
+  onToggle?: () => void;
+  onClose?: () => void;
+}
+
+export function PeriodFilterControl({
+  isOpen: controlledOpen,
+  onToggle,
+  onClose,
+}: PeriodFilterControlProps = {}) {
   const { preset, range, setPreset, setCustomRange, presetLabel } = usePeriodFilter();
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const isOpen = isControlled ? controlledOpen : internalOpen;
+  const setIsOpen = (next: boolean) => {
+    if (isControlled) {
+      if (!next) onClose?.();
+    } else {
+      setInternalOpen(next);
+    }
+  };
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Custom date inputs
@@ -23,18 +42,17 @@ export function PeriodFilterControl() {
     return () => clearTimeout(t);
   }, [range.from, range.to]);
 
-  // Click outside to close
+  // Click outside to close (when uncontrolled)
   useEffect(() => {
+    if (isControlled || !internalOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
+        setInternalOpen(false);
       }
     }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+    document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen]);
+  }, [isControlled, internalOpen]);
 
   const presets: PeriodPreset[] = [
     'today',
@@ -59,7 +77,8 @@ export function PeriodFilterControl() {
     <div className="relative" ref={dropdownRef}>
       {/* Active Period Chip */}
       <button
-        onClick={() => setIsOpen(!isOpen)}
+        type="button"
+        onClick={() => (isControlled ? onToggle?.() : setInternalOpen(!internalOpen))}
         className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 text-teal-800 dark:text-teal-300 font-semibold text-xs sm:text-xs transition-all shadow-sm active:scale-95"
         title="Filter by Period (Preserves in URL across all pages)"
       >

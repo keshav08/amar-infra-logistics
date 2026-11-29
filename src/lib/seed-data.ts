@@ -17,6 +17,8 @@ import {
   PORevision,
   UserItemPermission,
 } from '@/types';
+import { AMAR_CREDITOR_CATEGORIES, AMAR_CREDITOR_VENDORS } from './amar-creditors-master';
+import { INHOUSE_STORE_CATEGORIES } from './inhouse-store';
 
 export const INITIAL_SITES: SiteMaster[] = [
   {
@@ -431,6 +433,23 @@ export const INITIAL_ITEMS: ItemMaster[] = [
   },
 ];
 
+// Merge all remaining categories from AMAR INFRA CREDITORS WITH ITEMWISE 281126.xlsx + In-House Store categories
+const EXISTING_ITEM_CATS = new Set(INITIAL_ITEMS.map((i) => i.category.toLowerCase()));
+[...INHOUSE_STORE_CATEGORIES, ...AMAR_CREDITOR_CATEGORIES].forEach((cat) => {
+  const normalized = cat.trim();
+  if (!normalized || EXISTING_ITEM_CATS.has(normalized.toLowerCase())) return;
+  EXISTING_ITEM_CATS.add(normalized.toLowerCase());
+  INITIAL_ITEMS.push({
+    id: `item-am-${normalized.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    category: normalized,
+    name: `${normalized} Supplies`,
+    default_unit: 'Unit',
+    description: `Master procurement category imported from Amar Infra Creditors Register (${normalized})`,
+    typical_rate: 1000,
+    is_active: true,
+  });
+});
+
 export const INITIAL_VENDORS: VendorMaster[] = [
   {
     id: 'vendor-jspl',
@@ -507,188 +526,34 @@ export const INITIAL_VENDORS: VendorMaster[] = [
       { item_name: 'Bitumen Grade VG-30 Bulk', rate: 48200, unit: 'MT', date: '2026-11-12' },
     ],
   },
+  ...AMAR_CREDITOR_VENDORS.map((v): VendorMaster => ({
+    id: v.id,
+    name: v.name,
+    category: v.category,
+    categories: v.categories,
+    assigned_owner: v.assigned_owner,
+    gstin: '',
+    contact_person: v.assigned_owner !== 'General' ? `Managed by ${v.assigned_owner}` : 'Accounts Desk',
+    phone: '',
+    email: '',
+    address: '',
+    bank_name: '',
+    account_number: '',
+    ifsc: '',
+    last_rates: [],
+  })),
 ];
 
 export const DEMO_USERS: UserProfile[] = [
   {
-    id: 'user-engineer',
-    name: 'Ramesh Mohanty',
+    id: 'user-karan',
+    name: 'Karan',
     phone: '9876543210',
-    role: 'site_engineer',
-    site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-purchaser',
-    name: 'Alok Khandelwal',
-    phone: '9826144556',
-    role: 'purchaser',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-director',
-    name: 'Amar Singhania (Owner)',
-    phone: '9826100001',
     role: 'director',
-    avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-store',
-    name: 'Pradeep Tiwari',
-    phone: '9826177889',
-    role: 'purchaser',
-    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-pm-1',
-    name: 'Rajesh Verma (Site Engineer)',
-    phone: '9826133445',
-    role: 'site_engineer',
-    avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-pm-2',
-    name: 'Amit Singh (Site Engineer)',
-    phone: '9826155667',
-    role: 'site_engineer',
-    avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-pm-3',
-    name: 'Vikram Patel (Site Engineer)',
-    phone: '9826177112',
-    role: 'site_engineer',
-    avatar: 'https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-pm-raju',
-    name: 'RAJU GOYAL (CG-03 P1 Incharge)',
-    phone: '7974261631',
-    role: 'site_engineer',
-    site_id: 'site-cg3',
-    site_name: 'CG-03 (P1) Hatma Kondagaon',
-  },
-  {
-    id: 'user-pm-manish',
-    name: 'MANISH SHARMA (CG-03 P2 Incharge)',
-    phone: '7898991122',
-    role: 'site_engineer',
-    site_id: 'site-cg3-p2',
-    site_name: 'CG-03 (P2) Hatma Kondagaon',
-  },
-  {
-    id: 'user-pm-ravindra',
-    name: 'RAVINDRA OJHA (OD-01 Incharge)',
-    phone: '6393745544',
-    role: 'site_engineer',
-    site_id: 'site-odi',
-    site_name: 'OD-01 Narbhangpur Odisha',
-  },
-  {
-    id: 'user-pm-santosh-s',
-    name: 'SANTOSH SAHOO (RJN Incharge)',
-    phone: '9777993242',
-    role: 'site_engineer',
-    site_id: 'site-rjn',
-    site_name: 'RAJNANDGAON SITE (NHAI)',
-  },
-  {
-    id: 'user-pm-rajnish',
-    name: 'RAJNISH (Smriti / Bhakhara / Latabor Incharge)',
-    phone: '7000991435',
-    role: 'site_engineer',
-    site_id: 'site-smriti',
-    site_name: 'SMRITI NAGAR SITE',
-  },
-  {
-    id: 'user-pm-santosh-b',
-    name: 'SANTOSH BHUARYA (Dhamtari Incharge)',
-    phone: '6260572914',
-    role: 'site_engineer',
-    site_id: 'site-dhamtari',
-    site_name: 'DHAMTARI FOURLANE',
-  },
-  {
-    id: 'user-pm-vijendar',
-    name: 'VIJENDAR (Narayanpur Incharge)',
-    phone: '8824556180',
-    role: 'site_engineer',
-    site_id: 'site-narayanpur',
-    site_name: 'NARAYANPUR SITE',
-  },
-  {
-    id: 'user-pm-goswami',
-    name: 'GOSWAMI (Kodwa / Kumhi Incharge)',
-    phone: '8817705745',
-    role: 'site_engineer',
-    site_id: 'site-kodwa',
-    site_name: 'KUMHI BELODI ROAD (Bemetara)',
-  },
-  {
-    id: 'user-pm-sandeep-y',
-    name: 'SANDEEP YADAV (Gudiyari / Mandir Hasoud Incharge)',
-    phone: '9201710841',
-    role: 'site_engineer',
-    site_id: 'site-gudiyari',
-    site_name: 'GUDIYARI PLANT',
-  },
-  {
-    id: 'user-pm-sanjay-d',
-    name: 'Sanjay Dewangan (Bilaspur Incharge)',
-    phone: '9425233445',
-    role: 'site_engineer',
-    site_id: 'site-bilaspur',
-    site_name: 'Bilaspur Express Highway Link',
-  },
-  {
-    id: 'user-yogesh',
-    name: 'Yogesh Sir',
-    phone: '9826110001',
-    role: 'purchase_head',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-vijay',
-    name: 'Vijay Sahu Sir',
-    phone: '9826110002',
-    role: 'purchase_head',
-    avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-arvind',
-    name: 'Arvind Sir',
-    phone: '9826110003',
-    role: 'purchase_head',
-    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-sundram',
-    name: 'Sundram Sir',
-    phone: '9826110004',
-    role: 'purchase_head',
-    avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-piyush',
-    name: 'Piyush Sir',
-    phone: '9826110005',
-    role: 'purchase_head',
-    avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-spares',
-    name: 'Praveen Shrivastav / Sandeep Choudhary Sir',
-    phone: '9826110006',
-    role: 'purchase_head',
-    avatar: 'https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?w=120&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'user-anay',
-    name: 'Anay Sir',
-    phone: '9826110007',
-    role: 'purchaser',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+    pin: '1234',
+    account_status: 'Approved',
+    site_id: 'all',
+    site_name: 'All Sites (HO)',
   },
 ];
 

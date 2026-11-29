@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { SiteRequirement, POLineItem } from '@/types';
 import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVariance } from '@/lib/utils';
+import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import {
   FileSpreadsheet,
   Plus,
@@ -15,6 +16,7 @@ import {
   Loader2,
   ClipboardList,
   Banknote,
+  Search,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -32,17 +34,28 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   const vendors = dbStore.getVendors();
   const itemsMaster = dbStore.getItems();
   const allRequirements = dbStore.getRequirements();
+  const approvedRequirements = allRequirements.filter((r) => r.status === 'Approved');
   const advancePayments = dbStore.getAdvancePayments();
 
-  // Active requirement selection state
+  // PO Mode: Site Requirement vs In-House Store Purchase (Spare Parts, Crusher/Plant Parts, Site Maintenance, Shuttering Plates)
+  const [poFlowMode, setPoFlowMode] = useState<'requirement' | 'inhouse'>(
+    sourceRequirement ? 'requirement' : approvedRequirements.length === 0 ? 'inhouse' : 'requirement'
+  );
+  const [inhouseCategory, setInhouseCategory] = useState<string>(INHOUSE_STORE_CATEGORIES[0]);
+
+  // Active requirement selection state (only Purchase Head–approved requirements are eligible for PO)
   const [selectedReqId, setSelectedReqId] = useState<string>(
-    sourceRequirement?.id || allRequirements[0]?.id || ''
+    sourceRequirement && sourceRequirement.status === 'Approved'
+      ? sourceRequirement.id
+      : approvedRequirements[0]?.id || ''
   );
 
   const activeRequirement =
-    (sourceRequirement && sourceRequirement.id === selectedReqId
-      ? sourceRequirement
-      : allRequirements.find((r) => r.id === selectedReqId)) || allRequirements[0];
+    poFlowMode === 'requirement'
+      ? (sourceRequirement && sourceRequirement.id === selectedReqId && sourceRequirement.status === 'Approved'
+          ? sourceRequirement
+          : approvedRequirements.find((r) => r.id === selectedReqId)) || approvedRequirements[0]
+      : undefined;
 
   // Find linked advance payment for the active requirement if any
   const linkedAdvance = activeRequirement
@@ -63,7 +76,27 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   const [inchargeMobile, setInchargeMobile] = useState<string>(initialSite?.incharge_phone || '');
 
   // Vendor
-  const [vendorId, setVendorId] = useState<string>(vendors[0]?.id || '');
+  const vendorFilterCategory =
+    poFlowMode === 'inhouse' ? inhouseCategory : activeRequirement?.item_category;
+  const categoryMatchedVendors = dbStore.getVendorsForCategory(vendorFilterCategory);
+  const [showAllVendors, setShowAllVendors] = useState<boolean>(false);
+  const [vendorSearch, setVendorSearch] = useState<string>('');
+  const [vendorId, setVendorId] = useState<string>(
+    (categoryMatchedVendors[0] || vendors[0])?.id || ''
+  );
+  const baseVendors =
+    !showAllVendors && categoryMatchedVendors.length > 0
+      ? categoryMatchedVendors
+      : vendors;
+  const vendorQuery = vendorSearch.trim().toLowerCase();
+  const displayedVendors = vendorQuery
+    ? baseVendors.filter(
+        (v) =>
+          v.name.toLowerCase().includes(vendorQuery) ||
+          (v.assigned_owner || '').toLowerCase().includes(vendorQuery) ||
+          (v.category || '').toLowerCase().includes(vendorQuery)
+      )
+    : baseVendors;
   const [showAddVendorModal, setShowAddVendorModal] = useState(false);
   const [newVendorName, setNewVendorName] = useState('');
   const [newVendorGstin, setNewVendorGstin] = useState('');
@@ -130,38 +163,45 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     ];
   };
 
-  const [lineItems, setLineItems] = useState<POLineItem[]>(buildLineItemsForReq(activeRequirement));
+  const buildInHouseLineItems = (cat: string): POLineItem[] => [
+    {
+      id: 'item-1',
+      item_name: cat,
+      category: cat,
+      specifications: `${cat} (In-House Store Stock)`,
+      quantity: 10,
+      unit: 'Nos',
+      rate: 2500,
+      gst_percent: 18,
+      amount: 25000,
+      freight_amount: 0,
+    },
+  ];
+
+  const [lineItems, setLineItems] = useState<POLineItem[]>(
+    activeRequirement
+      ? buildLineItemsForReq(activeRequirement)
+      : buildInHouseLineItems(INHOUSE_STORE_CATEGORIES[0])
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // If no requirements exist in the system, enforce business policy: PO cannot exist without a requirement
-  if (allRequirements.length === 0) {
-    return (
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center space-y-4 max-w-lg mx-auto">
-        <AlertCircle className="w-12 h-12 text-amber-500 mx-auto" />
-        <h3 className="text-base font-bold text-white">No Material Requirements Found</h3>
-        <p className="text-xs text-slate-400 leading-relaxed">
-          Under <strong>Amar Infra</strong> operational policy, every Purchase Order must always be issued against an approved site material requirement.
-        </p>
-        <p className="text-xs text-slate-500">
-          Please have the site engineer raise a requirement or check your approvals first.
-        </p>
-        {onCancel && (
-          <button
-            onClick={onCancel}
-            className="px-5 py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-white hover:bg-slate-700 transition-colors"
-          >
-            Go Back
-          </button>
-        )}
-      </div>
-    );
-  }
+  const handleSwitchFlowMode = (mode: 'requirement' | 'inhouse') => {
+    setPoFlowMode(mode);
+    setErrorMsg('');
+    if (mode === 'inhouse') {
+      setChallanRequired(false);
+      setLineItems(buildInHouseLineItems(inhouseCategory));
+    } else if (approvedRequirements[0]) {
+      setChallanRequired(true);
+      handleSelectRequirement(approvedRequirements[0].id);
+    }
+  };
 
   // Handle switching requirement
   const handleSelectRequirement = (newReqId: string) => {
     setSelectedReqId(newReqId);
-    const req = allRequirements.find((r) => r.id === newReqId);
+    const req = approvedRequirements.find((r) => r.id === newReqId);
     if (!req) return;
 
     // Auto-update site details
@@ -175,6 +215,13 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
 
     // Auto-populate line items from requirement
     setLineItems(buildLineItemsForReq(req));
+
+    // Auto-select first category-matched vendor if available
+    const matched = dbStore.getVendorsForCategory(req.item_category);
+    if (matched.length > 0) {
+      setVendorId(matched[0].id);
+      setShowAllVendors(false);
+    }
   };
 
   // Handle manual site change
@@ -256,8 +303,8 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     e.preventDefault();
     setErrorMsg('');
 
-    if (!activeRequirement || !selectedReqId) {
-      setErrorMsg('Under Amar Infra operational policy, every Purchase Order must be issued against an approved site material requirement.');
+    if (poFlowMode === 'requirement' && (!activeRequirement || !selectedReqId || activeRequirement.status !== 'Approved')) {
+      setErrorMsg('Purchase Order cannot be created: Requirement must be approved by the Purchase Head first.');
       return;
     }
 
@@ -279,7 +326,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     try {
       dbStore.createPO(
         {
-          requirement_id: activeRequirement.id,
+          requirement_id: poFlowMode === 'inhouse' ? '' : activeRequirement!.id,
           site_id: selectedSite.id,
           site_name: selectedSite.name,
           site_address: siteAddress,
@@ -300,8 +347,9 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           delivery_date: deliveryDate,
           terms_and_conditions: terms,
           remarks,
-          status: 'Pending Approval',
-          challan_required: challanRequired,
+          status: 'Issued',
+          is_inhouse_store: poFlowMode === 'inhouse',
+          challan_required: poFlowMode === 'inhouse' ? false : challanRequired,
           created_by_id: currentUser.id,
           created_by_name: currentUser.name,
         },
@@ -460,53 +508,101 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         )}
 
-        {/* STEP 1: MANDATORY SOURCE MATERIAL REQUIREMENT SELECTOR */}
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
-          <div className="flex items-center justify-between">
+        {/* STEP 1: PO FLOW MODE & SOURCE REQUIREMENT / IN-HOUSE STORE */}
+        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-extrabold text-amber-400 text-xs flex items-center gap-1.5 uppercase tracking-wide">
               <ClipboardList className="w-4 h-4 text-amber-400" />
-              <span>1. Target Material Requirement (Mandatory) *</span>
+              <span>1. Procurement Flow *</span>
             </span>
-            {activeRequirement && (
-              <span
-                className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
-                  activeRequirement.status === 'Approved'
-                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                    : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => handleSwitchFlowMode('requirement')}
+                disabled={approvedRequirements.length === 0}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                  poFlowMode === 'requirement'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white disabled:opacity-40'
                 }`}
               >
-                {activeRequirement.status === 'Approved' ? '✓ Director Approved' : activeRequirement.status}
-              </span>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-slate-300 mb-1 text-[11px] font-semibold">
-              Select Requirement to Order Against *
-            </label>
-            <select
-              value={selectedReqId}
-              onChange={(e) => handleSelectRequirement(e.target.value)}
-              className="w-full h-11 rounded-xl bg-slate-950 border border-amber-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-amber-400 cursor-pointer"
-              required
-            >
-              {allRequirements.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.id} • {r.site_name} • {r.item_category} [{r.status}] (Requested by: {r.requested_by_name})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {activeRequirement && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-300 border-t border-amber-500/20">
-              <span>
-                Site: <strong className="text-white">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-300">{activeRequirement.item_category}</strong>
-              </span>
-              <span>
-                Required by: <strong className="text-slate-200">{formatDate(activeRequirement.required_by_date)}</strong>
-              </span>
+                Site Requirement ({approvedRequirements.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchFlowMode('inhouse')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                  poFlowMode === 'inhouse'
+                    ? 'bg-teal-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                In-House Store (No Req)
+              </button>
             </div>
+          </div>
+
+          {poFlowMode === 'inhouse' ? (
+            <div className="space-y-2">
+              <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-[11px] text-teal-300">
+                <strong>In-House Store Purchase Lifecycle:</strong> PO → GRN → Invoice → Payment (No Site Requirement or Challan required).
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1 text-[11px] font-semibold">
+                  In-House Store Category (Spare Parts / Crusher &amp; Plant Parts / Site Maintenance / Shuttering Plates) *
+                </label>
+                <select
+                  value={inhouseCategory}
+                  onChange={(e) => {
+                    const cat = e.target.value;
+                    setInhouseCategory(cat);
+                    setLineItems(buildInHouseLineItems(cat));
+                  }}
+                  className="w-full h-10 rounded-xl bg-slate-950 border border-teal-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-teal-400 cursor-pointer"
+                >
+                  {INHOUSE_STORE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <label className="block text-slate-300 text-[11px] font-semibold">
+                  Select Approved Requirement to Order Against *
+                </label>
+                {activeRequirement && (
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border bg-emerald-500/15 text-emerald-400 border-emerald-500/30">
+                    ✓ Purchase Head Approved
+                  </span>
+                )}
+              </div>
+              <select
+                value={selectedReqId}
+                onChange={(e) => handleSelectRequirement(e.target.value)}
+                className="w-full h-11 rounded-xl bg-slate-950 border border-amber-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-amber-400 cursor-pointer"
+                required
+              >
+                {approvedRequirements.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.id} • {r.site_name} • {r.item_category} [{r.status}] (Requested by: {r.requested_by_name})
+                  </option>
+                ))}
+              </select>
+              {activeRequirement && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-300 border-t border-amber-500/20">
+                  <span>
+                    Site: <strong className="text-white">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-300">{activeRequirement.item_category}</strong>
+                  </span>
+                  <span>
+                    Required by: <strong className="text-slate-200">{formatDate(activeRequirement.required_by_date)}</strong>
+                  </span>
+                </div>
+              )}
+            </>
           )}
 
           {/* Advance Payment Notice if already disbursed */}
@@ -580,8 +676,21 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
 
         {/* STEP 3: VENDOR SELECTION */}
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-amber-400 text-xs">3. Supplier / Vendor Party</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-amber-400 text-xs">3. Supplier / Vendor Party</span>
+              {activeRequirement && categoryMatchedVendors.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllVendors((prev) => !prev)}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-teal-500/30 bg-teal-500/10 text-teal-400 hover:bg-teal-500/20 transition-colors"
+                >
+                  {showAllVendors
+                    ? `All ${vendors.length} Vendors • Filter to ${activeRequirement.item_category} (${categoryMatchedVendors.length})`
+                    : `${categoryMatchedVendors.length} Approved for ${activeRequirement.item_category} • Show all ${vendors.length}`}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setShowAddVendorModal(true)}
@@ -592,20 +701,51 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
             </button>
           </div>
 
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+            <input
+              type="text"
+              value={vendorSearch}
+              onChange={(e) => setVendorSearch(e.target.value)}
+              placeholder="Search vendor party by name, category, or owner (e.g. Vijay Sir, Bitumen)..."
+              className="w-full h-9 pl-8 pr-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-teal-500"
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1">{t('vendor_party')} *</label>
+              <label className="block text-slate-400 mb-1">
+                {t('vendor_party')} * ({displayedVendors.length} shown)
+              </label>
               <select
                 value={vendorId}
                 onChange={(e) => setVendorId(e.target.value)}
                 className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold"
               >
-                {vendors.map((v) => (
+                {displayedVendors.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
+                    {v.assigned_owner && v.assigned_owner !== 'General' ? ` (${v.assigned_owner})` : ''}
                   </option>
                 ))}
               </select>
+              {selectedVendor && (selectedVendor.category || selectedVendor.assigned_owner) && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  {(selectedVendor.categories || (selectedVendor.category ? [selectedVendor.category] : [])).map((cat) => (
+                    <span
+                      key={cat}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                    >
+                      {cat}
+                    </span>
+                  ))}
+                  {selectedVendor.assigned_owner && selectedVendor.assigned_owner !== 'General' && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                      Owner: {selectedVendor.assigned_owner}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <div className="flex items-center justify-between mb-1">
@@ -889,12 +1029,18 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           {isSubmitting ? (
             <>
               <Loader2 className="w-5 h-5 animate-spin" />
-              <span>Submitting PO for Approval...</span>
+              <span>Issuing Purchase Order...</span>
             </>
           ) : (
             <>
               <FileSpreadsheet className="w-5 h-5 stroke-[2.5]" />
-              <span>Submit PO for Approval (Linked to {activeRequirement.id})</span>
+              <span>
+                Issue Purchase Order (
+                {poFlowMode === 'inhouse'
+                  ? `In-House Store • ${inhouseCategory}`
+                  : `Linked to ${activeRequirement?.id || ''}`}
+                )
+              </span>
             </>
           )}
         </button>

@@ -3,8 +3,9 @@
 import React, { useState } from 'react';
 import { GoodsReceiptNote } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, playChime } from '@/lib/utils';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import {
@@ -14,6 +15,10 @@ import {
   Scale,
   X,
   ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface GRNListProps {
@@ -22,10 +27,15 @@ interface GRNListProps {
 }
 
 export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
+  const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
   const [searchQuery, setSearchQuery] = useState('');
   const [viewingAttachments, setViewingAttachments] = useState<GoodsReceiptNote | null>(null);
+  const [expandedGRNIds, setExpandedGRNIds] = useState<Set<string>>(new Set());
+  const toggleGRN = (id: string) => setExpandedGRNIds((prev) => {
+    const s = new Set(prev); if (s.has(id)) s.delete(id); else s.add(id); return s;
+  });
 
   useModalDismiss({
     isOpen: Boolean(viewingAttachments),
@@ -35,6 +45,9 @@ export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
   });
 
   const allGRNs = dbStore.getGRNs(selectedSiteId);
+  const allPOs = dbStore.getPOs();
+  const allChallans = dbStore.getChallans();
+  const allRequirements = dbStore.getRequirements();
 
   const filteredGRNs = allGRNs.filter((g) => {
     return (
@@ -149,130 +162,211 @@ export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
         </div>
       </div>
 
-      {/* GRN Cards Grid */}
+      {/* GRN List Table */}
       {filteredGRNs.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
           <p className="text-sm font-medium">No Goods Receipt Notes found.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredGRNs.map((grn) => {
-            const hasAttachments = Object.values(grn.attachments).some(Boolean);
+        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+                <tr>
+                  <th className="p-3 font-bold">Date &amp; GRN / Lot</th>
+                  <th className="p-3 font-bold">Requirement</th>
+                  <th className="p-3 font-bold">PO Approved</th>
+                  <th className="p-3 font-bold">Challan Created</th>
+                  <th className="p-3 font-bold">Material &amp; Site</th>
+                  <th className="p-3 font-bold text-right">Received</th>
+                  <th className="p-3 font-bold text-center">Validate Items Received</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredGRNs.map((grn) => {
+                  const hasAttachments = Object.values(grn.attachments).some(Boolean);
+                  const isExpanded = expandedGRNIds.has(grn.id);
+                  const linkedPO = allPOs.find(
+                    (p) => p.id === grn.po_id || p.po_number === grn.po_number
+                  );
+                  const reqId = grn.requirement_id || linkedPO?.requirement_id;
+                  const linkedReq = reqId ? allRequirements.find((r) => r.id === reqId) : undefined;
+                  const linkedChallans = allChallans.filter((c) => c.po_id === grn.po_id);
+                  const challanQty = linkedChallans.reduce(
+                    (sum, c) => sum + c.lines.reduce((lSum, l) => lSum + l.qty_sent_site, 0),
+                    0
+                  );
+                  const reqQtyText = linkedReq
+                    ? linkedReq.steel_details
+                      ? `${linkedReq.steel_details.total_ton} MT`
+                      : linkedReq.item_details
+                      ? `${linkedReq.item_details.quantity} ${linkedReq.item_details.unit}`
+                      : `${linkedReq.items?.length || 1} line(s)`
+                    : '—';
+                  const validationStatus = grn.site_validation_status || 'Pending';
+                  const discrepancyClass =
+                    grn.discrepancy_flag === 'exact'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                      : grn.discrepancy_flag === 'short'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                      : 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30';
 
-            return (
-              <div
-                key={grn.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-sm hover:shadow-md space-y-3.5 transition-all text-slate-900 dark:text-slate-100"
-              >
-                {/* Header: GRN ID & Vehicle */}
-                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-2.5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-amber-600 dark:text-amber-400">{grn.id}</span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
-                        Lot #{grn.lot_number}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
-                      PO: {grn.po_number} • {formatDateTime(grn.created_at)}
-                    </span>
-                  </div>
-
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                      grn.discrepancy_flag === 'exact'
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
-                        : grn.discrepancy_flag === 'short'
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
-                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30'
-                    }`}
-                  >
-                    {grn.discrepancy_flag}
-                  </span>
-                </div>
-
-                {/* Material & Vehicle */}
-                <div className="space-y-1 text-xs">
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400">Material Item:</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">{grn.item_name}</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400">Site Location:</span>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">{grn.site_name}</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400">Vehicle / Dumper:</span>
-                    <span className="font-mono font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-                      {grn.vehicle_number}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Quantities & Lots Overview */}
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500 dark:text-slate-400">Received (This Lot):</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
-                      {grn.qty_received} {grn.unit}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>Cumulative Received:</span>
-                    <span>
-                      {grn.cumulative_received_so_far} / {grn.qty_ordered} {grn.unit}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>Remaining Balance:</span>
-                    <span
-                      className={
-                        grn.balance_remaining <= 0 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-amber-600 dark:text-amber-400 font-bold'
-                      }
-                    >
-                      {grn.balance_remaining} {grn.unit}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Kata / Weighbridge Weights if recorded */}
-                {grn.kata_weight_net && (
-                  <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-[11px] flex items-center justify-between text-slate-700 dark:text-slate-300">
-                    <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
-                      <Scale className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Kata Net Weight:</span>
-                    </span>
-                    <span className="font-extrabold text-amber-600 dark:text-amber-400">
-                      {grn.kata_weight_net} MT (Gross: {grn.kata_weight_gross} - Tare: {grn.kata_weight_tare})
-                    </span>
-                  </div>
-                )}
-
-                {/* Footer: Attachments, Audit, Receiver */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
-                  <button
-                    onClick={() => onOpenAudit('grn', grn.id)}
-                    className="text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors min-h-[38px] active:scale-95"
-                  >
-                    <History className="w-3.5 h-3.5" />
-                    <span>Audit Log</span>
-                  </button>
-
-                  <div className="flex items-center gap-2">
-                    {hasAttachments && (
-                      <button
-                        onClick={() => setViewingAttachments(grn)}
-                        className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold flex items-center gap-1.5 transition-all min-h-[40px] active:scale-95"
+                  return (
+                    <React.Fragment key={grn.id}>
+                      <tr
+                        onClick={() => toggleGRN(grn.id)}
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''}`}
                       >
-                        <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
-                        <span>View Photos ({Object.values(grn.attachments).filter(Boolean).length})</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                        <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                            <div>
+                              <span className="font-mono font-bold text-amber-600 dark:text-amber-400 block">{grn.id}</span>
+                              <span className="text-[10px] text-purple-600 dark:text-purple-400 font-bold">Lot #{grn.lot_number}</span>
+                              <span className="text-[10px] text-slate-400 block">{formatDateTime(grn.created_at)}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          {reqId ? (
+                            <>
+                              <span className="font-mono font-bold text-amber-600 dark:text-amber-400 block">{reqId}</span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                Req: {reqQtyText} • {linkedReq?.status || 'Approved'}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-slate-400 italic text-[11px]">Unlinked</span>
+                          )}
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">{grn.po_number}</span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            PO: {grn.qty_ordered} {grn.unit} • {linkedPO?.status || 'Issued'}
+                          </span>
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          {linkedChallans.length > 0 ? (
+                            <>
+                              <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 block">
+                                {linkedChallans[0].challan_number}
+                                {linkedChallans.length > 1 ? ` (+${linkedChallans.length - 1})` : ''}
+                              </span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                Sent: {challanQty} {grn.unit} • {grn.vehicle_number}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-mono text-slate-500 block">{grn.vehicle_number}</span>
+                              <span className="text-[10px] text-slate-400">Direct GRN</span>
+                            </>
+                          )}
+                        </td>
+                        <td className="p-3 max-w-[160px]">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate">{grn.item_name}</span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">{grn.site_name}</span>
+                        </td>
+                        <td className="p-3 text-right whitespace-nowrap">
+                          <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 block">
+                            {grn.qty_received} {grn.unit}
+                          </span>
+                          <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold uppercase border ${discrepancyClass}`}>
+                            {grn.discrepancy_flag}
+                          </span>
+                        </td>
+                        <td className="p-3 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          {validationStatus === 'Validated' ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Validated{grn.validated_by_name ? ` (${grn.validated_by_name.split(' ')[0]})` : ''}</span>
+                            </span>
+                          ) : validationStatus === 'Discrepancy Reported' ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>Flagged</span>
+                            </span>
+                          ) : (
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playChime('approve');
+                                  dbStore.validateGRNReceipt(grn.id, 'Validated', currentUser.name, currentUser.role);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs transition-all active:scale-95"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Validate</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playChime('reject');
+                                  dbStore.validateGRNReceipt(grn.id, 'Discrepancy Reported', currentUser.name, currentUser.role);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[11px] font-bold transition-all active:scale-95"
+                                title="Flag discrepancy in received items"
+                              >
+                                Flag
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+
+                      {/* Expandable detail row */}
+                      {isExpanded && (
+                        <tr>
+                          <td colSpan={7} className="p-4 bg-slate-50/60 dark:bg-[#162744]/70 border-b border-slate-200 dark:border-[#22365A]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+                              {/* Quantities */}
+                              <div>
+                                <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Quantities</span>
+                                <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
+                                  <div className="flex justify-between"><span className="text-slate-500">Received (This Lot):</span><span className="font-bold text-emerald-600 dark:text-emerald-400">{grn.qty_received} {grn.unit}</span></div>
+                                  <div className="flex justify-between text-[11px] text-slate-500"><span>Cumulative:</span><span>{grn.cumulative_received_so_far} / {grn.qty_ordered} {grn.unit}</span></div>
+                                  <div className="flex justify-between text-[11px]"><span className="text-slate-500">Remaining:</span><span className={`font-bold ${grn.balance_remaining <= 0 ? 'text-emerald-500' : 'text-amber-500'}`}>{grn.balance_remaining} {grn.unit}</span></div>
+                                </div>
+                                {grn.kata_weight_net && (
+                                  <div className="mt-2 p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
+                                    <Scale className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                    <span className="text-slate-500">Kata Net:</span>
+                                    <span className="font-bold text-amber-600 dark:text-amber-400">{grn.kata_weight_net} MT (Gross: {grn.kata_weight_gross} - Tare: {grn.kata_weight_tare})</span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Photos */}
+                              <div>
+                                <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Attachments</span>
+                                {hasAttachments ? (
+                                  <button onClick={() => setViewingAttachments(grn)} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold flex items-center gap-1.5 transition-all active:scale-95">
+                                    <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
+                                    <span>View Photos ({Object.values(grn.attachments).filter(Boolean).length})</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400 italic">No photos attached</span>
+                                )}
+                              </div>
+
+                              {/* Audit */}
+                              <div>
+                                <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Actions</span>
+                                <button onClick={() => onOpenAudit('grn', grn.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
+                                  <History className="w-3.5 h-3.5" /><span>Audit Log</span>
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

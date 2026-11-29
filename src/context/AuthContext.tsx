@@ -8,7 +8,7 @@ import { apiFetch } from '@/lib/api-client';
 interface AuthContextType {
   currentUser: UserProfile;
   switchRole: (role: UserRole) => void;
-  loginWithPhone: (phone: string, otp: string, role?: UserRole) => Promise<boolean>;
+  loginWithPhone: (phone: string, otp: string, role?: UserRole, name?: string) => Promise<boolean>;
   logout: () => void;
   isLoggedIn: boolean;
   demoUsers: UserProfile[];
@@ -21,8 +21,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_STORAGE_KEY = 'siteprocure_auth_user';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [currentUser, setCurrentUser] = useState<UserProfile>(DEMO_USERS[2]); // Default to Director / Owner for full view
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(true);
+  const [currentUser, setCurrentUser] = useState<UserProfile>(DEMO_USERS[0]); // Live Admin: Karan
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -33,9 +33,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(stored);
           const matched = DEMO_USERS.find((u) => u.id === parsed.id) || parsed;
           setCurrentUser(matched);
+          setIsLoggedIn(true);
         }
       } catch {
-        // default
+        // default to logged out (login landing page)
       }
     }, 0);
     return () => clearTimeout(t);
@@ -60,23 +61,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const loginWithPhone = async (phone: string, otp: string, role?: UserRole): Promise<boolean> => {
+  const loginWithPhone = async (
+    phone: string,
+    otp: string,
+    role?: UserRole,
+    name?: string
+  ): Promise<boolean> => {
     if (!otp || otp.trim().length < 4) return false;
 
     try {
       const res = await apiFetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, otp, role }),
+        body: JSON.stringify({ phone, otp, role, name }),
       });
 
       if (res.ok) {
         const json = await res.json();
         if (json?.user) {
-          setCurrentUser(json.user);
+          const resolvedUser: UserProfile = {
+            ...json.user,
+            name: name?.trim() || json.user.name,
+            account_status: 'Approved',
+          };
+          setCurrentUser(resolvedUser);
           setIsLoggedIn(true);
           setIsLoginModalOpen(false);
-          localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(json.user));
+          localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(resolvedUser));
           return true;
         }
       }
@@ -85,14 +96,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const cleanDigits = phone.replace(/[^0-9]/g, '');
-    const matched =
-      DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits.slice(-10))) ||
-      (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
-      DEMO_USERS[2];
-    setCurrentUser(matched);
+    const fallbackUser: UserProfile = {
+      ...(DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits.slice(-10))) ||
+        (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
+        DEMO_USERS[0]),
+      name: name?.trim() || DEMO_USERS[0].name,
+      role: role || DEMO_USERS[0].role,
+      account_status: 'Approved',
+    };
+    setCurrentUser(fallbackUser);
     setIsLoggedIn(true);
     setIsLoginModalOpen(false);
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(matched));
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(fallbackUser));
     return true;
   };
 
@@ -102,6 +117,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined') {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       void apiFetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
+      if (window.location.pathname !== '/login') {
+        window.location.replace('/login');
+      }
     }
   };
 

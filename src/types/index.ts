@@ -8,6 +8,10 @@ export interface UserProfile {
   name: string;
   phone: string;
   role: UserRole;
+  pin?: string;
+  account_status?: 'Approved' | 'Pending' | 'Rejected';
+  approved_by_name?: string;
+  approved_at?: string;
   site_id?: string; // If site_engineer, restricted to specific site or 'all'
   site_name?: string;
   avatar?: string;
@@ -116,6 +120,7 @@ export interface PurchaseOrder {
   remarks?: string;
   status: POStatus;
   challan_required?: boolean;
+  is_inhouse_store?: boolean;
   approved_by_name?: string;
   approved_at?: string;
   created_by_name: string;
@@ -192,6 +197,10 @@ export interface GoodsReceiptNote {
   remarks?: string;
   received_by_name: string;
   received_by_id: string;
+  site_validation_status?: 'Pending' | 'Validated' | 'Discrepancy Reported';
+  validated_by_name?: string;
+  validated_at?: string;
+  validation_notes?: string;
   created_at: string;
   is_offline_pending?: boolean;
 }
@@ -327,6 +336,8 @@ export interface VendorMaster {
   id: string;
   name: string;
   category?: string;
+  categories?: string[];
+  assigned_owner?: string;
   gstin: string;
   contact_person: string;
   phone: string;
@@ -405,6 +416,7 @@ export interface Challan {
   challan_number: string;
   po_id: string;
   po_number: string;
+  requirement_id?: string;
   vendor_id: string;
   vendor_name: string;
   site_from_id: string;

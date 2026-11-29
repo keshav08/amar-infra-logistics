@@ -1,0 +1,42 @@
+import { ActiveTab, ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
+import { UserRole } from '@/types';
+
+const VALID_TABS = new Set<ActiveTab>([
+  'dashboard',
+  'requirements',
+  'pos',
+  'challan',
+  'grn',
+  'invoice',
+  'payments',
+]);
+
+export function isValidTab(tab: string | null | undefined): tab is ActiveTab {
+  return Boolean(tab && VALID_TABS.has(tab as ActiveTab));
+}
+
+export function getDefaultTabForRole(role: UserRole): ActiveTab {
+  if (role === 'site_engineer') return 'requirements';
+  if (role === 'purchaser' || role === 'purchase_head') return 'pos';
+  if (role === 'director') return 'dashboard';
+  const allowed = ROLE_VISIBLE_TABS[role] || ROLE_VISIBLE_TABS.director;
+  return allowed[0];
+}
+
+export function resolveTabForRole(
+  requestedTab: string | null | undefined,
+  role: UserRole
+): ActiveTab {
+  const allowed = ROLE_VISIBLE_TABS[role] || ROLE_VISIBLE_TABS.director;
+  if (isValidTab(requestedTab) && allowed.includes(requestedTab)) {
+    return requestedTab;
+  }
+  return getDefaultTabForRole(role);
+}
+
+export function buildTabUrl(currentHref: string, tab: ActiveTab): string {
+  const url = new URL(currentHref);
+  url.searchParams.set('tab', tab);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+

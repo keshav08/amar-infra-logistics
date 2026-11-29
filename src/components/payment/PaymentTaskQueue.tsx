@@ -54,6 +54,7 @@ export function PaymentTaskQueue({
   // Filters
   const [selectedParty, setSelectedParty] = useState<string>('all');
   const [selectedItem, setSelectedItem] = useState<string>('all');
+  const [selectedOwner, setSelectedOwner] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
@@ -86,7 +87,11 @@ export function PaymentTaskQueue({
   // Fetch data
   const allPayments = dbStore.getPayments(selectedSiteId);
   const allPOs = dbStore.getPOs();
+  const allVendors = dbStore.getVendors();
   const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
+
+  const getVendorMeta = (p: PaymentRecord) =>
+    allVendors.find((v) => v.id === p.vendor_id || v.name.toLowerCase() === p.vendor_name.toLowerCase());
 
   // Check if user has permission to view category
   const hasCategoryPermission = (category?: string) => {
@@ -103,11 +108,15 @@ export function PaymentTaskQueue({
     );
   };
 
-  // Filter Payments respecting Global Period, Site, Item Permission, and Search
+  // Filter Payments respecting Global Period, Site, Item Permission, Owner, and Search
   const filteredPayments = allPayments.filter((p) => {
     const matchPeriod = isDateInRange(p.created_at);
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
+    const vendorMeta = getVendorMeta(p);
+    const matchOwner =
+      selectedOwner === 'all' ||
+      (vendorMeta?.assigned_owner || '').toLowerCase().includes(selectedOwner.toLowerCase());
 
     // Item permission check
     const po = allPOs.find((o) => o.id === p.po_id);
@@ -125,7 +134,7 @@ export function PaymentTaskQueue({
       p.site_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.bill_number.toLowerCase().includes(searchQuery.toLowerCase());
 
-    return matchPeriod && matchStatus && matchParty && matchItemPerm && matchItemFilter && matchSearch;
+    return matchPeriod && matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });
 
   // Calculate Aging Buckets (0-30, 31-60, 61+ days)
@@ -151,8 +160,15 @@ export function PaymentTaskQueue({
     }
   });
 
-  // Distinct Parties and Items for Filter Dropdowns
+  // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = Array.from(new Set(allPayments.map((p) => p.vendor_name)));
+  const distinctOwners = Array.from(
+    new Set(
+      allVendors
+        .map((v) => v.assigned_owner)
+        .filter((o): o is string => Boolean(o && o !== 'General'))
+    )
+  ).sort();
   const distinctItems = Array.from(
     new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))
   );
@@ -475,8 +491,8 @@ export function PaymentTaskQueue({
           </div>
         </div>
 
-        {/* Filter Row: Party / Material Dropdowns + Search */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+        {/* Filter Row: Party / Material Dropdowns + Owner + Search */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
           {activeTab === 'party' ? (
             <div>
               <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Party Dropdown</label>
@@ -510,6 +526,22 @@ export function PaymentTaskQueue({
               </select>
             </div>
           )}
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Creditor Owner</label>
+            <select
+              value={selectedOwner}
+              onChange={(e) => setSelectedOwner(e.target.value)}
+              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+            >
+              <option value="all">All Creditor Owners</option>
+              {distinctOwners.map((owner) => (
+                <option key={owner} value={owner}>
+                  {owner}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div>
             <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Status Filter</label>
@@ -589,7 +621,13 @@ export function PaymentTaskQueue({
 
                         <td className="p-3 font-bold text-slate-900 dark:text-slate-100">
                           {p.vendor_name}
-                          <span className="block text-[10px] text-slate-400 font-normal">{p.site_name}</span>
+                          <span className="block text-[10px] text-slate-400 font-normal">
+                            {p.site_name}
+                            {(() => {
+                              const owner = getVendorMeta(p)?.assigned_owner;
+                              return owner && owner !== 'General' ? ` • ${owner}` : '';
+                            })()}
+                          </span>
                         </td>
 
                         <td className="p-3 font-mono">

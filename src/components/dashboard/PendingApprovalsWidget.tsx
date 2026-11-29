@@ -35,7 +35,10 @@ export function PendingApprovalsWidget({
     return dbStore.subscribe(() => setTick((v) => v + 1));
   }, []);
 
-  const pendingRequirements: SiteRequirement[] = [];
+  const pendingRequirements =
+    currentUser.role === 'purchase_head' || currentUser.role === 'director'
+      ? dbStore.getRequirements(selectedSiteId).filter((r) => r.status === 'Submitted')
+      : [];
 
   const pendingPayments = dbStore
     .getPayments(selectedSiteId)
@@ -44,7 +47,11 @@ export function PendingApprovalsWidget({
   // Pending expandable sites (visible to Director for approval)
   const pendingSites = currentUser.role === 'director' ? dbStore.getPendingSites() : [];
 
-  const totalPending = pendingRequirements.length + pendingPayments.length + pendingSites.length;
+  // Pending new user accounts (Site Engineer & Purchase Head -> Director; Purchase Associate -> Director or Purchase Head)
+  const pendingUsers = dbStore.getPendingUsersForRole(currentUser.role);
+
+  const totalPending =
+    pendingRequirements.length + pendingPayments.length + pendingSites.length + pendingUsers.length;
 
   if (totalPending === 0) {
     return (
@@ -288,6 +295,50 @@ export function PendingApprovalsWidget({
               >
                 <Check className="w-3.5 h-3.5 stroke-[3]" />
                 <span>Authorise Payment</span>
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {/* Pending New User Account Approvals */}
+        {pendingUsers.map((u) => (
+          <div
+            key={u.id}
+            className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-teal-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30">
+                  New User • {u.role.replace('_', ' ')}
+                </span>
+                <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">{u.name}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                Contact: {u.phone}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end sm:self-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  playChime('reject');
+                  dbStore.rejectUser(u.id, currentUser.name, currentUser.role);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Reject</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playChime('approve');
+                  dbStore.approveUser(u.id, currentUser.name, currentUser.role);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Approve User</span>
               </button>
             </div>
           </div>

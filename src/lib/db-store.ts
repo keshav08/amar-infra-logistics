@@ -20,8 +20,10 @@ import {
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
+  UserProfile,
 } from '@/types';
 import { apiFetch } from './api-client';
+import { isInHouseStoreCategory } from './inhouse-store';
 import {
   INITIAL_SITES,
   INITIAL_ITEMS,
@@ -39,6 +41,7 @@ import {
   INITIAL_PURCHASE_RETURNS,
   INITIAL_PO_REVISIONS,
   INITIAL_USER_ITEM_PERMISSIONS,
+  DEMO_USERS,
 } from './seed-data';
 import { offlineSyncManager } from './offline-sync';
 
@@ -59,6 +62,7 @@ const STORAGE_KEYS = {
   RETURNS: 'siteprocure_returns',
   REVISIONS: 'siteprocure_po_revisions',
   PERMISSIONS: 'siteprocure_permissions',
+  USERS: 'siteprocure_users',
 };
 
 type StoreListener = () => void;
@@ -67,6 +71,9 @@ type RealtimeNotificationListener = (payload: {
   title: string;
   message: string;
   data: unknown;
+  targetRoles?: UserRole[];
+  targetUserIds?: string[];
+  targetNames?: string[];
 }) => void;
 
 class DatabaseStore {
@@ -86,6 +93,7 @@ class DatabaseStore {
   private purchaseReturns: PurchaseReturn[] = [];
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
+  private users: UserProfile[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
 
   private listeners: Set<StoreListener> = new Set();
@@ -120,6 +128,21 @@ class DatabaseStore {
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, INITIAL_PURCHASE_RETURNS);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, INITIAL_PO_REVISIONS);
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
+        this.users = this.load(
+          STORAGE_KEYS.USERS,
+          DEMO_USERS.map((u) => ({ ...u, pin: u.pin || '1234', account_status: 'Approved' as const }))
+        );
+        // Ensure live Admin Karan is present and remove legacy demo accounts
+        const liveDemoIds = new Set(DEMO_USERS.map((u) => u.id));
+        this.users = this.users.filter(
+          (u) => liveDemoIds.has(u.id) || !u.id.startsWith('user-pm-') && !['user-engineer', 'user-purchaser', 'user-director', 'user-store', 'user-yogesh', 'user-spares', 'user-anay'].includes(u.id)
+        );
+        DEMO_USERS.forEach((demo) => {
+          if (!this.users.some((u) => u.id === demo.id)) {
+            this.users.unshift({ ...demo, pin: demo.pin || '1234', account_status: 'Approved' });
+          }
+        });
+        this.save(STORAGE_KEYS.USERS, this.users);
 
         // Synchronize and merge official sites & items from resource lists
         INITIAL_SITES.forEach((initSite) => {
@@ -144,6 +167,17 @@ class DatabaseStore {
           }
         });
 
+        INITIAL_VENDORS.forEach((initVendor) => {
+          const idx = this.vendors.findIndex((v) => v.id === initVendor.id);
+          if (idx === -1) {
+            this.vendors.push(initVendor);
+          } else {
+            if (initVendor.category) this.vendors[idx].category = initVendor.category;
+            if (initVendor.categories) this.vendors[idx].categories = initVendor.categories;
+            if (initVendor.assigned_owner) this.vendors[idx].assigned_owner = initVendor.assigned_owner;
+          }
+        });
+
         INITIAL_USER_ITEM_PERMISSIONS.forEach((initPerm) => {
           if (!this.userItemPermissions.some((p) => p.id === initPerm.id)) {
             this.userItemPermissions.push(initPerm);
@@ -152,6 +186,7 @@ class DatabaseStore {
 
         this.save(STORAGE_KEYS.SITES, this.sites);
         this.save(STORAGE_KEYS.ITEMS, this.items);
+        this.save(STORAGE_KEYS.VENDORS, this.vendors);
         this.save(STORAGE_KEYS.PERMISSIONS, this.userItemPermissions);
       } catch (err) {
         console.error('Error initializing store from localStorage:', err);
@@ -382,6 +417,11 @@ class DatabaseStore {
     this.dieselLogs = [...INITIAL_DIESEL_LOGS];
     this.auditLogs = [...INITIAL_AUDIT_LOGS];
     this.challans = [...INITIAL_CHALLANS];
+    this.users = DEMO_USERS.map((u) => ({
+      ...u,
+      pin: u.pin || '1234',
+      account_status: 'Approved' as const,
+    }));
     this.invoices = [...INITIAL_INVOICES];
     this.purchaseReturns = [...INITIAL_PURCHASE_RETURNS];
     this.poRevisions = [...INITIAL_PO_REVISIONS];
@@ -416,8 +456,24 @@ class DatabaseStore {
     title: string;
     message: string;
     data: unknown;
+    targetRoles?: UserRole[];
+    targetUserIds?: string[];
+    targetNames?: string[];
   }) {
     this.notificationListeners.forEach((listener) => listener(payload));
+  }
+
+  public getResponsiblePurchaseHead(category?: string): string | undefined {
+    this.init();
+    if (!category) return undefined;
+    const target = category.trim().toLowerCase();
+    const matchedItem = this.items.find(
+      (it) =>
+        it.category.toLowerCase() === target ||
+        target.includes(it.category.toLowerCase()) ||
+        it.category.toLowerCase().includes(target)
+    );
+    return matchedItem?.responsible_person;
   }
 
   // --- Audit Trail ---
@@ -511,6 +567,9 @@ class DatabaseStore {
     creatorRole: UserRole = 'director',
     autoApprove: boolean = true
   ): SiteMaster {
+    if (creatorRole !== 'director') {
+      throw new Error('Only Admin (Director) can create new sites.');
+    }
     const id = `site-${siteData.code.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
     const newSite: SiteMaster = {
       id,
@@ -575,6 +634,18 @@ class DatabaseStore {
     return this.vendors;
   }
 
+  public getVendorsForCategory(category?: string): VendorMaster[] {
+    this.init();
+    if (!category || category === 'all') return this.vendors;
+    const target = category.trim().toLowerCase();
+    return this.vendors.filter((v) => {
+      const cats = [v.category, ...(v.categories || [])].filter(Boolean) as string[];
+      return cats.some(
+        (c) => c.toLowerCase() === target || c.toLowerCase().includes(target) || target.includes(c.toLowerCase())
+      );
+    });
+  }
+
   public addVendor(vendorData: Omit<VendorMaster, 'id' | 'last_rates'>): VendorMaster {
     const newVendor: VendorMaster = {
       id: `vendor-${Date.now()}`,
@@ -609,7 +680,11 @@ class DatabaseStore {
 
     const now = new Date().toISOString();
     const resolvedStatus: RequirementStatus =
-      reqData.status === 'Draft' ? 'Draft' : 'Approved';
+      reqData.status === 'Draft'
+        ? 'Draft'
+        : reqData.status === 'Approved' && (actorRole === 'purchase_head' || actorRole === 'director')
+        ? 'Approved'
+        : 'Submitted';
 
     const newReq: SiteRequirement = {
       id,
@@ -617,7 +692,7 @@ class DatabaseStore {
       status: resolvedStatus,
       reviewed_by:
         resolvedStatus === 'Approved'
-          ? reqData.reviewed_by || 'Direct Submission (Auto-Approved)'
+          ? reqData.reviewed_by || 'Purchase Head Approved'
           : reqData.reviewed_by,
       reviewed_at: resolvedStatus === 'Approved' ? reqData.reviewed_at || now : reqData.reviewed_at,
       created_at: now,
@@ -638,13 +713,19 @@ class DatabaseStore {
       comment: `Raised requirement for ${newReq.item_category} (${newReq.priority.toUpperCase()})`,
     });
 
-    // Broadcast notification for Purchaser & Director (no approval gate)
+    // Route requirement notification exclusively to the respective Purchase Head (no other Purchase Head or Admin)
     if (newReq.status !== 'Draft') {
+      const respectiveHead = this.getResponsiblePurchaseHead(newReq.item_category);
       this.broadcastNotification({
         type: 'NEW_REQUIREMENT',
         title: `New Requirement: ${newReq.item_category}`,
-        message: `${newReq.requested_by_name} raised request at ${newReq.site_name} (Ready for PO)`,
+        message:
+          newReq.status === 'Submitted'
+            ? `${newReq.requested_by_name} raised request at ${newReq.site_name} (Awaiting Purchase Head Approval)`
+            : `${newReq.requested_by_name} raised request at ${newReq.site_name} (Ready for PO)`,
         data: newReq,
+        targetRoles: ['purchase_head'],
+        targetNames: respectiveHead ? [respectiveHead] : undefined,
       });
     }
 
@@ -656,11 +737,19 @@ class DatabaseStore {
     id: string,
     newStatus: RequirementStatus,
     comment?: string,
-    actorName: string = 'Amar Singhania',
-    actorRole: UserRole = 'director'
+    actorName: string = 'Yogesh Sir',
+    actorRole: UserRole = 'purchase_head'
   ): SiteRequirement | undefined {
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
+
+    if (
+      (newStatus === 'Approved' || newStatus === 'Rejected') &&
+      actorRole !== 'purchase_head' &&
+      actorRole !== 'director'
+    ) {
+      throw new Error('Only Purchase Head or Director can approve or reject requirements.');
+    }
 
     const oldStatus = req.status;
     req.status = newStatus;
@@ -753,6 +842,28 @@ class DatabaseStore {
     creatorName: string = 'Alok Khandelwal',
     creatorRole: UserRole = 'purchaser'
   ): PurchaseOrder {
+    this.init();
+    const isInHousePurchase =
+      Boolean(poData.is_inhouse_store) ||
+      (!poData.requirement_id &&
+        poData.items.length > 0 &&
+        poData.items.every((it) => isInHouseStoreCategory(it.category || it.item_name)));
+
+    if (!isInHousePurchase) {
+      if (!poData.requirement_id) {
+        throw new Error('Purchase Order cannot be created without an approved requirement.');
+      }
+      const linkedReq = this.requirements.find((r) => r.id === poData.requirement_id);
+      if (!linkedReq) {
+        throw new Error(`Requirement ${poData.requirement_id} not found.`);
+      }
+      if (linkedReq.status !== 'Approved') {
+        throw new Error(
+          `Purchase Order cannot be created: Requirement ${linkedReq.id} is "${linkedReq.status}" and must be approved by the Purchase Head first.`
+        );
+      }
+    }
+
     const count = this.pos.length + 42;
     const poNumber = `PO-2026-${String(count).padStart(4, '0')}`;
     const id = poNumber;
@@ -761,6 +872,8 @@ class DatabaseStore {
       id,
       po_number: poNumber,
       ...poData,
+      is_inhouse_store: isInHousePurchase || undefined,
+      challan_required: isInHousePurchase ? false : poData.challan_required,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -883,6 +996,44 @@ class DatabaseStore {
     this.init();
     if (!siteId || siteId === 'all') return this.grns;
     return this.grns.filter((g) => g.site_id === siteId);
+  }
+
+  public validateGRNReceipt(
+    grnId: string,
+    status: 'Validated' | 'Discrepancy Reported',
+    actorName: string = 'Ramesh Mohanty',
+    actorRole: UserRole = 'site_engineer',
+    notes?: string
+  ): GoodsReceiptNote | undefined {
+    this.init();
+    const grn = this.grns.find((g) => g.id === grnId);
+    if (!grn) return undefined;
+
+    const prevStatus = grn.site_validation_status || 'Pending';
+    grn.site_validation_status = status;
+    grn.validated_by_name = actorName;
+    grn.validated_at = new Date().toISOString();
+    if (notes) grn.validation_notes = notes;
+    this.save(STORAGE_KEYS.GRNS, this.grns);
+
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: grn.id,
+      action: status === 'Validated' ? 'APPROVED' : 'STATUS_CHANGED',
+      from_status: prevStatus,
+      to_status: status,
+      actor_id: actorRole,
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment:
+        notes ||
+        (status === 'Validated'
+          ? `Site Engineer ${actorName} validated ${grn.qty_received} ${grn.unit} of ${grn.item_name} received against ${grn.po_number}.`
+          : `Site Engineer ${actorName} flagged receipt discrepancy for ${grn.id}.`),
+    });
+
+    this.notify();
+    return grn;
   }
 
   public createGRN(
@@ -1220,6 +1371,40 @@ class DatabaseStore {
 
     this.challans = [newChallan, ...this.challans];
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
+
+    // For REQ -> CHALLAN -> GRN (in-house store dispatch without PO), auto-create GRN for Site Engineer validation
+    if (entry.requirement_id && !entry.po_id && entry.lines.length > 0) {
+      const primaryLine = entry.lines[0];
+      const grnId = `GRN-2026-${String(this.grns.length + 105).padStart(4, '0')}`;
+      const qtyReceived = primaryLine.qty_sent_site || entry.actual_qty;
+      const qtyOrdered = primaryLine.qty_required_po || qtyReceived;
+      const newGRN: GoodsReceiptNote = {
+        id: grnId,
+        po_id: 'IN-HOUSE-STORE',
+        po_number: 'IN-HOUSE-STORE',
+        requirement_id: entry.requirement_id,
+        site_id: entry.site_to_id,
+        site_name: entry.site_to_name,
+        item_name: primaryLine.item_name,
+        unit: 'Nos',
+        lot_number: 1,
+        vehicle_number: entry.vehicle_number,
+        qty_ordered: qtyOrdered,
+        qty_received: qtyReceived,
+        cumulative_received_so_far: qtyReceived,
+        balance_remaining: Math.max(0, qtyOrdered - qtyReceived),
+        discrepancy_flag: qtyReceived < qtyOrdered ? 'short' : qtyReceived > qtyOrdered ? 'excess' : 'exact',
+        attachments: entry.attachments,
+        attachment_timestamps: entry.attachment_timestamps || {},
+        remarks: entry.remarks || `In-house store dispatch (${newChallan.challan_number})`,
+        received_by_name: actorName,
+        received_by_id: actorRole,
+        site_validation_status: 'Pending',
+        created_at: new Date().toISOString(),
+      };
+      this.grns = [newGRN, ...this.grns];
+      this.save(STORAGE_KEYS.GRNS, this.grns);
+    }
 
     // Update PO status based on lot delivery running totals
     const targetPO = this.pos.find((p) => p.id === entry.po_id);
@@ -1588,6 +1773,143 @@ class DatabaseStore {
   public getUserItemPermissions(userId: string): UserItemPermission[] {
     this.init();
     return this.userItemPermissions.filter((p) => p.user_id === userId || p.user_id === 'all');
+  }
+
+  // --- User Accounts & Role-Based Registration Approval ---
+  public getUsers(): UserProfile[] {
+    this.init();
+    return this.users;
+  }
+
+  public getPendingUsersForRole(reviewerRole: UserRole): UserProfile[] {
+    this.init();
+    const pending = this.users.filter((u) => u.account_status === 'Pending');
+    if (reviewerRole === 'director') {
+      return pending;
+    }
+    if (reviewerRole === 'purchase_head') {
+      return pending.filter((u) => u.role === 'purchaser');
+    }
+    return [];
+  }
+
+  public registerUser(input: {
+    name: string;
+    phone: string;
+    role: UserRole;
+    pin: string;
+  }): UserProfile {
+    this.init();
+    const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
+    const existing = this.users.find(
+      (u) => u.phone.replace(/\D/g, '').slice(-10) === cleanPhone && u.role === input.role
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const isDirector = input.role === 'director';
+    const newUser: UserProfile = {
+      id: `user-${Date.now()}`,
+      name: input.name.trim(),
+      phone: input.phone.trim(),
+      role: input.role,
+      pin: input.pin.trim(),
+      account_status: isDirector ? 'Approved' : 'Pending',
+      approved_by_name: isDirector ? 'System Admin' : undefined,
+      approved_at: isDirector ? new Date().toISOString() : undefined,
+    };
+
+    this.users = [newUser, ...this.users];
+    this.save(STORAGE_KEYS.USERS, this.users);
+
+    if (newUser.account_status === 'Pending') {
+      const targetRoles: UserRole[] =
+        newUser.role === 'purchaser' ? ['director', 'purchase_head'] : ['director'];
+      this.broadcastNotification({
+        type: 'NEW_SITE_PROPOSAL',
+        title: `New Account Approval: ${newUser.name}`,
+        message: `${newUser.name} (${newUser.phone}) registered as ${newUser.role}. Approval required.`,
+        data: newUser,
+        targetRoles,
+      });
+    }
+
+    this.notify();
+    return newUser;
+  }
+
+  public approveUser(
+    userId: string,
+    approverName: string,
+    approverRole: UserRole
+  ): UserProfile | undefined {
+    this.init();
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return undefined;
+
+    if ((user.role === 'site_engineer' || user.role === 'purchase_head') && approverRole !== 'director') {
+      throw new Error('Only Director can approve Site Engineer or Purchase Head accounts.');
+    }
+    if (user.role === 'purchaser' && approverRole !== 'director' && approverRole !== 'purchase_head') {
+      throw new Error('Only Admin (Director) or Purchase Head can approve Purchase Associate accounts.');
+    }
+
+    user.account_status = 'Approved';
+    user.approved_by_name = approverName;
+    user.approved_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.notify();
+    return user;
+  }
+
+  public rejectUser(
+    userId: string,
+    approverName: string,
+    approverRole: UserRole
+  ): UserProfile | undefined {
+    this.init();
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return undefined;
+
+    if ((user.role === 'site_engineer' || user.role === 'purchase_head') && approverRole !== 'director') {
+      throw new Error('Only Director can reject Site Engineer or Purchase Head accounts.');
+    }
+    if (user.role === 'purchaser' && approverRole !== 'director' && approverRole !== 'purchase_head') {
+      throw new Error('Only Admin (Director) or Purchase Head can reject Purchase Associate accounts.');
+    }
+
+    user.account_status = 'Rejected';
+    user.approved_by_name = approverName;
+    user.approved_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.notify();
+    return user;
+  }
+
+  public verifyUserLogin(phone: string, role: UserRole, pin: string): {
+    ok: boolean;
+    reason?: 'NOT_FOUND' | 'INVALID_PIN' | 'PENDING_APPROVAL' | 'REJECTED';
+    user?: UserProfile;
+  } {
+    this.init();
+    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+    const matched = this.users.find(
+      (u) => u.phone.replace(/\D/g, '').slice(-10) === cleanPhone && u.role === role
+    );
+    if (!matched) {
+      return { ok: false, reason: 'NOT_FOUND' };
+    }
+    if (matched.account_status === 'Pending') {
+      return { ok: false, reason: 'PENDING_APPROVAL', user: matched };
+    }
+    if (matched.account_status === 'Rejected') {
+      return { ok: false, reason: 'REJECTED', user: matched };
+    }
+    if ((matched.pin || '1234') !== pin.trim()) {
+      return { ok: false, reason: 'INVALID_PIN', user: matched };
+    }
+    return { ok: true, user: matched };
   }
 }
 

@@ -670,7 +670,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       requested_by_id: currentUser.id,
       requested_by_name: currentUser.name,
       requested_by_phone: currentUser.phone,
-      status: 'Approved' as const,
+      status: 'Submitted' as const,
     };
 
     try {
@@ -883,15 +883,17 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <Building2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                   <span>{t('select_site')} *</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setIsNewSiteMode(true)}
-                  className="text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
-                  title="Add unlisted site without blocking requisition"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>New Site</span>
-                </button>
+                {currentUser.role === 'director' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsNewSiteMode(true)}
+                    className="text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
+                    title="Add new construction site (Admin only)"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>New Site</span>
+                  </button>
+                )}
               </div>
               <select
                 value={siteId}
@@ -1397,8 +1399,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
           </div>
         )}
 
-        {/* Clean Executive Bottom Action Bar - Sticky above bottom navigation */}
-        <div className="sticky bottom-16 sm:bottom-16 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md p-3.5 sm:p-4 -mx-4 sm:-mx-6 -mb-4 sm:-mb-6 px-4 sm:px-6 border-t border-slate-200 dark:border-slate-800 rounded-b-3xl shadow-[0_-8px_20px_rgba(0,0,0,0.06)] dark:shadow-[0_-8px_20px_rgba(0,0,0,0.3)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Clean Executive Bottom Action Bar */}
+        <div className="mt-4 bg-slate-50/90 dark:bg-slate-950/70 p-3.5 sm:p-4 -mx-4 sm:-mx-6 -mb-6 sm:-mb-8 px-4 sm:px-6 border-t border-slate-200 dark:border-slate-800 rounded-b-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span className="w-2 h-2 rounded-full bg-teal-500" />
             <span>

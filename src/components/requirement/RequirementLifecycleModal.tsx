@@ -184,10 +184,10 @@ export function RequirementLifecycleModal({
   }
   const pendingQty = Math.max(0, totalOrdered - totalReceived);
 
-  // Determine stage status (requirements no longer require manual approval)
-  const isApproved = activeReq.status === 'Approved' || activeReq.status === 'Submitted';
+  // Determine stage status (Purchase Head / Director approval required before PO)
+  const isApproved = activeReq.status === 'Approved';
   const isRejected = activeReq.status === 'Rejected';
-  const isSubmitted = false;
+  const isSubmitted = activeReq.status === 'Submitted';
 
   const hasPO = Boolean(linkedPO);
   const hasChallan = linkedChallans.length > 0;
@@ -346,13 +346,13 @@ export function RequirementLifecycleModal({
       // ignore
     }
 
-    const approvalNote = remarks.trim() || `Approved by Director ${directorName}`;
+    const approvalNote = remarks.trim() || `Approved by ${directorName}`;
     dbStore.updateRequirementStatus(
       activeReq.id,
       'Approved',
       approvalNote,
       directorName,
-      'director'
+      currentUser.role
     );
 
     setCurrentReq((prev) =>
@@ -379,7 +379,7 @@ export function RequirementLifecycleModal({
       'Rejected',
       reason.trim(),
       directorName,
-      'director'
+      currentUser.role
     );
 
     setCurrentReq((prev) =>

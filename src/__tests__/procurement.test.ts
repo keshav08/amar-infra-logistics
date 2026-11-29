@@ -37,7 +37,12 @@ import { translations } from '@/lib/i18n';
 import { dbStore } from '@/lib/db-store';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
-import type { UserRole } from '@/types';
+import {
+  resolveTabForRole,
+  getDefaultTabForRole,
+  buildTabUrl,
+} from '@/lib/tab-navigation';
+import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import {
   generatePOPDF,
@@ -99,7 +104,11 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_phone: '7974261631',
       status: 'Submitted',
     });
-    expect(req.status).toBe('Approved');
+    expect(req.status).toBe('Submitted');
+
+    // 2. Purchase Head approves the requirement before PO can be issued
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
+    expect(dbStore.getRequirementById(req.id)?.status).toBe('Approved');
 
     // 3. Issue PO for 50 MT
     const po = dbStore.createPO({
@@ -309,8 +318,9 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_id: 'user-se-1',
       requested_by_name: 'Raju Goyal',
       requested_by_phone: '7974261631',
-      status: 'Approved',
+      status: 'Submitted',
     });
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
 
     const po = dbStore.createPO({
       requirement_id: req.id,
@@ -500,43 +510,103 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     expect(hiKeys).toEqual(enKeys);
   });
 
-  it('auto-approves requirements across all 4 user designations with zero approval gate', () => {
+  it('requires Purchase Head approval on Site Engineer requirements before Purchaser can create a PO', () => {
     const sites = dbStore.getSites();
-    const roles: UserRole[] = ['director', 'site_engineer', 'purchase_head', 'purchaser'];
+    const vendors = dbStore.getVendors();
 
-    roles.forEach((role, idx) => {
-      const req = dbStore.createRequirement(
+    const req = dbStore.createRequirement(
+      {
+        site_id: sites[0].id,
+        site_name: sites[0].name,
+        item_category: 'Cement',
+        input_mode: 'typed',
+        item_details: { item_name: 'OPC 53 Cement Lot 1', quantity: 100, unit: 'Bags' },
+        priority: 'normal',
+        required_by_date: '2026-12-10',
+        requested_by_id: 'user-ramesh',
+        requested_by_name: 'Ramesh Mohanty',
+        requested_by_phone: '9826100001',
+        status: 'Submitted',
+      },
+      'site_engineer'
+    );
+    expect(req.status).toBe('Submitted');
+
+    // Site Engineer and Purchaser cannot approve requirements
+    expect(() =>
+      dbStore.updateRequirementStatus(req.id, 'Approved', 'Self approve', 'Ramesh Mohanty', 'site_engineer')
+    ).toThrow(/Purchase Head or Director/);
+    expect(() =>
+      dbStore.updateRequirementStatus(req.id, 'Approved', 'Purchaser approve', 'Alok Khandelwal', 'purchaser')
+    ).toThrow(/Purchase Head or Director/);
+
+    // Purchaser cannot create a PO while requirement is still Submitted
+    const basePoInput = {
+      requirement_id: req.id,
+      site_id: sites[0].id,
+      site_name: sites[0].name,
+      site_address: sites[0].address,
+      site_incharge_name: sites[0].incharge_name,
+      site_incharge_mobile: sites[0].incharge_phone,
+      vendor_id: vendors[0].id,
+      vendor_name: vendors[0].name,
+      vendor_gstin: vendors[0].gstin,
+      vendor_phone: vendors[0].phone,
+      vendor_address: vendors[0].address,
+      items: [
         {
-          site_id: sites[0].id,
-          site_name: sites[0].name,
-          item_category: 'Cement',
-          input_mode: 'typed',
-          item_details: { item_name: `OPC 53 Cement Lot ${idx + 1}`, quantity: 100, unit: 'Bags' },
-          priority: 'normal',
-          required_by_date: '2026-12-10',
-          requested_by_id: `u-${role}`,
-          requested_by_name: `Test ${role}`,
-          requested_by_phone: '9826100001',
-          status: 'Submitted',
+          id: 'line-1',
+          item_name: 'OPC 53 Cement Lot 1',
+          specifications: 'IS:12269',
+          quantity: 100,
+          unit: 'Bags',
+          rate: 380,
+          gst_percent: 28,
+          amount: 38000,
+          freight_amount: 0,
         },
-        role
-      );
-      expect(req.status).toBe('Approved');
-      expect(dbStore.getFinalChecklistStatus(req.id).has_approval).toBe(true);
-    });
+      ],
+      total_base_amount: 38000,
+      total_tax_amount: 10640,
+      total_freight: 0,
+      grand_total: 48640,
+      advance_amount_paid: 0,
+      balance_payable: 48640,
+      delivery_date: '2026-12-15',
+      terms_and_conditions: 'Net 30',
+      status: 'Issued' as const,
+      created_by_id: 'user-purchaser',
+      created_by_name: 'Alok Khandelwal',
+    };
+    expect(() => dbStore.createPO(basePoInput, 'Alok Khandelwal', 'purchaser')).toThrow(
+      /must be approved by the Purchase Head first/
+    );
+
+    // Purchase Head approves the requirement
+    const approved = dbStore.updateRequirementStatus(
+      req.id,
+      'Approved',
+      'Cleared for procurement',
+      'Yogesh Sir',
+      'purchase_head'
+    );
+    expect(approved?.status).toBe('Approved');
+
+    // Now Purchase Associate can create the PO directly as Issued
+    const po = dbStore.createPO(basePoInput, 'Alok Khandelwal', 'purchaser');
+    expect(po.requirement_id).toBe(req.id);
+    expect(po.status).toBe('Issued');
   });
 
-  it('enforces the 4 designation categories across DEMO_USERS, ROLE_VISIBLE_TABS, and sync authorization', () => {
-    const rolesInSeed = new Set(DEMO_USERS.map((u) => u.role));
-    expect(Array.from(rolesInSeed).sort()).toEqual([
-      'director',
-      'purchase_head',
-      'purchaser',
-      'site_engineer',
-    ]);
-
-    const yogesh = DEMO_USERS.find((u) => u.id === 'user-yogesh');
-    expect(yogesh?.role).toBe('purchase_head');
+  it('enforces the live Admin profile, ROLE_VISIBLE_TABS, and sync authorization', () => {
+    expect(DEMO_USERS).toHaveLength(1);
+    expect(DEMO_USERS[0]).toMatchObject({
+      name: 'Karan',
+      phone: '9876543210',
+      role: 'director',
+      pin: '1234',
+      account_status: 'Approved',
+    });
 
     expect(ROLE_VISIBLE_TABS.director).toEqual([
       'dashboard',
@@ -553,7 +623,6 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'grn',
     ]);
     expect(ROLE_VISIBLE_TABS.purchase_head).toEqual([
-      'dashboard',
       'requirements',
       'pos',
       'challan',
@@ -561,6 +630,9 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'invoice',
       'payments',
     ]);
+    expect(ROLE_VISIBLE_TABS.site_engineer).not.toContain('dashboard');
+    expect(ROLE_VISIBLE_TABS.purchase_head).not.toContain('dashboard');
+    expect(ROLE_VISIBLE_TABS.purchaser).not.toContain('dashboard');
     expect(ROLE_VISIBLE_TABS.purchaser).toEqual([
       'requirements',
       'pos',
@@ -597,8 +669,9 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
-      status: 'Approved',
+      status: 'Submitted',
     });
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
 
     const basePoFields = {
       requirement_id: req.id,
@@ -749,8 +822,9 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
-      status: 'Approved',
+      status: 'Submitted',
     });
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
 
     const pendingPO = dbStore.createPO(
       {
@@ -803,5 +877,200 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     expect(approvedPO?.approved_by_name).toBe('Yogesh Sir');
     expect(approvedPO?.approved_at).toBeTruthy();
     expect(dbStore.getFinalChecklistStatus(pendingPO.id).has_po).toBe(true);
+  });
+
+  it('loads Amar Infra master creditors & categories and filters vendors by item category', () => {
+    const vendors = dbStore.getVendors();
+    const items = dbStore.getItems();
+    expect(vendors.length).toBeGreaterThanOrEqual(330);
+    expect(items.length).toBeGreaterThanOrEqual(44);
+
+    const bitumenVendors = dbStore.getVendorsForCategory('Bitumen');
+    expect(bitumenVendors.length).toBeGreaterThanOrEqual(5);
+    expect(bitumenVendors.some((v) => v.name.includes('BHARAT PETROLEUM'))).toBe(true);
+    expect(bitumenVendors.some((v) => v.assigned_owner && v.assigned_owner !== 'General')).toBe(true);
+
+    const cementVendors = dbStore.getVendorsForCategory('Cement');
+    expect(cementVendors.some((v) => v.name.includes('ULTRATECH'))).toBe(true);
+  });
+
+  it('resolves URL-synced tabs per role and preserves existing query parameters', () => {
+    expect(getDefaultTabForRole('director')).toBe('dashboard');
+    expect(getDefaultTabForRole('site_engineer')).toBe('requirements');
+    expect(getDefaultTabForRole('purchase_head')).toBe('pos');
+    expect(getDefaultTabForRole('purchaser')).toBe('pos');
+
+    // Authorized deep link stays on requested tab
+    expect(resolveTabForRole('payments', 'purchaser')).toBe('payments');
+    expect(resolveTabForRole('grn', 'site_engineer')).toBe('grn');
+
+    // Unauthorized or invalid tab falls back to role default
+    expect(resolveTabForRole('dashboard', 'site_engineer')).toBe('requirements');
+    expect(resolveTabForRole('dashboard', 'purchase_head')).toBe('pos');
+    expect(resolveTabForRole('payments', 'site_engineer')).toBe('requirements');
+    expect(resolveTabForRole('nonexistent', 'director')).toBe('dashboard');
+
+    // URL builder preserves existing period params (?from=...&to=...)
+    const nextUrl = buildTabUrl(
+      'https://amar-infra-ltd.web.app/?from=2026-11-01&to=2026-11-30',
+      'pos'
+    );
+    expect(nextUrl).toBe('/?from=2026-11-01&to=2026-11-30&tab=pos');
+  });
+
+  it('validates GRN items received by Site Engineer and records audit trail', () => {
+    const grns = dbStore.getGRNs();
+    expect(grns.length).toBeGreaterThan(0);
+    const target = grns[0];
+
+    const validated = dbStore.validateGRNReceipt(
+      target.id,
+      'Validated',
+      'Ramesh Mohanty',
+      'site_engineer',
+      'All quantities physically verified at site bay'
+    );
+    expect(validated?.site_validation_status).toBe('Validated');
+    expect(validated?.validated_by_name).toBe('Ramesh Mohanty');
+    expect(validated?.validated_at).toBeTruthy();
+  });
+
+  it('supports In-House Store PO->GRN->Invoice->Payment and Site REQ->Challan->GRN lifecycles', () => {
+    const sites = dbStore.getSites();
+    const vendors = dbStore.getVendors();
+
+    // 1. In-House Store Purchase: Spare Parts / Crusher Machinery / Site Maintenance / Shuttering Plates
+    // Can create PO directly without a site requirement, with challan_required forced to false
+    const inhousePO = dbStore.createPO(
+      {
+        requirement_id: '',
+        site_id: sites[0].id,
+        site_name: sites[0].name,
+        site_address: sites[0].address,
+        site_incharge_name: sites[0].incharge_name,
+        site_incharge_mobile: sites[0].incharge_phone,
+        vendor_id: vendors[0].id,
+        vendor_name: vendors[0].name,
+        vendor_gstin: vendors[0].gstin,
+        vendor_phone: vendors[0].phone,
+        vendor_address: vendors[0].address,
+        items: [
+          {
+            id: 'item-spare-1',
+            item_name: 'Crusher Machinery/Plant & Machinery Parts',
+            category: 'Crusher Machinery/Plant & Machinery Parts',
+            specifications: 'Jaw Plate Set',
+            quantity: 4,
+            unit: 'Nos',
+            rate: 15000,
+            gst_percent: 18,
+            amount: 60000,
+            freight_amount: 0,
+          },
+        ],
+        total_base_amount: 60000,
+        total_tax_amount: 10800,
+        total_freight: 0,
+        grand_total: 70800,
+        advance_amount_paid: 0,
+        balance_payable: 70800,
+        delivery_date: '2026-12-20',
+        terms_and_conditions: 'In-House Store Delivery',
+        status: 'Issued',
+        is_inhouse_store: true,
+        created_by_id: 'user-purchaser',
+        created_by_name: 'Alok Khandelwal',
+      },
+      'Alok Khandelwal',
+      'purchaser'
+    );
+    expect(inhousePO.is_inhouse_store).toBe(true);
+    expect(inhousePO.challan_required).toBe(false);
+
+    // 2. Site Requirement for Shuttering Plates / Site Maintenance Items: REQ -> CHALLAN -> GRN (no PO)
+    const siteReq = dbStore.createRequirement(
+      {
+        site_id: sites[0].id,
+        site_name: sites[0].name,
+        item_category: 'Shuttering Plates',
+        input_mode: 'typed',
+        item_details: { item_name: 'MS Shuttering Plates 900x600mm', quantity: 50, unit: 'Nos' },
+        priority: 'normal',
+        required_by_date: '2026-12-22',
+        requested_by_id: 'user-se-1',
+        requested_by_name: 'Ramesh Mohanty',
+        requested_by_phone: '9876543210',
+        status: 'Submitted',
+      },
+      'site_engineer'
+    );
+    dbStore.updateRequirementStatus(siteReq.id, 'Approved', 'Approved from In-House Store', 'Yogesh Sir', 'purchase_head');
+
+    const grnsBefore = dbStore.getGRNs().length;
+    const challan = dbStore.addChallan(
+      {
+        challan_number: 'CHAL-INHOUSE-001',
+        po_id: '',
+        po_number: 'IN-HOUSE-STORE',
+        requirement_id: siteReq.id,
+        vendor_id: 'inhouse-central-store',
+        vendor_name: 'In-House Central Store',
+        site_from_id: 'inhouse-central-store',
+        site_from_name: 'In-House Central Store',
+        site_to_id: sites[0].id,
+        site_to_name: sites[0].name,
+        date: '2026-12-01',
+        vehicle_number: 'CG-04-JB-8821',
+        actual_qty: 50,
+        lines: [
+          {
+            id: 'line-inhouse-1',
+            challan_id: 'CHAL-INHOUSE-001',
+            po_line_id: `req-${siteReq.id}`,
+            item_name: 'MS Shuttering Plates 900x600mm',
+            qty_required_po: 50,
+            qty_received_shop: 50,
+            qty_sent_site: 50,
+            outstanding_qty: 0,
+            stock_qty: 50,
+          },
+        ],
+        attachments: {},
+        created_by_id: 'user-purchaser',
+        created_by_name: 'Alok Khandelwal',
+      },
+      'Alok Khandelwal',
+      'purchaser'
+    );
+    expect(challan.requirement_id).toBe(siteReq.id);
+    const grnsAfter = dbStore.getGRNs();
+    expect(grnsAfter.length).toBe(grnsBefore + 1);
+    expect(grnsAfter[0].requirement_id).toBe(siteReq.id);
+    expect(grnsAfter[0].qty_received).toBe(50);
+  });
+
+  it('routes requirement notifications exclusively to the respective Purchase Head (not other Purchase Heads or Admin)', () => {
+    const respectiveHead = dbStore.getResponsiblePurchaseHead('Services');
+    expect(respectiveHead).toBe('YOGESH SIR');
+
+    const target = {
+      targetRoles: ['purchase_head' as const],
+      targetNames: [respectiveHead!],
+    };
+
+    // Respective Purchase Head receives it
+    expect(
+      shouldDeliverNotification(target, { id: 'user-yogesh', name: 'Yogesh Sir', role: 'purchase_head' })
+    ).toBe(true);
+
+    // Other Purchase Head does NOT receive it
+    expect(
+      shouldDeliverNotification(target, { id: 'user-raghav', name: 'Raghav Sir', role: 'purchase_head' })
+    ).toBe(false);
+
+    // Admin (Director) does NOT receive it
+    expect(
+      shouldDeliverNotification(target, { id: 'user-amar', name: 'Amar Singhania', role: 'director' })
+    ).toBe(false);
   });
 });

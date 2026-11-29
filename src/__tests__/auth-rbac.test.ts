@@ -8,6 +8,7 @@ import {
   verifyOtpChallenge,
   verifySessionToken,
 } from '@/lib/server-auth';
+import { dbStore } from '@/lib/db-store';
 
 describe('Amar Infra SiteProcure — Auth, OTP & 4-Role RBAC Security', () => {
   const originalStrict = process.env.SITEPROCURE_STRICT_AUTH;
@@ -151,6 +152,55 @@ describe('Amar Infra SiteProcure — Auth, OTP & 4-Role RBAC Security', () => {
         { collection: 'siteprocure_payments', record: { id: 'PAY-1', status: 'Paid' } },
       ])
     ).toEqual({ allowed: true });
+  });
+
+  it('enforces PIN login and role-based approval for new Site Engineer, Purchase Head, and Purchase Associate accounts', () => {
+    dbStore.resetToDefaults();
+
+    // 1. New Site Engineer -> Pending, only Director can approve
+    const seUser = dbStore.registerUser({
+      name: 'Kiran Patel',
+      phone: '9826177777',
+      role: 'site_engineer',
+      pin: '4321',
+    });
+    expect(seUser.account_status).toBe('Pending');
+    expect(dbStore.verifyUserLogin('9826177777', 'site_engineer', '4321').reason).toBe('PENDING_APPROVAL');
+    expect(() => dbStore.approveUser(seUser.id, 'Yogesh Sir', 'purchase_head')).toThrow(
+      /Only Director can approve/
+    );
+    dbStore.approveUser(seUser.id, 'Amar Singhania', 'director');
+    expect(dbStore.verifyUserLogin('9826177777', 'site_engineer', '9999').reason).toBe('INVALID_PIN');
+    expect(dbStore.verifyUserLogin('9826177777', 'site_engineer', '4321').ok).toBe(true);
+
+    // 2. New Purchase Head -> Pending, only Director can approve
+    const phUser = dbStore.registerUser({
+      name: 'Raghav Verma',
+      phone: '9826166666',
+      role: 'purchase_head',
+      pin: '5678',
+    });
+    expect(phUser.account_status).toBe('Pending');
+    expect(() => dbStore.approveUser(phUser.id, 'Yogesh Sir', 'purchase_head')).toThrow(
+      /Only Director can approve/
+    );
+    dbStore.approveUser(phUser.id, 'Amar Singhania', 'director');
+    expect(dbStore.verifyUserLogin('9826166666', 'purchase_head', '5678').ok).toBe(true);
+
+    // 3. New Purchase Associate -> Pending, can be approved by Admin (Director) OR Purchase Head
+    const paUser = dbStore.registerUser({
+      name: 'Neha Sharma',
+      phone: '9826155555',
+      role: 'purchaser',
+      pin: '2468',
+    });
+    expect(paUser.account_status).toBe('Pending');
+    expect(dbStore.getPendingUsersForRole('purchase_head').some((u) => u.id === paUser.id)).toBe(true);
+    expect(() => dbStore.approveUser(paUser.id, 'Ramesh', 'site_engineer')).toThrow(
+      /Only Admin \(Director\) or Purchase Head/
+    );
+    dbStore.approveUser(paUser.id, 'Yogesh Sir', 'purchase_head');
+    expect(dbStore.verifyUserLogin('9826155555', 'purchaser', '2468').ok).toBe(true);
   });
 });
 

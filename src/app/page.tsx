@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useSyncExternalStore, useRef, useCallback, Suspense } from 'react';
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { LanguageProvider, useLanguage } from '@/context/LanguageContext';
 import { ThemeProvider } from '@/context/ThemeContext';
@@ -11,7 +12,12 @@ import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
 import { Navbar } from '@/components/layout/Navbar';
-import { BottomNav, ActiveTab, ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
+import { BottomNav, ActiveTab } from '@/components/layout/BottomNav';
+import {
+  resolveTabForRole,
+  getDefaultTabForRole,
+  buildTabUrl,
+} from '@/lib/tab-navigation';
 
 const TabLoader = () => (
   <div className="py-12 flex items-center justify-center text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -108,7 +114,8 @@ import {
 } from 'lucide-react';
 
 function AppContent() {
-  const { currentUser } = useAuth();
+  const { currentUser, isLoggedIn } = useAuth();
+  const router = useRouter();
   const { t } = useLanguage();
   const { showToast } = useToast();
   const {
@@ -122,8 +129,44 @@ function AppContent() {
     syncNow,
   } = useRealtime();
 
-  // Navigation state
+  // Navigation state (URL-synced via ?tab=...)
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const prevRoleRef = useRef(currentUser.role);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+
+  const navigateToTab = useCallback(
+    (nextTab: ActiveTab, options?: { replace?: boolean }) => {
+      const safeTab = resolveTabForRole(nextTab, currentUser.role);
+      setActiveTab(safeTab);
+      if (typeof window !== 'undefined') {
+        const nextUrl = buildTabUrl(window.location.href, safeTab);
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (nextUrl !== currentUrl) {
+          if (options?.replace) {
+            window.history.replaceState({ tab: safeTab }, '', nextUrl);
+          } else {
+            window.history.pushState({ tab: safeTab }, '', nextUrl);
+          }
+        }
+      }
+    },
+    [currentUser.role]
+  );
+
+  // Sync browser Back/Forward navigation with ?tab=...
+  useEffect(() => {
+    const handlePopState = () => {
+      const urlTab = new URLSearchParams(window.location.search).get('tab');
+      const resolved = resolveTabForRole(urlTab, currentUser.role);
+      setActiveTab(resolved);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [currentUser.role]);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
   const [highlightedPOId, setHighlightedPOId] = useState<string | null>(null);
 
@@ -271,43 +314,54 @@ function AppContent() {
     };
   }, []);
 
-  // Automatically align primary workflow tab and site scope when active role switches
+  // Redirect unauthenticated users to /login
   useEffect(() => {
+    if (mounted && !isLoggedIn) {
+      router.replace('/login');
+    }
+  }, [mounted, isLoggedIn, router]);
+
+  // Sync active tab with URL (?tab=...) on initial load and when user role changes
+  useEffect(() => {
+    if (!isLoggedIn) return;
     const t = setTimeout(() => {
-      const allowed = ROLE_VISIBLE_TABS[currentUser.role] || ROLE_VISIBLE_TABS.director;
-      if (currentUser.role === 'site_engineer') {
-        setActiveTab('requirements');
-        if (currentUser.site_id) {
-          setSelectedSiteId(currentUser.site_id);
-        }
-      } else if (currentUser.role === 'purchaser' || currentUser.role === 'purchase_head') {
-        setActiveTab('pos');
-      } else if (currentUser.role === 'director') {
-        setActiveTab('dashboard');
-      } else {
-        setActiveTab((prev) => (allowed.includes(prev) ? prev : allowed[0]));
+      const urlTab =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('tab')
+          : null;
+      const roleChanged = prevRoleRef.current !== currentUser.role;
+      prevRoleRef.current = currentUser.role;
+
+      const targetTab = roleChanged
+        ? getDefaultTabForRole(currentUser.role)
+        : resolveTabForRole(urlTab, currentUser.role);
+
+      navigateToTab(targetTab, { replace: !roleChanged });
+
+      if (currentUser.role === 'site_engineer' && currentUser.site_id) {
+        setSelectedSiteId(currentUser.site_id);
       }
       setIsCreatingRequirement(false);
       setIsCreatingPO(false);
       setIsCreatingGRN(false);
     }, 0);
     return () => clearTimeout(t);
-  }, [currentUser.role, currentUser.site_id]);
+  }, [isLoggedIn, currentUser.role, currentUser.site_id, navigateToTab]);
 
   // Handlers
   const handleOpenCreatePO = (req?: SiteRequirement) => {
     setSourceRequirementForPO(req || null);
     setIsCreatingPO(true);
-    setActiveTab('pos');
+    navigateToTab('pos');
   };
 
   const handleOpenCreateGRN = (po?: PurchaseOrder) => {
     setPreselectedPOForGRN(po || null);
-    setActiveTab('challan');
+    navigateToTab('challan');
   };
 
   const handleNavigateToPO = (poId: string) => {
-    setActiveTab('pos');
+    navigateToTab('pos');
     setPoSubView('list');
     setIsCreatingPO(false);
     setHighlightedPOId(poId);
@@ -336,6 +390,14 @@ function AppContent() {
   const pendingReqsCount = 0;
   const pendingPaysCount = dbStore.getPayments().filter((p) => p.status === 'Pending' || p.status === 'Approved').length;
   const pendingChallansCount = dbStore.getPOs().filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length;
+
+  if (!mounted || !isLoggedIn) {
+    return (
+      <div className="min-h-screen bg-slate-950">
+        <LoginModal />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
@@ -373,13 +435,13 @@ function AppContent() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-36 sm:pb-44">
-        {/* TAB 1: OWNER DASHBOARD */}
-        {activeTab === 'dashboard' && (
+        {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
+        {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director') && (
           <OwnerDashboard
             selectedSiteId={selectedSiteId}
             onSelectSite={setSelectedSiteId}
             onOpenAddSite={() => setShowAdminModal(true)}
-            onNavigateTab={setActiveTab}
+            onNavigateTab={navigateToTab}
             onOpenRequirementPopup={openPopupForRequirement}
             onOpenPaymentPopup={openPopupForPayment}
           />
@@ -429,7 +491,7 @@ function AppContent() {
                 onSelectPOForGRN={handleOpenCreateGRN}
                 onNavigateToPO={handleNavigateToPO}
                 onOpenInvoiceUpload={handleOpenInvoiceModal}
-                onNavigateToTab={(tab) => setActiveTab(tab as ActiveTab)}
+                onNavigateToTab={(tab) => navigateToTab(tab as ActiveTab)}
                 selectedSiteId={selectedSiteId}
               />
             )}
@@ -546,7 +608,7 @@ function AppContent() {
                 onClick={() => {
                   setGrnSubView('deliveries');
                   setIsCreatingGRN(false);
-                  setActiveTab('grn');
+                  navigateToTab('grn');
                 }}
                 className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 transition-all"
               >
@@ -561,12 +623,12 @@ function AppContent() {
                 setPreselectedPOForGRN(null);
                 setGrnSubView('deliveries');
                 setIsCreatingGRN(false);
-                setActiveTab('grn');
+                navigateToTab('grn');
                 showToast('Delivery Challan recorded and synced to GRN ledger!', 'success');
               }}
               onCancel={() => {
                 setPreselectedPOForGRN(null);
-                setActiveTab('pos');
+                navigateToTab('pos');
               }}
             />
           </div>
@@ -818,7 +880,7 @@ function AppContent() {
       <GlobalSearchModal
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
-        onNavigateTab={setActiveTab}
+        onNavigateTab={navigateToTab}
         onNavigateToPO={handleNavigateToPO}
       />
 
@@ -826,7 +888,7 @@ function AppContent() {
       <BottomNav
         activeTab={activeTab}
         onTabChange={(tab) => {
-          setActiveTab(tab);
+          navigateToTab(tab);
           setIsCreatingRequirement(false);
           setIsCreatingPO(false);
           setIsCreatingGRN(false);

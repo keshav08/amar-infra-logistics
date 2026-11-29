@@ -754,11 +754,11 @@ export function OwnerDashboard({
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between">
-                          <div className="flex items-center gap-2.5">
-                            <span className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-bold text-sm flex items-center justify-center shrink-0 border border-teal-500/20">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="min-w-10 h-10 px-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-bold text-[11px] whitespace-nowrap flex items-center justify-center shrink-0 border border-teal-500/20">
                               {site.code}
                             </span>
-                            <div>
+                            <div className="min-w-0">
                               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
                                 {site.name}
                               </h3>

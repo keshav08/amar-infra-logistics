@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { UserRole } from '@/types';
@@ -21,7 +21,7 @@ export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn'
 export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
   director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
   site_engineer: ['requirements', 'pos', 'grn'],
-  purchase_head: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
+  purchase_head: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
 };
 
@@ -42,6 +42,11 @@ export function BottomNav({
 }: BottomNavProps) {
   const { t } = useLanguage();
   const { currentUser } = useAuth();
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   // Master sequence of tabs (Owner lifecycle sequence)
   const masterNavItems = [
@@ -55,7 +60,9 @@ export function BottomNav({
   ];
 
   // Filter visible tabs strictly according to role while preserving the exact Owner sequence
-  const allowedTabs = ROLE_VISIBLE_TABS[currentUser.role] || ROLE_VISIBLE_TABS.director;
+  // Use 'director' during SSR/hydration so server and initial client render match, then switch to currentUser.role after mount
+  const effectiveRole = mounted ? currentUser.role : 'director';
+  const allowedTabs = ROLE_VISIBLE_TABS[effectiveRole] || ROLE_VISIBLE_TABS.director;
   const navItems = masterNavItems.filter((item) => allowedTabs.includes(item.id));
 
   return (
@@ -91,7 +98,7 @@ export function BottomNav({
                     isActive ? 'scale-110 stroke-[2.5]' : 'group-hover:scale-105'
                   }`}
                 />
-                {item.badge !== undefined && item.badge > 0 && (
+                {mounted && item.badge !== undefined && item.badge > 0 && (
                   <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-md animate-pulse">
                     {item.badge}
                   </span>

@@ -210,7 +210,7 @@ export function InvoiceUploadPanel({
       <div
         className={
           isModal
-            ? 'flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#22365A]'
+            ? 'space-y-4'
             : 'bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 sm:p-6 shadow-sm text-slate-800 dark:text-slate-100 space-y-4'
         }
       >

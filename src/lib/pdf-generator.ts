@@ -7,7 +7,12 @@ import {
   PurchaseReturn,
   CompanySettings,
 } from '@/types';
-import { formatINR, formatDate, formatDateTime } from './utils';
+import { formatDate, formatDateTime } from './utils';
+
+function formatPdfINR(amount: number | undefined | null): string {
+  const num = Number(amount || 0);
+  return `Rs. ${num.toLocaleString('en-IN')}`;
+}
 
 export function generatePOPDF(po: PurchaseOrder): jsPDF {
   const doc = new jsPDF({
@@ -117,14 +122,14 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(255, 255, 255);
-  doc.text('#', 17, y + 5);
-  doc.text('Item Description & Specs', 26, y + 5);
-  doc.text('Qty', 95, y + 5, { align: 'right' });
-  doc.text('Unit', 110, y + 5);
-  doc.text('Rate (₹)', 135, y + 5, { align: 'right' });
-  doc.text('GST %', 152, y + 5, { align: 'right' });
+  doc.text('#', 16, y + 5);
+  doc.text('Item Description & Specs', 24, y + 5);
+  doc.text('Qty', 96, y + 5, { align: 'right' });
+  doc.text('Unit', 102, y + 5);
+  doc.text('Rate (Rs.)', 134, y + 5, { align: 'right' });
+  doc.text('GST %', 150, y + 5, { align: 'right' });
   doc.text('Freight', 168, y + 5, { align: 'right' });
-  doc.text('Total (₹)', pageWidth - 17, y + 5, { align: 'right' });
+  doc.text('Total (Rs.)', pageWidth - 16, y + 5, { align: 'right' });
 
   y += 7;
 
@@ -142,19 +147,19 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     doc.line(14, y + 9, pageWidth - 14, y + 9);
 
     doc.setTextColor(15, 23, 42);
-    doc.text(String(index + 1), 17, y + 6);
-    
-    // Item name + specs truncated
-    const nameStr = item.specifications ? `${item.item_name} (${item.specifications})` : item.item_name;
-    const truncated = doc.splitTextToSize(nameStr, 65)[0];
-    doc.text(truncated, 26, y + 6);
+    doc.text(String(index + 1), 16, y + 6);
 
-    doc.text(String(item.quantity), 95, y + 6, { align: 'right' });
-    doc.text(item.unit, 110, y + 6);
-    doc.text(item.rate.toLocaleString('en-IN'), 135, y + 6, { align: 'right' });
-    doc.text(`${item.gst_percent}%`, 152, y + 6, { align: 'right' });
+    // Item name + specs truncated to fit cleanly before Qty column
+    const nameStr = item.specifications ? `${item.item_name} (${item.specifications})` : item.item_name;
+    const truncated = doc.splitTextToSize(nameStr, 62)[0];
+    doc.text(truncated, 24, y + 6);
+
+    doc.text(String(item.quantity), 96, y + 6, { align: 'right' });
+    doc.text(item.unit, 102, y + 6);
+    doc.text(item.rate.toLocaleString('en-IN'), 134, y + 6, { align: 'right' });
+    doc.text(`${item.gst_percent}%`, 150, y + 6, { align: 'right' });
     doc.text(item.freight_amount.toLocaleString('en-IN'), 168, y + 6, { align: 'right' });
-    doc.text(item.amount.toLocaleString('en-IN'), pageWidth - 17, y + 6, { align: 'right' });
+    doc.text(item.amount.toLocaleString('en-IN'), pageWidth - 16, y + 6, { align: 'right' });
 
     y += 9;
   });
@@ -162,31 +167,32 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   y += 4;
 
   // Summary Totals on Right
-  const totalsX = pageWidth - 80;
+  const totalsX = pageWidth - 82;
+  const totalsRightX = pageWidth - 16;
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
 
   doc.text('Subtotal (Base Value):', totalsX, y);
-  doc.text(formatINR(po.total_base_amount), pageWidth - 17, y, { align: 'right' });
+  doc.text(formatPdfINR(po.total_base_amount), totalsRightX, y, { align: 'right' });
   y += 5;
 
   doc.text('Total GST Tax:', totalsX, y);
-  doc.text(formatINR(po.total_tax_amount), pageWidth - 17, y, { align: 'right' });
+  doc.text(formatPdfINR(po.total_tax_amount), totalsRightX, y, { align: 'right' });
   y += 5;
 
   doc.text('Total Freight Charges:', totalsX, y);
-  doc.text(formatINR(po.total_freight), pageWidth - 17, y, { align: 'right' });
+  doc.text(formatPdfINR(po.total_freight), totalsRightX, y, { align: 'right' });
   y += 6;
 
-  // Grand Total Highlight
+  // Grand Total Highlight (spans cleanly to right table margin)
   doc.setFillColor(254, 243, 199); // amber-100
-  doc.rect(totalsX - 2, y - 4, 80 - 15, 8, 'F');
+  doc.rect(totalsX - 3, y - 4, pageWidth - 14 - (totalsX - 3), 8, 'F');
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.text('Grand Total:', totalsX, y + 1.5);
   doc.setTextColor(180, 83, 9); // amber-700
-  doc.text(formatINR(po.grand_total), pageWidth - 17, y + 1.5, { align: 'right' });
+  doc.text(formatPdfINR(po.grand_total), totalsRightX, y + 1.5, { align: 'right' });
 
   if (po.advance_amount_paid > 0) {
     y += 9;
@@ -195,13 +201,13 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     doc.setTextColor(71, 85, 105);
     doc.text('Less Advance Paid:', totalsX, y);
     doc.setTextColor(22, 101, 52); // green-700
-    doc.text(`-${formatINR(po.advance_amount_paid)}`, pageWidth - 17, y, { align: 'right' });
+    doc.text(`-${formatPdfINR(po.advance_amount_paid)}`, totalsRightX, y, { align: 'right' });
 
     y += 5;
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
     doc.text('Net Balance Payable:', totalsX, y);
-    doc.text(formatINR(po.balance_payable), pageWidth - 17, y, { align: 'right' });
+    doc.text(formatPdfINR(po.balance_payable), totalsRightX, y, { align: 'right' });
   }
 
   // Terms and Conditions Box
@@ -331,7 +337,7 @@ export function generatePaymentAdvicePDF(
 
   doc.setTextColor(11, 27, 51);
   doc.setFontSize(14);
-  doc.text(`Total Amount Paid: ${formatINR(payment.amount_paid || payment.amount_to_pay)}`, 18, y + 20);
+  doc.text(`Total Amount Paid: ${formatPdfINR(payment.amount_paid || payment.amount_to_pay)}`, 18, y + 20);
 
   y += 40;
   doc.setFont('helvetica', 'bold');
@@ -401,7 +407,7 @@ export function generateDebitNotePDF(
   doc.setTextColor(185, 28, 28);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(`Total Debit Amount: ${formatINR(ret.debit_note_amount)}`, 18, y + 14);
+  doc.text(`Total Debit Amount: ${formatPdfINR(ret.debit_note_amount)}`, 18, y + 14);
 
   // Footer
   doc.setFontSize(7);
@@ -599,7 +605,7 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
     y += 6;
     doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
-    doc.text(`PO Status after Lot Receipt: ${po.status} | PO Grand Total: ${formatINR(po.grand_total)}`, 14, y);
+    doc.text(`PO Status after Lot Receipt: ${po.status} | PO Grand Total: ${formatPdfINR(po.grand_total)}`, 14, y);
   }
 
   doc.setFontSize(7);

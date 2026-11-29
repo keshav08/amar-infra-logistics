@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
@@ -15,8 +15,6 @@ import {
   Sun,
   Moon,
   Globe,
-  HardHat,
-  CheckCircle2,
   X,
   Settings,
   LogIn,
@@ -31,7 +29,7 @@ interface NavbarProps {
 }
 
 export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
-  const { currentUser, switchRole, demoUsers, logout, setIsLoginModalOpen } = useAuth();
+  const { currentUser, logout, setIsLoginModalOpen } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const {
@@ -41,24 +39,38 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
     markAllAsRead,
   } = useRealtime();
 
-  const [showRoleDropdown, setShowRoleDropdown] = useState<boolean>(false);
-  const [showNotifications, setShowNotifications] = useState<boolean>(false);
+  const [activeMenu, setActiveMenu] = useState<'period' | 'notifications' | 'profile' | null>(null);
+  const showRoleDropdown = activeMenu === 'profile';
+  const showNotifications = activeMenu === 'notifications';
+  const headerMenuRef = useRef<HTMLDivElement>(null);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+
+  useEffect(() => {
+    if (!activeMenu) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+        setActiveMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [activeMenu]);
 
   useModalDismiss({
-    isOpen: showNotifications,
-    onDismiss: () => setShowNotifications(false),
-    modalId: 'navbar-notifications-flyout',
-    priority: 12,
-  });
-
-  useModalDismiss({
-    isOpen: showRoleDropdown,
-    onDismiss: () => setShowRoleDropdown(false),
-    modalId: 'navbar-role-flyout',
+    isOpen: activeMenu !== null,
+    onDismiss: () => setActiveMenu(null),
+    modalId: 'navbar-active-menu',
     priority: 12,
   });
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
-  const isStrictAuth = process.env.NEXT_PUBLIC_STRICT_AUTH === 'true';
 
   const handleEnablePush = async () => {
     try {
@@ -121,32 +133,35 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
     <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md text-slate-900 dark:text-slate-100 transition-colors">
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand */}
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-teal-600/15 border border-teal-600/30 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
-            <HardHat className="w-4 h-4 sm:w-5 sm:h-5" />
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="rounded-xl bg-white px-2 py-1 border border-slate-200 dark:border-slate-700 shadow-xs shrink-0 flex items-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/amar-logo.png"
+              alt="Amar Infrastructure & Logistics"
+              className="h-8 sm:h-9 w-auto object-contain"
+            />
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="font-black text-base sm:text-lg tracking-wider text-slate-900 dark:text-slate-100 font-sans whitespace-nowrap">
-                AMAR <span className="text-teal-600 dark:text-teal-400 font-black">INFRA</span>
-              </span>
-              <span className="hidden min-[380px]:inline-block text-[9px] sm:text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
-                SiteProcure
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block leading-tight font-medium truncate">
-              Amar Infrastructure &amp; Logistics • Site Procurement
+          <div className="min-w-0 hidden md:block">
+            <span className="inline-block text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
+              SiteProcure
+            </span>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight font-medium truncate mt-0.5">
+              Site Procurement &amp; Logistics
             </p>
           </div>
         </div>
 
         {/* Right Action Icons & Controls */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div ref={headerMenuRef} className="flex items-center gap-1 sm:gap-2 shrink-0">
           {/* Global Command Search Trigger */}
           {onOpenSearch && (
             <button
               type="button"
-              onClick={onOpenSearch}
+              onClick={() => {
+                setActiveMenu(null);
+                onOpenSearch();
+              }}
               aria-label="Quick Search"
               className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-teal-500/40 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] justify-center active:scale-95"
               title="Quick Search (Ctrl/⌘ + K)"
@@ -156,29 +171,33 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             </button>
           )}
           {/* Global Period Filter Control */}
-          <PeriodFilterControl />
+          <PeriodFilterControl
+            isOpen={activeMenu === 'period'}
+            onToggle={() => setActiveMenu((prev) => (prev === 'period' ? null : 'period'))}
+            onClose={() => setActiveMenu(null)}
+          />
 
           {/* Language Toggle (EN / HI) */}
           <button
             type="button"
             onClick={toggleLanguage}
-            aria-label={language === 'en' ? 'Switch language to Hindi' : 'Switch language to English'}
+            aria-label={(mounted ? language : 'en') === 'en' ? 'Switch language to Hindi' : 'Switch language to English'}
             className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[44px] justify-center active:scale-95"
             title="Toggle English / हिन्दी"
           >
             <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-            <span className="text-[11px] sm:text-xs">{language === 'en' ? 'हिन्दी' : 'EN'}</span>
+            <span className="text-[11px] sm:text-xs">{(mounted ? language : 'en') === 'en' ? 'हिन्दी' : 'EN'}</span>
           </button>
 
           {/* Theme Toggle (Dark / Light) */}
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={(mounted ? theme : 'dark') === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer active:scale-95"
-            title={theme === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            title={(mounted ? theme : 'dark') === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
-            {theme === 'dark' ? (
+            {(mounted ? theme : 'dark') === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-400" />
             ) : (
               <Moon className="w-4 h-4 text-slate-600" />
@@ -186,7 +205,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           </button>
 
           {/* Admin Settings Button (Director Only) */}
-          {currentUser.role === 'director' && (
+          {mounted && currentUser.role === 'director' && (
             <button
               type="button"
               onClick={onOpenAdmin}
@@ -202,14 +221,14 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           <div className="relative">
             <button
               type="button"
-              onClick={() => setShowNotifications(!showNotifications)}
-              aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
+              onClick={() => setActiveMenu((prev) => (prev === 'notifications' ? null : 'notifications'))}
+              aria-label={mounted && unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
               aria-expanded={showNotifications}
               className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center active:scale-95"
               title="Notifications"
             >
               <Bell className="w-4 h-4" />
-              {unreadCount > 0 && (
+              {mounted && unreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-rose-500 text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center animate-bounce shadow-md">
                   {unreadCount}
                 </span>
@@ -251,7 +270,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                     )}
                     <button
                       type="button"
-                      onClick={() => setShowNotifications(false)}
+                      onClick={() => setActiveMenu(null)}
                       aria-label="Close notifications"
                       className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
                     >
@@ -298,103 +317,80 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             )}
           </div>
 
-          {/* Quick Demo Role Switcher */}
+          {/* Active Profile & Account Menu */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setShowRoleDropdown(!showRoleDropdown)}
-              aria-label={`Switch role (${getRoleDisplayName(currentUser.role)})`}
+              onClick={() => setActiveMenu((prev) => (prev === 'profile' ? null : 'profile'))}
+              aria-label={mounted ? `Account (${currentUser.name})` : 'Account'}
               aria-expanded={showRoleDropdown}
-              className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all min-h-[38px] sm:min-h-[40px] active:scale-95 ${getRoleBadgeColor(
-                currentUser.role
-              )}`}
+              className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all min-h-[38px] sm:min-h-[40px] active:scale-95 ${
+                mounted ? getRoleBadgeColor(currentUser.role) : getRoleBadgeColor('director')
+              }`}
             >
               <div className="w-2 h-2 rounded-full bg-current animate-pulse shrink-0" />
               <div className="text-left hidden sm:block">
-                <span className="block font-bold leading-none">{currentUser.name.split(' ')[0]}</span>
-                <span className="text-[10px] opacity-80 leading-none">{getRoleDisplayName(currentUser.role)}</span>
+                <span className="block font-bold leading-none">{mounted ? currentUser.name.split(' ')[0] : 'Director'}</span>
+                <span className="text-[10px] opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
               </div>
-              <span className="sm:hidden font-black text-[11px]">{currentUser.role.substring(0, 3).toUpperCase()}</span>
+              <span className="sm:hidden font-black text-[11px]">{mounted ? currentUser.role.substring(0, 3).toUpperCase() : 'DIR'}</span>
             </button>
 
-            {/* Role Switcher Menu */}
+            {/* Profile Popover */}
             {showRoleDropdown && (
-              <div className="absolute right-0 mt-2 w-[calc(100vw-24px)] min-[420px]:w-64 max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-2 z-50 text-slate-900 dark:text-slate-100">
-                {!isStrictAuth && (
-                  <>
-                    <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                        Switch Active Role (Demo)
-                      </div>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
-                        1-click preview of role-configured workflows.
-                      </p>
-                    </div>
-                    <div className="mt-1 space-y-1">
-                      {(
-                        [
-                          { role: 'director' as UserRole, scope: 'Full Admin & Governance' },
-                          { role: 'site_engineer' as UserRole, scope: 'Requirement upload' },
-                          { role: 'purchase_head' as UserRole, scope: 'PO approval (Yogesh Sir)' },
-                          { role: 'purchaser' as UserRole, scope: 'PO, Challan, Invoice, Payment Update' },
-                        ]
-                      ).map(({ role, scope }) => {
-                        const repUser = demoUsers.find((u) => u.role === role);
-                        const isSelected = role === currentUser.role;
-                        return (
-                          <button
-                            key={role}
-                            type="button"
-                            onClick={() => {
-                              switchRole(role);
-                              setShowRoleDropdown(false);
-                            }}
-                            className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center justify-between transition-colors ${
-                              isSelected
-                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold border border-amber-500/30'
-                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <div>
-                              <div className="font-semibold">{getRoleDisplayName(role)}</div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                {repUser ? `${repUser.name} • ${scope}` : scope}
-                              </div>
-                            </div>
-                            {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-500 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-                <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5 px-1">
+              <div className="absolute right-0 mt-2 w-[calc(100vw-24px)] min-[420px]:w-64 max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-3 z-50 text-slate-900 dark:text-slate-100 space-y-2.5">
+                <div className="pb-2 border-b border-slate-200 dark:border-slate-800">
+                  <div className="font-bold text-xs text-slate-900 dark:text-slate-100">{currentUser.name}</div>
+                  <div className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold">
+                    {getRoleDisplayName(currentUser.role)}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+                    {currentUser.phone}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
-                      setShowRoleDropdown(false);
+                      setActiveMenu(null);
                       setIsLoginModalOpen(true);
                     }}
                     className="flex-1 px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
                   >
                     <LogIn className="w-3.5 h-3.5" />
-                    <span>OTP Login</span>
+                    <span>Switch Account</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setShowRoleDropdown(false);
+                      setActiveMenu(null);
                       logout();
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
-                    title="Sign Out"
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                    title="Logout"
                   >
                     <LogOut className="w-3.5 h-3.5" />
+                    <span>Logout</span>
                   </button>
                 </div>
               </div>
             )}
           </div>
+
+          {/* Direct 1-Click Logout Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveMenu(null);
+              logout();
+            }}
+            aria-label="Logout"
+            title="Logout"
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold transition-all min-h-[38px] sm:min-h-[40px] active:scale-95"
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Logout</span>
+          </button>
         </div>
       </div>
     </header>
