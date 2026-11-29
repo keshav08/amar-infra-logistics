@@ -139,13 +139,19 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
     <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md text-slate-900 dark:text-slate-100 transition-colors">
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="rounded-xl bg-white px-2 py-1 border border-slate-200 dark:border-slate-700 shadow-xs shrink-0 flex items-center">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="rounded-xl bg-white px-1.5 sm:px-2 py-1 border border-slate-200 dark:border-slate-700 shadow-xs shrink-0 flex items-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/amar-icon.png"
+              alt="Amar Infrastructure & Logistics"
+              className="h-7 w-7 object-contain min-[420px]:hidden"
+            />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/amar-logo.png"
               alt="Amar Infrastructure & Logistics"
-              className="h-7 sm:h-9 w-auto object-contain"
+              className="hidden min-[420px]:block h-7 sm:h-9 w-auto object-contain"
             />
           </div>
           <div className="min-w-0 hidden md:block">
@@ -243,7 +249,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
 
             {/* Notification Flyout Menu */}
             {showNotifications && (
-              <div className="absolute right-0 mt-2 w-[calc(100vw-24px)] min-[420px]:w-88 sm:w-96 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-3.5 sm:p-4 z-50 text-slate-900 dark:text-slate-100">
+              <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-3.5 sm:p-4 z-50 text-slate-900 dark:text-slate-100">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm">{t('notification_center')}</span>

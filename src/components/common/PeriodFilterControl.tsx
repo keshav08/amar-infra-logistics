@@ -79,12 +79,12 @@ export function PeriodFilterControl({
       <button
         type="button"
         onClick={() => (isControlled ? onToggle?.() : setInternalOpen(!internalOpen))}
-        className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 text-teal-800 dark:text-teal-300 font-semibold text-xs sm:text-xs transition-all shadow-sm active:scale-95"
+        className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 text-teal-800 dark:text-teal-300 font-semibold text-xs transition-all shadow-sm active:scale-95 min-h-[38px] sm:min-h-[40px]"
         title="Filter by Period (Preserves in URL across all pages)"
       >
         <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
         <div className="flex items-center gap-1 min-w-0">
-          <span className="truncate max-w-[90px] min-[400px]:max-w-[130px] sm:max-w-[180px]">
+          <span className="truncate max-w-[72px] min-[400px]:max-w-[110px] sm:max-w-[180px]">
             {presetLabel}
           </span>
           <span className="hidden md:inline text-[10px] text-teal-700/80 dark:text-teal-400/80 font-normal">
@@ -102,7 +102,7 @@ export function PeriodFilterControl({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.95 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 mt-2 w-72 sm:w-80 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-xl p-3 z-50 text-slate-800 dark:text-slate-100"
+            className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-xl p-3 z-50 text-slate-800 dark:text-slate-100"
           >
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <span>Select Active Period</span>

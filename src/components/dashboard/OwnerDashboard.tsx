@@ -32,7 +32,7 @@ import {
   FileSpreadsheet,
   Download,
   LayoutGrid,
-  Table2,
+  List,
   AlertTriangle,
 } from 'lucide-react';
 
@@ -83,7 +83,7 @@ export function OwnerDashboard({
   // Fast Search, Sorting & View Controls for Sites and Materials
   const [siteSearchQuery, setSiteSearchQuery] = useState<string>('');
   const [siteSort, setSiteSort] = useState<'spend_desc' | 'budget_pct_desc' | 'alpha'>('spend_desc');
-  const [siteViewMode, setSiteViewMode] = useState<'grid' | 'table'>('grid');
+  const [siteViewMode, setSiteViewMode] = useState<'grid' | 'table'>('table');
   const [siteBudgetFilter, setSiteBudgetFilter] = useState<'all' | 'near_over' | 'active'>('all');
   const [materialSearchQuery, setMaterialSearchQuery] = useState<string>('');
 
@@ -869,29 +869,31 @@ export function OwnerDashboard({
                   <div className="inline-flex rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-0.5">
                     <button
                       type="button"
-                      aria-label="Grid view"
-                      aria-pressed={siteViewMode === 'grid'}
-                      onClick={() => setSiteViewMode('grid')}
-                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                        siteViewMode === 'grid'
-                          ? 'bg-teal-600 text-white'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      <LayoutGrid className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Table view"
+                      aria-label="List view"
                       aria-pressed={siteViewMode === 'table'}
                       onClick={() => setSiteViewMode('table')}
-                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
                         siteViewMode === 'table'
                           ? 'bg-teal-600 text-white'
                           : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                       }`}
                     >
-                      <Table2 className="w-4 h-4" />
+                      <List className="w-3.5 h-3.5" />
+                      <span>List</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Grid view"
+                      aria-pressed={siteViewMode === 'grid'}
+                      onClick={() => setSiteViewMode('grid')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                        siteViewMode === 'grid'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Grid</span>
                     </button>
                   </div>
 
@@ -938,9 +940,70 @@ export function OwnerDashboard({
                 })}
               </div>
 
-              {/* Site Table View or Tiles Grid */}
+              {/* Site List View (Mobile compact list + Desktop table) or Tiles Grid */}
               {siteViewMode === 'table' && filteredSites.length > 0 ? (
-                <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
+                <>
+                  {/* Mobile Compact List (< md) */}
+                  <div className="md:hidden bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl divide-y divide-slate-100 dark:divide-[#22365A]/40 shadow-sm overflow-hidden">
+                    {filteredSites.map((site) => {
+                      const m = siteMetricsMap[site.id] || {
+                        poCount: 0,
+                        spend: 0,
+                        challanCount: 0,
+                        budget: 200000000,
+                        budgetPct: 0,
+                      };
+                      const isOver = m.budgetPct >= 100;
+                      const isNear = m.budgetPct >= 85 && m.budgetPct < 100;
+                      return (
+                        <button
+                          key={site.id}
+                          type="button"
+                          onClick={() => setSelectedSiteDrilldown(site.id)}
+                          className="w-full text-left p-3.5 hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-600 dark:text-teal-400 font-mono text-[10px] font-bold shrink-0">
+                                {site.code}
+                              </span>
+                              <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                                {site.name}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2">
+                              <span>{m.poCount} POs</span>
+                              <span>•</span>
+                              <span>{m.challanCount} Deliv.</span>
+                              <span>•</span>
+                              <span
+                                className={`font-bold ${
+                                  isOver
+                                    ? 'text-rose-500'
+                                    : isNear
+                                      ? 'text-amber-500'
+                                      : 'text-emerald-600 dark:text-emerald-400'
+                                }`}
+                              >
+                                {m.budgetPct}% budget
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-black text-xs text-slate-900 dark:text-white">
+                              {formatINR(m.spend, true)}
+                            </div>
+                            <div className="text-[10px] font-bold text-teal-600 dark:text-teal-400 mt-0.5">
+                              View →
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop/Tablet Table (md+) */}
+                  <div className="hidden md:block bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
@@ -1010,6 +1073,7 @@ export function OwnerDashboard({
                     </table>
                   </div>
                 </div>
+                </>
               ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredSites.length === 0 ? (
@@ -1180,15 +1244,16 @@ export function OwnerDashboard({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
                   <select
+                    aria-label="Select site"
                     value={selectedSiteDrilldown}
                     onChange={(e) => setSelectedSiteDrilldown(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-bold text-slate-800 dark:text-slate-200"
+                    className="w-full sm:w-auto max-w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-bold text-slate-800 dark:text-slate-200"
                   >
                     {standardSites.map((s) => (
                       <option key={s.id} value={s.id}>
-                        Switch Site: {s.code} - {s.name}
+                        {s.code} - {s.name}
                       </option>
                     ))}
                   </select>
