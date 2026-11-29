@@ -239,7 +239,162 @@ export function UserApprovalsView() {
           </p>
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden">
+        <>
+          {/* Mobile Card List (< md) */}
+          <div className="md:hidden space-y-2.5">
+            {filteredUsers.map((u) => {
+              const meta = ROLE_META[u.role] || ROLE_META.purchaser;
+              const RoleIcon = meta.icon;
+              const status = u.account_status || 'Approved';
+              const isSelf = u.id === currentUser.id;
+              const isEditingRow = editingUserId === u.id;
+              const canEditRow = isDirector || isSelf;
+
+              return (
+                <div
+                  key={u.id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-lg bg-teal-500/10 border border-teal-500/20 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                        <RoleIcon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        {isEditingRow ? (
+                          <div className="space-y-1.5">
+                            <input
+                              type="text"
+                              aria-label={`Edit name for ${u.name}`}
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              className="w-full h-8 px-2.5 rounded-lg border border-teal-500 bg-white dark:bg-slate-800 text-xs font-semibold"
+                            />
+                            <input
+                              type="tel"
+                              aria-label={`Edit phone for ${u.name}`}
+                              value={editPhone}
+                              onChange={(e) => setEditPhone(e.target.value)}
+                              className="w-full h-8 px-2.5 rounded-lg border border-teal-500 bg-white dark:bg-slate-800 text-xs font-mono"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <div className="font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
+                              <span className="truncate">{u.name}</span>
+                              {isSelf && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500">
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                              {u.phone}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {status === 'Pending' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold status-chip-pending shrink-0">
+                        <Clock className="w-3 h-3" />
+                        Pending
+                      </span>
+                    )}
+                    {status === 'Approved' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold status-chip-approved shrink-0">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Approved
+                      </span>
+                    )}
+                    {status === 'Rejected' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold status-chip-rejected shrink-0">
+                        <XCircle className="w-3 h-3" />
+                        Declined
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    {isDirector && !isSelf ? (
+                      <select
+                        aria-label={`Change role for ${u.name}`}
+                        value={u.role}
+                        onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
+                        className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold"
+                      >
+                        {ROLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-teal-600 dark:text-teal-400">
+                        {meta.label}
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      {isEditingRow ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setEditingUserId(null)}
+                            className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => saveEditUser(u)}
+                            className="px-2.5 py-1 rounded-lg bg-teal-600 text-white text-[11px] font-bold"
+                          >
+                            Save
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {canEditRow && (
+                            <button
+                              type="button"
+                              onClick={() => startEditUser(u)}
+                              aria-label={`Edit ${u.name}`}
+                              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {!isSelf && status === 'Pending' && (
+                            <button
+                              type="button"
+                              onClick={() => handleReject(u)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 text-[11px] font-bold"
+                            >
+                              Decline
+                            </button>
+                          )}
+                          {!isSelf && status !== 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() => handleApprove(u)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                            >
+                              {status === 'Rejected' ? 'Re-Approve' : 'Approve'}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop/Tablet Tabulated List (md+) */}
+          <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -431,6 +586,7 @@ export function UserApprovalsView() {
             </table>
           </div>
         </div>
+        </>
       )}
     </div>
   );

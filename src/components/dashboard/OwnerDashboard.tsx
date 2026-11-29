@@ -498,7 +498,7 @@ export function OwnerDashboard({
         </div>
 
         {/* Executive KPI Summary Cards (Interactive Drill-Through) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-5">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-5">
           <button
             type="button"
             onClick={() => onNavigateTab('pos')}

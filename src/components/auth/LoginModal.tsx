@@ -339,7 +339,7 @@ export function LoginModal({ variant }: LoginModalProps) {
         <span className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
           Select Role <span className="text-rose-500">*</span>
         </span>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
           {ROLE_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             const active = selectedRole === opt.role;

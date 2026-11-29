@@ -145,7 +145,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             <img
               src="/amar-logo.png"
               alt="Amar Infrastructure & Logistics"
-              className="h-8 sm:h-9 w-auto object-contain"
+              className="h-7 sm:h-9 w-auto object-contain"
             />
           </div>
           <div className="min-w-0 hidden md:block">
@@ -183,24 +183,24 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             onClose={() => setActiveMenu(null)}
           />
 
-          {/* Language Toggle (EN / HI) */}
+          {/* Language Toggle (EN / HI) - Desktop/Tablet */}
           <button
             type="button"
             onClick={toggleLanguage}
             aria-label={(mounted ? language : 'en') === 'en' ? 'Switch language to Hindi' : 'Switch language to English'}
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[44px] justify-center active:scale-95"
+            className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[40px] min-w-[44px] justify-center active:scale-95"
             title="Toggle English / हिन्दी"
           >
             <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-            <span className="text-[11px] sm:text-xs">{(mounted ? language : 'en') === 'en' ? 'हिन्दी' : 'EN'}</span>
+            <span className="text-xs">{(mounted ? language : 'en') === 'en' ? 'हिन्दी' : 'EN'}</span>
           </button>
 
-          {/* Theme Toggle (Dark / Light) */}
+          {/* Theme Toggle (Dark / Light) - Desktop/Tablet */}
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={(mounted ? theme : 'dark') === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer active:scale-95"
+            className="hidden sm:flex p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer active:scale-95"
             title={(mounted ? theme : 'dark') === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
             {(mounted ? theme : 'dark') === 'dark' ? (
@@ -210,13 +210,13 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             )}
           </button>
 
-          {/* Admin Settings Button (Director Only) */}
+          {/* Admin Settings Button (Director Only) - Desktop/Tablet */}
           {mounted && currentUser.role === 'director' && (
             <button
               type="button"
               onClick={onOpenAdmin}
               aria-label="Manage Sites, Vendors & SLA"
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center active:scale-95"
+              className="hidden sm:flex p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-all min-h-[40px] min-w-[40px] items-center justify-center active:scale-95"
               title="Manage Sites, Vendors & SLA"
             >
               <Settings className="w-4 h-4" />
@@ -436,6 +436,42 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                     </button>
                   </div>
                 )}
+                {/* Mobile Quick Preferences (Language, Theme, Admin) */}
+                <div className="flex sm:hidden items-center gap-1.5 pb-2 border-b border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={toggleLanguage}
+                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                    <span>{(mounted ? language : 'en') === 'en' ? 'हिन्दी' : 'EN'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    {(mounted ? theme : 'dark') === 'dark' ? (
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    ) : (
+                      <Moon className="w-3.5 h-3.5 text-slate-600" />
+                    )}
+                    <span>{(mounted ? theme : 'dark') === 'dark' ? 'Light' : 'Dark'}</span>
+                  </button>
+                  {mounted && currentUser.role === 'director' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMenu(null);
+                        onOpenAdmin();
+                      }}
+                      className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                      <span>Admin</span>
+                    </button>
+                  )}
+                </div>
                 <div className="flex items-center justify-between gap-1.5">
                   <button
                     type="button"
@@ -465,7 +501,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             )}
           </div>
 
-          {/* Direct 1-Click Logout Button */}
+          {/* Direct 1-Click Logout Button (Desktop/Tablet; mobile uses popover Logout) */}
           <button
             type="button"
             onClick={() => {
@@ -474,7 +510,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             }}
             aria-label="Logout"
             title="Logout"
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold transition-all min-h-[38px] sm:min-h-[40px] active:scale-95"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold transition-all min-h-[40px] active:scale-95"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden lg:inline">Logout</span>

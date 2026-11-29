@@ -74,7 +74,7 @@ export function BottomNav({
       aria-label="Primary navigation"
       className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-slate-200 dark:border-slate-800 backdrop-blur-lg pb-safe select-none shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
     >
-      <div className="max-w-7xl mx-auto px-0.5 sm:px-2 flex items-center justify-between sm:justify-around h-16 overflow-x-auto no-scrollbar">
+      <div className="max-w-7xl mx-auto px-1 sm:px-2 flex items-center justify-between sm:justify-around h-16 overflow-x-auto no-scrollbar snap-x">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
@@ -86,7 +86,7 @@ export function BottomNav({
               onClick={() => onTabChange(item.id)}
               aria-current={isActive ? 'page' : undefined}
               aria-label={item.label}
-              className={`relative flex flex-col items-center justify-center flex-1 min-w-[46px] sm:min-w-[56px] h-full py-1 transition-all group min-h-[44px] active:scale-95 touch-manipulation ${
+              className={`relative flex flex-col items-center justify-center flex-1 min-w-[54px] sm:min-w-[64px] h-full py-1 snap-start transition-all group min-h-[44px] active:scale-95 touch-manipulation ${
                 isActive ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
