@@ -12,16 +12,17 @@ import {
   Truck,
   FileUp,
   CreditCard,
+  UserCheck,
 } from 'lucide-react';
 
-export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'invoice' | 'payments';
+export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'invoice' | 'payments' | 'users';
 
 // Visible options for each role, strictly adhering to the Master Owner Sequence:
-// 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Upload Invoice -> 7. Payments
+// 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Upload Invoice -> 7. Payments -> 8. Users (Approvers only)
 export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
-  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
+  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments', 'users'],
   site_engineer: ['requirements', 'pos', 'grn'],
-  purchase_head: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
+  purchase_head: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments', 'users'],
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
 };
 
@@ -31,6 +32,7 @@ interface BottomNavProps {
   pendingRequirementsCount?: number;
   pendingPaymentsCount?: number;
   pendingChallansCount?: number;
+  pendingUsersCount?: number;
 }
 
 export function BottomNav({
@@ -39,6 +41,7 @@ export function BottomNav({
   pendingRequirementsCount = 0,
   pendingPaymentsCount = 0,
   pendingChallansCount = 0,
+  pendingUsersCount = 0,
 }: BottomNavProps) {
   const { t } = useLanguage();
   const { currentUser } = useAuth();
@@ -57,6 +60,7 @@ export function BottomNav({
     { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck },
     { id: 'invoice' as ActiveTab, label: t('nav_invoice'), icon: FileUp },
     { id: 'payments' as ActiveTab, label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
+    { id: 'users' as ActiveTab, label: t('nav_users'), icon: UserCheck, badge: pendingUsersCount },
   ];
 
   // Filter visible tabs strictly according to role while preserving the exact Owner sequence

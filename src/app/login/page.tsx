@@ -15,11 +15,7 @@ function LoginPageContent() {
     }
   }, [isLoggedIn, router]);
 
-  return (
-    <div className="min-h-screen bg-slate-950">
-      <LoginModal />
-    </div>
-  );
+  return <LoginModal variant="page" />;
 }
 
 export default function LoginPage() {

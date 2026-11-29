@@ -616,6 +616,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'grn',
       'invoice',
       'payments',
+      'users',
     ]);
     expect(ROLE_VISIBLE_TABS.site_engineer).toEqual([
       'requirements',
@@ -629,7 +630,10 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'grn',
       'invoice',
       'payments',
+      'users',
     ]);
+    expect(ROLE_VISIBLE_TABS.site_engineer).not.toContain('users');
+    expect(ROLE_VISIBLE_TABS.purchaser).not.toContain('users');
     expect(ROLE_VISIBLE_TABS.site_engineer).not.toContain('dashboard');
     expect(ROLE_VISIBLE_TABS.purchase_head).not.toContain('dashboard');
     expect(ROLE_VISIBLE_TABS.purchaser).not.toContain('dashboard');

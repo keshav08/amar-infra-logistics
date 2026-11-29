@@ -37,6 +37,10 @@ const OwnerDashboard = dynamic(
   () => import('@/components/dashboard/OwnerDashboard').then((m) => m.OwnerDashboard),
   { ssr: false, loading: TabLoader }
 );
+const UserApprovalsView = dynamic(
+  () => import('@/components/users/UserApprovalsView').then((m) => m.UserApprovalsView),
+  { ssr: false, loading: TabLoader }
+);
 const RequirementForm = dynamic(
   () => import('@/components/requirement/RequirementForm').then((m) => m.RequirementForm),
   { ssr: false, loading: TabLoader }
@@ -390,6 +394,7 @@ function AppContent() {
   const pendingReqsCount = 0;
   const pendingPaysCount = dbStore.getPayments().filter((p) => p.status === 'Pending' || p.status === 'Approved').length;
   const pendingChallansCount = dbStore.getPOs().filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length;
+  const pendingUsersCount = dbStore.getPendingUsersForRole(currentUser.role).length;
 
   if (!mounted || !isLoggedIn) {
     return (
@@ -757,6 +762,22 @@ function AppContent() {
             />
           </div>
         )}
+
+        {/* TAB 6: USER PROFILE APPROVALS (DIRECTOR & PURCHASE HEAD) */}
+        {activeTab === 'users' && (currentUser.role === 'director' || currentUser.role === 'purchase_head') && (
+          <div className="space-y-4">
+            <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
+                {t('nav_users')} &amp; Access Approvals
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Review and approve pending team profile registrations for your authority scope
+              </p>
+            </div>
+
+            <UserApprovalsView />
+          </div>
+        )}
       </main>
 
       {/* Floating Action Button (FAB) on Mobile */}
@@ -896,6 +917,7 @@ function AppContent() {
         pendingRequirementsCount={pendingReqsCount}
         pendingPaymentsCount={pendingPaysCount}
         pendingChallansCount={pendingChallansCount}
+        pendingUsersCount={pendingUsersCount}
       />
     </div>
   );

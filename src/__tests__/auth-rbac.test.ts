@@ -201,6 +201,14 @@ describe('Amar Infra SiteProcure — Auth, OTP & 4-Role RBAC Security', () => {
     );
     dbStore.approveUser(paUser.id, 'Yogesh Sir', 'purchase_head');
     expect(dbStore.verifyUserLogin('9826155555', 'purchaser', '2468').ok).toBe(true);
+
+    // 4. Only Admin (Director) can change any user's role
+    expect(() => dbStore.updateUserRole(paUser.id, 'purchase_head', 'Yogesh Sir', 'purchase_head')).toThrow(
+      /Only Admin \(Director\) can change user roles/
+    );
+    const updated = dbStore.updateUserRole(paUser.id, 'purchase_head', 'Karan', 'director');
+    expect(updated?.role).toBe('purchase_head');
+    expect(dbStore.verifyUserLogin('9826155555', 'purchase_head', '2468').ok).toBe(true);
   });
 });
 

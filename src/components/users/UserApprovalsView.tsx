@@ -1,0 +1,437 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
+import { playChime, formatDateTime } from '@/lib/utils';
+import { UserProfile, UserRole } from '@/types';
+import {
+  UserCheck,
+  UserX,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Phone,
+  ShieldCheck,
+  HardHat,
+  Briefcase,
+  ShoppingCart,
+  Crown,
+  Search,
+  Pencil,
+  Check,
+  X,
+} from 'lucide-react';
+
+type StatusFilter = 'Pending' | 'Approved' | 'Rejected' | 'All';
+
+const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
+  { value: 'site_engineer', label: 'Site Engineer' },
+  { value: 'purchase_head', label: 'Purchase Head' },
+  { value: 'purchaser', label: 'Purchase Associate' },
+  { value: 'director', label: 'Admin / Director' },
+];
+
+const ROLE_META: Record<
+  UserRole,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  site_engineer: { label: 'Site Engineer', icon: HardHat },
+  purchase_head: { label: 'Purchase Head', icon: Briefcase },
+  purchaser: { label: 'Purchase Associate', icon: ShoppingCart },
+  director: { label: 'Admin / Director', icon: Crown },
+};
+
+function canReviewUser(reviewerRole: UserRole, targetRole: UserRole): boolean {
+  if (reviewerRole === 'director') return true;
+  if (reviewerRole === 'purchase_head') return targetRole === 'purchaser';
+  return false;
+}
+
+export function UserApprovalsView() {
+  const { currentUser, updateProfile } = useAuth();
+  const { showToast } = useToast();
+  const [, setTick] = useState(0);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+
+  useEffect(() => {
+    return dbStore.subscribe(() => setTick((v) => v + 1));
+  }, []);
+
+  const isDirector = currentUser.role === 'director';
+  const allManagedUsers = dbStore
+    .getUsers()
+    .filter((u) => canReviewUser(currentUser.role, u.role));
+
+  const pendingUsers = dbStore.getPendingUsersForRole(currentUser.role);
+  const approvedUsers = allManagedUsers.filter(
+    (u) => (u.account_status || 'Approved') === 'Approved'
+  );
+  const rejectedUsers = allManagedUsers.filter((u) => u.account_status === 'Rejected');
+
+  const statusScopedUsers: UserProfile[] =
+    statusFilter === 'Pending'
+      ? pendingUsers
+      : statusFilter === 'Approved'
+        ? approvedUsers
+        : statusFilter === 'Rejected'
+          ? rejectedUsers
+          : allManagedUsers;
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredUsers = q
+    ? statusScopedUsers.filter(
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.phone.toLowerCase().includes(q) ||
+          (ROLE_META[u.role]?.label || u.role).toLowerCase().includes(q)
+      )
+    : statusScopedUsers;
+
+  const handleApprove = (user: UserProfile) => {
+    try {
+      dbStore.approveUser(user.id, currentUser.name, currentUser.role);
+      playChime('approve');
+      showToast(`Approved ${user.name} (${ROLE_META[user.role]?.label || user.role})`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Approval failed', 'error');
+    }
+  };
+
+  const handleReject = (user: UserProfile) => {
+    try {
+      dbStore.rejectUser(user.id, currentUser.name, currentUser.role);
+      playChime('reject');
+      showToast(`Declined ${user.name}'s access request`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Decline failed', 'error');
+    }
+  };
+
+  const handleRoleChange = (user: UserProfile, nextRole: UserRole) => {
+    if (nextRole === user.role) return;
+    try {
+      dbStore.updateUserRole(user.id, nextRole, currentUser.name, currentUser.role);
+      playChime('notification');
+      showToast(
+        `Updated ${user.name}'s role to ${ROLE_META[nextRole]?.label || nextRole}`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Role update failed', 'error');
+    }
+  };
+
+  const startEditUser = (user: UserProfile) => {
+    setEditingUserId(user.id);
+    setEditName(user.name);
+    setEditPhone(user.phone);
+  };
+
+  const saveEditUser = (user: UserProfile) => {
+    try {
+      const updated = dbStore.updateUserDetails(
+        user.id,
+        { name: editName, phone: editPhone },
+        currentUser.id,
+        currentUser.role
+      );
+      if (user.id === currentUser.id) {
+        updateProfile({ name: editName.trim(), phone: editPhone.trim() });
+      }
+      setEditingUserId(null);
+      playChime('notification');
+      showToast(`Updated profile for ${updated?.name || editName.trim()}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Profile update failed', 'error');
+    }
+  };
+
+  const scopeNote = isDirector
+    ? 'Director Authority: Approve profiles and reassign any team role'
+    : 'Purchase Head Authority: Approve Purchase Associate profiles';
+
+  return (
+    <div className="space-y-4">
+      {/* Authority Banner, Search & Filter Tabs */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-300">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>{scopeNote}</span>
+          </div>
+          {pendingUsers.length > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-bold">
+              {pendingUsers.length} Pending Approval{pendingUsers.length > 1 ? 's' : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter user profiles">
+            {(
+              [
+                { key: 'All', count: allManagedUsers.length },
+                { key: 'Pending', count: pendingUsers.length },
+                { key: 'Approved', count: approvedUsers.length },
+                { key: 'Rejected', count: rejectedUsers.length },
+              ] as { key: StatusFilter; count: number }[]
+            ).map(({ key, count }) => {
+              const active = statusFilter === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(key)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-teal-600 text-white shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <span>{key}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, phone, role..."
+              aria-label="Search users"
+              className="w-full h-8.5 pl-8 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-500"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Tabulated User List */}
+      {filteredUsers.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-2 shadow-sm">
+          <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+            {statusFilter === 'Pending'
+              ? 'No pending user profile requests'
+              : 'No matching user profiles'}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            New user registrations requiring your approval will appear here automatically.
+          </p>
+        </div>
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <th className="py-3 px-4">User</th>
+                  <th className="py-3 px-4">Contact</th>
+                  <th className="py-3 px-4">Role</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Reviewed By</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredUsers.map((u) => {
+                  const meta = ROLE_META[u.role] || ROLE_META.purchaser;
+                  const RoleIcon = meta.icon;
+                  const status = u.account_status || 'Approved';
+                  const isSelf = u.id === currentUser.id;
+                  const isEditingRow = editingUserId === u.id;
+                  const canEditRow = isDirector || isSelf;
+
+                  return (
+                    <tr
+                      key={u.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                    >
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-teal-500/10 border border-teal-500/20 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                            <RoleIcon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            {isEditingRow ? (
+                              <input
+                                type="text"
+                                aria-label={`Edit name for ${u.name}`}
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="h-8 px-2.5 rounded-lg border border-teal-500 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none w-40"
+                              />
+                            ) : (
+                              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                <span className="truncate">{u.name}</span>
+                                {isSelf && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {isEditingRow ? (
+                          <input
+                            type="tel"
+                            aria-label={`Edit phone for ${u.name}`}
+                            value={editPhone}
+                            onChange={(e) => setEditPhone(e.target.value)}
+                            className="h-8 px-2.5 rounded-lg border border-teal-500 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none w-36"
+                          />
+                        ) : (
+                          <span className="inline-flex items-center gap-1">
+                            <Phone className="w-3 h-3 text-slate-400" />
+                            {u.phone}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {isDirector && !isSelf ? (
+                          <select
+                            aria-label={`Change role for ${u.name}`}
+                            value={u.role}
+                            onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500 cursor-pointer"
+                          >
+                            {ROLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="font-semibold text-teal-700 dark:text-teal-300">
+                            {meta.label}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {status === 'Pending' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold status-chip-pending">
+                            <Clock className="w-3 h-3" />
+                            Pending
+                          </span>
+                        )}
+                        {status === 'Approved' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold status-chip-approved">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Approved
+                          </span>
+                        )}
+                        {status === 'Rejected' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold status-chip-rejected">
+                            <XCircle className="w-3 h-3" />
+                            Declined
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {u.approved_by_name ? (
+                          <span>
+                            <strong className="text-slate-700 dark:text-slate-300">
+                              {u.approved_by_name}
+                            </strong>
+                            {u.approved_at ? ` • ${formatDateTime(u.approved_at)}` : ''}
+                          </span>
+                        ) : (
+                          <span>Awaiting review</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {isEditingRow ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingUserId(null)}
+                                className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Cancel</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveEditUser(u)}
+                                className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Save</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {canEditRow && (
+                                <button
+                                  type="button"
+                                  onClick={() => startEditUser(u)}
+                                  aria-label={`Edit ${u.name}`}
+                                  title="Edit Name & Contact"
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {!isSelf && status === 'Pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleReject(u)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <UserX className="w-3.5 h-3.5" />
+                                  <span>Decline</span>
+                                </button>
+                              )}
+                              {!isSelf && status !== 'Approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleApprove(u)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>{status === 'Rejected' ? 'Re-Approve' : 'Approve'}</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

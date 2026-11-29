@@ -23,12 +23,12 @@ SiteProcure streamlines the end-to-end material supply chain for multi-site cons
 
 SiteProcure enforces role-based access control (RBAC) backed by PostgreSQL Row-Level Security policies:
 
-| Role | Permissions & Workflows | Demo User |
-|------|------------------------|-----------|
-| **Site Engineer / Incharge** | Raises material requirements, records site GRN lots, captures weighbridge kata slips & delivery photos. Bound to assigned site. | **Ramesh Mohanty** (`+91 98765 43210`) |
-| **Purchaser (Authorised)** | Receives approved requests, creates and issues Purchase Orders (POs) with multi-item carts, manages vendor terms, disburses advance & final payments. | **Alok Khandelwal** (`+91 98261 44556`) |
-| **Director / Owner** | Full executive view across all sites. Approves requisitions and payments (with mobile swipe-to-approve), tracks consumption, budgets, and lead times. | **Amar Singhania** (`+91 98261 00001`) |
-| **Store / Accounts** | Read access across site records, verifies 3-way matches (PO vs GRN vs Bill), logs bank UTRs and disbursements. | **Pradeep Tiwari** (`+91 98261 77889`) |
+| Role                               | Permissions & Workflows                                                                                                                               | Demo User                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **Site Engineer / Incharge** | Raises material requirements, records site GRN lots, captures weighbridge kata slips & delivery photos. Bound to assigned site.                       | **Ramesh Mohanty** (`+91 98765 43210`)  |
+| **Purchaser (Authorised)**   | Receives approved requests, creates and issues Purchase Orders (POs) with multi-item carts, manages vendor terms, disburses advance & final payments. | **Alok Khandelwal** (`+91 98261 44556`) |
+| **Director / Owner**         | Full executive view across all sites. Approves requisitions and payments (with mobile swipe-to-approve), tracks consumption, budgets, and lead times. | **Amar Singhania** (`+91 98261 00001`)  |
+| **Store / Accounts**         | Read access across site records, verifies 3-way matches (PO vs GRN vs Bill), logs bank UTRs and disbursements.                                        | **Pradeep Tiwari** (`+91 98261 77889`)  |
 
 > 💡 **Demo Role Switcher**: A quick role selector is provided directly in the top Navbar so you can instantly switch between roles during evaluation without logging out.
 
@@ -70,6 +70,7 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
 ## 📱 Modules & Features Walkthrough
 
 ### 1. Site Material Requirement (Requisition)
+
 - **Item Master Catalog**: Steel (TMT Rebars Fe 550D), Cement (OPC 53 / PPC), Gitti (Crushed Aggregate), Sand (River / M-Sand), Bitumen (Grade VG-30 Bulk), High Speed Diesel (HSD), Light Diesel Oil (LDO), Shuttering Plates, Plant Maintenance, Maintenance General, Miscellaneous, Services.
 - **Dynamic Quantity Form**:
   - **Steel**: Dedicated TMT size breakdown grid (`10mm`, `12mm`, `16mm`, `20mm`) with live total ton calculation.
@@ -83,6 +84,7 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
 - **Success Micro-animation**: Smooth checkmark draw and confetti burst.
 
 ### 2. Real-Time Approval Pop-up (Director & Purchaser)
+
 - Spring slide-in modal with ambient glow when any new request or payment arrives.
 - Shows Site, Item, Quantity / Steel Grid, Requester, SLA time indicator, and attached evidence photo with tap-to-zoom.
 - **Actions**: Approve, Reject, Query / Send back with comments.
@@ -90,11 +92,13 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
 - Auto-dismisses when a PO is issued or actioned.
 
 ### 3. Advance Payment (Optional Pre-PO Step)
+
 - Linkable to approved requisitions before or alongside PO generation.
 - Capture Advance Amount, Payment Mode (NEFT/RTGS, UPI, Cheque, Cash), Bank UTR, and transfer proof receipt.
 - Automatically credited and deducted from the PO balance and final payment verification.
 
 ### 4. Purchase Order (PO) Management
+
 - Auto PO numbering (`PO-2026-0042`) and auto-filled site destination and site incharge contact details.
 - Vendor master selector with inline **+ Add New Vendor** modal (GSTIN, contact, bank account, IFSC, and past rate history).
 - Multi-item cart with base rate, GST% (0%, 5%, 12%, 18%, 28%), freight charges, and calculated totals.
@@ -102,6 +106,7 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
 - **WhatsApp Share**: One-click sharing via formatted WhatsApp message link.
 
 ### 5. Goods Receipt Note (GRN) & Lot Tracking
+
 - Cross-reference picker linking directly to open POs. Auto-fills ordered quantity and previous lots received.
 - **Vehicle Number Validation**: Strict regex verification for Indian registration plates (e.g. `CG-04-AB-1234`, `OD-15-B-9988`).
 - **Lot Tracking**: Multi-lot delivery support. Displays ordered vs received so far vs balance remaining, and automatically flags `Exact`, `Short Delivery`, or `Excess Material`.
@@ -115,6 +120,7 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
   6. Site Receipt Register Page
 
 ### 6. Payments & 3-Way Match Verification
+
 - Automatically generates a "Payment Due" task for the Purchaser upon GRN entry.
 - **Visual 3-Way Match**:
   - 1. Purchase Order Value (PO)
@@ -128,6 +134,7 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
   4. Payment marked Paid & Closed with budget update.
 
 ### 7. Executive Owner Dashboard
+
 - **Site Switcher Bar**: Site tiles (`All Sites`, `ODI`, `RJN`, `CG3`, `Kodwa`, `Narayanpur`, `+ Add Site`) with live requirement and payment count badges.
 - **Animated KPIs**: Pending Approvals, Active POs in Transit, Material Value Received, Payables Due, Today's Fleet Diesel Consumption.
 - **Inline Approvals Widget**: Allows the Director to make one-click decisions directly from the executive summary without navigating away.
@@ -144,6 +151,7 @@ Paid & Closed (Immutable Audit Log entry recorded at each stage)
 - **Export Capabilities**: One-click export to CSV / Excel and executive PDF summary.
 
 ### 8. Immutable Audit Trail
+
 - Complete tamper-proof timeline drawer recording `Who`, `When`, `From Status`, `To Status`, and `Comments` for every entity (Requirements, POs, GRNs, Payments, Sites).
 
 ---
@@ -157,7 +165,9 @@ The database schema, RLS policies, and seed data are located in the `/supabase` 
 3. **`supabase/seed.sql`**: Realistic seed dataset pre-populating the 5 active sites, item masters, vendors with past rates, sample requirements across all statuses, POs, GRNs, and payments.
 
 ### Running with Supabase
+
 Create a Supabase project and execute the SQL files in order:
+
 ```bash
 # In the Supabase SQL Editor:
 1. Run supabase/schema.sql
@@ -166,6 +176,7 @@ Create a Supabase project and execute the SQL files in order:
 ```
 
 Then add your project keys to `.env.local`:
+
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key

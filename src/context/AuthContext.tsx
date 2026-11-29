@@ -4,11 +4,13 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserProfile, UserRole } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { apiFetch } from '@/lib/api-client';
+import { dbStore } from '@/lib/db-store';
 
 interface AuthContextType {
   currentUser: UserProfile;
   switchRole: (role: UserRole) => void;
   loginWithPhone: (phone: string, otp: string, role?: UserRole, name?: string) => Promise<boolean>;
+  updateProfile: (updates: { name: string; phone: string }) => void;
   logout: () => void;
   isLoggedIn: boolean;
   demoUsers: UserProfile[];
@@ -111,6 +113,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
+  const updateProfile = (updates: { name: string; phone: string }) => {
+    const trimmedName = updates.name.trim();
+    const trimmedPhone = updates.phone.trim();
+    if (!trimmedName || trimmedPhone.replace(/\D/g, '').length < 10) return;
+
+    const updatedUser: UserProfile = {
+      ...currentUser,
+      name: trimmedName,
+      phone: trimmedPhone,
+    };
+    setCurrentUser(updatedUser);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
+    }
+    try {
+      dbStore.updateUserDetails(
+        currentUser.id,
+        { name: trimmedName, phone: trimmedPhone },
+        currentUser.id,
+        currentUser.role
+      );
+    } catch {
+      // Ignore if user only exists in session storage
+    }
+  };
+
   const logout = () => {
     setIsLoggedIn(false);
     setIsLoginModalOpen(true);
@@ -129,6 +157,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         currentUser,
         switchRole,
         loginWithPhone,
+        updateProfile,
         logout,
         isLoggedIn,
         demoUsers: DEMO_USERS,

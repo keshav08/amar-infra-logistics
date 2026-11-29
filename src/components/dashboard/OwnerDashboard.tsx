@@ -10,6 +10,7 @@ import { useCompany } from '@/context/CompanyContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate } from '@/lib/utils';
+import { downloadCsv } from '@/lib/csv-export';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
 import { SiteRequirement, PaymentRecord } from '@/types';
@@ -29,6 +30,10 @@ import {
   Calendar,
   ExternalLink,
   FileSpreadsheet,
+  Download,
+  LayoutGrid,
+  Table2,
+  AlertTriangle,
 } from 'lucide-react';
 
 const OwnerAnalyticsCharts = dynamic(
@@ -37,6 +42,10 @@ const OwnerAnalyticsCharts = dynamic(
 );
 const OwnerCreditorsTab = dynamic(
   () => import('./OwnerCreditorsTab').then((m) => m.OwnerCreditorsTab),
+  { ssr: false }
+);
+const PendingApprovalsWidget = dynamic(
+  () => import('./PendingApprovalsWidget').then((m) => m.PendingApprovalsWidget),
   { ssr: false }
 );
 
@@ -71,8 +80,11 @@ export function OwnerDashboard({
   // Three primary reorganized tabs: 'sites' | 'materials' | 'creditors'
   const [activeTab, setActiveTab] = useState<'sites' | 'materials' | 'creditors'>('sites');
 
-  // Fast Search for 13 Sites and 16 Materials
+  // Fast Search, Sorting & View Controls for Sites and Materials
   const [siteSearchQuery, setSiteSearchQuery] = useState<string>('');
+  const [siteSort, setSiteSort] = useState<'spend_desc' | 'budget_pct_desc' | 'alpha'>('spend_desc');
+  const [siteViewMode, setSiteViewMode] = useState<'grid' | 'table'>('grid');
+  const [siteBudgetFilter, setSiteBudgetFilter] = useState<'all' | 'near_over' | 'active'>('all');
   const [materialSearchQuery, setMaterialSearchQuery] = useState<string>('');
 
   // Drill-down states
@@ -96,8 +108,9 @@ export function OwnerDashboard({
     priority: 6,
   });
 
-  // PO Outstanding modal/drawer preview
+  // PO Outstanding & Inline Approvals drawer toggles
   const [showPOOutstandingView, setShowPOOutstandingView] = useState<boolean>(false);
+  const [showApprovalsDrawer, setShowApprovalsDrawer] = useState<boolean>(false);
 
   // 1. Raw Data from dbStore
   const allSites = dbStore.getSites(false);
@@ -117,9 +130,12 @@ export function OwnerDashboard({
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
 
-  // 3. Pending Approvals Calculations (payment & site approvals only)
+  // 3. Pending Approvals Calculations (payments, POs, users & sites)
   const pendingPayments = allPayments.filter((p) => p.status === 'Pending' || p.status === 'Approved');
-  const totalPendingApprovals = pendingPayments.length + pendingSites.length;
+  const pendingPOs = allPOs.filter((p) => p.status === 'Pending Approval');
+  const pendingUsers = dbStore.getPendingUsersForRole('director');
+  const totalPendingApprovals =
+    pendingPayments.length + pendingSites.length + pendingPOs.length + pendingUsers.length;
 
   // 4. Executive KPIs (Period Responsive)
   const totalCommittedPOValue = useMemo(
@@ -151,6 +167,16 @@ export function OwnerDashboard({
     () => allPOs.filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length,
     [allPOs]
   );
+
+  const deliveryRatePct =
+    totalCommittedPOValue > 0
+      ? Math.min(100, Math.round((totalDeliveredValue / totalCommittedPOValue) * 100))
+      : 0;
+
+  const settlementRatePct =
+    totalDeliveredValue > 0
+      ? Math.min(100, Math.round((totalPaidAmount / totalDeliveredValue) * 100))
+      : 0;
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {
@@ -186,17 +212,69 @@ export function OwnerDashboard({
     return approvedSites;
   }, [approvedSites]);
 
+  const siteMetricsMap = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        poCount: number;
+        spend: number;
+        challanCount: number;
+        budget: number;
+        budgetPct: number;
+      }
+    > = {};
+
+    standardSites.forEach((site) => {
+      const sitePOs = posInPeriod.filter((p) => p.site_id === site.id);
+      const siteChallans = challansInPeriod.filter((c) => c.site_to_id === site.id);
+      const spend = sitePOs.reduce((sum, p) => sum + p.grand_total, 0);
+      const budget = site.allocated_budget || 200000000;
+      const budgetPct = Math.round((spend / budget) * 100);
+      map[site.id] = {
+        poCount: sitePOs.length,
+        spend,
+        challanCount: siteChallans.length,
+        budget,
+        budgetPct,
+      };
+    });
+
+    return map;
+  }, [standardSites, posInPeriod, challansInPeriod]);
+
+  const nearOrOverBudgetCount = useMemo(
+    () => standardSites.filter((s) => (siteMetricsMap[s.id]?.budgetPct || 0) >= 85).length,
+    [standardSites, siteMetricsMap]
+  );
+
   const filteredSites = useMemo(() => {
-    if (!siteSearchQuery.trim()) return standardSites;
-    const q = siteSearchQuery.toLowerCase();
-    return standardSites.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.code.toLowerCase().includes(q) ||
-        s.state.toLowerCase().includes(q) ||
-        (s.incharge_name && s.incharge_name.toLowerCase().includes(q))
-    );
-  }, [standardSites, siteSearchQuery]);
+    let list = standardSites;
+
+    if (siteSearchQuery.trim()) {
+      const q = siteSearchQuery.toLowerCase();
+      list = list.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          s.code.toLowerCase().includes(q) ||
+          s.state.toLowerCase().includes(q) ||
+          (s.incharge_name && s.incharge_name.toLowerCase().includes(q))
+      );
+    }
+
+    if (siteBudgetFilter === 'near_over') {
+      list = list.filter((s) => (siteMetricsMap[s.id]?.budgetPct || 0) >= 85);
+    } else if (siteBudgetFilter === 'active') {
+      list = list.filter((s) => (siteMetricsMap[s.id]?.poCount || 0) > 0);
+    }
+
+    return [...list].sort((a, b) => {
+      const ma = siteMetricsMap[a.id] || { spend: 0, budgetPct: 0 };
+      const mb = siteMetricsMap[b.id] || { spend: 0, budgetPct: 0 };
+      if (siteSort === 'budget_pct_desc') return mb.budgetPct - ma.budgetPct;
+      if (siteSort === 'alpha') return a.name.localeCompare(b.name);
+      return mb.spend - ma.spend;
+    });
+  }, [standardSites, siteSearchQuery, siteBudgetFilter, siteSort, siteMetricsMap]);
 
   // Drilldown Site Data
   const drilldownSite = useMemo(
@@ -419,59 +497,87 @@ export function OwnerDashboard({
           </div>
         </div>
 
-        {/* Executive KPI Summary Cards */}
+        {/* Executive KPI Summary Cards (Interactive Drill-Through) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-5">
-          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-blue-500/80 transition-colors hover:border-blue-500/50">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('pos')}
+            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-blue-500/80 transition-all hover:border-blue-500/50 hover:shadow-sm cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>Total Committed (POs)</span>
-              <FileSpreadsheet className="w-4 h-4 text-blue-500" />
+              <FileSpreadsheet className="w-4 h-4 text-blue-500 group-hover:scale-110 transition-transform" />
             </div>
             <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalCommittedPOValue, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {posInPeriod.length} Purchase Orders in period
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex items-center justify-between gap-1">
+              <span>{posInPeriod.length} POs in period</span>
+              <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                {standardSites.length} Sites
+              </span>
             </div>
-          </div>
+          </button>
 
-          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-emerald-500/80 transition-colors hover:border-emerald-500/50">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('grn')}
+            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-emerald-500/80 transition-all hover:border-emerald-500/50 hover:shadow-sm cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>Material Received</span>
-              <Package className="w-4 h-4 text-emerald-500" />
+              <Package className="w-4 h-4 text-emerald-500 group-hover:scale-110 transition-transform" />
             </div>
             <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalDeliveredValue, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {challansInPeriod.length} verified site deliveries
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex items-center justify-between gap-1">
+              <span>{challansInPeriod.length} verified deliveries</span>
+              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                {deliveryRatePct}% fulfilled
+              </span>
             </div>
-          </div>
+          </button>
 
-          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-teal-500/80 transition-colors hover:border-teal-500/50">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('payments')}
+            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-teal-500/80 transition-all hover:border-teal-500/50 hover:shadow-sm cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>Payments Settled</span>
-              <CreditCard className="w-4 h-4 text-teal-500" />
+              <CreditCard className="w-4 h-4 text-teal-500 group-hover:scale-110 transition-transform" />
             </div>
             <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalPaidAmount, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {paymentsInPeriod.filter((p) => p.status === 'Paid').length} paid vendor transactions
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex items-center justify-between gap-1">
+              <span>{paymentsInPeriod.filter((p) => p.status === 'Paid').length} paid txns</span>
+              <span className="text-[10px] font-bold text-teal-600 dark:text-teal-400">
+                {settlementRatePct}% settled
+              </span>
             </div>
-          </div>
+          </button>
 
-          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-amber-500/80 transition-colors hover:border-amber-500/50">
+          <button
+            type="button"
+            onClick={() => setActiveTab('creditors')}
+            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-amber-500/80 transition-all hover:border-amber-500/50 hover:shadow-sm cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
               <span>O/S Creditors (Payable)</span>
-              <Clock className="w-4 h-4 text-amber-500" />
+              <Clock className="w-4 h-4 text-amber-500 group-hover:scale-110 transition-transform" />
             </div>
             <div className="text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1.5 tabular-nums tracking-tight">
               {formatINR(totalOutstandingPayables, true)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              3-Way Match verified payables
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center justify-between gap-1">
+              <span>3-Way Match payables</span>
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                View Ledger →
+              </span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -480,7 +586,7 @@ export function OwnerDashboard({
       {/* ======================================================== */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {/* Pending Approvals Strip */}
-        <div className="bg-white dark:bg-[#0F1D33] border border-amber-500/25 dark:border-amber-500/20 rounded-2xl p-3.5 shadow-sm flex items-center justify-between">
+        <div className="bg-white dark:bg-[#0F1D33] border border-amber-500/25 dark:border-amber-500/20 rounded-2xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
               <Clock className="w-4 h-4" />
@@ -495,28 +601,56 @@ export function OwnerDashboard({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {pendingPayments.length} Payables
+                {pendingPayments.length} Payables • {pendingPOs.length} POs • {pendingUsers.length} Users
                 {pendingSites.length > 0 ? ` • ${pendingSites.length} Sites` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {pendingUsers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('users')}
+                className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-all cursor-pointer"
+              >
+                Users ({pendingUsers.length})
+              </button>
+            )}
+            {pendingPOs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('pos')}
+                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all cursor-pointer"
+              >
+                POs ({pendingPOs.length})
+              </button>
+            )}
             {pendingPayments.length > 0 && (
               <button
                 type="button"
                 onClick={() => onNavigateTab('payments')}
-                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-all"
+                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-all cursor-pointer"
               >
-                Payables
+                Payables ({pendingPayments.length})
               </button>
             )}
             {pendingSites.length > 0 && (
               <button
+                type="button"
                 onClick={onOpenAddSite}
-                className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-all"
+                className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold transition-all cursor-pointer"
               >
                 Sites ({pendingSites.length})
+              </button>
+            )}
+            {totalPendingApprovals > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowApprovalsDrawer((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#162744] dark:hover:bg-[#22365A] text-slate-900 dark:text-slate-100 text-xs font-bold transition-all cursor-pointer"
+              >
+                {showApprovalsDrawer ? 'Hide' : 'Review'}
               </button>
             )}
           </div>
@@ -552,6 +686,20 @@ export function OwnerDashboard({
           </button>
         </div>
       </div>
+
+      {/* Inline Pending Approvals Drawer */}
+      {showApprovalsDrawer && (
+        <motion.div
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: 'auto' }}
+        >
+          <PendingApprovalsWidget
+            onOpenRequirement={_onOpenRequirementPopup}
+            onOpenPayment={_onOpenPaymentPopup}
+            onOpenAddSite={onOpenAddSite}
+          />
+        </motion.div>
+      )}
 
       {/* PO Outstanding View Expansion Drawer */}
       {showPOOutstandingView && (
@@ -685,8 +833,8 @@ export function OwnerDashboard({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="relative w-full sm:w-64">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-56">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                     <input
                       type="text"
@@ -704,9 +852,52 @@ export function OwnerDashboard({
                       </button>
                     )}
                   </div>
+
+                  <select
+                    aria-label="Sort sites"
+                    value={siteSort}
+                    onChange={(e) =>
+                      setSiteSort(e.target.value as 'spend_desc' | 'budget_pct_desc' | 'alpha')
+                    }
+                    className="h-9 px-2.5 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500 cursor-pointer"
+                  >
+                    <option value="spend_desc">Sort: Highest Spend</option>
+                    <option value="budget_pct_desc">Sort: Budget % Used</option>
+                    <option value="alpha">Sort: Name (A–Z)</option>
+                  </select>
+
+                  <div className="inline-flex rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-0.5">
+                    <button
+                      type="button"
+                      aria-label="Grid view"
+                      aria-pressed={siteViewMode === 'grid'}
+                      onClick={() => setSiteViewMode('grid')}
+                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                        siteViewMode === 'grid'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <LayoutGrid className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Table view"
+                      aria-pressed={siteViewMode === 'table'}
+                      onClick={() => setSiteViewMode('table')}
+                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                        siteViewMode === 'table'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <Table2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
                   <button
                     onClick={onOpenAddSite}
-                    className="h-9 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-all shrink-0 flex items-center gap-1 shadow-sm"
+                    className="h-9 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-all shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Site</span>
@@ -714,28 +905,143 @@ export function OwnerDashboard({
                 </div>
               </div>
 
-              {/* Site Tiles Grid */}
+              {/* Budget & Activity Filter Pills */}
+              <div className="flex flex-wrap items-center gap-1.5 mb-4">
+                {(
+                  [
+                    { key: 'all', label: `All Sites (${standardSites.length})` },
+                    { key: 'active', label: 'Active POs in Period' },
+                    {
+                      key: 'near_over',
+                      label: `Near / Over Budget (${nearOrOverBudgetCount})`,
+                    },
+                  ] as const
+                ).map((pill) => {
+                  const active = siteBudgetFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => setSiteBudgetFilter(pill.key)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                        active
+                          ? 'bg-teal-600 text-white shadow-xs'
+                          : 'bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-slate-600 dark:text-slate-300 hover:border-teal-500/50'
+                      }`}
+                    >
+                      {pill.key === 'near_over' && nearOrOverBudgetCount > 0 && (
+                        <AlertTriangle className="w-3 h-3 text-amber-400" />
+                      )}
+                      <span>{pill.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Site Table View or Tiles Grid */}
+              {siteViewMode === 'table' && filteredSites.length > 0 ? (
+                <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <th className="p-3.5">Site</th>
+                          <th className="p-3.5">Incharge</th>
+                          <th className="p-3.5">POs</th>
+                          <th className="p-3.5">Deliveries</th>
+                          <th className="p-3.5">Period Spend</th>
+                          <th className="p-3.5">Budget Used</th>
+                          <th className="p-3.5 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                        {filteredSites.map((site) => {
+                          const m = siteMetricsMap[site.id] || {
+                            poCount: 0,
+                            spend: 0,
+                            challanCount: 0,
+                            budget: 200000000,
+                            budgetPct: 0,
+                          };
+                          const isOver = m.budgetPct >= 100;
+                          const isNear = m.budgetPct >= 85 && m.budgetPct < 100;
+                          return (
+                            <tr
+                              key={site.id}
+                              onClick={() => setSelectedSiteDrilldown(site.id)}
+                              className="hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors cursor-pointer"
+                            >
+                              <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
+                                <span className="inline-block px-2 py-0.5 rounded bg-teal-500/10 text-teal-600 dark:text-teal-400 font-mono text-[10px] mr-2">
+                                  {site.code}
+                                </span>
+                                {site.name}
+                              </td>
+                              <td className="p-3.5 text-slate-600 dark:text-slate-300">
+                                {site.incharge_name || '—'}
+                              </td>
+                              <td className="p-3.5 font-mono font-bold">{m.poCount}</td>
+                              <td className="p-3.5 font-mono">{m.challanCount}</td>
+                              <td className="p-3.5 font-black text-slate-900 dark:text-white">
+                                {formatINR(m.spend, true)}
+                              </td>
+                              <td className="p-3.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    isOver
+                                      ? 'status-chip-rejected'
+                                      : isNear
+                                        ? 'status-chip-pending'
+                                        : 'status-chip-approved'
+                                  }`}
+                                >
+                                  {m.budgetPct}% of {formatINR(m.budget, true)}
+                                </span>
+                              </td>
+                              <td className="p-3.5 text-right">
+                                <span className="text-teal-600 dark:text-teal-400 font-bold">
+                                  Drill Down →
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredSites.length === 0 ? (
                   <div className="col-span-full p-8 text-center bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl space-y-2">
                     <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      No project sites match &quot;{siteSearchQuery}&quot;
+                      No project sites match the current filter
                     </p>
                     <button
-                      onClick={() => setSiteSearchQuery('')}
+                      onClick={() => {
+                        setSiteSearchQuery('');
+                        setSiteBudgetFilter('all');
+                      }}
                       className="text-xs font-bold text-teal-600 hover:underline"
                     >
-                      Clear search filter
+                      Reset site filters
                     </button>
                   </div>
                 ) : (
                   filteredSites.map((site) => {
-                  const sitePOs = posInPeriod.filter((p) => p.site_id === site.id);
-                  const siteChallans = challansInPeriod.filter((c) => c.site_to_id === site.id);
-                  const siteSpend = sitePOs.reduce((acc, p) => acc + p.grand_total, 0);
-                  const budget = site.allocated_budget || 200000000;
-                  const pct = Math.min(100, Math.round((siteSpend / budget) * 100));
+                  const m = siteMetricsMap[site.id] || {
+                    poCount: 0,
+                    spend: 0,
+                    challanCount: 0,
+                    budget: 200000000,
+                    budgetPct: 0,
+                  };
+                  const sitePOsCount = m.poCount;
+                  const siteChallansCount = m.challanCount;
+                  const siteSpend = m.spend;
+                  const budget = m.budget;
+                  const pct = Math.min(100, m.budgetPct);
 
                   return (
                     <div
@@ -804,7 +1110,7 @@ export function OwnerDashboard({
 
                       <div className="flex items-center justify-between pt-4 mt-3 border-t border-slate-100 dark:border-[#22365A]/60 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">
-                          {sitePOs.length} POs • {siteChallans.length} Challans
+                          {sitePOsCount} POs • {siteChallansCount} Challans
                         </span>
                         <div className="flex items-center gap-1 font-bold text-teal-600 dark:text-teal-400 group-hover:translate-x-1 transition-transform">
                           <span>Item Breakdown</span>
@@ -840,6 +1146,7 @@ export function OwnerDashboard({
                   </p>
                 </div>
               </div>
+              )}
             </div>
           ) : (
             /* Site Item Breakdown Drill-Down View */
@@ -919,6 +1226,31 @@ export function OwnerDashboard({
                     <option value="Sand">Sand</option>
                     <option value="Miscellaneous">Miscellaneous</option>
                   </select>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        `site-breakdown-${drilldownSite?.code || 'site'}`,
+                        ['Item', 'Category', 'Quantity', 'Unit', 'Avg Rate', 'Total Spend', 'POs', 'Challans', 'Last Delivery'],
+                        filteredSiteItems.map((i) => [
+                          i.name,
+                          i.category,
+                          i.quantity,
+                          i.unit,
+                          i.rateAvg,
+                          i.amount,
+                          i.pos.join('; '),
+                          i.challans.join('; '),
+                          formatDate(i.lastDate),
+                        ])
+                      )
+                    }
+                    className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </button>
                 </div>
               </div>
 
@@ -1196,13 +1528,36 @@ export function OwnerDashboard({
 
               {/* Site Split Table */}
               <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
-                <div className="p-4 border-b border-slate-200 dark:border-[#22365A] flex items-center justify-between">
+                <div className="p-4 border-b border-slate-200 dark:border-[#22365A] flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     Split By Construction Site
                   </h3>
-                  <span className="text-xs text-slate-500 font-mono">
-                    {drilldownMaterialData?.siteSplit.length} Project Sites Active
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-500 font-mono">
+                      {drilldownMaterialData?.siteSplit.length} Project Sites Active
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          `material-split-${drilldownMaterialData?.category || 'material'}`,
+                          ['Site Code', 'Site Name', 'Quantity', 'Unit', 'Total Spend', 'Share %'],
+                          (drilldownMaterialData?.siteSplit || []).map((s) => [
+                            s.siteCode,
+                            s.siteName,
+                            s.qty,
+                            drilldownMaterialData?.unit || '',
+                            s.spend,
+                            `${s.sharePct}%`,
+                          ])
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Export CSV</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -1300,8 +1655,13 @@ export function OwnerDashboard({
         isDark={isDark}
         standardSites={standardSites}
         posInPeriod={posInPeriod}
+        paymentsInPeriod={paymentsInPeriod}
         materialAggregates={materialAggregates}
         chartColors={chartColors}
+        onSelectSite={(siteId) => {
+          setActiveTab('sites');
+          setSelectedSiteDrilldown(siteId);
+        }}
       />
     </div>
   );

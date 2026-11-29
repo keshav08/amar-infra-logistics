@@ -9,6 +9,7 @@ const VALID_TABS = new Set<ActiveTab>([
   'grn',
   'invoice',
   'payments',
+  'users',
 ]);
 
 export function isValidTab(tab: string | null | undefined): tab is ActiveTab {

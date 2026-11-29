@@ -1887,6 +1887,60 @@ class DatabaseStore {
     return user;
   }
 
+  public updateUserRole(
+    userId: string,
+    newRole: UserRole,
+    actorName: string,
+    actorRole: UserRole
+  ): UserProfile | undefined {
+    this.init();
+    if (actorRole !== 'director') {
+      throw new Error('Only Admin (Director) can change user roles.');
+    }
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return undefined;
+
+    user.role = newRole;
+    user.approved_by_name = actorName;
+    user.approved_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.notify();
+    return user;
+  }
+
+  public updateUserDetails(
+    userId: string,
+    updates: { name?: string; phone?: string },
+    actorId: string,
+    actorRole: UserRole
+  ): UserProfile | undefined {
+    this.init();
+    if (actorRole !== 'director' && actorId !== userId) {
+      throw new Error('Only Admin (Director) or the account owner can edit profile details.');
+    }
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return undefined;
+
+    if (updates.name !== undefined) {
+      const trimmedName = updates.name.trim();
+      if (!trimmedName) {
+        throw new Error('Name cannot be empty.');
+      }
+      user.name = trimmedName;
+    }
+    if (updates.phone !== undefined) {
+      const trimmedPhone = updates.phone.trim();
+      if (trimmedPhone.replace(/\D/g, '').length < 10) {
+        throw new Error('Please enter a valid 10-digit contact number.');
+      }
+      user.phone = trimmedPhone;
+    }
+
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.notify();
+    return user;
+  }
+
   public verifyUserLogin(phone: string, role: UserRole, pin: string): {
     ok: boolean;
     reason?: 'NOT_FOUND' | 'INVALID_PIN' | 'PENDING_APPROVAL' | 'REJECTED';

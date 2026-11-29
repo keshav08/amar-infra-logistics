@@ -64,6 +64,7 @@ export const translations = {
     nav_grn: 'Goods Receipt (GRN)',
     nav_invoice: 'Upload Invoice',
     nav_payments: 'Payments',
+    nav_users: 'Users',
     nav_consumption: 'Consumption & Stock',
 
     // Requirement Form
@@ -271,6 +272,7 @@ export const translations = {
     nav_grn: 'माल प्राप्ति (GRN)',
     nav_invoice: 'बिल अपलोड',
     nav_payments: 'भुगतान (Payments)',
+    nav_users: 'यूज़र्स (Users)',
     nav_consumption: 'स्टॉक व खपत',
 
     // Requirement Form
