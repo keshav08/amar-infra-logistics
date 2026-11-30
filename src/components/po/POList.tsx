@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { PurchaseOrder, POStatus } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { isPOVisibleToUser } from '@/lib/access-scope';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
@@ -77,7 +78,10 @@ export function POList({
     };
   }, [highlightedPOId, onClearHighlight]);
 
-  const allPOs = dbStore.getPOs(selectedSiteId);
+  const allUsers = dbStore.getUsers();
+  const allPOs = dbStore
+    .getPOs(selectedSiteId)
+    .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
   const allChallans = dbStore.getChallans();
 
   const pendingApprovalPOs = allPOs.filter((po) => po.status === 'Pending Approval');

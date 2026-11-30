@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { GoodsReceiptNote } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { isGRNVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { formatDateTime, playChime } from '@/lib/utils';
@@ -44,8 +45,11 @@ export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
     priority: 15,
   });
 
-  const allGRNs = dbStore.getGRNs(selectedSiteId);
+  const allUsers = dbStore.getUsers();
   const allPOs = dbStore.getPOs();
+  const allGRNs = dbStore
+    .getGRNs(selectedSiteId)
+    .filter((grn) => isGRNVisibleToUser(grn, currentUser, allUsers, allPOs));
   const allChallans = dbStore.getChallans();
   const allRequirements = dbStore.getRequirements();
 

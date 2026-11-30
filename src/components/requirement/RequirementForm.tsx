@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { compressAndWatermarkImage, playChime } from '@/lib/utils';
@@ -95,7 +96,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     return dbStore.subscribe(() => setTick((v) => v + 1));
   }, []);
 
-  const sites = dbStore.getSites(true);
+  const sites = dbStore.getSites(true).filter((s) => isSiteVisibleToUser(s.id, currentUser));
   const itemsMaster = dbStore.getItems();
 
   // Dynamically ensure every site's designated incharge/contact person is registered as a Project Manager

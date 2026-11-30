@@ -1888,6 +1888,10 @@ class DatabaseStore {
     phone: string;
     role: UserRole;
     pin: string;
+    assigned_site_ids?: string[];
+    assigned_materials?: string[];
+    reports_to_head_id?: string;
+    reports_to_head_name?: string;
   }): UserProfile {
     this.init();
     const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
@@ -1903,6 +1907,11 @@ class DatabaseStore {
         existing.account_status = input.role === 'director' ? 'Approved' : 'Pending';
         existing.approved_by_name = input.role === 'director' ? 'System Admin' : undefined;
         existing.approved_at = input.role === 'director' ? now : undefined;
+        existing.assigned_site_ids = input.assigned_site_ids;
+        existing.site_id = input.assigned_site_ids?.[0];
+        existing.assigned_materials = input.assigned_materials;
+        existing.reports_to_head_id = input.reports_to_head_id;
+        existing.reports_to_head_name = input.reports_to_head_name;
         existing.updated_at = now;
         this.save(STORAGE_KEYS.USERS, this.users);
         this.notify();
@@ -1912,7 +1921,7 @@ class DatabaseStore {
 
     const isDirector = input.role === 'director';
     const newUser: UserProfile = {
-      id: `user-${Date.now()}`,
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: input.name.trim(),
       phone: input.phone.trim(),
       role: input.role,
@@ -1920,6 +1929,11 @@ class DatabaseStore {
       account_status: isDirector ? 'Approved' : 'Pending',
       approved_by_name: isDirector ? 'System Admin' : undefined,
       approved_at: isDirector ? now : undefined,
+      assigned_site_ids: input.assigned_site_ids,
+      site_id: input.assigned_site_ids?.[0],
+      assigned_materials: input.assigned_materials,
+      reports_to_head_id: input.reports_to_head_id,
+      reports_to_head_name: input.reports_to_head_name,
       updated_at: now,
     };
 
@@ -2008,6 +2022,36 @@ class DatabaseStore {
     user.role = newRole;
     user.approved_by_name = actorName;
     user.approved_at = new Date().toISOString();
+    user.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.notify();
+    return user;
+  }
+
+  public updateUserScope(
+    userId: string,
+    scope: {
+      assigned_site_ids?: string[];
+      assigned_materials?: string[];
+      reports_to_head_id?: string;
+      reports_to_head_name?: string;
+    }
+  ): UserProfile | undefined {
+    this.init();
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return undefined;
+
+    if (scope.assigned_site_ids !== undefined) {
+      user.assigned_site_ids = scope.assigned_site_ids;
+      user.site_id = scope.assigned_site_ids[0];
+    }
+    if (scope.assigned_materials !== undefined) {
+      user.assigned_materials = scope.assigned_materials;
+    }
+    if (scope.reports_to_head_id !== undefined) {
+      user.reports_to_head_id = scope.reports_to_head_id;
+      user.reports_to_head_name = scope.reports_to_head_name;
+    }
     user.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();

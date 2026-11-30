@@ -48,8 +48,7 @@ function main() {
       env: {
         ...process.env,
         STATIC_EXPORT: 'true',
-        NEXT_PUBLIC_API_BASE_URL:
-          process.env.NEXT_PUBLIC_API_BASE_URL || 'https://amar-infra-logistics.vercel.app',
+        NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL || '',
         ...(envDatabaseUrl ? { NEXT_PUBLIC_NEON_DATABASE_URL: envDatabaseUrl } : {}),
       },
     });

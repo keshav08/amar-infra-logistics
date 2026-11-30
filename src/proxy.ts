@@ -4,7 +4,6 @@ import type { NextRequest } from 'next/server';
 const ALLOWED_ORIGINS = new Set([
   'https://amar-infra-ltd.web.app',
   'https://amar-infra-ltd.firebaseapp.com',
-  'https://amar-infra-logistics.vercel.app',
   'http://localhost:3000',
   'http://localhost:3005',
   'http://localhost:5000',

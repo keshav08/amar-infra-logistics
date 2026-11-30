@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { SiteRequirement, RequirementStatus, PurchaseOrder } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { isRequirementVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
@@ -57,8 +58,11 @@ export function RequirementList({
     const s = new Set(prev); if (s.has(id)) s.delete(id); else s.add(id); return s;
   });
 
-  // Re-read requirements from dbStore
-  const allRequirements = dbStore.getRequirements(selectedSiteId);
+  // Re-read requirements from dbStore (segregated by user's site & material ownership)
+  const allUsers = dbStore.getUsers();
+  const allRequirements = dbStore
+    .getRequirements(selectedSiteId)
+    .filter((req) => isRequirementVisibleToUser(req, currentUser, allUsers));
 
   const getLifecycleBadge = (req: SiteRequirement) => {
     const allPOs = dbStore.getPOs();

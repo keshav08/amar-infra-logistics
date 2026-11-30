@@ -12,8 +12,12 @@ export interface UserProfile {
   account_status?: 'Approved' | 'Pending' | 'Rejected';
   approved_by_name?: string;
   approved_at?: string;
-  site_id?: string; // If site_engineer, restricted to specific site or 'all'
+  site_id?: string; // If site_engineer, primary site or 'all'
   site_name?: string;
+  assigned_site_ids?: string[]; // Sites this Site Engineer is incharge of
+  assigned_materials?: string[]; // Material categories this Purchase Head manages
+  reports_to_head_id?: string; // Purchase Head ID this Purchase Associate works under
+  reports_to_head_name?: string; // Purchase Head display name
   avatar?: string;
   updated_at?: string;
 }

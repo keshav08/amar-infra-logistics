@@ -3,6 +3,12 @@
 import React, { useState } from 'react';
 import { PurchaseOrder, ChallanLine, GRNAttachments, AttachmentTimestamps } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import {
+  isSiteVisibleToUser,
+  isPOVisibleToUser,
+  isChallanVisibleToUser,
+  isRequirementVisibleToUser,
+} from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
@@ -40,7 +46,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
 
-  const sites = dbStore.getSites();
+  const allUsers = dbStore.getUsers();
+  const sites = dbStore.getSites().filter((s) => isSiteVisibleToUser(s.id, currentUser));
   const allPOs = dbStore
     .getPOs()
     .filter(
@@ -48,9 +55,12 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
         p.status !== 'Pending Approval' &&
         p.status !== 'Received' &&
         p.status !== 'Cancelled' &&
-        p.challan_required !== false
+        p.challan_required !== false &&
+        isPOVisibleToUser(p, currentUser, allUsers)
     );
-  const allChallans = dbStore.getChallans();
+  const allChallans = dbStore
+    .getChallans()
+    .filter((c) => isChallanVisibleToUser(c, currentUser));
 
   // PO Reference selection
   const [selectedPOId, setSelectedPOId] = useState<string>(
@@ -60,7 +70,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const isInHouseReqSelection = selectedPOId.startsWith('req:');
   const approvedInHouseReqs = dbStore
     .getRequirements()
-    .filter((r) => r.status === 'Approved' && !r.po_id && isInHouseStoreCategory(r.item_category));
+    .filter(
+      (r) =>
+        r.status === 'Approved' &&
+        !r.po_id &&
+        isInHouseStoreCategory(r.item_category) &&
+        isRequirementVisibleToUser(r, currentUser, allUsers)
+    );
   const activeInHouseReq = isInHouseReqSelection
     ? approvedInHouseReqs.find((r) => r.id === selectedPOId.slice(4))
     : undefined;

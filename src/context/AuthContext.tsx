@@ -6,10 +6,23 @@ import { DEMO_USERS } from '@/lib/seed-data';
 import { apiFetch } from '@/lib/api-client';
 import { dbStore } from '@/lib/db-store';
 
+interface LoginScopeOptions {
+  assigned_site_ids?: string[];
+  assigned_materials?: string[];
+  reports_to_head_id?: string;
+  reports_to_head_name?: string;
+}
+
 interface AuthContextType {
   currentUser: UserProfile;
   switchRole: (role: UserRole) => void;
-  loginWithPhone: (phone: string, otp: string, role?: UserRole, name?: string) => Promise<boolean>;
+  loginWithPhone: (
+    phone: string,
+    otp: string,
+    role?: UserRole,
+    name?: string,
+    scope?: LoginScopeOptions
+  ) => Promise<boolean>;
   updateProfile: (updates: { name: string; phone: string }) => void;
   logout: () => void;
   isLoggedIn: boolean;
@@ -67,9 +80,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone: string,
     otp: string,
     role?: UserRole,
-    name?: string
+    name?: string,
+    scope?: LoginScopeOptions
   ): Promise<boolean> => {
     if (!otp || otp.trim().length < 4) return false;
+
+    const applyScope = (base: UserProfile): UserProfile => {
+      const merged: UserProfile = {
+        ...base,
+        name: name?.trim() || base.name,
+        account_status: 'Approved',
+      };
+      if (scope?.assigned_site_ids) {
+        merged.assigned_site_ids = scope.assigned_site_ids;
+        merged.site_id = scope.assigned_site_ids[0] || merged.site_id;
+      }
+      if (scope?.assigned_materials) {
+        merged.assigned_materials = scope.assigned_materials;
+      }
+      if (scope?.reports_to_head_id !== undefined) {
+        merged.reports_to_head_id = scope.reports_to_head_id;
+        merged.reports_to_head_name = scope.reports_to_head_name;
+      }
+      return merged;
+    };
 
     try {
       const res = await apiFetch('/api/auth/session', {
@@ -81,11 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const json = await res.json();
         if (json?.user) {
-          const resolvedUser: UserProfile = {
-            ...json.user,
-            name: name?.trim() || json.user.name,
-            account_status: 'Approved',
-          };
+          const resolvedUser = applyScope(json.user as UserProfile);
           setCurrentUser(resolvedUser);
           setIsLoggedIn(true);
           setIsLoginModalOpen(false);
@@ -98,14 +128,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const cleanDigits = phone.replace(/[^0-9]/g, '');
-    const fallbackUser: UserProfile = {
+    const matchedBase: UserProfile = {
       ...(DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits.slice(-10))) ||
         (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
         DEMO_USERS[0]),
       name: name?.trim() || DEMO_USERS[0].name,
       role: role || DEMO_USERS[0].role,
-      account_status: 'Approved',
     };
+    const fallbackUser = applyScope(matchedBase);
     setCurrentUser(fallbackUser);
     setIsLoggedIn(true);
     setIsLoginModalOpen(false);

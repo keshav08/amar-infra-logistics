@@ -4,8 +4,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
+import { CORE_MATERIAL_CATEGORIES } from '@/lib/access-scope';
 import { playChime } from '@/lib/utils';
-import { UserRole } from '@/types';
+import { UserRole, SiteMaster, UserProfile } from '@/types';
 import {
   User,
   Phone,
@@ -24,6 +25,8 @@ import {
   Crown,
   Clock,
   CheckCircle2,
+  Building2,
+  Package,
 } from 'lucide-react';
 
 const ROLE_OPTIONS: {
@@ -80,6 +83,12 @@ export function LoginModal({ variant }: LoginModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pendingNotice, setPendingNotice] = useState<string>('');
+  const [assignedSiteIds, setAssignedSiteIds] = useState<string[]>([]);
+  const [assignedMaterials, setAssignedMaterials] = useState<string[]>([]);
+  const [reportsToHeadId, setReportsToHeadId] = useState<string>('');
+  const [availableSites, setAvailableSites] = useState<SiteMaster[]>([]);
+  const [availableMaterials, setAvailableMaterials] = useState<string[]>(CORE_MATERIAL_CATEGORIES);
+  const [purchaseHeads, setPurchaseHeads] = useState<UserProfile[]>([]);
   const pinRefs = [
     useRef<HTMLInputElement>(null),
     useRef<HTMLInputElement>(null),
@@ -91,7 +100,23 @@ export function LoginModal({ variant }: LoginModalProps) {
   const effectiveVariant = variant ?? (isLoggedIn ? 'modal' : 'page');
 
   useEffect(() => {
-    void dbStore.hydrateUsersFromNeon();
+    const syncLists = () => {
+      setAvailableSites(dbStore.getSites(true));
+      const itemCats = dbStore.getItems().map((i) => i.category).filter(Boolean);
+      setAvailableMaterials(Array.from(new Set([...CORE_MATERIAL_CATEGORIES, ...itemCats])));
+      setPurchaseHeads(
+        dbStore
+          .getUsers()
+          .filter((u) => u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved')
+      );
+    };
+    const t = setTimeout(syncLists, 0);
+    const unsub = dbStore.subscribe(syncLists);
+    void dbStore.hydrateUsersFromNeon().then(syncLists);
+    return () => {
+      clearTimeout(t);
+      unsub();
+    };
   }, []);
 
   useModalDismiss({
@@ -138,7 +163,7 @@ export function LoginModal({ variant }: LoginModalProps) {
   const handleFillDemo = (u: (typeof demoUsers)[number]) => {
     setMode('login');
     setName(u.name);
-    setPhone(u.phone);
+    setPhone(u.phone.replace(/\D/g, '').slice(-10));
     setSelectedRole(u.role);
     setPinDigits(['1', '2', '3', '4']);
     setError('');
@@ -165,7 +190,7 @@ export function LoginModal({ variant }: LoginModalProps) {
       setError('Please enter your full name.');
       return;
     }
-    if (phone.replace(/\D/g, '').length < 10) {
+    if (phone.replace(/\D/g, '').length !== 10) {
       setError('Please enter a valid 10-digit contact number.');
       return;
     }
@@ -173,6 +198,32 @@ export function LoginModal({ variant }: LoginModalProps) {
       setError('Please enter your 4-digit PIN.');
       return;
     }
+    if (selectedRole === 'site_engineer' && assignedSiteIds.length === 0) {
+      setError('Please select at least one site you are incharge of.');
+      return;
+    }
+    if (selectedRole === 'purchase_head' && assignedMaterials.length === 0) {
+      setError('Please select at least one material category you head.');
+      return;
+    }
+    if (selectedRole === 'purchaser' && purchaseHeads.length > 0 && !reportsToHeadId) {
+      setError('Please select the Purchase Head you work under.');
+      return;
+    }
+
+    const selectedHead = purchaseHeads.find((h) => h.id === reportsToHeadId);
+    const roleScope =
+      selectedRole === 'site_engineer'
+        ? { assigned_site_ids: assignedSiteIds }
+        : selectedRole === 'purchase_head'
+          ? { assigned_materials: assignedMaterials }
+          : selectedRole === 'purchaser' && selectedHead
+            ? {
+                reports_to_head_id: selectedHead.id,
+                reports_to_head_name: selectedHead.name,
+                assigned_materials: selectedHead.assigned_materials,
+              }
+            : {};
 
     setLoading(true);
     try {
@@ -184,6 +235,7 @@ export function LoginModal({ variant }: LoginModalProps) {
           phone: phone.trim(),
           role: selectedRole,
           pin,
+          ...roleScope,
         });
         await dbStore.pushCollectionToNeon('siteprocure_users', dbStore.getUsers());
 
@@ -206,7 +258,7 @@ export function LoginModal({ variant }: LoginModalProps) {
           setError('An approved account already exists for this number & role. Sign in with your PIN.');
           return;
         }
-        await loginWithPhone(created.phone, pin, created.role, created.name);
+        await loginWithPhone(created.phone, pin, created.role, created.name, roleScope);
         return;
       }
 
@@ -234,8 +286,19 @@ export function LoginModal({ variant }: LoginModalProps) {
         return;
       }
 
+      if (check.user) {
+        dbStore.updateUserScope(check.user.id, roleScope);
+        void dbStore.pushCollectionToNeon('siteprocure_users', dbStore.getUsers());
+      }
+
       playChime('approve');
-      const ok = await loginWithPhone(phone, pin, selectedRole, name.trim() || check.user?.name);
+      const ok = await loginWithPhone(
+        phone,
+        pin,
+        selectedRole,
+        name.trim() || check.user?.name,
+        roleScope
+      );
       if (!ok) {
         setError('Unable to start session. Please verify your PIN.');
       }
@@ -338,10 +401,13 @@ export function LoginModal({ variant }: LoginModalProps) {
             <input
               id="login-contact-phone"
               type="tel"
+              inputMode="numeric"
+              maxLength={10}
+              pattern="[0-9]{10}"
               autoComplete="tel"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+91 98261 00001"
+              onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+              placeholder="9826100001"
               className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 font-mono placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all"
               required
             />
@@ -401,6 +467,150 @@ export function LoginModal({ variant }: LoginModalProps) {
           })}
         </div>
       </div>
+
+      {/* Role-Based Ownership & Segregation Picker */}
+      {selectedRole === 'site_engineer' && (
+        <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 text-teal-500" />
+              <span>
+                Sites Incharge Of <span className="text-rose-500">*</span>
+              </span>
+            </label>
+            <span className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">
+              {assignedSiteIds.length} selected
+            </span>
+          </div>
+          <div className="max-h-32 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5">
+            {availableSites.map((site) => {
+              const checked = assignedSiteIds.includes(site.id);
+              return (
+                <button
+                  key={site.id}
+                  type="button"
+                  aria-pressed={checked}
+                  onClick={() => {
+                    setAssignedSiteIds((prev) =>
+                      prev.includes(site.id)
+                        ? prev.filter((id) => id !== site.id)
+                        : [...prev, site.id]
+                    );
+                    setError('');
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl border text-left text-[11px] font-semibold flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                    checked
+                      ? 'border-teal-500 bg-teal-500/15 text-teal-700 dark:text-teal-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <span className="truncate">
+                    <strong className="font-mono mr-1">{site.code}</strong>
+                    {site.name}
+                  </span>
+                  {checked && <CheckCircle2 className="w-3.5 h-3.5 text-teal-500 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {selectedRole === 'purchase_head' && (
+        <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Package className="w-3.5 h-3.5 text-teal-500" />
+              <span>
+                Materials Head Of <span className="text-rose-500">*</span>
+              </span>
+            </label>
+            <span className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">
+              {assignedMaterials.length} selected
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {availableMaterials.map((cat) => {
+              const checked = assignedMaterials.includes(cat);
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={checked}
+                  onClick={() => {
+                    setAssignedMaterials((prev) =>
+                      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+                    );
+                    setError('');
+                  }}
+                  className={`px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                    checked
+                      ? 'border-teal-500 bg-teal-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <span>{cat}</span>
+                  {checked && <CheckCircle2 className="w-3 h-3" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {selectedRole === 'purchaser' && (
+        <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
+          <label
+            htmlFor="login-purchase-head"
+            className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+          >
+            <Briefcase className="w-3.5 h-3.5 text-teal-500" />
+            <span>
+              Working Under Purchase Head <span className="text-rose-500">*</span>
+            </span>
+          </label>
+          {purchaseHeads.length === 0 ? (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
+              No approved Purchase Head registered yet. Once a Purchase Head is approved, you can link directly to them.
+            </p>
+          ) : (
+            <>
+              <select
+                id="login-purchase-head"
+                value={reportsToHeadId}
+                onChange={(e) => {
+                  setReportsToHeadId(e.target.value);
+                  setError('');
+                }}
+                className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+              >
+                <option value="">Select Purchase Head...</option>
+                {purchaseHeads.map((head) => (
+                  <option key={head.id} value={head.id}>
+                    {head.name}
+                    {head.assigned_materials?.length
+                      ? ` (${head.assigned_materials.join(', ')})`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+              {reportsToHeadId && (
+                <p className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold">
+                  Scope inherits materials managed by{' '}
+                  {purchaseHeads.find((h) => h.id === reportsToHeadId)?.name}.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {selectedRole === 'director' && (
+        <div className="px-3 py-2 rounded-xl bg-teal-500/10 border border-teal-500/20 text-[11px] font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
+          <Crown className="w-3.5 h-3.5 shrink-0" />
+          <span>Admin Access: Full visibility across all sites &amp; material categories.</span>
+        </div>
+      )}
 
       {/* Interactive 4-Digit PIN */}
       <div>

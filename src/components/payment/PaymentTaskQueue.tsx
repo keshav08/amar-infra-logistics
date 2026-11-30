@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { isPaymentVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
@@ -84,9 +85,12 @@ export function PaymentTaskQueue({
   const [isCompressing, setIsCompressing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Fetch data
-  const allPayments = dbStore.getPayments(selectedSiteId);
+  // Fetch data (segregated by user's site & material ownership)
+  const allUsers = dbStore.getUsers();
   const allPOs = dbStore.getPOs();
+  const allPayments = dbStore
+    .getPayments(selectedSiteId)
+    .filter((p) => isPaymentVisibleToUser(p, currentUser, allUsers, allPOs));
   const allVendors = dbStore.getVendors();
   const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
 
