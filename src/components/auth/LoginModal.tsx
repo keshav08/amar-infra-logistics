@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
@@ -90,6 +90,10 @@ export function LoginModal({ variant }: LoginModalProps) {
   const showModal = !isLoggedIn || isLoginModalOpen;
   const effectiveVariant = variant ?? (isLoggedIn ? 'modal' : 'page');
 
+  useEffect(() => {
+    void dbStore.hydrateUsersFromNeon();
+  }, []);
+
   useModalDismiss({
     isOpen: isLoggedIn && isLoginModalOpen,
     onDismiss: () => setIsLoginModalOpen(false),
@@ -172,6 +176,8 @@ export function LoginModal({ variant }: LoginModalProps) {
 
     setLoading(true);
     try {
+      await dbStore.hydrateUsersFromNeon();
+
       if (mode === 'register') {
         const created = dbStore.registerUser({
           name: name.trim(),
@@ -179,6 +185,8 @@ export function LoginModal({ variant }: LoginModalProps) {
           role: selectedRole,
           pin,
         });
+        await dbStore.pushCollectionToNeon('siteprocure_users', dbStore.getUsers());
+
         if (created.account_status === 'Pending') {
           playChime('notification');
           const approver =
@@ -188,7 +196,14 @@ export function LoginModal({ variant }: LoginModalProps) {
           setPendingNotice(
             `Account request submitted for ${created.name} (${ROLE_OPTIONS.find((r) => r.role === selectedRole)?.label}). Pending approval by ${approver}.`
           );
-          setLoading(false);
+          return;
+        }
+        if (created.account_status === 'Rejected') {
+          setError('This account request was declined. Contact Director.');
+          return;
+        }
+        if (created.pin && created.pin !== pin) {
+          setError('An approved account already exists for this number & role. Sign in with your PIN.');
           return;
         }
         await loginWithPhone(created.phone, pin, created.role, created.name);

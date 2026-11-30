@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS public.siteprocure_users (
 );
 `;
 
-async function resolveDirectoryUser(phone: string, role?: string): Promise<UserProfile> {
+async function resolveDirectoryUser(
+  phone: string,
+  role?: string,
+  name?: string
+): Promise<UserProfile> {
   const cleanDigits = phone.replace(/[^0-9]/g, '').slice(-10);
   try {
     const sql = getNeonSql();
@@ -56,8 +60,13 @@ async function resolveDirectoryUser(phone: string, role?: string): Promise<UserP
     }>;
 
     const matched =
-      rows.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits)) ||
-      (role ? rows.find((u) => u.role === role) : undefined);
+      rows.find(
+        (u) =>
+          cleanDigits &&
+          u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits) &&
+          (!role || u.role === role)
+      ) ||
+      rows.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits));
 
     if (matched) {
       return {
@@ -69,15 +78,59 @@ async function resolveDirectoryUser(phone: string, role?: string): Promise<UserP
         site_name: matched.site_name || undefined,
       };
     }
+
+    // Also check dynamically registered & approved users synced in siteprocure_entities
+    const entityRows = (await sql`
+      SELECT payload
+      FROM public.siteprocure_entities
+      WHERE collection = 'siteprocure_users'
+    `) as Array<{ payload: UserProfile }>;
+
+    const entityMatched = entityRows
+      .map((r) => r.payload)
+      .find(
+        (u) =>
+          u &&
+          (u.account_status || 'Approved') === 'Approved' &&
+          cleanDigits &&
+          (u.phone || '').replace(/[^0-9]/g, '').endsWith(cleanDigits) &&
+          (!role || u.role === role)
+      );
+
+    if (entityMatched) {
+      return {
+        id: entityMatched.id,
+        name: name?.trim() || entityMatched.name,
+        phone: entityMatched.phone,
+        role: entityMatched.role,
+        site_id: entityMatched.site_id || undefined,
+        site_name: entityMatched.site_name || undefined,
+      };
+    }
   } catch {
     // Graceful fallback when database is offline in local sandbox tests
   }
 
-  return (
-    DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits)) ||
-    (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
-    DEMO_USERS[0]
+  const demoMatch = DEMO_USERS.find(
+    (u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits)
   );
+  if (demoMatch) return demoMatch;
+
+  const validRole = (
+    role === 'director' ||
+    role === 'purchase_head' ||
+    role === 'purchaser' ||
+    role === 'site_engineer'
+      ? role
+      : DEMO_USERS[0].role
+  ) as UserRole;
+
+  return {
+    id: `user-${cleanDigits || Date.now()}`,
+    name: name?.trim() || DEMO_USERS[0].name,
+    phone: phone || DEMO_USERS[0].phone,
+    role: validRole,
+  };
 }
 
 export async function GET(request: Request) {
@@ -95,8 +148,9 @@ export async function POST(request: Request) {
       phone?: string;
       otp?: string;
       role?: string;
+      name?: string;
     };
-    const { action, phone = '', otp, role } = body;
+    const { action, phone = '', otp, role, name } = body;
 
     if (action === 'request_otp') {
       const generatedOtp = String(crypto.randomInt(100000, 999999));
@@ -146,7 +200,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const matchedUser = await resolveDirectoryUser(phone, role);
+    const matchedUser = await resolveDirectoryUser(phone, role, name);
 
     const token = signSessionToken({
       userId: matchedUser.id,

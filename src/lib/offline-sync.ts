@@ -11,17 +11,63 @@ class OfflineSyncManager {
   private isOnlineStatus: boolean = true;
   private isReplaying: boolean = false;
   private processor: QueueProcessor | null = null;
+  private offlineCheckTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
-      this.isOnlineStatus = navigator.onLine;
-      window.addEventListener('online', this.handleOnline.bind(this));
-      window.addEventListener('offline', this.handleOffline.bind(this));
+      this.isOnlineStatus = true;
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('online', this.handleOnline.bind(this));
+        window.addEventListener('offline', this.handleOffline.bind(this));
+        window.addEventListener('focus', () => void this.verifyConnectivity());
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            void this.verifyConnectivity();
+          }
+        });
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        void this.verifyConnectivity();
+      }
     }
   }
 
   public isOnline(): boolean {
-    return typeof window !== 'undefined' ? navigator.onLine : true;
+    if (typeof window === 'undefined') return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine) return true;
+    return this.isOnlineStatus;
+  }
+
+  public async verifyConnectivity(): Promise<boolean> {
+    if (typeof window === 'undefined') return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      this.handleOnline();
+      return true;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${window.location.origin}/manifest.json?ping=${Date.now()}`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (res.ok || res.type === 'opaque') {
+        this.handleOnline();
+        return true;
+      }
+    } catch {
+      // Network is genuinely unreachable
+    }
+    if (this.isOnlineStatus) {
+      this.isOnlineStatus = false;
+      this.notify();
+    }
+    return false;
   }
 
   public registerProcessor(processor: QueueProcessor) {
@@ -47,14 +93,25 @@ class OfflineSyncManager {
   }
 
   private handleOnline() {
+    if (this.offlineCheckTimer) {
+      clearInterval(this.offlineCheckTimer);
+      this.offlineCheckTimer = null;
+    }
+    const changed = !this.isOnlineStatus;
     this.isOnlineStatus = true;
-    this.notify();
+    if (changed) {
+      this.notify();
+    }
     void this.replayQueue();
   }
 
   private handleOffline() {
-    this.isOnlineStatus = false;
-    this.notify();
+    void this.verifyConnectivity();
+    if (!this.offlineCheckTimer && typeof window !== 'undefined') {
+      this.offlineCheckTimer = setInterval(() => {
+        void this.verifyConnectivity();
+      }, 15000);
+    }
   }
 
   private notify() {

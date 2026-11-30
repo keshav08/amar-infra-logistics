@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amar-siteprocure-v3';
+const CACHE_NAME = 'amar-siteprocure-v4';
 const PRECACHE_URLS = ['/', '/manifest.json', '/favicon.ico', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -20,7 +20,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.searchParams.has('ping') || url.origin !== self.location.origin) return;
 
   event.respondWith(
     fetch(event.request)

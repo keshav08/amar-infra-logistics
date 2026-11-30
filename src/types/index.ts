@@ -15,6 +15,7 @@ export interface UserProfile {
   site_id?: string; // If site_engineer, restricted to specific site or 'all'
   site_name?: string;
   avatar?: string;
+  updated_at?: string;
 }
 
 export type RequirementStatus = 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Query';

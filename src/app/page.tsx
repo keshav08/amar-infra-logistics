@@ -411,12 +411,19 @@ function AppContent() {
 
       {/* Offline Alert Banner */}
       {!isOnline && (
-        <div className="bg-rose-950/80 border-b border-rose-800 px-4 py-2 text-rose-300 text-xs font-semibold flex items-center justify-center gap-2 animate-pulse">
+        <div className="bg-rose-950/80 border-b border-rose-800 px-4 py-2 text-rose-300 text-xs font-semibold flex flex-wrap items-center justify-center gap-2">
           <WifiOff className="w-4 h-4 shrink-0" />
           <span>
             You are currently offline. Any requirement or GRN submissions will be safely queued
             locally and synced once reconnected.
           </span>
+          <button
+            type="button"
+            onClick={() => void offlineSyncManager.verifyConnectivity()}
+            className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 text-[11px] font-bold cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       )}
 

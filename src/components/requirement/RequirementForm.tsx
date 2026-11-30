@@ -544,22 +544,30 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     e.preventDefault();
     setErrorMsg('');
 
-    if (lineItems.length === 0) {
-      setErrorMsg('Please add at least one material item to the requirement.');
-      return;
-    }
+    const hasPhoto = Boolean(mediaUrl);
+    const populatedItems = lineItems.filter(
+      (it) => it.item_name.trim().length > 0 && it.quantity > 0
+    );
+    const effectiveItems = hasPhoto ? populatedItems : lineItems;
 
-    // Validate that each item has name and positive quantity
-    for (let i = 0; i < lineItems.length; i++) {
-      const it = lineItems[i];
-      if (!it.item_name.trim()) {
-        setErrorMsg(`Please specify a material name / grade for item #${i + 1}.`);
+    if (!hasPhoto) {
+      if (lineItems.length === 0) {
+        setErrorMsg('Please add at least one material item or upload a slip photo.');
         return;
       }
-      const qty = it.quantity;
-      if (qty <= 0) {
-        setErrorMsg(`Please specify a valid quantity for item #${i + 1} (${it.item_name}).`);
-        return;
+
+      // Validate that each item has name and positive quantity
+      for (let i = 0; i < lineItems.length; i++) {
+        const it = lineItems[i];
+        if (!it.item_name.trim()) {
+          setErrorMsg(`Please specify a material name / grade for item #${i + 1}.`);
+          return;
+        }
+        const qty = it.quantity;
+        if (qty <= 0) {
+          setErrorMsg(`Please specify a valid quantity for item #${i + 1} (${it.item_name}).`);
+          return;
+        }
       }
     }
 
@@ -620,10 +628,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
     setIsSubmitting(true);
 
-    const uniqueCategories = Array.from(new Set(lineItems.map((i) => i.category)));
-    const summaryCategory = uniqueCategories.join(', ');
-    const steelItems = lineItems.filter((i) => i.category === 'Steel');
-    const primaryNonSteel = lineItems.find((i) => i.category !== 'Steel');
+    const uniqueCategories = Array.from(new Set(effectiveItems.map((i) => i.category)));
+    const summaryCategory = uniqueCategories.length > 0 ? uniqueCategories.join(', ') : 'Photo Slip';
+    const steelItems = effectiveItems.filter((i) => i.category === 'Steel');
+    const primaryNonSteel = effectiveItems.find((i) => i.category !== 'Steel');
     const selectedPM = projectManagers.find((pm) => pm.id === selectedPMId);
 
     // Compute aggregated steel_details for backwards compatibility with any component checking it
@@ -644,8 +652,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       project_manager_id: selectedPMId,
       project_manager_name: selectedPM?.name || 'Assigned Project Manager',
       item_category: summaryCategory,
-      categories: uniqueCategories,
-      items: lineItems.map((it) => ({
+      categories: uniqueCategories.length > 0 ? uniqueCategories : ['Miscellaneous'],
+      items: effectiveItems.map((it) => ({
         id: it.id,
         category: it.category,
         item_name: it.item_name || `${it.category} Material`,
@@ -1290,7 +1298,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <span>Physical Site Slip / Handwritten Indent Photo</span>
                 </h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {t('photo_hint')} Auto-compressed and geo-watermarked with GPS coordinates & time.
+                  {t('photo_hint')} Table entry is optional when a slip photo is uploaded.
                 </p>
               </div>
               {mediaUrl && (

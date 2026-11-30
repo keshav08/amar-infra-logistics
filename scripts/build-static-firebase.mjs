@@ -31,6 +31,18 @@ function main() {
       fs.rmSync(nextTypesDir, { recursive: true, force: true });
     }
 
+    let envDatabaseUrl = process.env.NEXT_PUBLIC_NEON_DATABASE_URL || process.env.DATABASE_URL || '';
+    if (!envDatabaseUrl) {
+      const envLocalPath = path.join(rootDir, '.env.local');
+      if (fs.existsSync(envLocalPath)) {
+        const envText = fs.readFileSync(envLocalPath, 'utf8');
+        const match = envText.match(/^DATABASE_URL=(.+)$/m);
+        if (match) {
+          envDatabaseUrl = match[1].trim().replace(/^['"]|['"]$/g, '');
+        }
+      }
+    }
+
     execSync('npx next build', {
       stdio: 'inherit',
       env: {
@@ -38,6 +50,7 @@ function main() {
         STATIC_EXPORT: 'true',
         NEXT_PUBLIC_API_BASE_URL:
           process.env.NEXT_PUBLIC_API_BASE_URL || 'https://amar-infra-logistics.vercel.app',
+        ...(envDatabaseUrl ? { NEXT_PUBLIC_NEON_DATABASE_URL: envDatabaseUrl } : {}),
       },
     });
   } finally {

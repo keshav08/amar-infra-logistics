@@ -209,6 +209,25 @@ describe('Amar Infra SiteProcure — Auth, OTP & 4-Role RBAC Security', () => {
     const updated = dbStore.updateUserRole(paUser.id, 'purchase_head', 'Karan', 'director');
     expect(updated?.role).toBe('purchase_head');
     expect(dbStore.verifyUserLogin('9826155555', 'purchase_head', '2468').ok).toBe(true);
+
+    // 5. Rejected user can re-submit registration and transitions back to Pending
+    const rejUser = dbStore.registerUser({
+      name: 'Vikash Test',
+      phone: '9826199999',
+      role: 'site_engineer',
+      pin: '1111',
+    });
+    dbStore.rejectUser(rejUser.id, 'Karan', 'director');
+    expect(dbStore.verifyUserLogin('9826199999', 'site_engineer', '1111').reason).toBe('REJECTED');
+
+    const resubmitted = dbStore.registerUser({
+      name: 'Vikash Test Updated',
+      phone: '9826199999',
+      role: 'site_engineer',
+      pin: '2222',
+    });
+    expect(resubmitted.account_status).toBe('Pending');
+    expect(resubmitted.pin).toBe('2222');
   });
 });
 

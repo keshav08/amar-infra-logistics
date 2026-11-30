@@ -25,6 +25,11 @@ import {
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import {
+  isDirectNeonConfigured,
+  fetchEntitiesDirectFromNeon,
+  upsertEntitiesDirectToNeon,
+} from './neon-browser-fallback';
+import {
   INITIAL_SITES,
   INITIAL_ITEMS,
   INITIAL_VENDORS,
@@ -280,10 +285,28 @@ class DatabaseStore {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items }),
         });
-        if (!res.ok) return false;
+        if (!res.ok) {
+          if (isDirectNeonConfigured()) {
+            return upsertEntitiesDirectToNeon(
+              collectionKey,
+              data as Array<{ id?: string; site_id?: string; [key: string]: unknown }>
+            );
+          }
+          return false;
+        }
       }
       return true;
     } catch {
+      if (isDirectNeonConfigured()) {
+        try {
+          return await upsertEntitiesDirectToNeon(
+            collectionKey,
+            data as Array<{ id?: string; site_id?: string; [key: string]: unknown }>
+          );
+        } catch {
+          return false;
+        }
+      }
       return false;
     }
   }
@@ -291,12 +314,35 @@ class DatabaseStore {
   public async hydrateFromNeon(): Promise<boolean> {
     if (typeof window === 'undefined' || !navigator.onLine) return false;
     try {
-      const url = this.lastHydratedAt
-        ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
-        : '/api/neon/sync';
-      const res = await apiFetch(url, { cache: 'no-store' });
-      if (!res.ok) return false;
-      const json = await res.json();
+      let json: {
+        success?: boolean;
+        collections?: Record<string, Array<{ id: string }>>;
+        latestUpdatedAt?: string;
+      } | null = null;
+
+      try {
+        const url = this.lastHydratedAt
+          ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
+          : '/api/neon/sync';
+        const res = await apiFetch(url, { cache: 'no-store' });
+        if (res.ok) {
+          json = await res.json();
+        }
+      } catch {
+        // Fallback to direct Neon browser client if configured
+      }
+
+      if (!json?.success && isDirectNeonConfigured()) {
+        const direct = await fetchEntitiesDirectFromNeon(undefined, this.lastHydratedAt || undefined);
+        if (direct) {
+          json = {
+            success: true,
+            collections: direct.collections as Record<string, Array<{ id: string }>>,
+            latestUpdatedAt: direct.latestUpdatedAt,
+          };
+        }
+      }
+
       if (!json?.success || !json.collections) return false;
 
       if (json.latestUpdatedAt) {
@@ -388,6 +434,10 @@ class DatabaseStore {
         if (collections[STORAGE_KEYS.REVISIONS]) {
           this.poRevisions = mergeById(this.poRevisions, collections[STORAGE_KEYS.REVISIONS] as PORevision[]);
           localStorage.setItem(STORAGE_KEYS.REVISIONS, JSON.stringify(this.poRevisions));
+        }
+        if (collections[STORAGE_KEYS.USERS]) {
+          this.users = mergeById(this.users, collections[STORAGE_KEYS.USERS] as UserProfile[]);
+          localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(this.users));
         }
         if (collections[STORAGE_KEYS.PERMISSIONS]) {
           this.userItemPermissions = mergeById(this.userItemPermissions, collections[STORAGE_KEYS.PERMISSIONS] as UserItemPermission[]);
@@ -1781,6 +1831,46 @@ class DatabaseStore {
     return this.users;
   }
 
+  public async hydrateUsersFromNeon(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    try {
+      let remoteUsers: UserProfile[] | undefined;
+      try {
+        const res = await apiFetch(`/api/neon/sync?collection=${encodeURIComponent(STORAGE_KEYS.USERS)}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          remoteUsers = json?.collections?.[STORAGE_KEYS.USERS] as UserProfile[] | undefined;
+        }
+      } catch {
+        // Fallback to direct Neon browser client if configured
+      }
+
+      if (!remoteUsers && isDirectNeonConfigured()) {
+        const direct = await fetchEntitiesDirectFromNeon(STORAGE_KEYS.USERS);
+        remoteUsers = direct?.collections?.[STORAGE_KEYS.USERS] as UserProfile[] | undefined;
+      }
+
+      if (!Array.isArray(remoteUsers) || remoteUsers.length === 0) return;
+
+      this.init();
+      const map = new Map<string, UserProfile>();
+      this.users.forEach((u) => map.set(u.id, u));
+      remoteUsers.forEach((ru) => {
+        const existing = map.get(ru.id);
+        if (!existing || !existing.updated_at || !ru.updated_at || ru.updated_at >= existing.updated_at) {
+          map.set(ru.id, ru);
+        }
+      });
+      this.users = Array.from(map.values());
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(this.users));
+      this.notify();
+    } catch {
+      // Ignore offline/network errors during login hydration
+    }
+  }
+
   public getPendingUsersForRole(reviewerRole: UserRole): UserProfile[] {
     this.init();
     const pending = this.users.filter((u) => u.account_status === 'Pending');
@@ -1801,10 +1891,22 @@ class DatabaseStore {
   }): UserProfile {
     this.init();
     const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
+    const now = new Date().toISOString();
     const existing = this.users.find(
       (u) => u.phone.replace(/\D/g, '').slice(-10) === cleanPhone && u.role === input.role
     );
     if (existing) {
+      if (existing.account_status === 'Rejected') {
+        existing.name = input.name.trim();
+        existing.phone = input.phone.trim();
+        existing.pin = input.pin.trim();
+        existing.account_status = input.role === 'director' ? 'Approved' : 'Pending';
+        existing.approved_by_name = input.role === 'director' ? 'System Admin' : undefined;
+        existing.approved_at = input.role === 'director' ? now : undefined;
+        existing.updated_at = now;
+        this.save(STORAGE_KEYS.USERS, this.users);
+        this.notify();
+      }
       return existing;
     }
 
@@ -1817,7 +1919,8 @@ class DatabaseStore {
       pin: input.pin.trim(),
       account_status: isDirector ? 'Approved' : 'Pending',
       approved_by_name: isDirector ? 'System Admin' : undefined,
-      approved_at: isDirector ? new Date().toISOString() : undefined,
+      approved_at: isDirector ? now : undefined,
+      updated_at: now,
     };
 
     this.users = [newUser, ...this.users];
@@ -1858,6 +1961,7 @@ class DatabaseStore {
     user.account_status = 'Approved';
     user.approved_by_name = approverName;
     user.approved_at = new Date().toISOString();
+    user.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
@@ -1882,6 +1986,7 @@ class DatabaseStore {
     user.account_status = 'Rejected';
     user.approved_by_name = approverName;
     user.approved_at = new Date().toISOString();
+    user.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
@@ -1903,6 +2008,7 @@ class DatabaseStore {
     user.role = newRole;
     user.approved_by_name = actorName;
     user.approved_at = new Date().toISOString();
+    user.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
@@ -1936,6 +2042,7 @@ class DatabaseStore {
       user.phone = trimmedPhone;
     }
 
+    user.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
