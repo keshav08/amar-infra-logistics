@@ -65,6 +65,14 @@ export const translations = {
     nav_invoice: 'Upload Invoice',
     nav_payments: 'Payments',
     nav_users: 'Users',
+    nav_short_dashboard: 'Home',
+    nav_short_requirements: 'Requests',
+    nav_short_pos: 'POs',
+    nav_short_challan: 'Challan',
+    nav_short_grn: 'GRN',
+    nav_short_invoice: 'Invoice',
+    nav_short_payments: 'Payments',
+    nav_short_users: 'Users',
     nav_consumption: 'Consumption & Stock',
 
     // Requirement Form
@@ -273,6 +281,14 @@ export const translations = {
     nav_invoice: 'बिल अपलोड',
     nav_payments: 'भुगतान (Payments)',
     nav_users: 'यूज़र्स (Users)',
+    nav_short_dashboard: 'होम',
+    nav_short_requirements: 'मांग',
+    nav_short_pos: 'PO',
+    nav_short_challan: 'चालान',
+    nav_short_grn: 'GRN',
+    nav_short_invoice: 'बिल',
+    nav_short_payments: 'भुगतान',
+    nav_short_users: 'यूज़र्स',
     nav_consumption: 'स्टॉक व खपत',
 
     // Requirement Form

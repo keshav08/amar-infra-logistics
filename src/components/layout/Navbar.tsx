@@ -23,7 +23,7 @@ import {
   Pencil,
   Check,
 } from 'lucide-react';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getInitials } from '@/lib/utils';
 
 interface NavbarProps {
   onOpenAdmin: () => void;
@@ -345,7 +345,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                 <span className="block font-bold leading-none">{mounted ? currentUser.name.split(' ')[0] : 'Director'}</span>
                 <span className="text-[10px] opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
               </div>
-              <span className="sm:hidden font-black text-[11px]">{mounted ? currentUser.role.substring(0, 3).toUpperCase() : 'DIR'}</span>
+              <span className="sm:hidden font-black text-[11px]">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
             </button>
 
             {/* Profile Popover */}

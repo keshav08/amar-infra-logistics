@@ -237,3 +237,14 @@ export function playChime(_type?: 'notification' | 'approve' | 'reject' | 'succe
   return;
 }
 
+
+/** Up to two upper-case initials for an avatar chip; "?" when there is no name. */
+export function getInitials(fullName: string): string {
+  const letters = fullName
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase());
+  return letters.length > 0 ? letters.join('') : '?';
+}

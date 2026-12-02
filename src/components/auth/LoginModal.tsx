@@ -7,6 +7,7 @@ import { dbStore } from '@/lib/db-store';
 import { CORE_MATERIAL_CATEGORIES } from '@/lib/access-scope';
 import { playChime } from '@/lib/utils';
 import { ThemeToggleButton } from '@/components/common/ThemeToggleButton';
+import { SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import {
   User,
@@ -77,10 +78,10 @@ export function LoginModal({ variant }: LoginModalProps) {
   const { isLoggedIn, isLoginModalOpen, setIsLoginModalOpen, loginWithPhone, demoUsers } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [name, setName] = useState('Karan');
-  const [phone, setPhone] = useState('9876543210');
+  const [name, setName] = useState(SHOW_DEMO_LOGIN ? 'Karan' : '');
+  const [phone, setPhone] = useState(SHOW_DEMO_LOGIN ? '9876543210' : '');
   const [selectedRole, setSelectedRole] = useState<UserRole>('director');
-  const [pinDigits, setPinDigits] = useState<string[]>(['1', '2', '3', '4']);
+  const [pinDigits, setPinDigits] = useState<string[]>(SHOW_DEMO_LOGIN ? ['1', '2', '3', '4'] : ['', '', '', '']);
   const [showPin, setShowPin] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -223,7 +224,7 @@ export function LoginModal({ variant }: LoginModalProps) {
     setError('');
     setPendingNotice('');
 
-    if (!name.trim()) {
+    if (mode === 'register' && !name.trim()) {
       setError('Please enter your full name.');
       return;
     }
@@ -235,15 +236,15 @@ export function LoginModal({ variant }: LoginModalProps) {
       setError('Please enter your 4-digit PIN.');
       return;
     }
-    if (selectedRole === 'site_engineer' && assignedSiteIds.length === 0) {
+    if (mode === 'register' && selectedRole === 'site_engineer' && assignedSiteIds.length === 0) {
       setError('Please select at least one site you are incharge of.');
       return;
     }
-    if (selectedRole === 'purchase_head' && assignedMaterials.length === 0) {
+    if (mode === 'register' && selectedRole === 'purchase_head' && assignedMaterials.length === 0) {
       setError('Please select at least one material category you head.');
       return;
     }
-    if (selectedRole === 'purchaser' && purchaseHeads.length > 0 && !reportsToHeadId) {
+    if (mode === 'register' && selectedRole === 'purchaser' && purchaseHeads.length > 0 && !reportsToHeadId) {
       setError('Please select the Purchase Head you work under.');
       return;
     }
@@ -316,26 +317,17 @@ export function LoginModal({ variant }: LoginModalProps) {
           return;
         }
         if (check.reason === 'INVALID_PIN') {
-          setError('Incorrect 4-digit PIN. (Demo accounts use PIN 1234)');
+          setError(SHOW_DEMO_LOGIN ? 'Incorrect 4-digit PIN. (Demo accounts use PIN 1234)' : 'Incorrect 4-digit PIN.');
           return;
         }
         setError('No account found for this contact number and role. Switch to "New User" to register.');
         return;
       }
 
-      if (check.user) {
-        dbStore.updateUserScope(check.user.id, roleScope);
-        void dbStore.pushCollectionToNeon('siteprocure_users', dbStore.getUsers());
-      }
-
+      // Sign-in never edits scope: the saved account decides which sites and
+      // materials this person can see.
       playChime('approve');
-      const ok = await loginWithPhone(
-        phone,
-        pin,
-        selectedRole,
-        name.trim() || check.user?.name,
-        roleScope
-      );
+      const ok = await loginWithPhone(phone, pin, selectedRole, check.user?.name);
       if (!ok) {
         setError('Unable to start session. Please verify your PIN.');
       }
@@ -403,7 +395,8 @@ export function LoginModal({ variant }: LoginModalProps) {
       )}
 
       {/* Name & Contact Number */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className={`grid grid-cols-1 gap-3 ${mode === 'register' ? 'sm:grid-cols-2' : ''}`}>
+        {mode === 'register' && (
         <div>
           <label
             htmlFor="login-full-name"
@@ -425,6 +418,7 @@ export function LoginModal({ variant }: LoginModalProps) {
             />
           </div>
         </div>
+        )}
 
         <div>
           <label
@@ -486,11 +480,11 @@ export function LoginModal({ variant }: LoginModalProps) {
                   <Icon className="w-3.5 h-3.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-slate-900 dark:text-slate-100 truncate flex items-center justify-between gap-1">
-                    <span className="truncate">{opt.label}</span>
+                  <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center justify-between gap-1">
+                    <span className="leading-tight">{opt.label}</span>
                     {active && <CheckCircle2 className="w-3.5 h-3.5 text-teal-500 shrink-0" />}
                   </div>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                  <span className="text-[10px] leading-tight text-slate-500 dark:text-slate-400 block">
                     {opt.subtitle}
                   </span>
                   {mode === 'register' && (
@@ -506,7 +500,7 @@ export function LoginModal({ variant }: LoginModalProps) {
       </div>
 
       {/* Role-Based Ownership & Segregation Dropdowns */}
-      {selectedRole === 'site_engineer' && (
+      {mode === 'register' && selectedRole === 'site_engineer' && (
         <div
           ref={scopeDropdownRef}
           className="relative p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1.5"
@@ -602,7 +596,7 @@ export function LoginModal({ variant }: LoginModalProps) {
         </div>
       )}
 
-      {selectedRole === 'purchase_head' && (
+      {mode === 'register' && selectedRole === 'purchase_head' && (
         <div
           ref={scopeDropdownRef}
           className="relative p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1.5"
@@ -690,7 +684,7 @@ export function LoginModal({ variant }: LoginModalProps) {
         </div>
       )}
 
-      {selectedRole === 'purchaser' && (
+      {mode === 'register' && selectedRole === 'purchaser' && (
         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
           <label
             htmlFor="login-purchase-head"
@@ -800,7 +794,7 @@ export function LoginModal({ variant }: LoginModalProps) {
       </button>
 
       {/* Quick Fill Approved Accounts */}
-      {demoUsers.length > 0 && (
+      {SHOW_DEMO_LOGIN && demoUsers.length > 0 && (
         <div className="pt-3 border-t border-slate-200 dark:border-[#22365A]">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />

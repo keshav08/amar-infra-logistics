@@ -178,6 +178,8 @@ NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 ```
 
+**Demo sign-in (optional):** the Sign-In screen opens blank. For local demos, add `NEXT_PUBLIC_SHOW_DEMO_LOGIN=true` to `.env.local` to prefill the director account and show the "Quick Fill Approved Account" list (PIN `1234`). Leave it unset in any shared or production deployment so demo credentials are never advertised. Signing in never changes a person's saved sites or materials; those are set at registration or by the Director.
+
 > **Zero Setup Blocker**: If Supabase environment variables are omitted, SiteProcure transparently operates using a rich in-browser local storage database pre-populated with identical seed data, allowing immediate live evaluation out of the box!
 
 ---

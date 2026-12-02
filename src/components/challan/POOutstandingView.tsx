@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { useToast } from '@/context/ToastContext';
 import {
   Clock,
@@ -15,7 +16,7 @@ interface POOutstandingViewProps {
 }
 
 export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
-  const { isDateInRange } = usePeriodFilter();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
   const { showToast } = useToast();
 
   const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
@@ -201,9 +202,10 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
       {/* Outstanding Table */}
       <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
-          <div className="p-12 text-center text-slate-500 text-xs">
-            No pending items found matching active period and filters.
-          </div>
+          <PeriodEmptyState
+            message={`No pending deliveries for ${presetLabel} and the current filters.`}
+            showAllTime
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">

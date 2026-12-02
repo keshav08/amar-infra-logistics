@@ -20,6 +20,7 @@ import { BarChart3, TrendingUp } from 'lucide-react';
 import { SiteMaster, PurchaseOrder, PaymentRecord } from '@/types';
 import { formatINR, toLocalDateKey } from '@/lib/utils';
 import { paidAmountOf } from '@/lib/finance';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 
 interface MaterialAggregateSlice {
   category: string;
@@ -147,7 +148,8 @@ export function OwnerAnalyticsCharts({
             </span>
           </div>
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            {siteChartData.some((row) => row.spend > 0) ? (
+              <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={siteChartData}
                 margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
@@ -187,6 +189,9 @@ export function OwnerAnalyticsCharts({
                 />
               </BarChart>
             </ResponsiveContainer>
+            ) : (
+              <PeriodEmptyState message={`No spend recorded in ${presetLabel}.`} showAllTime />
+            )}
           </div>
         </div>
 
@@ -199,7 +204,8 @@ export function OwnerAnalyticsCharts({
             <span className="text-[10px] text-slate-400 font-mono">Commodity Split</span>
           </div>
           <div className="h-64 w-full flex items-center justify-center">
-            <ResponsiveContainer width="100%" height="100%">
+            {pieData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
                   data={pieData}
@@ -229,6 +235,9 @@ export function OwnerAnalyticsCharts({
                 <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '6px' }} />
               </PieChart>
             </ResponsiveContainer>
+            ) : (
+              <PeriodEmptyState message={`No material spend in ${presetLabel}.`} showAllTime />
+            )}
           </div>
         </div>
       </div>
@@ -248,7 +257,8 @@ export function OwnerAnalyticsCharts({
             </span>
           </div>
           <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            {trendChartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={trendChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="committedGrad" x1="0" y1="0" x2="0" y2="1">
@@ -295,6 +305,9 @@ export function OwnerAnalyticsCharts({
                 />
               </AreaChart>
             </ResponsiveContainer>
+            ) : (
+              <PeriodEmptyState message={`No PO commitments or payments in ${presetLabel}.`} showAllTime />
+            )}
           </div>
         </div>
       )}

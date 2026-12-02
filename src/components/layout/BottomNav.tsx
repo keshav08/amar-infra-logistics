@@ -55,14 +55,14 @@ export function BottomNav({
 
   // Master sequence of tabs (Owner lifecycle sequence)
   const masterNavItems = [
-    { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), icon: LayoutDashboard },
-    { id: 'requirements' as ActiveTab, label: t('nav_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
-    { id: 'pos' as ActiveTab, label: t('nav_pos'), icon: FileSpreadsheet },
-    { id: 'challan' as ActiveTab, label: t('nav_challan'), icon: FilePlus2, badge: pendingChallansCount },
-    { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck, badge: pendingReceiptsCount },
-    { id: 'invoice' as ActiveTab, label: t('nav_invoice'), icon: FileUp },
-    { id: 'payments' as ActiveTab, label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
-    { id: 'users' as ActiveTab, label: t('nav_users'), icon: UserCheck, badge: pendingUsersCount },
+    { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), shortLabel: t('nav_short_dashboard'), icon: LayoutDashboard },
+    { id: 'requirements' as ActiveTab, label: t('nav_requirements'), shortLabel: t('nav_short_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
+    { id: 'pos' as ActiveTab, label: t('nav_pos'), shortLabel: t('nav_short_pos'), icon: FileSpreadsheet },
+    { id: 'challan' as ActiveTab, label: t('nav_challan'), shortLabel: t('nav_short_challan'), icon: FilePlus2, badge: pendingChallansCount },
+    { id: 'grn' as ActiveTab, label: t('nav_grn'), shortLabel: t('nav_short_grn'), icon: Truck, badge: pendingReceiptsCount },
+    { id: 'invoice' as ActiveTab, label: t('nav_invoice'), shortLabel: t('nav_short_invoice'), icon: FileUp },
+    { id: 'payments' as ActiveTab, label: t('nav_payments'), shortLabel: t('nav_short_payments'), icon: CreditCard, badge: pendingPaymentsCount },
+    { id: 'users' as ActiveTab, label: t('nav_users'), shortLabel: t('nav_short_users'), icon: UserCheck, badge: pendingUsersCount },
   ];
 
   // Filter visible tabs strictly according to role while preserving the exact Owner sequence
@@ -116,7 +116,7 @@ export function BottomNav({
                   isActive ? 'font-bold text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {item.label}
+                {item.shortLabel}
               </span>
             </button>
           );

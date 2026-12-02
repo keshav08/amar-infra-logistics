@@ -117,6 +117,7 @@ import { offlineSyncManager } from '@/lib/offline-sync';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
 import { getTabBadges } from '@/lib/badges';
+import { canDispatchChallan } from '@/lib/access-scope';
 import { initFirebaseBrowser } from '@/lib/firebase';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import {
@@ -492,7 +493,7 @@ function AppContent() {
 
               <button
                 onClick={() => setIsCreatingRequirement(!isCreatingRequirement)}
-                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95"
+                className={`px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95 ${isCreatingRequirement ? 'flex' : 'hidden sm:flex'}`}
               >
                 {isCreatingRequirement ? (
                   <>
@@ -547,7 +548,7 @@ function AppContent() {
                     setSourceRequirementForPO(null);
                     setIsCreatingPO(!isCreatingPO);
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95"
+                  className={`px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95 ${isCreatingPO ? 'flex' : 'hidden sm:flex'}`}
                 >
                   {isCreatingPO ? (
                     <>
@@ -685,13 +686,13 @@ function AppContent() {
                 </p>
               </div>
 
-              {currentUser.role !== 'site_engineer' && (
+              {canDispatchChallan(currentUser.role) && (
               <button
                 onClick={() => {
                   setPreselectedPOForGRN(null);
                   setIsCreatingGRN(!isCreatingGRN);
                 }}
-                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95"
+                className={`px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95 ${isCreatingGRN ? 'flex' : 'hidden sm:flex'}`}
               >
                 {isCreatingGRN ? (
                   <>
@@ -701,7 +702,7 @@ function AppContent() {
                 ) : (
                   <>
                     <Plus className="w-4 h-4" />
-                    <span>+ Record Challan Delivery</span>
+                    <span>Record Challan Delivery</span>
                   </>
                 )}
               </button>
@@ -844,7 +845,7 @@ function AppContent() {
             </button>
           )}
 
-          {activeTab === 'grn' && (
+          {activeTab === 'grn' && canDispatchChallan(currentUser.role) && (
             <button
               onClick={() => {
                 setPreselectedPOForGRN(null);
@@ -853,7 +854,7 @@ function AppContent() {
               className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
             >
               <Plus className="w-5 h-5 stroke-[2.5]" />
-              <span>{t('create_grn')}</span>
+              <span>Record Challan Delivery</span>
             </button>
           )}
         </div>

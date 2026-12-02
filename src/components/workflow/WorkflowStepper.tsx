@@ -12,13 +12,13 @@ export interface WorkflowStepperProps {
   compact?: boolean;
 }
 
-const STEPS: { id: WorkflowStepId; stepNumber: number; label: string; icon: React.ElementType }[] = [
-  { id: 'requirement', stepNumber: 1, label: 'Requirement', icon: ClipboardList },
-  { id: 'approval', stepNumber: 2, label: 'Approval', icon: UserCheck },
-  { id: 'po', stepNumber: 3, label: 'PO', icon: FileSpreadsheet },
-  { id: 'challan', stepNumber: 4, label: 'Challan (Delivery)', icon: Truck },
-  { id: 'invoice', stepNumber: 5, label: 'Invoice Upload', icon: FileUp },
-  { id: 'payment', stepNumber: 6, label: 'Payment', icon: CreditCard },
+const STEPS: { id: WorkflowStepId; stepNumber: number; label: string; shortLabel: string; icon: React.ElementType }[] = [
+  { id: 'requirement', stepNumber: 1, label: 'Requirement', shortLabel: 'Request', icon: ClipboardList },
+  { id: 'approval', stepNumber: 2, label: 'Approval', shortLabel: 'Approve', icon: UserCheck },
+  { id: 'po', stepNumber: 3, label: 'PO', shortLabel: 'PO', icon: FileSpreadsheet },
+  { id: 'challan', stepNumber: 4, label: 'Challan (Delivery)', shortLabel: 'Challan', icon: Truck },
+  { id: 'invoice', stepNumber: 5, label: 'Invoice Upload', shortLabel: 'Invoice', icon: FileUp },
+  { id: 'payment', stepNumber: 6, label: 'Payment', shortLabel: 'Payment', icon: CreditCard },
 ];
 
 const STEP_INDEX: Record<WorkflowStepId, number> = {
@@ -83,7 +83,7 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
 
               {!compact && (
                 <span
-                  className={`mt-1.5 text-[10px] sm:text-xs text-center font-medium max-w-[65px] sm:max-w-[85px] leading-tight truncate ${
+                  className={`mt-1.5 text-[10px] sm:text-xs text-center font-medium max-w-[56px] sm:max-w-[85px] leading-tight break-words ${
                     isCurrent
                       ? 'font-bold text-teal-700 dark:text-teal-300'
                       : isCompleted
@@ -91,7 +91,8 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
                       : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
-                  {step.label}
+                  <span className="sm:hidden">{step.shortLabel}</span>
+                  <span className="hidden sm:inline">{step.label}</span>
                 </span>
               )}
             </div>

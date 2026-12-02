@@ -252,3 +252,48 @@ describe('rejecting a challan at site', () => {
     expect(dbStore.getChallans().find((c) => c.id === challan.id)?.status).toBe('Dispatched');
   });
 });
+
+describe('raising a query on a requirement', () => {
+  beforeEach(() => {
+    memoryStorage.clear();
+    dbStore.resetToDefaults();
+  });
+
+  function submittedRequirement() {
+    const site = dbStore.getSites()[0];
+    return dbStore.createRequirement({
+      site_id: site.id,
+      site_name: site.name,
+      item_category: 'Steel',
+      input_mode: 'photo',
+      item_details: { item_name: 'TMT Steel', quantity: 10, unit: 'MT' },
+      priority: 'normal',
+      required_by_date: '2026-12-20',
+      requested_by_id: 'user-se-1',
+      requested_by_name: 'Ramesh Mohanty',
+      requested_by_phone: '9876543210',
+      status: 'Submitted',
+    });
+  }
+
+  it('needs a comment so the Site Engineer knows what to clarify', () => {
+    const req = submittedRequirement();
+    expect(() => dbStore.updateRequirementStatus(req.id, 'Query', '  ', 'Director', 'director')).toThrow(
+      /comment/i
+    );
+    expect(dbStore.getRequirements().find((r) => r.id === req.id)?.status).toBe('Submitted');
+  });
+
+  it('notifies only the requesting Site Engineer with the question', () => {
+    const req = submittedRequirement();
+    const { received, stop } = collectNotifications();
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter is needed?', 'Director', 'director');
+    stop();
+
+    const notice = received.find((n) => n.type === 'REQUIREMENT_QUERY');
+    expect(notice).toBeDefined();
+    expect(notice?.message).toContain('Which diameter is needed?');
+    expect(notice?.targetUserIds).toEqual(['user-se-1']);
+    expect(notice?.targetRoles).toEqual(['site_engineer']);
+  });
+});

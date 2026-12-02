@@ -8,6 +8,7 @@ import { poStage } from '@/lib/lifecycle';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, validateIndianGSTIN, playChime } from '@/lib/utils';
 import { generatePOPDF } from '@/lib/pdf-generator';
 import { POEditModal } from './POEditModal';
@@ -51,7 +52,7 @@ export function POList({
   onClearHighlight,
 }: POListProps) {
   const { currentUser } = useAuth();
-  const { isDateInRange } = usePeriodFilter();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
   const [searchQuery, setSearchQuery] = useState('');
   const [poSection, setPoSection] = useState<'pos' | 'approve'>('pos');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -112,6 +113,11 @@ export function POList({
       po.site_name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchStatus && matchSearch;
   });
+
+  // POs in this section across all periods, so the empty state can offer to widen the period
+  const sectionTotal = allPOs.filter((po) =>
+    poSection === 'approve' ? po.status === 'Pending Approval' : po.status !== 'Pending Approval'
+  ).length;
 
   const handleApprovePO = (po: PurchaseOrder) => {
     playChime('approve');
@@ -291,8 +297,15 @@ export function POList({
 
       {/* PO List Table */}
       {filteredPOs.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500">
-          <p className="text-sm font-medium">No purchase orders found.</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl">
+          <PeriodEmptyState
+            message={
+              sectionTotal > 0
+                ? `No purchase orders in ${presetLabel}. ${sectionTotal} exist in other periods.`
+                : 'No purchase orders found.'
+            }
+            showAllTime={sectionTotal > 0}
+          />
         </div>
       ) : (
         <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">

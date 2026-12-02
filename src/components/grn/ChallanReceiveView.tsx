@@ -151,62 +151,69 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         </div>
       )}
 
-      {/* Quantity tally */}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#22365A]">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="bg-slate-50 dark:bg-[#162744]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <th className="p-2.5">Item</th>
-              <th className="p-2.5 text-right">Ordered</th>
-              <th className="p-2.5 text-right">Received so far</th>
-              <th className="p-2.5 text-right">Sent on this challan</th>
-              <th className="p-2.5 text-right">Received now</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
-            {challan.lines.map((line) => {
-              const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
-              const entered = Number(qtyByLine[line.id]);
-              const difference = entered - line.qty_sent_site;
-              const isInvalid = !Number.isFinite(entered) || entered < 0;
-              return (
-                <tr key={line.id}>
-                  <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-100">{line.item_name}</td>
-                  <td className="p-2.5 text-right font-mono">{matrixLine ? `${matrixLine.ordered} ${matrixLine.unit}` : '—'}</td>
-                  <td className="p-2.5 text-right font-mono">{matrixLine ? matrixLine.received : '—'}</td>
-                  <td className="p-2.5 text-right font-mono font-bold">{line.qty_sent_site}</td>
-                  <td className="p-2.5 text-right">
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      inputMode="decimal"
-                      aria-label={`Received quantity for ${line.item_name}`}
-                      value={qtyByLine[line.id]}
-                      onChange={(e) => setQtyByLine((prev) => ({ ...prev, [line.id]: e.target.value }))}
-                      className={`w-24 h-9 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
-                        isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
-                      }`}
-                    />
-                    {!isInvalid && Math.abs(difference) >= 0.001 && (
-                      <span className={`block text-[10px] font-bold mt-0.5 ${difference < 0 ? 'text-amber-600' : 'text-rose-600'}`}>
-                        {difference < 0 ? `Short by ${Math.abs(difference)}` : `Excess by ${difference}`}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {/* Quantity tally: one card per line so it reads the same on a phone and on a desktop */}
+      <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
+        {challan.lines.map((line) => {
+          const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
+          const entered = Number(qtyByLine[line.id]);
+          const difference = entered - line.qty_sent_site;
+          const isInvalid = !Number.isFinite(entered) || entered < 0;
+          return (
+            <li
+              key={line.id}
+              className="rounded-xl border border-slate-200 dark:border-[#22365A] bg-slate-50/70 dark:bg-[#162744]/40 p-3 space-y-2.5"
+            >
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.item_name}</p>
+              <dl className="grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <dt className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Ordered</dt>
+                  <dd className="font-mono text-xs font-semibold">{matrixLine ? `${matrixLine.ordered} ${matrixLine.unit}` : '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Received so far</dt>
+                  <dd className="font-mono text-xs font-semibold">{matrixLine ? matrixLine.received : '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">On this challan</dt>
+                  <dd className="font-mono text-xs font-bold">{line.qty_sent_site}</dd>
+                </div>
+              </dl>
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor={`received-${line.id}`} className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Received now
+                </label>
+                <div className="text-right">
+                  <input
+                    id={`received-${line.id}`}
+                    type="number"
+                    min="0"
+                    step="any"
+                    inputMode="decimal"
+                    aria-label={`Received quantity for ${line.item_name}`}
+                    value={qtyByLine[line.id]}
+                    onChange={(e) => setQtyByLine((prev) => ({ ...prev, [line.id]: e.target.value }))}
+                    className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
+                      isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                    }`}
+                  />
+                  {!isInvalid && Math.abs(difference) >= 0.001 && (
+                    <span className={`block text-[10px] font-bold mt-0.5 ${difference < 0 ? 'text-amber-600' : 'text-rose-600'}`}>
+                      {difference < 0 ? `Short by ${Math.abs(difference)}` : `Excess by ${difference}`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
 
       {/* Photos */}
       <div className="space-y-2">
         <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
           {t('attachments')} <span className="text-amber-500">*</span>
         </span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
           {SLOT_KEYS.map((slot) => {
             const fileData = attachments[slot];
             const isUploading = uploadingSlot === slot;
@@ -218,13 +225,13 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                 }`}
               >
                 <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                  <span className="truncate">
+                  <span className="leading-tight">
                     {slotLabels[slot]} {isRequiredGrnPhoto(slot) && <span className="text-amber-500">*</span>}
                   </span>
                   {fileData && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
                 </div>
                 {fileData ? (
-                  <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-24 bg-black">
+                  <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-20 sm:h-24 bg-black">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={fileData} alt={slotLabels[slot]} className="w-full h-full object-cover" />
                     <button
@@ -238,7 +245,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                   </div>
                 ) : (
                   <label className="cursor-pointer block">
-                    <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-[11px] text-slate-500 min-h-[96px]">
+                    <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-[11px] text-slate-500 min-h-[80px] sm:min-h-[96px]">
                       {isUploading ? <Loader2 className="w-5 h-5 animate-spin text-teal-500" /> : <Camera className="w-5 h-5 text-teal-600" />}
                       <span>{isUploading ? 'Compressing...' : 'Capture / Upload'}</span>
                     </div>

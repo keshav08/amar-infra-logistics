@@ -5,6 +5,7 @@ import { UserProfile, UserRole } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { apiFetch } from '@/lib/api-client';
 import { dbStore } from '@/lib/db-store';
+import { resolveSessionUser, withStoredScope } from '@/lib/login-user';
 
 interface LoginScopeOptions {
   assigned_site_ids?: string[];
@@ -85,12 +86,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<boolean> => {
     if (!otp || otp.trim().length < 4) return false;
 
+    // The stored account is authoritative for identity and scope. A form-supplied
+    // scope is only honoured when there is no stored account (first registration).
+    const storedUser = role ? resolveSessionUser(dbStore.getUsers(), phone, role) : undefined;
+
     const applyScope = (base: UserProfile): UserProfile => {
       const merged: UserProfile = {
         ...base,
-        name: name?.trim() || base.name,
+        name: storedUser ? storedUser.name : name?.trim() || base.name,
         account_status: 'Approved',
       };
+      if (storedUser) return withStoredScope(merged, storedUser);
       if (scope?.assigned_site_ids) {
         merged.assigned_site_ids = scope.assigned_site_ids;
         merged.site_id = scope.assigned_site_ids[0] || merged.site_id;
@@ -115,7 +121,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const json = await res.json();
         if (json?.user) {
-          const resolvedUser = applyScope(json.user as UserProfile);
+          // The stored account's id keeps requested_by_id, notifications and scoping consistent;
+          // the server only confirms the PIN.
+          const resolvedUser = applyScope(storedUser ?? (json.user as UserProfile));
           setCurrentUser(resolvedUser);
           setIsLoggedIn(true);
           setIsLoginModalOpen(false);
@@ -128,7 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const cleanDigits = phone.replace(/[^0-9]/g, '');
-    const matchedBase: UserProfile = {
+    const matchedBase: UserProfile = storedUser ?? {
       ...(DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits.slice(-10))) ||
         (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
         DEMO_USERS[0]),

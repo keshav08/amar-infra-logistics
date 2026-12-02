@@ -7,6 +7,7 @@ import { isPaymentVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, compressAndWatermarkImage } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useLightbox } from '@/context/LightboxContext';
@@ -47,7 +48,7 @@ export function PaymentTaskQueue({
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
-  const { isDateInRange } = usePeriodFilter();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
 
   // Two Tabs: Material Wise vs Party Wise
   const [activeTab, setActiveTab] = useState<'material' | 'party'>('party');
@@ -112,9 +113,9 @@ export function PaymentTaskQueue({
     );
   };
 
-  // Filter Payments respecting Global Period, Site, Item Permission, Owner, and Search
-  const filteredPayments = allPayments.filter((p) => {
-    const matchPeriod = isDateInRange(p.created_at);
+  // Payments matching every ledger filter except the period. Outstanding totals and ageing
+  // use these, because money owed does not stop being owed when the period changes.
+  const ledgerPayments = allPayments.filter((p) => {
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
     const vendorMeta = getVendorMeta(p);
@@ -138,8 +139,11 @@ export function PaymentTaskQueue({
       p.site_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.bill_number.toLowerCase().includes(searchQuery.toLowerCase());
 
-    return matchPeriod && matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
+    return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });
+
+  // Rows shown in the ledger table also respect the global period
+  const filteredPayments = ledgerPayments.filter((p) => isDateInRange(p.created_at));
 
   // Calculate Aging Buckets (0-30, 31-60, 61+ days)
   const now = new Date();
@@ -148,7 +152,7 @@ export function PaymentTaskQueue({
   let aging31To60 = 0;
   let aging61Plus = 0;
 
-  filteredPayments.forEach((p) => {
+  ledgerPayments.forEach((p) => {
     const balance = Math.max(0, p.net_payable - (p.amount_paid || 0));
     totalOutstanding += balance;
 
@@ -391,7 +395,7 @@ export function PaymentTaskQueue({
           <span className="text-lg sm:text-xl font-black text-teal-600 dark:text-teal-400">
             {formatINR(totalOutstanding)}
           </span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Period Creditor Total</span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">All dates, all creditors</span>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-sm">
@@ -580,9 +584,14 @@ export function PaymentTaskQueue({
       {/* Ledger Table: Date | Party Name | Invoice / PO | Cash / Credit | Bill Amount | Paid | Balance O/S */}
       <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
         {filteredPayments.length === 0 ? (
-          <div className="p-12 text-center text-slate-500 text-xs">
-            No payment records found for the selected period and ledger filters.
-          </div>
+          <PeriodEmptyState
+            message={
+              ledgerPayments.length > 0
+                ? `No payment records in ${presetLabel}. ${ledgerPayments.length} exist in other periods.`
+                : 'No payment records match the ledger filters.'
+            }
+            showAllTime={ledgerPayments.length > 0}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">

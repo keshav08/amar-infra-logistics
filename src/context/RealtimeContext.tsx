@@ -11,7 +11,7 @@ import { SiteRequirement, PaymentRecord, UserRole } from '@/types';
 
 export interface AppNotification {
   id: string;
-  type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
+  type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'REQUIREMENT_QUERY' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
   title: string;
   message: string;
   data: unknown;

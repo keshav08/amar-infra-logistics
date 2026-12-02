@@ -25,6 +25,7 @@ import {
   ChevronRight,
   ChevronDown,
   GitBranch,
+  MessageCircleQuestion,
 } from 'lucide-react';
 
 interface RequirementListProps {
@@ -36,6 +37,12 @@ interface RequirementListProps {
   onOpenInvoiceUpload?: (poId?: string) => void;
   onNavigateToTab?: (tab: string) => void;
   selectedSiteId?: string;
+}
+
+function requirementQuantityLabel(req: SiteRequirement): string {
+  if (req.items && req.items.length > 1) return `${req.items.length} items`;
+  if (req.steel_details) return `${req.steel_details.total_ton} MT`;
+  return `${req.item_details?.quantity ?? '—'} ${req.item_details?.unit ?? ''}`;
 }
 
 export function RequirementList({
@@ -54,9 +61,22 @@ export function RequirementList({
   const { showToast } = useToast();
 
   // A Purchase Head must name the director who confirmed before approving a requirement.
+  const [queryingReqId, setQueryingReqId] = useState<string | null>(null);
+  const [queryComment, setQueryComment] = useState('');
   const [approvingReqId, setApprovingReqId] = useState<string | null>(null);
   const [approvalDirectorId, setApprovalDirectorId] = useState('');
   const directors = getApprovedDirectors();
+
+  const raiseQuery = (req: SiteRequirement) => {
+    try {
+      dbStore.updateRequirementStatus(req.id, 'Query', queryComment.trim(), currentUser.name, currentUser.role);
+      setQueryingReqId(null);
+      setQueryComment('');
+      showToast(`Query sent to ${req.requested_by_name}.`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send the query.', 'warning');
+    }
+  };
 
   const approveRequirement = (req: SiteRequirement, directorId: string) => {
     const director = directors.find((d) => d.id === directorId);
@@ -95,105 +115,167 @@ export function RequirementList({
     .getRequirements(selectedSiteId)
     .filter((req) => isRequirementVisibleToUser(req, currentUser, allUsers));
 
-  const getLifecycleBadge = (req: SiteRequirement) => {
-    const allPOs = dbStore.getPOs();
-    const linkedPO = allPOs.find((p) => p.requirement_id === req.id || (req.po_id && p.id === req.po_id));
+  // `layout` keeps element ids unique, because the table and the phone cards are both in the DOM.
+  const renderDetail = (req: SiteRequirement, layout: 'table' | 'card') => {
+    const isDirectorOrPurchaser = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
+    return (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+          {/* Lifecycle */}
+          <div>
+            <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Lifecycle Stage</span>
+            <button type="button" onClick={() => setLifecycleReq(req)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-400 border border-teal-500/30 font-bold transition-all active:scale-95">
+              <GitBranch className="w-3.5 h-3.5" /><span>View Lifecycle</span>
+            </button>
+          </div>
 
-    if (req.status === 'Submitted') {
-      return {
-        stage: 'Stage 2/6',
-        label: 'Awaiting Purchase Head Approval',
-        color: 'text-amber-700 dark:text-amber-400 bg-amber-500/10 border-amber-500/25',
-        dot: 'bg-amber-500 animate-pulse',
-      };
-    }
-    if (req.status === 'Rejected') {
-      return {
-        stage: 'Stopped',
-        label: 'Rejected by Director',
-        color: 'text-rose-700 dark:text-rose-400 bg-rose-500/10 border-rose-500/25',
-        dot: 'bg-rose-500',
-      };
-    }
-    if (req.status === 'Query') {
-      return {
-        stage: 'Query',
-        label: 'Clarification Requested',
-        color: 'text-purple-700 dark:text-purple-400 bg-purple-500/10 border-purple-500/25',
-        dot: 'bg-purple-500 animate-pulse',
-      };
-    }
-    if (!linkedPO) {
-      return {
-        stage: 'Stage 3/6',
-        label: 'Approved • Ready for PO',
-        color: 'text-teal-700 dark:text-teal-400 bg-teal-500/10 border-teal-500/25',
-        dot: 'bg-teal-500',
-      };
-    }
+          {/* Meta */}
+          <div>
+            <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Required By</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
+            {req.approval_comment && (
+              <p className="text-slate-500 italic mt-1 line-clamp-2">&quot;{req.approval_comment}&quot;</p>
+            )}
+          </div>
 
-    const allChallans = dbStore.getChallans();
-    const linkedChallans = allChallans.filter((c) => c.po_id === linkedPO.id);
-
-    if (linkedChallans.length === 0) {
-      return {
-        stage: 'Stage 4/6',
-        label: `PO Issued (${linkedPO.po_number}) • Awaiting Gate Dispatch`,
-        color: 'text-blue-700 dark:text-blue-400 bg-blue-500/10 border-blue-500/25',
-        dot: 'bg-blue-500 animate-pulse',
-      };
-    }
-
-    let totalOrdered = 0;
-    let totalReceived = 0;
-    linkedPO.items.forEach((it) => {
-      totalOrdered += it.quantity;
-    });
-    linkedChallans.forEach((c) => {
-      c.lines.forEach((l) => {
-        totalReceived += l.qty_sent_site;
-      });
-    });
-
-    if (totalReceived < totalOrdered) {
-      return {
-        stage: 'Stage 4/6',
-        label: `Partially Delivered (${totalReceived.toFixed(1)}/${totalOrdered} MT) • ${linkedChallans.length} Lot(s)`,
-        color: 'text-amber-700 dark:text-amber-400 bg-amber-500/10 border-amber-500/25',
-        dot: 'bg-amber-500 animate-pulse',
-      };
-    }
-
-    const allInvoices = dbStore.getInvoices();
-    const linkedInvoices = allInvoices.filter((i) => i.po_id === linkedPO.id);
-
-    if (linkedInvoices.length === 0) {
-      return {
-        stage: 'Stage 5/6',
-        label: 'Material Received • Awaiting Invoice',
-        color: 'text-teal-700 dark:text-teal-400 bg-teal-500/10 border-teal-500/25',
-        dot: 'bg-teal-500',
-      };
-    }
-
-    const allPayments = dbStore.getPayments();
-    const linkedPayments = allPayments.filter((p) => p.po_id === linkedPO.id);
-
-    if (linkedPO.balance_payable <= 0 && linkedPayments.length > 0) {
-      return {
-        stage: 'Stage 6/6',
-        label: 'Fulfilled & Settled (Paid)',
-        color: 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/25',
-        dot: 'bg-emerald-500',
-      };
-    }
-
-    return {
-      stage: 'Stage 6/6',
-      label: 'Invoice Matched • Pending Payment',
-      color: 'text-purple-700 dark:text-purple-400 bg-purple-500/10 border-purple-500/25',
-      dot: 'bg-purple-500 animate-pulse',
-    };
+          {/* Actions */}
+          <div className="flex flex-wrap gap-2 items-center">
+            <button onClick={() => onOpenAudit('requirement', req.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95 min-h-[36px]">
+              <History className="w-3.5 h-3.5" /><span>Audit Log</span>
+            </button>
+            {req.status === 'Submitted' && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && (
+              <>
+                {approvingReqId === req.id ? (
+                  <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
+                    <label className="text-[10px] font-bold uppercase text-slate-500" htmlFor={`director-${layout}-${req.id}`}>
+                      Confirmed with
+                    </label>
+                    <DirectorSelect
+                      id={`director-${layout}-${req.id}`}
+                      directors={directors}
+                      value={approvalDirectorId}
+                      onChange={setApprovalDirectorId}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => approveRequirement(req, approvalDirectorId)}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold active:scale-95"
+                    >
+                      Confirm approval
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setApprovingReqId(null)}
+                      className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentUser.role === 'director') {
+                        approveRequirement(req, currentUser.id);
+                      } else {
+                        setApprovalDirectorId(directors[0]?.id ?? '');
+                        setApprovingReqId(req.id);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      dbStore.updateRequirementStatus(
+                        req.id,
+                        'Rejected',
+                        'Rejected by Purchase Head',
+                        currentUser.name,
+                        currentUser.role
+                      );
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Could not reject the requirement.', 'warning');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
+                >
+                  <XCircle className="w-3.5 h-3.5" /><span>Reject</span>
+                </button>
+                {queryingReqId === req.id ? (
+                  <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-purple-500/40 bg-purple-500/5 w-full">
+                    <label className="sr-only" htmlFor={`query-${layout}-${req.id}`}>
+                      Question for {req.requested_by_name}
+                    </label>
+                    <input
+                      id={`query-${layout}-${req.id}`}
+                      type="text"
+                      value={queryComment}
+                      onChange={(e) => setQueryComment(e.target.value)}
+                      placeholder="What needs clarifying?"
+                      className="flex-1 min-w-[160px] h-9 px-3 rounded-xl border border-purple-500/30 bg-white dark:bg-slate-900 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!queryComment.trim()}
+                      onClick={() => raiseQuery(req)}
+                      className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold active:scale-95"
+                    >
+                      Send query
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQueryingReqId(null);
+                        setQueryComment('');
+                      }}
+                      className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueryComment('');
+                      setQueryingReqId(req.id);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
+                  >
+                    <MessageCircleQuestion className="w-3.5 h-3.5" /><span>Query</span>
+                  </button>
+                )}
+              </>
+            )}
+            {req.status === 'Approved' && !req.po_id && isDirectorOrPurchaser && (
+              <>
+                {onOpenAdvanceModal && (
+                  <button onClick={() => onOpenAdvanceModal(req)} className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-700 dark:text-purple-400 border border-purple-500/30 text-xs font-bold flex items-center gap-1 active:scale-95">
+                    <Banknote className="w-3.5 h-3.5" /><span>Advance</span>
+                  </button>
+                )}
+                {onCreatePO && (
+                  <button onClick={() => onCreatePO(req)} className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1 shadow active:scale-95">
+                    <FileSpreadsheet className="w-3.5 h-3.5" /><span>{t('create_po')}</span>
+                  </button>
+                )}
+              </>
+            )}
+            {req.po_id && (
+              <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">Linked: {req.po_id}</span>
+            )}
+            {req.media_url && (
+              <button onClick={() => openLightbox({ url: req.media_url!, title: `${req.id} • ${req.item_category}`, subtitle: req.site_name })} className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
+                <ZoomIn className="w-3.5 h-3.5 text-amber-500" /><span>Photo</span>
+              </button>
+            )}
+          </div>
+        </div>
+    );
   };
 
   const filteredRequirements = allRequirements.filter((req) => {
@@ -242,7 +324,8 @@ export function RequirementList({
           <p className="text-sm font-medium">No material requirements match the criteria.</p>
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+        <>
+        <div className="hidden md:block bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
@@ -253,20 +336,13 @@ export function RequirementList({
                   <th className="p-3 font-bold">Site</th>
                   <th className="p-3 font-bold">Qty</th>
                   <th className="p-3 font-bold">Requested By</th>
-                  <th className="p-3 font-bold">Lifecycle</th>
-                  <th className="p-3 font-bold text-center">Status / Action</th>
+                  <th className="p-3 font-bold text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {filteredRequirements.map((req) => {
                   const isExpanded = expandedReqIds.has(req.id);
-                  const lc = getLifecycleBadge(req);
-                  const isDirectorOrPurchaser = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
-                  const qty = req.items && req.items.length > 1
-                    ? `${req.items.length} items`
-                    : req.steel_details
-                    ? `${req.steel_details.total_ton} MT`
-                    : `${req.item_details?.quantity ?? '—'} ${req.item_details?.unit ?? ''}`;
+                  const qty = requirementQuantityLabel(req);
 
                   return (
                     <React.Fragment key={req.id}>
@@ -292,12 +368,6 @@ export function RequirementList({
                         </td>
                         <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">{qty}</td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">{req.requested_by_name}</td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-1.5">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${lc.dot}`} />
-                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${lc.color} truncate max-w-[140px]`}>{lc.label}</span>
-                          </div>
-                        </td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
                         </td>
@@ -306,115 +376,8 @@ export function RequirementList({
                       {/* Expandable detail row */}
                       {isExpanded && (
                         <tr>
-                          <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-[#162744]/70 border-b border-slate-200 dark:border-[#22365A]">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-                              {/* Lifecycle */}
-                              <div>
-                                <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Lifecycle Stage</span>
-                                <button type="button" onClick={() => setLifecycleReq(req)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-400 border border-teal-500/30 font-bold transition-all active:scale-95">
-                                  <GitBranch className="w-3.5 h-3.5" /><span>View Lifecycle</span>
-                                </button>
-                              </div>
-
-                              {/* Meta */}
-                              <div>
-                                <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Required By</span>
-                                <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
-                                {req.approval_comment && (
-                                  <p className="text-slate-500 italic mt-1 line-clamp-2">&quot;{req.approval_comment}&quot;</p>
-                                )}
-                              </div>
-
-                              {/* Actions */}
-                              <div className="flex flex-wrap gap-2 items-center">
-                                <button onClick={() => onOpenAudit('requirement', req.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95 min-h-[36px]">
-                                  <History className="w-3.5 h-3.5" /><span>Audit Log</span>
-                                </button>
-                                {req.status === 'Submitted' && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && (
-                                  <>
-                                    {approvingReqId === req.id ? (
-                                      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
-                                        <label className="text-[10px] font-bold uppercase text-slate-500" htmlFor={`director-${req.id}`}>
-                                          Confirmed with
-                                        </label>
-                                        <DirectorSelect
-                                          id={`director-${req.id}`}
-                                          directors={directors}
-                                          value={approvalDirectorId}
-                                          onChange={setApprovalDirectorId}
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => approveRequirement(req, approvalDirectorId)}
-                                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold active:scale-95"
-                                        >
-                                          Confirm approval
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setApprovingReqId(null)}
-                                          className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (currentUser.role === 'director') {
-                                            approveRequirement(req, currentUser.id);
-                                          } else {
-                                            setApprovalDirectorId(directors[0]?.id ?? '');
-                                            setApprovingReqId(req.id);
-                                          }
-                                        }}
-                                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
-                                      >
-                                        <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve</span>
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        dbStore.updateRequirementStatus(
-                                          req.id,
-                                          'Rejected',
-                                          'Rejected by Purchase Head',
-                                          currentUser.name,
-                                          currentUser.role
-                                        )
-                                      }
-                                      className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
-                                    >
-                                      <XCircle className="w-3.5 h-3.5" /><span>Reject</span>
-                                    </button>
-                                  </>
-                                )}
-                                {req.status === 'Approved' && !req.po_id && isDirectorOrPurchaser && (
-                                  <>
-                                    {onOpenAdvanceModal && (
-                                      <button onClick={() => onOpenAdvanceModal(req)} className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-700 dark:text-purple-400 border border-purple-500/30 text-xs font-bold flex items-center gap-1 active:scale-95">
-                                        <Banknote className="w-3.5 h-3.5" /><span>Advance</span>
-                                      </button>
-                                    )}
-                                    {onCreatePO && (
-                                      <button onClick={() => onCreatePO(req)} className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1 shadow active:scale-95">
-                                        <FileSpreadsheet className="w-3.5 h-3.5" /><span>{t('create_po')}</span>
-                                      </button>
-                                    )}
-                                  </>
-                                )}
-                                {req.po_id && (
-                                  <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">Linked: {req.po_id}</span>
-                                )}
-                                {req.media_url && (
-                                  <button onClick={() => openLightbox({ url: req.media_url!, title: `${req.id} • ${req.item_category}`, subtitle: req.site_name })} className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
-                                    <ZoomIn className="w-3.5 h-3.5 text-amber-500" /><span>Photo</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
+                          <td colSpan={7} className="p-4 bg-slate-50/60 dark:bg-[#162744]/70 border-b border-slate-200 dark:border-[#22365A]">
+                            {renderDetail(req, 'table')}
                           </td>
                         </tr>
                       )}
@@ -425,6 +388,48 @@ export function RequirementList({
             </table>
           </div>
         </div>
+
+        {/* Phone layout: one card per requirement instead of a wide table */}
+        <ul className="md:hidden space-y-2.5" aria-label="Material requirements">
+          {filteredRequirements.map((req) => {
+            const isExpanded = expandedReqIds.has(req.id);
+            const qty = requirementQuantityLabel(req);
+            return (
+              <li
+                key={req.id}
+                className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleReq(req.id)}
+                  aria-expanded={isExpanded}
+                  className="w-full text-left p-3.5 space-y-2 active:bg-slate-50 dark:active:bg-slate-800/40"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-mono font-bold text-xs text-amber-600 dark:text-amber-400">
+                      {req.id}
+                      {req.priority === 'urgent' && <span className="ml-1.5 text-[9px] font-bold text-rose-500">URGENT</span>}
+                    </span>
+                    <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
+                  </div>
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{req.item_category}</p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500" />{req.site_name}</span>
+                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{qty}</span>
+                    <span>{req.requested_by_name}</span>
+                    <span>{req.created_at ? formatDate(req.created_at) : '—'}</span>
+                  </div>
+                </button>
+                {isExpanded && (
+                  <div className="p-3.5 border-t border-slate-200 dark:border-[#22365A] bg-slate-50/60 dark:bg-[#162744]/70">
+                    {renderDetail(req, 'card')}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        </>
       )}
 
       {/* Requirement Lifecycle Modal */}

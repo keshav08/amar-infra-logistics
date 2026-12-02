@@ -98,7 +98,7 @@ const STORAGE_KEYS = {
 
 type StoreListener = () => void;
 type RealtimeNotificationListener = (payload: {
-  type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
+  type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'REQUIREMENT_QUERY' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
   title: string;
   message: string;
   data: unknown;
@@ -551,7 +551,7 @@ class DatabaseStore {
   }
 
   public broadcastNotification(payload: {
-    type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
+    type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'REQUIREMENT_QUERY' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
     title: string;
     message: string;
     data: unknown;
@@ -877,6 +877,10 @@ class DatabaseStore {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
+    if (newStatus === 'Query' && !comment?.trim()) {
+      throw new Error('Add a comment explaining what needs to be clarified before raising a query.');
+    }
+
     // A Purchase Head acts only on requirements for the materials they are responsible for.
     if (actorRole === 'purchase_head') {
       const actorUser = this.users.find(
@@ -940,6 +944,17 @@ class DatabaseStore {
         type: 'REQUIREMENT_APPROVED',
         title: `Your requirement ${req.id} was approved`,
         message: `${req.item_category} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
+        data: req,
+        targetRoles: ['site_engineer'],
+        targetUserIds: [req.requested_by_id],
+      });
+    }
+
+    if (newStatus === 'Query') {
+      this.broadcastNotification({
+        type: 'REQUIREMENT_QUERY',
+        title: `Query on your requirement ${req.id}`,
+        message: `${actorName} asked: ${comment?.trim()}`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],

@@ -16,7 +16,7 @@ export function PeriodFilterControl({
   onToggle,
   onClose,
 }: PeriodFilterControlProps = {}) {
-  const { preset, range, setPreset, setCustomRange, presetLabel } = usePeriodFilter();
+  const { preset, range, setPreset, setCustomRange, presetLabel, presetShortLabel } = usePeriodFilter();
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
   const isOpen = isControlled ? controlledOpen : internalOpen;
@@ -62,6 +62,7 @@ export function PeriodFilterControl({
     'last_month',
     'this_quarter',
     'this_financial_year',
+    'all_time',
     'custom',
   ];
 
@@ -84,8 +85,9 @@ export function PeriodFilterControl({
       >
         <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
         <div className="flex items-center gap-1 min-w-0">
-          <span className="truncate max-w-[72px] min-[400px]:max-w-[110px] sm:max-w-[180px]">
-            {presetLabel}
+          <span className="truncate max-w-[110px] sm:max-w-[180px]">
+            <span className="sm:hidden">{presetShortLabel}</span>
+            <span className="hidden sm:inline">{presetLabel}</span>
           </span>
           <span className="hidden md:inline text-[10px] text-teal-700/80 dark:text-teal-400/80 font-normal">
             ({range.from} to {range.to})

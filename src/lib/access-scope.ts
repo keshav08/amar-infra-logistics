@@ -5,6 +5,7 @@ import {
   GoodsReceiptNote,
   Challan,
   PaymentRecord,
+  UserRole,
 } from '@/types';
 
 export const CORE_MATERIAL_CATEGORIES = [
@@ -165,4 +166,9 @@ export function isPaymentVisibleToUser(
   const linkedPO = allPOs.find((p) => p.id === payment.po_id);
   if (linkedPO) return isPOVisibleToUser(linkedPO, user, allUsers);
   return true;
+}
+
+/** The Site Engineer receives goods at site; every other role may record a dispatch. */
+export function canDispatchChallan(role: UserRole): boolean {
+  return role !== 'site_engineer';
 }
