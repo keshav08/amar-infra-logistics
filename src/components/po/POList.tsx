@@ -185,7 +185,7 @@ export function POList({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              POs ({approvedPOs.length})
+              POs ({poSection === 'pos' ? filteredPOs.length : approvedPOs.length})
             </button>
             <button
               type="button"
@@ -218,9 +218,9 @@ export function POList({
           className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3.5 space-y-2"
         >
           <h2 className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
-            Approved - PO pending ({requirementsAwaitingPO.length})
+            Approved Requirements — PO Pending ({requirementsAwaitingPO.length})
           </h2>
-          <ul className="space-y-2">
+          <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {requirementsAwaitingPO.map((req) => (
               <li
                 key={req.id}

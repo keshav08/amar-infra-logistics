@@ -615,7 +615,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
   });
 
   it('enforces the live Admin profile, ROLE_VISIBLE_TABS, and sync authorization', () => {
-    expect(DEMO_USERS).toHaveLength(1);
+    expect(DEMO_USERS).toHaveLength(4);
     expect(DEMO_USERS[0]).toMatchObject({
       name: 'Karan',
       phone: '9876543210',
@@ -623,6 +623,12 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       pin: '1234',
       account_status: 'Approved',
     });
+    expect(DEMO_USERS.map((u) => u.role)).toEqual([
+      'director',
+      'site_engineer',
+      'purchase_head',
+      'purchaser',
+    ]);
 
     expect(ROLE_VISIBLE_TABS.director).toEqual([
       'dashboard',

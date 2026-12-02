@@ -555,6 +555,33 @@ export const DEMO_USERS: UserProfile[] = [
     site_id: 'all',
     site_name: 'All Sites (HO)',
   },
+  {
+    id: 'user-engineer',
+    name: 'Ramesh Mohanty',
+    phone: '9826100099',
+    role: 'site_engineer',
+    pin: '1234',
+    account_status: 'Approved',
+    site_id: 'site-odi',
+    site_name: 'OD-01 Narbhangpur Odisha',
+    assigned_site_ids: ['site-odi'],
+  },
+  {
+    id: 'user-yogesh',
+    name: 'Yogesh Sir',
+    phone: '9826110001',
+    role: 'purchase_head',
+    pin: '1234',
+    account_status: 'Approved',
+  },
+  {
+    id: 'user-purchaser',
+    name: 'Alok Khandelwal',
+    phone: '9826144556',
+    role: 'purchaser',
+    pin: '1234',
+    account_status: 'Approved',
+  },
 ];
 
 export const INITIAL_REQUIREMENTS: SiteRequirement[] = [

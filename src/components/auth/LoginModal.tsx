@@ -185,6 +185,24 @@ export function LoginModal({ variant }: LoginModalProps) {
     setPhone(u.phone.replace(/\D/g, '').slice(-10));
     setSelectedRole(u.role);
     setPinDigits(['1', '2', '3', '4']);
+    setAssignedSiteIds(
+      u.assigned_site_ids?.length
+        ? u.assigned_site_ids
+        : u.site_id && u.site_id !== 'all'
+          ? [u.site_id]
+          : []
+    );
+    setAssignedMaterials(
+      u.assigned_materials?.length
+        ? u.assigned_materials
+        : u.role === 'purchase_head'
+          ? availableMaterials
+          : []
+    );
+    setReportsToHeadId(
+      u.reports_to_head_id || (u.role === 'purchaser' ? purchaseHeads[0]?.id || '' : '')
+    );
+    setOpenScopeDropdown(null);
     setError('');
     setPendingNotice('');
   };
