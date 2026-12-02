@@ -64,7 +64,7 @@ export function SiteSwitcherBar({
             <div className="font-bold text-xs text-slate-900 dark:text-slate-200 leading-tight">
               {t('all_sites')}
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+            <div className="text-xs text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
               {sites.length} Active Sites
             </div>
           </div>
@@ -98,10 +98,10 @@ export function SiteSwitcherBar({
                 <div className="font-bold text-xs text-slate-900 dark:text-slate-200 truncate max-w-[130px] sm:max-w-[150px] leading-tight">
                   {site.name}
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
+                <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
                   <span className="truncate max-w-[95px]">{site.incharge_name.split(' ')[0]}</span>
                   {site.code && (
-                    <span className="text-[9px] text-slate-400 dark:text-slate-500 font-mono">
+                    <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">
                       ({formatSiteBadge(site.code)})
                     </span>
                   )}
@@ -128,11 +128,11 @@ export function SiteSwitcherBar({
             <div className="text-left">
               <div className="flex items-center gap-1.5 font-bold text-xs text-amber-700 dark:text-amber-300 leading-tight">
                 <span>{pendingSites.length} Site Pending</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-amber-500 text-slate-950">
+                <span className="px-1.5 py-0.2 rounded-full text-xs font-black bg-amber-500 text-slate-950">
                   APPROVAL
                 </span>
               </div>
-              <div className="text-[10px] text-slate-500 dark:text-amber-400/80 leading-tight mt-0.5 truncate max-w-[130px]">
+              <div className="text-xs text-slate-500 dark:text-amber-400/80 leading-tight mt-0.5 truncate max-w-[130px]">
                 {pendingSites[0].name}
               </div>
             </div>

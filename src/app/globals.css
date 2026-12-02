@@ -2,16 +2,106 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* =========================================================
+   DESIGN TOKENS
+   One source of truth for colour, type, and elevation. Each token is
+   defined once per mode below and exposed to Tailwind via @theme inline,
+   so `bg-surface` resolves to the right value in light and dark without
+   a `dark:` pair.
+
+   Surfaces (back to front):
+     canvas         page background            bg-canvas
+     surface        cards, panels, modals      bg-surface
+     surface-muted  wells, table heads, insets bg-surface-muted
+     elevated       raised rows, inputs, menus bg-elevated
+   Lines:           line (default), line-subtle (dividers)
+   Text:            fg (primary), fg-muted (secondary, captions)
+   Brand:           primary, primary-hover, on-primary (text on primary)
+   Attention:       lane (fill), lane-fg (text) for owed / waiting items
+   Road strip:      road-laid, road-mark, road-base, road-base-hatch
+
+   Palette source: the Amar Infrastructure logo. The road swoosh gives
+   the teal (teal-500 matches the logo's #249CA8). Tailwind's teal scale is re-hued to the logo below, so every
+   existing teal-* class follows the brand.
+
+   Type scale: Tailwind's default scale; 12px (text-xs) is the floor.
+   Do not use arbitrary sizes like text-[10px].
+   Spacing: Tailwind's 4px grid. Radius: lg for controls, xl for cards,
+   2xl for sheets/modals, full for pills and counters.
+   ========================================================= */
+
+@theme inline {
+  --color-canvas: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-elevated: var(--elevated);
+  --color-line: var(--border);
+  --color-line-subtle: var(--border-subtle);
+  --color-fg: var(--text);
+  --color-fg-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--text-on-primary);
+
+  --shadow-card: var(--elevation-card);
+
+  --color-lane: var(--lane);
+  --color-lane-fg: var(--lane-fg);
+  --color-on-lane: var(--on-lane);
+  --color-road-laid: var(--road-laid);
+  --color-road-mark: var(--road-mark);
+  --color-road-base: var(--road-base);
+  --color-road-base-hatch: var(--road-base-hatch);
+
+  /* Overpass: open-source descendant of Highway Gothic, the signage face. */
+  --font-sans: var(--font-overpass), var(--font-noto-devanagari), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* The one orchestrated motion: the received stretch of road is laid on load. */
+  --animate-road-lay: road-lay 1100ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  @keyframes road-lay {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+}
+
+/* Road teal: Tailwind's teal lightness steps on the logo's hue (205°).
+   600 carries white text at 4.7:1; 400 reads at 7.9:1 on the dark surface. */
+@theme {
+  --color-teal-50: oklch(98.2% 0.016 205.3);
+  --color-teal-100: oklch(95.2% 0.035 205.3);
+  --color-teal-200: oklch(90.5% 0.058 205.3);
+  --color-teal-300: oklch(83.5% 0.080 205.3);
+  --color-teal-400: oklch(75.0% 0.095 205.3);
+  --color-teal-500: oklch(65.5% 0.100 205.3);
+  --color-teal-600: oklch(54.5% 0.095 205.3);
+  --color-teal-700: oklch(48.0% 0.083 205.3);
+  --color-teal-800: oklch(41.5% 0.070 205.3);
+  --color-teal-900: oklch(36.5% 0.058 205.3);
+  --color-teal-950: oklch(26.5% 0.044 205.3);
+}
+
 :root {
-  --background: #F5F7FA;
+  --background: #EFF1EE;   /* concrete */
   --surface: #FFFFFF;
+  --surface-muted: #F7F8F6;
   --elevated: #FFFFFF;
-  --border: #E3E8EF;
-  --text: #0B1B33;
-  --muted: #5B6B82;
-  --primary: #0F766E;
-  --primary-hover: #115E59;
+  --border: #DCDFD9;
+  --border-subtle: #ECEEEA;
+  --text: #23262B;         /* asphalt ink, 13.4:1 on concrete */
+  --muted: #5A636B;        /* 5.4:1 on concrete */
+  --primary: #007F8B;      /* teal-600 */
+  --primary-hover: #006B74;
   --text-on-primary: #FFFFFF;
+  --elevation-card: 0 1px 2px 0 rgb(35 38 43 / 0.06);
+
+  --lane: #E5A500;
+  --lane-fg: #8A5A00;       /* 5.2:1 on concrete */
+  --on-lane: #23262B;       /* text on a lane-yellow fill, both modes */
+  --road-laid: #2B2F35;
+  --road-mark: #F4F4F0;
+  --road-base: #D3D6CF;
+  --road-base-hatch: #BFC3BA;
 
   /* Status chips (Light mode) */
   --chip-pending-text: #B45309;
@@ -31,13 +121,23 @@
 .dark {
   --background: #0A1424;
   --surface: #0F1D33;
+  --surface-muted: #162744;
   --elevated: #162744;
   --border: #22365A;
+  --border-subtle: #22365A;
   --text: #E8EEF7;
   --muted: #8FA3C0;
-  --primary: #2DD4BF;
-  --primary-hover: #5EEAD4;
-  --text-on-primary: #042F2E;
+  --primary: #5ABFCB;      /* teal-400 */
+  --primary-hover: #88D8E2;
+  --text-on-primary: #022B2F;
+  --elevation-card: none;
+
+  --lane: #F2C14E;
+  --lane-fg: #F2C14E;
+  --road-laid: #4A5262;
+  --road-mark: #E8EEF7;
+  --road-base: #1B2E4D;
+  --road-base-hatch: #2A4170;
 
   /* Status chips (Dark mode) */
   --chip-pending-text: #FCD34D;
@@ -101,14 +201,14 @@ html {
 body {
   background-color: var(--background);
   color: var(--text);
-  font-family: var(--font-geist-sans), var(--font-noto-devanagari), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   transition: background-color 0.2s ease, color 0.2s ease;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-code, pre, .font-mono {
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+code, pre {
+  font-family: var(--font-mono);
 }
 
 :focus-visible {
@@ -169,26 +269,26 @@ button:not(:disabled),
 
 /* =========================================================
    LIGHT MODE ADAPTIVE STYLES (When .dark is removed)
-   Navy + Teal theme: Light bg #F5F7FA, surface #FFFFFF, text #0B1B33
+   Navy + Teal theme: Light bg var(--background), surface var(--surface), text var(--text)
    ========================================================= */
 
 html:not(.dark) body,
 html:not(.dark) .min-h-screen,
 html:not(.dark) main {
-  background-color: #F5F7FA !important;
-  color: #0B1B33 !important;
+  background-color: var(--background) !important;
+  color: var(--text) !important;
 }
 
 /* Page canvas backgrounds */
 html:not(.dark) .bg-slate-950 {
-  background-color: #F5F7FA !important;
-  color: #0B1B33 !important;
+  background-color: var(--background) !important;
+  color: var(--text) !important;
 }
 
 html:not(.dark) .bg-slate-950\/90,
 html:not(.dark) .bg-slate-950\/95 {
   background-color: rgba(255, 255, 255, 0.95) !important;
-  color: #0B1B33 !important;
+  color: var(--text) !important;
 }
 
 html:not(.dark) .bg-slate-950\/80,
@@ -196,36 +296,36 @@ html:not(.dark) .bg-slate-950\/70,
 html:not(.dark) .bg-slate-950\/60,
 html:not(.dark) .bg-slate-950\/50,
 html:not(.dark) .bg-slate-950\/40 {
-  background-color: #F5F7FA !important;
-  color: #0B1B33 !important;
+  background-color: var(--background) !important;
+  color: var(--text) !important;
 }
 
 /* Card surfaces */
 html:not(.dark) .bg-slate-900 {
-  background-color: #FFFFFF !important;
-  color: #0B1B33 !important;
-  box-shadow: 0 1px 3px 0 rgba(11, 27, 51, 0.05), 0 1px 2px -1px rgba(11, 27, 51, 0.05);
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  box-shadow: var(--elevation-card);
 }
 
 html:not(.dark) .bg-slate-900\/60,
 html:not(.dark) .bg-slate-900\/50,
 html:not(.dark) .bg-slate-900\/40 {
-  background-color: #F5F7FA !important;
+  background-color: var(--background) !important;
 }
 
 html:not(.dark) .bg-slate-900\/80 {
-  background-color: #F5F7FA !important;
+  background-color: var(--background) !important;
 }
 
 /* Borders */
 html:not(.dark) .border-slate-800,
 html:not(.dark) .border-slate-800\/80,
 html:not(.dark) .border-slate-800\/60 {
-  border-color: #E3E8EF !important;
+  border-color: var(--border) !important;
 }
 
 html:not(.dark) .border-slate-700 {
-  border-color: #E3E8EF !important;
+  border-color: var(--border) !important;
 }
 
 html:not(.dark) .hover\:border-slate-700:hover {
@@ -235,7 +335,7 @@ html:not(.dark) .hover\:border-slate-700:hover {
 /* Text colors */
 html:not(.dark) .text-slate-100,
 html:not(.dark) .text-slate-200 {
-  color: #0B1B33 !important;
+  color: var(--text) !important;
 }
 
 html:not(.dark) .text-slate-300 {
@@ -243,39 +343,39 @@ html:not(.dark) .text-slate-300 {
 }
 
 html:not(.dark) .text-slate-400 {
-  color: #5B6B82 !important;
+  color: var(--muted) !important;
 }
 
 html:not(.dark) .text-slate-500 {
-  color: #5B6B82 !important;
+  color: var(--muted) !important;
 }
 
-/* Dark mode palette enforcement: Navy #0A1424, surface #0F1D33, elevated #162744, border #22365A */
+/* Dark mode palette enforcement: Navy var(--background), surface var(--surface), elevated var(--elevated), border var(--border) */
 .dark body,
 .dark .min-h-screen,
 .dark main,
 .dark .bg-slate-950 {
-  background-color: #0A1424 !important;
-  color: #E8EEF7 !important;
+  background-color: var(--background) !important;
+  color: var(--text) !important;
 }
 
 .dark .bg-slate-900 {
-  background-color: #0F1D33 !important;
-  border-color: #22365A !important;
+  background-color: var(--surface) !important;
+  border-color: var(--border) !important;
 }
 
 .dark .bg-slate-800 {
-  background-color: #162744 !important;
+  background-color: var(--elevated) !important;
 }
 
 .dark .border-slate-800,
 .dark .border-slate-700 {
-  border-color: #22365A !important;
+  border-color: var(--border) !important;
 }
 
 .dark .text-slate-400,
 .dark .text-slate-500 {
-  color: #8FA3C0 !important;
+  color: var(--muted) !important;
 }
 
 /* Inputs, Selects, and Textareas */

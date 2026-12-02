@@ -171,13 +171,13 @@ export function AiProcurementInsightsStrip({
             <div className="flex items-center gap-2">
               <span className="text-xs sm:text-sm font-extrabold tracking-wide text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>Executive AI Copilot</span>
-                <span className="text-[9px] uppercase font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
+                <span className="text-xs uppercase font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
                   Neon AI Gateway
                 </span>
               </span>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse hidden sm:inline-block" />
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-tight">
               Real-time procurement anomaly detection, rate benchmarks &amp; SLA escalations
             </p>
           </div>
@@ -260,7 +260,7 @@ export function AiProcurementInsightsStrip({
                       </h4>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-extrabold border shrink-0 ${style.metricBg}`}
+                      className={`px-2 py-0.5 rounded-full font-mono text-xs font-extrabold border shrink-0 ${style.metricBg}`}
                     >
                       {ins.metric}
                     </span>
@@ -271,7 +271,7 @@ export function AiProcurementInsightsStrip({
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200/40 dark:border-slate-800/60 text-[11px]">
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200/40 dark:border-slate-800/60 text-xs">
                   <span className="text-slate-500 dark:text-slate-400 font-medium truncate">
                     Scope: <strong className="text-slate-700 dark:text-slate-300">{ins.source}</strong>
                   </span>
@@ -305,11 +305,11 @@ export function AiProcurementInsightsStrip({
                 <div>
                   <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-1.5">
                     <span>Executive AI Copilot</span>
-                    <span className="text-[10px] font-mono font-bold bg-amber-500/20 text-amber-500 px-1.5 py-0.5 rounded">
+                    <span className="text-xs font-mono font-bold bg-amber-500/20 text-amber-500 px-1.5 py-0.5 rounded">
                       Live
                     </span>
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     Direct access to procurement telemetry &amp; live database context
                   </p>
                 </div>
@@ -324,7 +324,7 @@ export function AiProcurementInsightsStrip({
             </div>
 
             {/* Quick Prompt Suggestions */}
-            <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-100/50 dark:bg-slate-900/50 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-[11px] shrink-0">
+            <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-100/50 dark:bg-slate-900/50 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs shrink-0">
               <span className="text-slate-400 font-bold shrink-0">Quick Ask:</span>
               {[
                 'Which site has the highest diesel burn?',
@@ -367,7 +367,7 @@ export function AiProcurementInsightsStrip({
                   >
                     <p className="whitespace-pre-line">{msg.text}</p>
                     {msg.source && (
-                      <span className="block text-[10px] text-slate-400 font-mono pt-1">
+                      <span className="block text-xs text-slate-400 font-mono pt-1">
                         Source: {msg.source}
                       </span>
                     )}

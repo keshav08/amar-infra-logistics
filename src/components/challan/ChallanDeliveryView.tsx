@@ -341,8 +341,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       {/* Workflow Stepper */}
       <WorkflowStepper currentStep="challan" />
 
-      <form onSubmit={handleSubmit} className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 text-slate-800 dark:text-slate-100">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#22365A] pb-3">
+      <form onSubmit={handleSubmit} className="bg-surface border border-line rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 text-slate-800 dark:text-slate-100">
+        <div className="flex items-center justify-between border-b border-line pb-3">
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
               <Truck className="w-5 h-5" />
@@ -361,7 +361,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   </span>
                 )}
                 {activeInHouseReq && (
-                  <span className="text-[11px] px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold">
+                  <span className="text-xs px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold">
                     In-House Store (REQ → Challan → GRN)
                   </span>
                 )}
@@ -390,13 +390,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
         )}
 
         {/* Section 1: Header - PO Reference, From & To, Date, Vehicle */}
-        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3">
+        <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-3">
           <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
             1. Challan Header, Route &amp; Vehicle
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Target PO / In-House Requirement
               </label>
               <select
@@ -426,7 +426,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 From (Shop / Vendor) * ({poVendorOptions.length})
               </label>
               <select
@@ -445,7 +445,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
                 To (Destination Site) *
               </label>
               {lockedSiteId ? (
@@ -472,12 +472,12 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 </select>
               )}
               {lockedSiteId && (
-                <p className="mt-1 text-[10px] font-bold text-teal-600 dark:text-teal-400">Fixed from Requirement</p>
+                <p className="mt-1 text-xs font-bold text-teal-600 dark:text-teal-400">Fixed from Requirement</p>
               )}
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Particular *
               </label>
               <input
@@ -491,7 +491,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Challan Delivery Date (Optional)
               </label>
               <input
@@ -503,7 +503,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Vehicle Number *
               </label>
               <input
@@ -514,26 +514,26 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold uppercase"
                 required
               />
-              {vehicleError && <p className="text-[10px] text-rose-500 mt-1">{vehicleError}</p>}
+              {vehicleError && <p className="text-xs text-rose-500 mt-1">{vehicleError}</p>}
             </div>
           </div>
 
           {activePO && (
             <div className="p-3 rounded-xl bg-white dark:bg-slate-900/80 border border-teal-500/30 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
                   Purchase Order
                 </span>
                 <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
                   {activePO.po_number}
                 </span>
-                <span className="text-slate-500 dark:text-slate-400 block text-[11px] truncate">
+                <span className="text-slate-500 dark:text-slate-400 block text-xs truncate">
                   Vendor: {activePO.vendor_name} • Due: {formatDate(activePO.delivery_date)}
                 </span>
               </div>
 
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
                   Linked Requirement
                 </span>
                 {activePO.requirement_id ? (
@@ -541,14 +541,14 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                     <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
                       {activePO.requirement_id}
                     </span>
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px] truncate">
+                    <span className="text-slate-500 dark:text-slate-400 block text-xs truncate">
                       {linkedRequirement
                         ? `${linkedRequirement.item_category} • Requested by ${linkedRequirement.requested_by_name}`
                         : `Site: ${activePO.site_name}`}
                     </span>
                   </>
                 ) : (
-                  <span className="text-slate-500 dark:text-slate-400 text-[11px] italic">
+                  <span className="text-slate-500 dark:text-slate-400 text-xs italic">
                     Direct / Unlinked PO
                   </span>
                 )}
@@ -566,18 +566,18 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   <Truck className="w-4 h-4 shrink-0" />
                   <span>Previous Deliveries on this PO: {existingChallansForPO.length} Challan(s) Already Recorded</span>
                 </div>
-                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-800 dark:text-teal-300 font-bold">
+                <span className="font-mono text-xs px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-800 dark:text-teal-300 font-bold">
                   Now Recording Lot #{existingChallansForPO.length + 1}
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-[11px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
                 {existingChallansForPO.map((c, cIdx) => (
                   <div key={c.id || cIdx} className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{c.challan_number}</span>
-                      <span className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">{c.actual_qty} MT</span>
+                      <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">{c.actual_qty} MT</span>
                     </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center justify-between">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center justify-between">
                       <span>Veh: {c.vehicle_number}</span>
                       <span>{formatDate(c.date)}</span>
                     </div>
@@ -598,11 +598,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   if (!activePO) return;
                   setCurrentLines(defaultChallanLines(activePO, deliveryMatrix));
                 }}
-                className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/20 text-[11px] font-bold transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/20 text-xs font-bold transition-colors"
               >
                 Fill Remaining Qty
               </button>
-              <span className="hidden sm:inline text-[10px] text-teal-600 dark:text-teal-400 font-mono">
+              <span className="hidden sm:inline text-xs text-teal-600 dark:text-teal-400 font-mono">
                 Outstanding = Required - Σ Sent • Stock = Σ Rec - Σ Sent
               </span>
             </div>
@@ -620,17 +620,17 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               return (
                 <div
                   key={idx}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-2.5 text-xs"
+                  className="p-3 rounded-xl bg-surface-muted border border-line space-y-2.5 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-slate-100">{line.item_name}</span>
-                    <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-300">
+                    <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-300">
                       PO: {line.qty_required_po}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-1">Rec. From Shop</label>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Rec. From Shop</label>
                       <input
                         type="number"
                         step="0.1"
@@ -643,7 +643,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-1">Sent to Site</label>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Sent to Site</label>
                       <input
                         type="number"
                         step="0.1"
@@ -656,7 +656,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                       />
                     </div>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs font-mono pt-1 border-t border-slate-200 dark:border-slate-800">
                     <span className={outstanding > 0 ? 'text-amber-500 font-bold' : 'text-emerald-500 font-bold'}>
                       Outstanding: {outstanding.toFixed(1)}
                     </span>
@@ -667,9 +667,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             })}
           </div>
 
-          <div className="hidden sm:block overflow-x-auto border border-slate-200 dark:border-[#22365A] rounded-xl shadow-sm">
+          <div className="hidden sm:block overflow-x-auto border border-line rounded-xl shadow-sm">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+              <thead className="bg-slate-100 dark:bg-elevated text-slate-600 dark:text-slate-300 border-b border-line">
                 <tr>
                   <th className="p-2.5 font-bold">Item Description</th>
                   <th className="p-2.5 font-bold text-right">Required (PO)</th>
@@ -737,7 +737,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
         </div>
 
         {/* Submit Button */}
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#22365A]">
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
           <button
             type="submit"
             disabled={isSubmitting}

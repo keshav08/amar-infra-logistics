@@ -155,11 +155,11 @@ export function NeonStatusModal({ isOpen, onClose }: NeonStatusModalProps) {
                 <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
                   Neon Cloud Architecture
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
                   6/6 Services Active
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Project: <code className="font-mono text-amber-600 dark:text-amber-400">green-mud-90061821</code> • Branch:{' '}
                 <code className="font-mono text-emerald-600 dark:text-emerald-400">production</code>
               </p>
@@ -219,14 +219,14 @@ export function NeonStatusModal({ isOpen, onClose }: NeonStatusModalProps) {
                       <span className="font-bold text-xs text-slate-900 dark:text-slate-100 block">
                         {svc.name}
                       </span>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate max-w-[170px]">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 block truncate max-w-[170px]">
                         {svc.detail}
                       </span>
                     </div>
                   </div>
 
                   <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${
                       isHealthy
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
                         : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
@@ -237,7 +237,7 @@ export function NeonStatusModal({ isOpen, onClose }: NeonStatusModalProps) {
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/80 dark:border-slate-800/80">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/80 dark:border-slate-800/80">
                   <span className="font-mono">Metric: {svc.metric}</span>
                   <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Verified</span>
                 </div>
@@ -252,11 +252,11 @@ export function NeonStatusModal({ isOpen, onClose }: NeonStatusModalProps) {
             <span className="font-bold text-xs text-emerald-800 dark:text-emerald-300">
               End-to-End Operational Proofs
             </span>
-            <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono">
+            <span className="text-xs text-emerald-700 dark:text-emerald-400 font-mono">
               All 15 Env Vars Injected
             </span>
           </div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             Every database query, GRN image upload, and approval in SiteProcure is backed by Neon&apos;s
             serverless infrastructure. The serverless pooler eliminates connection limits for field teams,
             while Object Storage isolates site photos across branch clones.

@@ -169,7 +169,7 @@ export function AdvancePaymentModal({
               <h3 className="font-extrabold text-sm sm:text-base text-purple-100">
                 Record Advance Payment
               </h3>
-              <p className="text-[11px] text-purple-300/80">
+              <p className="text-xs text-purple-300/80">
                 Token mobilisation advance linked to material requirement
               </p>
             </div>
@@ -223,7 +223,7 @@ export function AdvancePaymentModal({
               </select>
             </div>
             {requirement && (
-              <span className="text-[10px] text-purple-600 dark:text-purple-400 mt-1 block">
+              <span className="text-xs text-purple-600 dark:text-purple-400 mt-1 block">
                 Locked to selected requirement from queue
               </span>
             )}
@@ -243,7 +243,7 @@ export function AdvancePaymentModal({
                 {activeRequirement.item_details ? ` (${activeRequirement.item_details.quantity} ${activeRequirement.item_details.unit})` : ''}
               </span>
             </div>
-            <div className="flex items-center justify-between text-[11px] pt-1 border-t border-purple-500/10">
+            <div className="flex items-center justify-between text-xs pt-1 border-t border-purple-500/10">
               <span className="text-slate-500 dark:text-slate-400">Requested By:</span>
               <span className="text-slate-700 dark:text-slate-300">
                 {activeRequirement.requested_by_name} ({formatDate(activeRequirement.required_by_date)})

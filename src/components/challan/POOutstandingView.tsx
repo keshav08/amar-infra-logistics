@@ -115,8 +115,8 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   return (
     <div className="space-y-4 text-slate-800 dark:text-slate-100">
       {/* Top Banner & Filter Strip */}
-      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-[#22365A] pb-3">
+      <div className="bg-surface border border-line rounded-2xl p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center font-bold">
               <Clock className="w-4 h-4" />
@@ -136,7 +136,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
         {/* 4 Filter Dropdowns: Site, Party, Item, Search */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 text-xs">
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filter by Site</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Filter by Site</label>
             <select
               value={selectedSiteId}
               onChange={(e) => setSelectedSiteId(e.target.value)}
@@ -152,7 +152,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filter by Party</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Filter by Party</label>
             <select
               value={selectedParty}
               onChange={(e) => setSelectedParty(e.target.value)}
@@ -168,7 +168,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filter by Item</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Filter by Item</label>
             <select
               value={selectedItem}
               onChange={(e) => setSelectedItem(e.target.value)}
@@ -184,7 +184,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Search Keyword</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Search Keyword</label>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
               <input
@@ -200,7 +200,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
       </div>
 
       {/* Outstanding Table */}
-      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
           <PeriodEmptyState
             message={`No pending deliveries for ${presetLabel} and the current filters.`}
@@ -209,7 +209,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
                 <tr>
                   <th className="p-3 font-bold">PO Ref</th>
                   <th className="p-3 font-bold">Party Name</th>
@@ -264,7 +264,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                         <button
                           onClick={() => handleSendReminder(r)}
                           disabled={isReminderSent}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 mx-auto transition-all ${
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 mx-auto transition-all ${
                             isReminderSent
                               ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                               : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm'

@@ -204,7 +204,7 @@ export function POList({
             >
               <span>Approve PO</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                className={`px-1.5 py-0.2 rounded-full text-xs font-black ${
                   poSection === 'approve'
                     ? 'bg-slate-950 text-amber-400'
                     : 'bg-amber-500 text-slate-950'
@@ -230,12 +230,12 @@ export function POList({
             {requirementsAwaitingPO.map((req) => (
               <li
                 key={req.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface border border-line p-2.5 text-xs"
               >
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{req.id}</span>
                   <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {req.item_category}</span>
-                  <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
                     {req.site_name} • Approved by {req.reviewed_by ?? 'Purchase Head'}
                     {req.confirmed_with_director_name ? ` (confirmed with ${req.confirmed_with_director_name})` : ''}
                   </span>
@@ -308,10 +308,10 @@ export function POList({
           />
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+        <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
                 <tr>
                   <th className="p-3 font-bold">Date</th>
                   <th className="p-3 font-bold">PO Number</th>
@@ -346,19 +346,19 @@ export function POList({
                         </td>
                         <td className="p-3">
                           <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{po.po_number}</span>
-                          <span className="block text-[10px] text-teal-600 dark:text-teal-400 font-mono">Rev.{po.revision_number || 0}</span>
-                          {po.requirement_id && <span className="text-[9px] text-slate-400 font-mono">←{po.requirement_id}</span>}
+                          <span className="block text-xs text-teal-600 dark:text-teal-400 font-mono">Rev.{po.revision_number || 0}</span>
+                          {po.requirement_id && <span className="text-xs text-slate-400 font-mono">←{po.requirement_id}</span>}
                         </td>
                         <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[160px]">
                           <span className="truncate block">{po.vendor_name}</span>
-                          <span className={`text-[9px] font-mono px-1 py-0.5 rounded border ${isGstinValid ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
+                          <span className={`text-xs font-mono px-1 py-0.5 rounded border ${isGstinValid ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
                             {isGstinValid ? 'GST ✓' : 'GST?'}
                           </span>
                         </td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[130px] truncate">{po.site_name}</td>
                         <td className="p-3 text-slate-700 dark:text-slate-300 max-w-[160px]">
                           <span className="truncate block">{po.items.map(i => i.item_name).join(', ')}</span>
-                          <span className="text-[10px] text-slate-400">Delivery: {formatDate(po.delivery_date)}</span>
+                          <span className="text-xs text-slate-400">Delivery: {formatDate(po.delivery_date)}</span>
                         </td>
                         <td className="p-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
                           {formatINR(po.grand_total)}
@@ -374,11 +374,11 @@ export function POList({
                       {/* Expandable detail row */}
                       {isExpanded && (
                         <tr>
-                          <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-[#162744]/70 border-b border-slate-200 dark:border-[#22365A]">
+                          <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">
-                                <span className="text-slate-400 block text-[10px] uppercase font-bold">Items & Lot Tracking</span>
+                                <span className="text-slate-400 block text-xs uppercase font-bold">Items & Lot Tracking</span>
                                 {po.items.map((it) => {
                                   const lot = getLineLotTracking(po.id, it.item_name, it.quantity);
                                   return (
@@ -387,8 +387,8 @@ export function POList({
                                         <span>{it.item_name}</span>
                                         <span>{formatINR(it.amount)}</span>
                                       </div>
-                                      <span className="text-[10px] text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit} • {it.specifications}</span>
-                                      <div className="grid grid-cols-4 gap-1 text-[10px] text-center">
+                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit} • {it.specifications}</span>
+                                      <div className="grid grid-cols-4 gap-1 text-xs text-center">
                                         {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], ['Sent', lot.sentSoFar, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                             <span className="text-slate-400 block">{label}</span>
@@ -404,7 +404,7 @@ export function POList({
                               {/* Financial + Actions */}
                               <div className="space-y-3">
                                 <div>
-                                  <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Financials</span>
+                                  <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Financials</span>
                                   <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
                                     <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Grand Total:</span><span className="font-bold text-amber-500">{formatINR(po.grand_total)}</span></div>
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
@@ -413,7 +413,7 @@ export function POList({
                                 </div>
 
                                 <div>
-                                  <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1.5">Actions</span>
+                                  <span className="text-slate-400 block text-xs uppercase font-bold mb-1.5">Actions</span>
                                   <div className="flex flex-wrap gap-2">
                                     <button onClick={() => onOpenAudit('po', po.id)} className="text-xs text-slate-500 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
                                       <History className="w-3.5 h-3.5" /><span>Audit</span>

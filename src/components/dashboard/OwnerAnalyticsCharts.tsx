@@ -121,7 +121,7 @@ export function OwnerAnalyticsCharts({
   );
 
   return (
-    <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-[#22365A]">
+    <div className="space-y-4 pt-4 border-t border-line">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <BarChart3 className="w-5 h-5 text-teal-600 dark:text-teal-400" />
@@ -130,7 +130,7 @@ export function OwnerAnalyticsCharts({
           </h2>
         </div>
         {topCategory && (
-          <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
             Top Spend: {topCategory.category} ({formatINR(topCategory.totalSpend, true)})
           </span>
         )}
@@ -138,12 +138,12 @@ export function OwnerAnalyticsCharts({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Chart 1: Spend by Site (Clickable Bar Drill-Down) */}
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl p-5 shadow-sm space-y-3">
+        <div className="bg-surface border border-line rounded-3xl p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
               Spend vs Budget by Site (₹ Lakhs)
             </h3>
-            <span className="text-[10px] text-slate-400 font-mono">
+            <span className="text-xs text-slate-400 font-mono">
               {onSelectSite ? 'Click bar to drill down' : 'Period Actuals'}
             </span>
           </div>
@@ -159,17 +159,17 @@ export function OwnerAnalyticsCharts({
                   stroke={isDark ? '#22365A' : '#E3E8EF'}
                   vertical={false}
                 />
-                <XAxis dataKey="name" stroke="#8FA3C0" fontSize={10} tickLine={false} />
-                <YAxis stroke="#8FA3C0" fontSize={10} tickLine={false} />
+                <XAxis dataKey="name" stroke="#8FA3C0" fontSize={12} tickLine={false} />
+                <YAxis stroke="#8FA3C0" fontSize={12} tickLine={false} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: isDark ? '#0A1424' : '#FFFFFF',
                     borderColor: isDark ? '#22365A' : '#E3E8EF',
                     borderRadius: '12px',
-                    fontSize: '11px',
+                    fontSize: '12px',
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
+                <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                 <Bar
                   dataKey="spend"
                   name="Period Spend (₹ L)"
@@ -196,12 +196,12 @@ export function OwnerAnalyticsCharts({
         </div>
 
         {/* Chart 2: Spend by Material Category */}
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl p-5 shadow-sm space-y-3">
+        <div className="bg-surface border border-line rounded-3xl p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
               Spend by Material Distribution
             </h3>
-            <span className="text-[10px] text-slate-400 font-mono">Commodity Split</span>
+            <span className="text-xs text-slate-400 font-mono">Commodity Split</span>
           </div>
           <div className="h-64 w-full flex items-center justify-center">
             {pieData.length > 0 ? (
@@ -229,10 +229,10 @@ export function OwnerAnalyticsCharts({
                     backgroundColor: isDark ? '#0A1424' : '#FFFFFF',
                     borderColor: isDark ? '#22365A' : '#E3E8EF',
                     borderRadius: '12px',
-                    fontSize: '11px',
+                    fontSize: '12px',
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '6px' }} />
+                <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '6px' }} />
               </PieChart>
             </ResponsiveContainer>
             ) : (
@@ -244,7 +244,7 @@ export function OwnerAnalyticsCharts({
 
       {/* Chart 3: Period Spend & Settlement Trend */}
       {trendChartData.length > 0 && (
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl p-5 shadow-sm space-y-3">
+        <div className="bg-surface border border-line rounded-3xl p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-teal-600 dark:text-teal-400" />
@@ -252,7 +252,7 @@ export function OwnerAnalyticsCharts({
                 Daily PO Commitments vs Settled Payments (₹ Lakhs)
               </h3>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">
+            <span className="text-xs text-slate-400 font-mono">
               {trendChartData.length} Active Days
             </span>
           </div>
@@ -275,18 +275,18 @@ export function OwnerAnalyticsCharts({
                   stroke={isDark ? '#22365A' : '#E3E8EF'}
                   vertical={false}
                 />
-                <XAxis dataKey="label" stroke="#8FA3C0" fontSize={10} tickLine={false} />
-                <YAxis stroke="#8FA3C0" fontSize={10} tickLine={false} />
+                <XAxis dataKey="label" stroke="#8FA3C0" fontSize={12} tickLine={false} />
+                <YAxis stroke="#8FA3C0" fontSize={12} tickLine={false} />
                 <Tooltip
                   formatter={(value) => [`₹${value} Lakhs`]}
                   contentStyle={{
                     backgroundColor: isDark ? '#0A1424' : '#FFFFFF',
                     borderColor: isDark ? '#22365A' : '#E3E8EF',
                     borderRadius: '12px',
-                    fontSize: '11px',
+                    fontSize: '12px',
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
+                <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                 <Area
                   type="monotone"
                   dataKey="committed"

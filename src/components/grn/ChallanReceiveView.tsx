@@ -128,14 +128,14 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   };
 
   return (
-    <div className="rounded-2xl border border-teal-500/40 bg-white dark:bg-[#0F1D33] p-4 space-y-4 shadow-sm">
+    <div className="rounded-2xl border border-teal-500/40 bg-surface p-4 space-y-4 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
             Verify &amp; receive {challan.challan_number}
           </h3>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {challan.po_number} • {challan.vendor_name} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
           </p>
         </div>
@@ -161,25 +161,25 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
           return (
             <li
               key={line.id}
-              className="rounded-xl border border-slate-200 dark:border-[#22365A] bg-slate-50/70 dark:bg-[#162744]/40 p-3 space-y-2.5"
+              className="rounded-xl border border-line bg-slate-50/70 dark:bg-elevated/40 p-3 space-y-2.5"
             >
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.item_name}</p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Ordered</dt>
+                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Ordered</dt>
                   <dd className="font-mono text-xs font-semibold">{matrixLine ? `${matrixLine.ordered} ${matrixLine.unit}` : '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Received so far</dt>
+                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Received so far</dt>
                   <dd className="font-mono text-xs font-semibold">{matrixLine ? matrixLine.received : '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">On this challan</dt>
+                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">On this challan</dt>
                   <dd className="font-mono text-xs font-bold">{line.qty_sent_site}</dd>
                 </div>
               </dl>
               <div className="flex items-center justify-between gap-3">
-                <label htmlFor={`received-${line.id}`} className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                <label htmlFor={`received-${line.id}`} className="text-xs font-bold text-slate-700 dark:text-slate-300">
                   Received now
                 </label>
                 <div className="text-right">
@@ -197,7 +197,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                     }`}
                   />
                   {!isInvalid && Math.abs(difference) >= 0.001 && (
-                    <span className={`block text-[10px] font-bold mt-0.5 ${difference < 0 ? 'text-amber-600' : 'text-rose-600'}`}>
+                    <span className={`block text-xs font-bold mt-0.5 ${difference < 0 ? 'text-amber-600' : 'text-rose-600'}`}>
                       {difference < 0 ? `Short by ${Math.abs(difference)}` : `Excess by ${difference}`}
                     </span>
                   )}
@@ -224,7 +224,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                   missingPhotoKeys.includes(slot) ? 'border-rose-500' : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span className="leading-tight">
                     {slotLabels[slot]} {isRequiredGrnPhoto(slot) && <span className="text-amber-500">*</span>}
                   </span>
@@ -245,7 +245,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                   </div>
                 ) : (
                   <label className="cursor-pointer block">
-                    <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-[11px] text-slate-500 min-h-[80px] sm:min-h-[96px]">
+                    <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-xs text-slate-500 min-h-[80px] sm:min-h-[96px]">
                       {isUploading ? <Loader2 className="w-5 h-5 animate-spin text-teal-500" /> : <Camera className="w-5 h-5 text-teal-600" />}
                       <span>{isUploading ? 'Compressing...' : 'Capture / Upload'}</span>
                     </div>
@@ -293,7 +293,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#22365A]">
+      <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
           Cancel
         </button>
@@ -341,7 +341,7 @@ export function ChallanReceiveView() {
       <div className="flex items-center gap-2">
         <Truck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
         <h2 className="text-sm font-black text-slate-900 dark:text-slate-100">Challans awaiting receipt at site</h2>
-        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
           {awaiting.length}
         </span>
       </div>
@@ -362,22 +362,22 @@ export function ChallanReceiveView() {
       ) : (
         <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {awaiting.map((challan) => (
-            <li key={challan.id} className="rounded-2xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33] p-3.5 space-y-2 shadow-xs">
+            <li key={challan.id} className="rounded-2xl border border-line bg-surface p-3.5 space-y-2 shadow-xs">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs block">{challan.challan_number}</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                  <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                     {challan.po_number} • {challan.vendor_name}
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                  <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                     {challan.site_to_name} • {challan.vehicle_number} • {formatDate(challan.date)}
                   </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 shrink-0">
+                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 shrink-0">
                   In Transit
                 </span>
               </div>
-              <ul className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5">
+              <ul className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
                 {challan.lines.map((line) => (
                   <li key={line.id} className="flex justify-between gap-2">
                     <span className="truncate">{line.item_name}</span>
@@ -394,7 +394,7 @@ export function ChallanReceiveView() {
                   Verify &amp; receive
                 </button>
               ) : (
-                <p className="text-[11px] italic text-slate-400">Waiting for the Site Engineer to receive it.</p>
+                <p className="text-xs italic text-slate-400">Waiting for the Site Engineer to receive it.</p>
               )}
             </li>
           ))}

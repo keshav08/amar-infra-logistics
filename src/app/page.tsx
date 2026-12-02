@@ -439,7 +439,7 @@ function AppContent() {
           <button
             type="button"
             onClick={() => void offlineSyncManager.verifyConnectivity()}
-            className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 text-[11px] font-bold cursor-pointer"
+            className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 text-xs font-bold cursor-pointer"
           >
             Retry
           </button>
@@ -456,7 +456,7 @@ function AppContent() {
             type="button"
             onClick={() => void syncNow()}
             disabled={isSyncing}
-            className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] flex items-center gap-1 transition-all"
+            className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1 transition-all"
           >
             <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
             <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
@@ -968,7 +968,7 @@ export default function Home() {
     <AuthProvider>
       <LanguageProvider>
         <CompanyProvider>
-          <Suspense fallback={<div className="min-h-screen bg-[#F5F7FA] dark:bg-[#0A1424]" />}>
+          <Suspense fallback={<div className="min-h-screen bg-canvas dark:bg-canvas" />}>
             <PeriodFilterProvider>
               <ToastProvider>
                 <RealtimeProvider>

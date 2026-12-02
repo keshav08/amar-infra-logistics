@@ -306,11 +306,11 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <div>
               <h3 className="text-sm font-bold text-slate-100">{t('stock_ledger_title')}</h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 Opening + GRN Received - Issued to Works = Closing Stock
               </p>
             </div>
-            <span className="text-[10px] text-slate-500 font-mono">{stockLedger.length} Items</span>
+            <span className="text-xs text-slate-500 font-mono">{stockLedger.length} Items</span>
           </div>
 
           {/* Mobile Card List (Screen < sm) */}
@@ -325,14 +325,14 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <h4 className="font-bold text-slate-100 text-sm">{stock.item_name}</h4>
-                      <span className="text-[11px] text-slate-400 block">{stock.site_name}</span>
+                      <span className="text-xs text-slate-400 block">{stock.site_name}</span>
                     </div>
                     {isLow ? (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
                         Reorder Low
                       </span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                         Healthy
                       </span>
                     )}
@@ -341,19 +341,19 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   {/* Stock Balance Formula Grid */}
                   <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-900 border border-slate-800/80 text-center text-xs">
                     <div>
-                      <span className="text-[9px] text-slate-500 block">Opening</span>
+                      <span className="text-xs text-slate-500 block">Opening</span>
                       <span className="font-mono text-slate-300 font-semibold">{stock.opening_stock}</span>
                     </div>
                     <div>
-                      <span className="text-[9px] text-emerald-400 block">+ Recv</span>
+                      <span className="text-xs text-emerald-400 block">+ Recv</span>
                       <span className="font-mono text-emerald-400 font-bold">+{stock.received_qty}</span>
                     </div>
                     <div>
-                      <span className="text-[9px] text-amber-400 block">- Issued</span>
+                      <span className="text-xs text-amber-400 block">- Issued</span>
                       <span className="font-mono text-amber-400 font-bold">-{stock.issued_qty}</span>
                     </div>
                     <div className="border-l border-slate-800 pl-1">
-                      <span className="text-[9px] text-slate-400 block">= Closing</span>
+                      <span className="text-xs text-slate-400 block">= Closing</span>
                       <span className="font-mono font-black text-amber-400">
                         {stock.closing_stock} {stock.unit}
                       </span>
@@ -368,7 +368,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-500 text-[10px] uppercase font-bold tracking-wider">
+                <tr className="border-b border-slate-800 text-slate-500 text-xs uppercase font-bold tracking-wider">
                   <th className="py-2.5 px-3">Site Location</th>
                   <th className="py-2.5 px-3">Item Category</th>
                   <th className="py-2.5 px-3 text-right">Opening</th>
@@ -385,7 +385,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                     <tr key={stock.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3 px-3 font-semibold text-slate-200">{stock.site_name}</td>
                       <td className="py-3 px-3 font-bold text-slate-100">
-                        {stock.item_name} <span className="text-[10px] text-slate-500">({stock.unit})</span>
+                        {stock.item_name} <span className="text-xs text-slate-500">({stock.unit})</span>
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-slate-400">
                         {stock.opening_stock}
@@ -401,11 +401,11 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                       </td>
                       <td className="py-3 px-3 text-center">
                         {isLow ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                          <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
                             Reorder Low
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                             Healthy
                           </span>
                         )}
@@ -425,7 +425,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <div>
               <h3 className="text-sm font-bold text-slate-100">{t('diesel_tracker_title')}</h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 Heavy Fleet & Equipment Fuel Efficiency Tracking
               </p>
             </div>
@@ -448,33 +448,33 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                 <div className="flex justify-between items-start">
                   <div>
                     <span className="font-bold text-slate-100 text-sm block">{d.vehicle_name}</span>
-                    <span className="text-[10px] text-amber-400 font-mono">
+                    <span className="text-xs text-amber-400 font-mono">
                       {d.vehicle_or_machine_id} • {d.vehicle_type}
                     </span>
                   </div>
-                  <span className="font-mono text-[10px] text-slate-400">{d.slip_no}</span>
+                  <span className="font-mono text-xs text-slate-400">{d.slip_no}</span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 p-2 rounded-xl bg-slate-900 text-center">
                   <div>
-                    <span className="text-[9px] text-slate-500 block">Filled</span>
+                    <span className="text-xs text-slate-500 block">Filled</span>
                     <span className="font-mono font-bold text-amber-400">{d.litres_filled} L</span>
                   </div>
                   <div>
-                    <span className="text-[9px] text-slate-500 block">Run</span>
+                    <span className="text-xs text-slate-500 block">Run</span>
                     <span className="font-mono text-slate-200">
                       {d.hours_run_or_km} {d.vehicle_type === 'Tipper' ? 'KM' : 'Hrs'}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[9px] text-slate-500 block">Efficiency</span>
+                    <span className="text-xs text-slate-500 block">Efficiency</span>
                     <span className="font-mono font-bold text-emerald-400">
                       {d.kmpl_or_lph} {d.vehicle_type === 'Tipper' ? 'km/L' : 'L/hr'}
                     </span>
                   </div>
                 </div>
 
-                <div className="flex justify-between text-[11px] text-slate-400 pt-1">
+                <div className="flex justify-between text-xs text-slate-400 pt-1">
                   <span>Site: {d.site_name}</span>
                   <span>Driver: {d.driver_operator}</span>
                 </div>
@@ -486,7 +486,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-500 text-[10px] uppercase font-bold tracking-wider">
+                <tr className="border-b border-slate-800 text-slate-500 text-xs uppercase font-bold tracking-wider">
                   <th className="py-2.5 px-3">Date & Slip</th>
                   <th className="py-2.5 px-3">Equipment</th>
                   <th className="py-2.5 px-3">Site</th>
@@ -501,11 +501,11 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   <tr key={d.id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-3 px-3">
                       <span className="font-mono text-slate-200 block">{d.slip_no}</span>
-                      <span className="text-[10px] text-slate-500">{formatDate(d.date)}</span>
+                      <span className="text-xs text-slate-500">{formatDate(d.date)}</span>
                     </td>
                     <td className="py-3 px-3">
                       <span className="font-bold text-slate-100 block">{d.vehicle_name}</span>
-                      <span className="text-[10px] text-amber-400 font-mono">
+                      <span className="text-xs text-amber-400 font-mono">
                         {d.vehicle_or_machine_id} ({d.vehicle_type})
                       </span>
                     </td>
@@ -536,11 +536,11 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
               <h3 className="text-sm font-bold text-slate-100">
                 Material Consumption, Pilferage &amp; Wastage Reconciliation
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 Tracks Received Stock vs Theoretical Milestone Usage &amp; Standard Wastage Allowance (3%)
               </p>
             </div>
-            <span className="text-[10px] px-2.5 py-1 rounded-full bg-teal-500/15 text-teal-400 border border-teal-500/30 font-bold">
+            <span className="text-xs px-2.5 py-1 rounded-full bg-teal-500/15 text-teal-400 border border-teal-500/30 font-bold">
               Automated Site Audit
             </span>
           </div>
@@ -564,10 +564,10 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="font-bold text-slate-100 text-xs block">{entry.item_name}</span>
-                      <span className="text-[10px] text-slate-400">{entry.site_name}</span>
+                      <span className="text-xs text-slate-400">{entry.site_name}</span>
                     </div>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
                         isHighWastage
                           ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                           : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
@@ -577,21 +577,21 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-[11px] pt-1">
+                  <div className="grid grid-cols-3 gap-2 text-xs pt-1">
                     <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span className="text-[9px] text-slate-400 block">Received Pool</span>
+                      <span className="text-xs text-slate-400 block">Received Pool</span>
                       <span className="font-bold text-slate-200">
                         {totalAvailable.toFixed(1)} {entry.unit}
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span className="text-[9px] text-slate-400 block">Issued to Works</span>
+                      <span className="text-xs text-slate-400 block">Issued to Works</span>
                       <span className="font-bold text-amber-400">
                         {entry.issued_qty.toFixed(1)} {entry.unit}
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span className="text-[9px] text-slate-400 block">Closing Stock</span>
+                      <span className="text-xs text-slate-400 block">Closing Stock</span>
                       <span className="font-bold text-teal-400">
                         {entry.closing_stock.toFixed(1)} {entry.unit}
                       </span>
@@ -609,7 +609,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-4">
           <div className="border-b border-slate-800 pb-2">
             <h3 className="text-sm font-bold text-slate-100">{t('budget_vs_actual')}</h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-xs text-slate-400">
               Allocated Construction Capital vs Actual Disbursed Spend
             </p>
           </div>
@@ -627,7 +627,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   <div className="flex items-center justify-between text-xs">
                     <div>
                       <span className="font-bold text-slate-100 text-sm">{site.name}</span>
-                      <span className="text-[11px] text-slate-400 block mt-0.5">
+                      <span className="text-xs text-slate-400 block mt-0.5">
                         Incharge: {site.incharge_name} ({site.incharge_phone})
                       </span>
                     </div>
@@ -643,7 +643,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                     />
                   </div>
 
-                  <div className="flex justify-between text-[11px] text-slate-400 pt-0.5 font-medium">
+                  <div className="flex justify-between text-xs text-slate-400 pt-0.5 font-medium">
                     <span>
                       Spent: <strong className="text-slate-200">{formatINR(site.spent_amount, true)}</strong>
                     </span>

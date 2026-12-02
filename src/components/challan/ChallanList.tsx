@@ -30,7 +30,7 @@ function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
         : effective === 'Rejected'
           ? 'Rejected at site'
           : 'Received';
-  return <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${classes}`}>{label}</span>;
+  return <span className={`px-2 py-0.5 rounded-full border text-xs font-bold ${classes}`}>{label}</span>;
 }
 
 /**
@@ -109,24 +109,24 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
             const isOpen = expanded.has(po.id);
 
             return (
-              <li key={po.id} className="rounded-2xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33] shadow-xs overflow-hidden">
+              <li key={po.id} className="rounded-2xl border border-line bg-surface shadow-xs overflow-hidden">
                 <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
                   <button type="button" onClick={() => toggle(po.id)} className="flex items-center gap-2 text-left min-w-0" aria-expanded={isOpen}>
                     {isOpen ? <ChevronDown className="w-4 h-4 text-teal-500 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
                     <div className="min-w-0">
                       <span className="font-mono font-bold text-teal-600 dark:text-teal-400 text-sm block">{po.po_number}</span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                         {po.vendor_name} • {po.site_name}
                       </span>
                     </div>
                   </button>
                   <div className="flex items-center gap-3">
                     <div className="w-32">
-                      <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5">
+                      <div className="flex justify-between text-xs font-bold text-slate-500 mb-0.5">
                         <span>Sent</span>
                         <span>{percentSent}%</span>
                       </div>
-                      <div className="h-1.5 rounded-full bg-slate-100 dark:bg-[#162744] overflow-hidden">
+                      <div className="h-1.5 rounded-full bg-slate-100 dark:bg-elevated overflow-hidden">
                         <div className="h-full bg-teal-600 dark:bg-teal-400" style={{ width: `${Math.min(100, percentSent)}%` }} />
                       </div>
                     </div>
@@ -143,11 +143,11 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                 </div>
 
                 {isOpen && (
-                  <div className="border-t border-slate-200 dark:border-[#22365A] p-3.5 space-y-4 bg-slate-50/60 dark:bg-[#162744]/30">
-                    <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33]">
+                  <div className="border-t border-line p-3.5 space-y-4 bg-slate-50/60 dark:bg-elevated/30">
+                    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
                       <table className="w-full text-left text-xs">
                         <thead>
-                          <tr className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#162744]/60">
+                          <tr className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-elevated/60">
                             <th className="p-2.5">Item</th>
                             <th className="p-2.5 text-right">Ordered</th>
                             <th className="p-2.5 text-right">Sent</th>
@@ -156,7 +156,7 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                             <th className="p-2.5 text-right">Outstanding to send</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                        <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                           {matrix.map((row) => (
                             <tr key={row.lineId}>
                               <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-100">{row.itemName}</td>
@@ -174,7 +174,7 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                     </div>
 
                     <div className="space-y-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         Challans ({poChallans.length})
                       </span>
                       {poChallans.length === 0 ? (
@@ -182,18 +182,18 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                       ) : (
                         <ul className="space-y-2">
                           {poChallans.map((challan) => (
-                            <li key={challan.id} className="rounded-xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <li key={challan.id} className="rounded-xl border border-line bg-surface p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                               <div className="min-w-0">
                                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                                <span className="text-xs text-slate-500 dark:text-slate-400 block">
                                   {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}
                                 </span>
                                 {challan.status === 'Rejected' ? (
-                                  <span className="text-[10px] text-rose-500 block">
+                                  <span className="text-xs text-rose-500 block">
                                     Rejected by {challan.received_by_name ?? 'Site'}: {challan.rejection_reason}
                                   </span>
                                 ) : challan.status === 'Received' || challan.status === 'Discrepancy' ? (
-                                  <span className="text-[10px] text-slate-400 block">
+                                  <span className="text-xs text-slate-400 block">
                                     Received by {challan.received_by_name ?? 'Site'}
                                     {challan.received_at ? ` on ${formatDate(challan.received_at)}` : ''}
                                   </span>

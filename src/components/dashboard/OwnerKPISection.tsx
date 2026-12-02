@@ -135,14 +135,14 @@ export function OwnerKPISection({
                 <Icon className="w-5 h-5" />
               </div>
 
-              <div className="flex items-center gap-1 text-[11px] text-slate-400 group-hover:text-amber-500 transition-colors">
+              <div className="flex items-center gap-1 text-xs text-slate-400 group-hover:text-amber-500 transition-colors">
                 <ArrowUpRight className="w-4 h-4 opacity-60 group-hover:opacity-100 transition-opacity" />
               </div>
             </div>
 
             {/* Bottom info */}
             <div className="mt-3">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block truncate">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block truncate">
                 {kpi.title}
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
@@ -153,7 +153,7 @@ export function OwnerKPISection({
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping inline-block" />
                 )}
               </div>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500 block truncate mt-0.5">
+              <span className="text-xs text-slate-400 dark:text-slate-500 block truncate mt-0.5">
                 {kpi.subtext}
               </span>
             </div>

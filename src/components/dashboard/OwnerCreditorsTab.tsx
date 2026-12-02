@@ -203,15 +203,15 @@ export function OwnerCreditorsTab({
   return (
     <div className="space-y-6">
       {/* Sub-header Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-4 sm:p-5 rounded-2xl">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-surface border border-line p-4 sm:p-5 rounded-2xl">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A]">
+          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-elevated border border-line">
             <button
               type="button"
               onClick={() => setCreditorsSubTab('outstanding')}
               className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
                 creditorsSubTab === 'outstanding'
-                  ? 'bg-white dark:bg-[#0F1D33] text-teal-600 dark:text-teal-400 shadow-sm'
+                  ? 'bg-surface text-teal-600 dark:text-teal-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -222,7 +222,7 @@ export function OwnerCreditorsTab({
               onClick={() => setCreditorsSubTab('paid')}
               className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
                 creditorsSubTab === 'paid'
-                  ? 'bg-white dark:bg-[#0F1D33] text-teal-600 dark:text-teal-400 shadow-sm'
+                  ? 'bg-surface text-teal-600 dark:text-teal-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -231,7 +231,7 @@ export function OwnerCreditorsTab({
           </div>
 
           {creditorsSubTab === 'outstanding' && (
-            <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A]">
+            <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-elevated border border-line">
               <button
                 type="button"
                 onClick={() => setCreditorsViewMode('party')}
@@ -268,7 +268,7 @@ export function OwnerCreditorsTab({
               value={creditorSearch}
               onChange={(e) => setCreditorSearch(e.target.value)}
               placeholder="Filter party, material, or site..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100"
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-surface-muted border border-line text-xs text-slate-900 dark:text-slate-100"
             />
           </div>
 
@@ -277,7 +277,7 @@ export function OwnerCreditorsTab({
               aria-label="Filter creditors by ageing"
               value={creditorAgeingFilter}
               onChange={(e) => setCreditorAgeingFilter(e.target.value as 'all' | '0-30' | '31-60' | '61+')}
-              className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-bold text-slate-900 dark:text-slate-100"
+              className="px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs font-bold text-slate-900 dark:text-slate-100"
             >
               <option value="all">All Ageing</option>
               <option value="0-30">0 - 30 Days (Current)</option>
@@ -293,49 +293,49 @@ export function OwnerCreditorsTab({
         <div className="space-y-4">
           {/* Ageing Summary KPIs */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="p-4 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
+            <div className="p-4 rounded-xl bg-surface border border-line">
               <span className="text-xs text-slate-500 font-medium">Total Creditors O/S</span>
               <div className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
                 {formatINR(totalOutstandingPayables, true)}
               </div>
-              <span className="text-[10px] text-slate-400">All vendors ledger balance</span>
+              <span className="text-xs text-slate-400">All vendors ledger balance</span>
             </div>
-            <div className="p-4 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
+            <div className="p-4 rounded-xl bg-surface border border-line">
               <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
                 0 - 30 Days (Current)
               </span>
               <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
                 {formatINR(ageingTotals['0-30'], true)}
               </div>
-              <span className="text-[10px] text-slate-400">Within payment terms</span>
+              <span className="text-xs text-slate-400">Within payment terms</span>
             </div>
-            <div className="p-4 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
+            <div className="p-4 rounded-xl bg-surface border border-line">
               <span className="text-xs text-blue-600 dark:text-blue-400 font-medium">
                 31 - 60 Days (Due)
               </span>
               <div className="text-lg font-bold text-blue-600 dark:text-blue-400 mt-1 tabular-nums">
                 {formatINR(ageingTotals['31-60'], true)}
               </div>
-              <span className="text-[10px] text-slate-400">Due for director clearance</span>
+              <span className="text-xs text-slate-400">Due for director clearance</span>
             </div>
-            <div className="p-4 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A]">
+            <div className="p-4 rounded-xl bg-surface border border-line">
               <span className="text-xs text-rose-600 dark:text-rose-400 font-medium">
                 61+ Days (Overdue)
               </span>
               <div className="text-lg font-bold text-rose-600 dark:text-rose-400 mt-1 tabular-nums">
                 {formatINR(ageingTotals['61+'], true)}
               </div>
-              <span className="text-[10px] text-slate-400">Priority release needed</span>
+              <span className="text-xs text-slate-400">Priority release needed</span>
             </div>
           </div>
 
           {/* View Mode: Party View vs Material View */}
           {creditorsViewMode === 'party' ? (
-            <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl overflow-hidden shadow-sm">
+            <div className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-slate-600 dark:text-slate-300">
+                    <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
                       <th className="p-3.5 font-bold">Party Name</th>
                       <th className="p-3.5 font-bold">Material</th>
                       <th className="p-3.5 font-bold">Destination Site(s)</th>
@@ -346,7 +346,7 @@ export function OwnerCreditorsTab({
                       <th className="p-3.5 font-bold text-right">Details</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                  <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                     {filteredCreditors.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="p-8 text-center text-slate-500">
@@ -362,16 +362,16 @@ export function OwnerCreditorsTab({
                               onClick={() =>
                                 setExpandedCreditorId(isExpanded ? null : row.partyName)
                               }
-                              className="cursor-pointer hover:bg-slate-50/50 dark:hover:bg-[#162744]/40 transition-colors"
+                              className="cursor-pointer hover:bg-slate-50/50 dark:hover:bg-elevated/40 transition-colors"
                             >
                               <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
                                 <div>{row.partyName}</div>
-                                <div className="text-[10px] text-slate-400 font-mono">
+                                <div className="text-xs text-slate-400 font-mono">
                                   {row.gstin}
                                 </div>
                               </td>
                               <td className="p-3.5">
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
                                   {row.material}
                                 </span>
                               </td>
@@ -380,7 +380,7 @@ export function OwnerCreditorsTab({
                                   {row.destinationSites.map((siteName, sIdx) => (
                                     <span
                                       key={sIdx}
-                                      className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162744] text-[10px] font-semibold text-slate-700 dark:text-slate-300"
+                                      className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-elevated text-xs font-semibold text-slate-700 dark:text-slate-300"
                                     >
                                       {siteName}
                                     </span>
@@ -398,7 +398,7 @@ export function OwnerCreditorsTab({
                               </td>
                               <td className="p-3.5">
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                                     row.ageingCategory === '61+'
                                       ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
                                       : row.ageingCategory === '31-60'
@@ -426,7 +426,7 @@ export function OwnerCreditorsTab({
                             </tr>
 
                             {isExpanded && (
-                              <tr className="bg-slate-50/70 dark:bg-[#162744]/70">
+                              <tr className="bg-slate-50/70 dark:bg-elevated/70">
                                 <td colSpan={8} className="p-4">
                                   <div className="space-y-2">
                                     <div className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -435,7 +435,7 @@ export function OwnerCreditorsTab({
                                     <div className="overflow-x-auto">
                                       <table className="w-full text-xs">
                                         <thead>
-                                          <tr className="text-slate-500 text-[11px] border-b border-slate-200 dark:border-[#22365A]">
+                                          <tr className="text-slate-500 text-xs border-b border-line">
                                             <th className="pb-1">Invoice / PO</th>
                                             <th className="pb-1">Date</th>
                                             <th className="pb-1">Destination Site</th>
@@ -446,7 +446,7 @@ export function OwnerCreditorsTab({
                                             <th className="pb-1 text-right">Action</th>
                                           </tr>
                                         </thead>
-                                        <tbody className="divide-y divide-slate-200/50 dark:divide-[#22365A]/50">
+                                        <tbody className="divide-y divide-slate-200/50 dark:divide-line/50">
                                           {row.invoices.map((inv, iIdx) => (
                                             <tr key={iIdx} className="py-1">
                                               <td className="py-2 font-mono font-bold text-slate-800 dark:text-slate-200">
@@ -468,7 +468,7 @@ export function OwnerCreditorsTab({
                                                 {formatINR(inv.balance)}
                                               </td>
                                               <td className="py-2">
-                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-600">
+                                                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-amber-500/10 text-amber-600">
                                                   {inv.status}
                                                 </span>
                                               </td>
@@ -479,7 +479,7 @@ export function OwnerCreditorsTab({
                                                     e.stopPropagation();
                                                     onNavigateTab('payments');
                                                   }}
-                                                  className="px-2 py-1 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold text-[10px]"
+                                                  className="px-2 py-1 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs"
                                                 >
                                                   Settle Bill
                                                 </button>
@@ -506,7 +506,7 @@ export function OwnerCreditorsTab({
               {creditorsByMaterial.map((m, idx) => (
                 <div
                   key={idx}
-                  className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-5 shadow-sm space-y-3"
+                  className="bg-surface border border-line rounded-2xl p-5 shadow-sm space-y-3"
                 >
                   <div className="flex items-center justify-between">
                     <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
@@ -517,21 +517,21 @@ export function OwnerCreditorsTab({
                     </span>
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-[#22365A]">
-                    <span className="text-[11px] font-bold text-slate-500">
+                  <div className="space-y-2 pt-2 border-t border-line-subtle">
+                    <span className="text-xs font-bold text-slate-500">
                       Destination Sites: {m.allSites.join(', ')}
                     </span>
                     <div className="space-y-1.5">
                       {m.parties.map((p, pIdx) => (
                         <div
                           key={pIdx}
-                          className="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-50 dark:bg-[#162744]"
+                          className="flex items-center justify-between text-xs p-2 rounded-xl bg-surface-muted"
                         >
                           <div>
                             <span className="font-bold text-slate-900 dark:text-slate-100">
                               {p.name}
                             </span>
-                            <div className="text-[10px] text-slate-400">
+                            <div className="text-xs text-slate-400">
                               Delivered to: {p.sites.join(', ')}
                             </div>
                           </div>
@@ -548,8 +548,8 @@ export function OwnerCreditorsTab({
           )}
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl overflow-hidden shadow-sm">
-          <div className="p-4 border-b border-slate-200 dark:border-[#22365A] flex items-center justify-between">
+        <div className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm">
+          <div className="p-4 border-b border-line flex items-center justify-between">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Settled Vendor Payments in {presetLabel}
@@ -565,7 +565,7 @@ export function OwnerCreditorsTab({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-slate-600 dark:text-slate-300">
+                <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
                   <th className="p-3.5 font-bold">Payment Date</th>
                   <th className="p-3.5 font-bold">Party Name</th>
                   <th className="p-3.5 font-bold">PO / Invoice Ref</th>
@@ -575,7 +575,7 @@ export function OwnerCreditorsTab({
                   <th className="p-3.5 font-bold text-right">Payment Advice</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+              <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                 {paidBillsInPeriod.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-slate-500">
@@ -586,7 +586,7 @@ export function OwnerCreditorsTab({
                   paidBillsInPeriod.map((pay, idx) => (
                     <tr
                       key={idx}
-                      className="hover:bg-slate-50/50 dark:hover:bg-[#162744]/40 transition-colors"
+                      className="hover:bg-slate-50/50 dark:hover:bg-elevated/40 transition-colors"
                     >
                       <td className="p-3.5 text-slate-600 dark:text-slate-400">
                         {formatDate(pay.payment_date || pay.created_at)}
@@ -607,7 +607,7 @@ export function OwnerCreditorsTab({
                         <div className="font-mono text-slate-800 dark:text-slate-200">
                           {pay.payment_mode || 'NEFT'}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-mono">
+                        <div className="text-xs text-slate-400 font-mono">
                           Ref: {pay.reference_number || 'UTR-2026-9988'}
                         </div>
                       </td>

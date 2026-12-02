@@ -430,9 +430,9 @@ export function RequirementLifecycleModal({
 
   return (
     <div className="fixed inset-0 z-60 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+      <div className="bg-surface border border-line w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
         {/* Header Bar */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744] flex items-center justify-between gap-3 shrink-0">
+        <div className="p-4 sm:p-5 border-b border-line bg-surface-muted flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-teal-500/15 border border-teal-500/30 text-teal-600 dark:text-teal-400 flex items-center justify-center font-bold">
               <Sparkles className="w-5 h-5" />
@@ -451,7 +451,7 @@ export function RequirementLifecycleModal({
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 mt-0.5">
                 Complete Lifecycle: Requirement to Payment
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Click any stage card or header below to inspect full operational details and trigger actions.
               </p>
             </div>
@@ -477,7 +477,7 @@ export function RequirementLifecycleModal({
         </div>
 
         {/* Horizontal Visual Stepper */}
-        <div className="p-3 sm:p-4 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-[#22365A] shrink-0 overflow-x-auto scrollbar-none">
+        <div className="p-3 sm:p-4 bg-slate-100 dark:bg-slate-950 border-b border-line shrink-0 overflow-x-auto scrollbar-none">
           <div className="flex items-center justify-between min-w-[640px] gap-2">
             {stages.map((st, idx) => {
               const Icon = st.icon;
@@ -524,12 +524,12 @@ export function RequirementLifecycleModal({
                     </div>
                     <div className="flex items-center gap-1">
                       <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${st.badgeColor}`}
+                        className={`text-xs font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${st.badgeColor}`}
                       >
                         {st.badge}
                       </span>
                       {st.id === 2 && (
-                        <span className="text-[9px] font-bold text-teal-600 dark:text-teal-400 bg-teal-500/15 px-1 py-0.5 rounded border border-teal-500/30">
+                        <span className="text-xs font-bold text-teal-600 dark:text-teal-400 bg-teal-500/15 px-1 py-0.5 rounded border border-teal-500/30">
                           Click ➔
                         </span>
                       )}
@@ -556,11 +556,11 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-1"
-            className="p-4 rounded-2xl bg-white dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3 transition-all"
+            className="p-4 rounded-2xl bg-elevated border border-line space-y-3 transition-all"
           >
             <div
               onClick={() => toggleStage(1)}
-              className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#22365A] cursor-pointer group"
+              className="flex items-center justify-between pb-2 border-b border-line cursor-pointer group"
             >
               <div className="flex items-center gap-2">
                 <div className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-transform group-hover:scale-110">
@@ -569,7 +569,7 @@ export function RequirementLifecycleModal({
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
                     <span>Stage 1: Field Material Indent</span>
-                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
+                    <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[1] ? 'Collapse' : 'Inspect Indent'})
                     </span>
                   </h3>
@@ -577,7 +577,7 @@ export function RequirementLifecycleModal({
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   {formatDateTime(activeReq.created_at)}
                 </span>
                 <button
@@ -592,21 +592,21 @@ export function RequirementLifecycleModal({
             {/* Metric Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Requested By</span>
+                <span className="text-xs text-slate-400 font-semibold uppercase block">Requested By</span>
                 <span className="font-bold text-slate-900 dark:text-slate-100">{activeReq.requested_by_name}</span>
-                <span className="text-[10px] text-slate-500 block font-mono">{activeReq.requested_by_phone}</span>
+                <span className="text-xs text-slate-500 block font-mono">{activeReq.requested_by_phone}</span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Required By Date</span>
+                <span className="text-xs text-slate-400 font-semibold uppercase block">Required By Date</span>
                 <span className="font-bold text-amber-600 dark:text-amber-400">
                   {formatDate(activeReq.required_by_date)}
                 </span>
-                <span className="text-[10px] text-slate-500 block capitalize">Priority: {activeReq.priority}</span>
+                <span className="text-xs text-slate-500 block capitalize">Priority: {activeReq.priority}</span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Category & Mode</span>
+                <span className="text-xs text-slate-400 font-semibold uppercase block">Category & Mode</span>
                 <span className="font-bold text-slate-900 dark:text-slate-100">{activeReq.item_category}</span>
-                <span className="text-[10px] text-teal-600 dark:text-teal-400 block font-semibold capitalize">
+                <span className="text-xs text-teal-600 dark:text-teal-400 block font-semibold capitalize">
                   Input: {activeReq.input_mode}
                 </span>
               </div>
@@ -617,7 +617,7 @@ export function RequirementLifecycleModal({
               <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 animate-in fade-in duration-150">
                 {/* Indented items specification */}
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
                     Indented Items Specification
                   </span>
                   {activeReq.items && activeReq.items.length > 0 ? (
@@ -627,7 +627,7 @@ export function RequirementLifecycleModal({
                           <div>
                             <span className="font-semibold text-slate-800 dark:text-slate-200">{it.item_name}</span>
                             {it.specs_or_description && (
-                              <span className="text-[10px] text-slate-500 block">{it.specs_or_description}</span>
+                              <span className="text-xs text-slate-500 block">{it.specs_or_description}</span>
                             )}
                           </div>
                           <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
@@ -639,19 +639,19 @@ export function RequirementLifecycleModal({
                   ) : activeReq.steel_details ? (
                     <div className="grid grid-cols-4 gap-2 text-center text-xs">
                       <div className="p-2 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] text-slate-400 block">10mm</span>
+                        <span className="text-xs text-slate-400 block">10mm</span>
                         <span className="font-bold">{activeReq.steel_details.tmt_10mm} MT</span>
                       </div>
                       <div className="p-2 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] text-slate-400 block">12mm</span>
+                        <span className="text-xs text-slate-400 block">12mm</span>
                         <span className="font-bold">{activeReq.steel_details.tmt_12mm} MT</span>
                       </div>
                       <div className="p-2 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] text-slate-400 block">16mm</span>
+                        <span className="text-xs text-slate-400 block">16mm</span>
                         <span className="font-bold">{activeReq.steel_details.tmt_16mm} MT</span>
                       </div>
                       <div className="p-2 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] text-slate-400 block">20mm</span>
+                        <span className="text-xs text-slate-400 block">20mm</span>
                         <span className="font-bold">{activeReq.steel_details.tmt_20mm} MT</span>
                       </div>
                     </div>
@@ -686,7 +686,7 @@ export function RequirementLifecycleModal({
                         <span className="font-bold text-slate-800 dark:text-slate-200 block">
                           Site Diary / Physical Slip Attached
                         </span>
-                        <span className="text-[10px] text-slate-500">
+                        <span className="text-xs text-slate-500">
                           Captured at field site by {activeReq.requested_by_name}
                         </span>
                       </div>
@@ -741,12 +741,12 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-2"
-            className={`p-4 rounded-2xl bg-white dark:bg-[#162744] border transition-all duration-300 ${
+            className={`p-4 rounded-2xl bg-elevated border transition-all duration-300 ${
               highlightedStage === 2
                 ? 'ring-2 ring-teal-500 shadow-2xl shadow-teal-500/20 border-teal-500 bg-teal-500/5'
                 : activeStageTab === 2
                 ? 'border-teal-500/60 shadow-lg'
-                : 'border-slate-200 dark:border-[#22365A]'
+                : 'border-line'
             }`}
           >
             <div
@@ -754,7 +754,7 @@ export function RequirementLifecycleModal({
                 toggleStage(2);
                 setShowDirectorModal(true);
               }}
-              className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#22365A] cursor-pointer group"
+              className="flex items-center justify-between pb-2 border-b border-line cursor-pointer group"
             >
               <div className="flex items-center gap-2">
                 <div
@@ -771,7 +771,7 @@ export function RequirementLifecycleModal({
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
                     <span>Stage 2: Director Governance &amp; Decision</span>
-                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
+                    <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[2] ? 'Collapse' : 'Inspect Decision'})
                     </span>
                   </h3>
@@ -792,7 +792,7 @@ export function RequirementLifecycleModal({
                 </button>
 
                 <span
-                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
                     isApproved
                       ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
                       : isRejected
@@ -823,7 +823,7 @@ export function RequirementLifecycleModal({
                           Official Sanction by Director: {activeReq.reviewed_by || 'Executive Directorate'}
                         </span>
                       </div>
-                      <span className="font-mono text-[11px] text-slate-500">
+                      <span className="font-mono text-xs text-slate-500">
                         {activeReq.reviewed_at ? formatDateTime(activeReq.reviewed_at) : 'Logged'}
                       </span>
                     </div>
@@ -835,7 +835,7 @@ export function RequirementLifecycleModal({
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-500/20">
-                      <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                      <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         Digital Sanction Verified • Ready for PO Generation
                       </span>
@@ -855,7 +855,7 @@ export function RequirementLifecycleModal({
                       <span className="font-bold text-rose-700 dark:text-rose-400">
                         Requisition Rejected by Director
                       </span>
-                      <span className="text-slate-500 text-[11px]">
+                      <span className="text-slate-500 text-xs">
                         {activeReq.reviewed_at ? formatDateTime(activeReq.reviewed_at) : 'Logged'}
                       </span>
                     </div>
@@ -889,7 +889,7 @@ export function RequirementLifecycleModal({
                     {/* Quick Inline Director Form */}
                     <div className="pt-2 border-t border-amber-500/20 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
                           Director who confirmed *
                         </label>
                         <DirectorSelect
@@ -899,7 +899,7 @@ export function RequirementLifecycleModal({
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
                           Sanction Remarks
                         </label>
                         <input
@@ -973,7 +973,7 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-3"
-            className="p-4 rounded-2xl bg-white dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3 transition-all"
+            className="p-4 rounded-2xl bg-elevated border border-line space-y-3 transition-all"
           >
             {/* Header: Clickable to toggle details */}
             <div
@@ -985,7 +985,7 @@ export function RequirementLifecycleModal({
                   onCreatePO(requirement);
                 }
               }}
-              className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#22365A] cursor-pointer group"
+              className="flex items-center justify-between pb-2 border-b border-line cursor-pointer group"
             >
               <div className="flex items-center gap-2">
                 <div
@@ -1003,7 +1003,7 @@ export function RequirementLifecycleModal({
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
                     <span>Stage 3: Official Purchase Order (PO)</span>
                     {hasPO && (
-                      <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
+                      <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                         (Click to {expandedStages[3] ? 'Collapse' : 'Inspect Breakdown'})
                       </span>
                     )}
@@ -1025,7 +1025,7 @@ export function RequirementLifecycleModal({
                     </button>
                   </>
                 ) : isApproved && onCreatePO ? (
-                  <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-500/15 px-2 py-0.5 rounded border border-amber-500/30 flex items-center gap-1">
+                  <span className="text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-500/15 px-2 py-0.5 rounded border border-amber-500/30 flex items-center gap-1">
                     Click to Generate PO <ChevronRight className="w-3 h-3" />
                   </span>
                 ) : null}
@@ -1037,21 +1037,21 @@ export function RequirementLifecycleModal({
                 {/* 3 Metric Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">Supplier / Vendor</span>
+                    <span className="text-xs text-slate-400 uppercase font-semibold block">Supplier / Vendor</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">{linkedPO.vendor_name}</span>
-                    <span className="text-[10px] text-slate-500 block">GSTIN: {linkedPO.vendor_gstin || '22AAACJ1234D1Z5'}</span>
+                    <span className="text-xs text-slate-500 block">GSTIN: {linkedPO.vendor_gstin || '22AAACJ1234D1Z5'}</span>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">Grand Total (incl. GST)</span>
+                    <span className="text-xs text-slate-400 uppercase font-semibold block">Grand Total (incl. GST)</span>
                     <span className="font-black text-amber-600 dark:text-amber-400 text-sm">
                       {formatINR(linkedPO.grand_total)}
                     </span>
-                    <span className="text-[10px] text-slate-500 block">Status: {linkedPO.status}</span>
+                    <span className="text-xs text-slate-500 block">Status: {linkedPO.status}</span>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">Expected Delivery</span>
+                    <span className="text-xs text-slate-400 uppercase font-semibold block">Expected Delivery</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">{formatDate(linkedPO.delivery_date)}</span>
-                    <span className="text-[10px] text-slate-500 block">Site: {linkedPO.site_name}</span>
+                    <span className="text-xs text-slate-500 block">Site: {linkedPO.site_name}</span>
                   </div>
                 </div>
 
@@ -1060,12 +1060,12 @@ export function RequirementLifecycleModal({
                   <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 animate-in fade-in duration-150">
                     {/* Itemized Bill of Materials */}
                     <div className="space-y-1.5">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
                         Itemized Commercial Bill of Materials
                       </span>
                       <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                         <table className="w-full text-xs text-left">
-                          <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase font-bold">
+                          <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 text-xs uppercase font-bold">
                             <tr>
                               <th className="p-2">Material / Grade</th>
                               <th className="p-2 text-right">Quantity</th>
@@ -1080,7 +1080,7 @@ export function RequirementLifecycleModal({
                                 <td className="p-2 font-medium">
                                   <span className="text-slate-900 dark:text-slate-100 font-semibold">{it.item_name}</span>
                                   {it.specifications && (
-                                    <span className="text-[10px] text-slate-500 block">{it.specifications}</span>
+                                    <span className="text-xs text-slate-500 block">{it.specifications}</span>
                                   )}
                                 </td>
                                 <td className="p-2 text-right font-mono font-bold">
@@ -1105,35 +1105,35 @@ export function RequirementLifecycleModal({
                     {/* Financial Summary Breakdown */}
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                       <div>
-                        <span className="text-[10px] text-slate-400 block font-semibold">Base Taxable</span>
+                        <span className="text-xs text-slate-400 block font-semibold">Base Taxable</span>
                         <span className="font-mono font-bold">{formatINR(linkedPO.total_base_amount)}</span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block font-semibold">Total GST</span>
+                        <span className="text-xs text-slate-400 block font-semibold">Total GST</span>
                         <span className="font-mono font-bold text-teal-600 dark:text-teal-400">{formatINR(linkedPO.total_tax_amount)}</span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block font-semibold">Freight (FOR Site)</span>
+                        <span className="text-xs text-slate-400 block font-semibold">Freight (FOR Site)</span>
                         <span className="font-mono font-bold">{formatINR(linkedPO.total_freight)}</span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block font-semibold">Balance Payable</span>
+                        <span className="text-xs text-slate-400 block font-semibold">Balance Payable</span>
                         <span className="font-mono font-black text-amber-600 dark:text-amber-400">{formatINR(linkedPO.balance_payable)}</span>
                       </div>
                     </div>
 
                     {/* Commercial Terms & Dispatch Destination */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">Commercial Terms</span>
+                        <span className="text-xs text-slate-400 uppercase font-semibold block">Commercial Terms</span>
                         <p className="text-slate-700 dark:text-slate-300 italic mt-0.5">
                           {linkedPO.terms_and_conditions || 'Payment within 30 days of weighbridge gate receipt.'}
                         </p>
                       </div>
                       <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">Site Delivery Contact</span>
+                        <span className="text-xs text-slate-400 uppercase font-semibold block">Site Delivery Contact</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200 block">{linkedPO.site_incharge_name}</span>
-                        <span className="font-mono text-slate-500 text-[10px] block">{linkedPO.site_incharge_mobile}</span>
+                        <span className="font-mono text-slate-500 text-xs block">{linkedPO.site_incharge_mobile}</span>
                       </div>
                     </div>
                   </div>
@@ -1221,11 +1221,11 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-4"
-            className="p-4 rounded-2xl bg-white dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3 transition-all"
+            className="p-4 rounded-2xl bg-elevated border border-line space-y-3 transition-all"
           >
             <div
               onClick={() => toggleStage(4)}
-              className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#22365A] cursor-pointer group"
+              className="flex items-center justify-between pb-2 border-b border-line cursor-pointer group"
             >
               <div className="flex items-center gap-2">
                 <div
@@ -1240,7 +1240,7 @@ export function RequirementLifecycleModal({
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
                     <span>Stage 4: Gate Deliveries &amp; Weighbridge (GRN)</span>
-                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
+                    <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[4] ? 'Collapse' : 'Inspect Deliveries'})
                     </span>
                   </h3>
@@ -1295,11 +1295,11 @@ export function RequirementLifecycleModal({
                             <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
                               {chal.challan_number}
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono font-bold">
+                            <span className="text-xs px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono font-bold">
                               {chal.vehicle_number}
                             </span>
                           </div>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
                             Date: {formatDate(chal.date)}
                           </span>
                         </div>
@@ -1313,7 +1313,7 @@ export function RequirementLifecycleModal({
                           </span>
                           <div className="flex items-center gap-2">
                             {Object.values(chal.attachments || {}).filter(Boolean).length > 0 && (
-                              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
+                              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
                                 <CheckCircle2 className="w-3.5 h-3.5" />{' '}
                                 {Object.values(chal.attachments || {}).filter(Boolean).length} Gate Proofs Stamped
                               </span>
@@ -1328,7 +1328,7 @@ export function RequirementLifecycleModal({
                                   console.error(e);
                                 }
                               }}
-                              className="px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-[10px] font-bold flex items-center gap-1 transition-all"
+                              className="px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1 transition-all"
                             >
                               <Download className="w-3 h-3" />
                               <span>Receipt PDF</span>
@@ -1383,11 +1383,11 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-5"
-            className="p-4 rounded-2xl bg-white dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3 transition-all"
+            className="p-4 rounded-2xl bg-elevated border border-line space-y-3 transition-all"
           >
             <div
               onClick={() => toggleStage(5)}
-              className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#22365A] cursor-pointer group"
+              className="flex items-center justify-between pb-2 border-b border-line cursor-pointer group"
             >
               <div className="flex items-center gap-2">
                 <div
@@ -1402,7 +1402,7 @@ export function RequirementLifecycleModal({
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
                     <span>Stage 5: Vendor Tax Invoice &amp; 3-Way Match</span>
-                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
+                    <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[5] ? 'Collapse' : 'Inspect 3-Way Match'})
                     </span>
                   </h3>
@@ -1411,7 +1411,7 @@ export function RequirementLifecycleModal({
 
               <div className="flex items-center gap-2">
                 <span
-                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
                     hasInvoice
                       ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
                       : 'bg-slate-700/40 text-slate-400 border-slate-700'
@@ -1432,7 +1432,7 @@ export function RequirementLifecycleModal({
               <div className="space-y-3 pt-1 animate-in fade-in duration-150 text-xs">
                 {/* 3-Way Reconciliation Breakdown */}
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold">
+                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800 text-xs font-bold">
                     <span>Automated 3-Way Reconciliation Verification</span>
                     <span className="text-emerald-500 flex items-center gap-1 font-mono">
                       <CheckCircle2 className="w-3.5 h-3.5" /> 0.00 MT Variance Verified
@@ -1440,19 +1440,19 @@ export function RequirementLifecycleModal({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs">
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                      <span className="text-[10px] text-slate-400 block font-semibold">1. Purchase Order</span>
+                      <span className="text-xs text-slate-400 block font-semibold">1. Purchase Order</span>
                       <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                         {totalOrdered.toFixed(1)} MT @ PO Rates
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                      <span className="text-[10px] text-slate-400 block font-semibold">2. Gate Weighbridge</span>
+                      <span className="text-xs text-slate-400 block font-semibold">2. Gate Weighbridge</span>
                       <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
                         {totalReceived.toFixed(1)} MT Net Received
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                      <span className="text-[10px] text-slate-400 block font-semibold">3. Tax Invoice</span>
+                      <span className="text-xs text-slate-400 block font-semibold">3. Tax Invoice</span>
                       <span className="font-mono font-bold text-emerald-500">
                         {hasInvoice ? `${linkedInvoices[0]?.amount ? formatINR(linkedInvoices[0].amount) : 'Billed'}` : 'Pending'}
                       </span>
@@ -1471,7 +1471,7 @@ export function RequirementLifecycleModal({
                           <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                             {inv.invoice_number}
                           </span>
-                          <span className="text-[10px] text-slate-500 block">
+                          <span className="text-xs text-slate-500 block">
                             Date: {formatDate(inv.date)} • Vendor: {inv.vendor_name}
                           </span>
                         </div>
@@ -1479,7 +1479,7 @@ export function RequirementLifecycleModal({
                           <span className="font-black text-amber-600 dark:text-amber-400 block">
                             {formatINR(inv.amount)}
                           </span>
-                          <span className="text-[10px] font-bold text-emerald-500">Matched with Gate GRN</span>
+                          <span className="text-xs font-bold text-emerald-500">Matched with Gate GRN</span>
                         </div>
                       </div>
                     ))}
@@ -1550,11 +1550,11 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-6"
-            className="p-4 rounded-2xl bg-white dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3 transition-all"
+            className="p-4 rounded-2xl bg-elevated border border-line space-y-3 transition-all"
           >
             <div
               onClick={() => toggleStage(6)}
-              className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#22365A] cursor-pointer group"
+              className="flex items-center justify-between pb-2 border-b border-line cursor-pointer group"
             >
               <div className="flex items-center gap-2">
                 <div
@@ -1571,7 +1571,7 @@ export function RequirementLifecycleModal({
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
                     <span>Stage 6: Settlement &amp; Bank UTR Records</span>
-                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
+                    <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[6] ? 'Collapse' : 'Inspect Settlement'})
                     </span>
                   </h3>
@@ -1580,7 +1580,7 @@ export function RequirementLifecycleModal({
 
               <div className="flex items-center gap-2">
                 <span
-                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
                     isFullyPaid
                       ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
                       : hasPayment
@@ -1603,13 +1603,13 @@ export function RequirementLifecycleModal({
               <div className="space-y-3 pt-1 animate-in fade-in duration-150 text-xs">
                 {/* 5-Point Automated Compliance Gatekeeper Card */}
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold">
+                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800 text-xs font-bold">
                     <span>5-Point Automated Compliance Gatekeeper</span>
                     <span className="text-emerald-500 font-mono flex items-center gap-1">
                       <FileCheck className="w-3.5 h-3.5" /> All 5 Milestones Passed
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5 text-[10px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5 text-xs">
                     <div className="p-2 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-center">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 mx-auto mb-0.5" />
                       <span className="font-semibold block">1. Approved PO</span>
@@ -1645,11 +1645,11 @@ export function RequirementLifecycleModal({
                             <span className="font-bold text-slate-900 dark:text-slate-100">
                               {pay.advance_adjusted > 0 ? 'Advance Adjusted' : 'Bank Settlement'}
                             </span>
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold border border-emerald-500/20">
+                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold border border-emerald-500/20">
                               UTR: {pay.utr_number || 'N/A'}
                             </span>
                           </div>
-                          <span className="text-[10px] text-slate-500 block mt-0.5">
+                          <span className="text-xs text-slate-500 block mt-0.5">
                             Mode: {pay.payment_mode || 'RTGS'} • Date:{' '}
                             {formatDate(pay.payment_date || pay.created_at || new Date().toISOString())} • Vendor:{' '}
                             {pay.vendor_name}
@@ -1663,7 +1663,7 @@ export function RequirementLifecycleModal({
                           <button
                             type="button"
                             onClick={() => handleDownloadPaymentAdvice(pay, linkedPO)}
-                            className="p-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors flex items-center gap-1 font-semibold text-[11px]"
+                            className="p-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors flex items-center gap-1 font-semibold text-xs"
                             title="Download Official Payment Advice PDF"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1717,7 +1717,7 @@ export function RequirementLifecycleModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744] flex items-center justify-between shrink-0">
+        <div className="p-4 border-t border-line bg-surface-muted flex items-center justify-between shrink-0">
           <div className="text-xs text-slate-500 dark:text-slate-400">
             Lifecycle Progress: <strong className="text-teal-600 dark:text-teal-400">Stage {currentStep} of 6</strong>
           </div>
@@ -1735,9 +1735,9 @@ export function RequirementLifecycleModal({
       {/* ========================================================================= */}
       {showDirectorModal && (
         <div className="fixed inset-0 z-70 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#0F1D33] border-2 border-amber-500/40 w-full max-w-2xl max-h-[90vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+          <div className="bg-surface border-2 border-amber-500/40 w-full max-w-2xl max-h-[90vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744] flex items-center justify-between gap-3 shrink-0">
+            <div className="p-4 sm:p-5 border-b border-line bg-surface-muted flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center font-bold">
                   <Crown className="w-5 h-5" />
@@ -1792,42 +1792,42 @@ export function RequirementLifecycleModal({
               {isApproved ? (
                 /* OFFICIAL SANCTION CERTIFICATE */
                 <div className="space-y-4">
-                  <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-slate-50 to-teal-500/10 dark:from-[#11293e] dark:via-[#162744] dark:to-[#0f2d3d] border-2 border-emerald-500/40 shadow-inner space-y-4">
+                  <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-slate-50 to-teal-500/10 dark:from-[#11293e] dark:via-elevated dark:to-[#0f2d3d] border-2 border-emerald-500/40 shadow-inner space-y-4">
                     {/* Official Letterhead */}
                     <div className="text-center pb-3 border-b border-emerald-500/30">
-                      <span className="font-mono text-[10px] tracking-widest text-slate-400 uppercase block">
+                      <span className="font-mono text-xs tracking-widest text-slate-400 uppercase block">
                         Official Directorate Sanction Record
                       </span>
                       <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 uppercase tracking-wide mt-0.5">
                         Amar Infrastructure &amp; Logistics Pvt. Ltd.
                       </h4>
-                      <p className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold">
+                      <p className="text-xs text-teal-600 dark:text-teal-400 font-semibold">
                         Directorate of Project Operations &amp; Capital Procurement
                       </p>
                     </div>
 
                     {/* Sanction Metadata Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[9px] text-slate-400 uppercase font-bold block">Sanction No</span>
+                        <span className="text-xs text-slate-400 uppercase font-bold block">Sanction No</span>
                         <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                           SANCTION-{activeReq.id.replace('REQ-', '')}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[9px] text-slate-400 uppercase font-bold block">Sanctioned By</span>
+                        <span className="text-xs text-slate-400 uppercase font-bold block">Sanctioned By</span>
                         <span className="font-bold text-emerald-600 dark:text-emerald-400">
                           {activeReq.reviewed_by || 'Director CBR'}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[9px] text-slate-400 uppercase font-bold block">Sanction Date</span>
+                        <span className="text-xs text-slate-400 uppercase font-bold block">Sanction Date</span>
                         <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
                           {formatDateTime(activeReq.reviewed_at || activeReq.created_at)}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[9px] text-slate-400 uppercase font-bold block">Project Site</span>
+                        <span className="text-xs text-slate-400 uppercase font-bold block">Project Site</span>
                         <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
                           {activeReq.site_name}
                         </span>
@@ -1836,25 +1836,25 @@ export function RequirementLifecycleModal({
 
                     {/* Authorized Items Specification Table */}
                     <div className="space-y-1.5">
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
                         Sanctioned Bill of Materials
                       </span>
                       <div className="bg-white/80 dark:bg-slate-900/80 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
                         <table className="w-full text-left">
-                          <thead className="bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] uppercase font-bold">
+                          <thead className="bg-slate-100 dark:bg-slate-800 text-slate-500 text-xs uppercase font-bold">
                             <tr>
                               <th className="p-2">Description / Grade</th>
                               <th className="p-2 text-right">Sanctioned Quantity</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-[11px]">
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
                             {activeReq.items && activeReq.items.length > 0 ? (
                               activeReq.items.map((it, idx) => (
                                 <tr key={idx}>
                                   <td className="p-2 font-medium text-slate-800 dark:text-slate-200">
                                     {it.item_name}
                                     {it.specs_or_description && (
-                                      <span className="text-[10px] text-slate-500 block">{it.specs_or_description}</span>
+                                      <span className="text-xs text-slate-500 block">{it.specs_or_description}</span>
                                     )}
                                   </td>
                                   <td className="p-2 text-right font-mono font-bold text-teal-600 dark:text-teal-400">
@@ -1897,7 +1897,7 @@ export function RequirementLifecycleModal({
                     {/* Official Stamp & Remarks */}
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-emerald-500/30">
                       <div className="space-y-0.5 text-center sm:text-left">
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Executive Remarks</span>
+                        <span className="text-xs text-slate-400 font-bold uppercase block">Executive Remarks</span>
                         <p className="italic text-slate-700 dark:text-slate-300 font-medium">
                           &quot;{activeReq.approval_comment || 'Sanctioned for site progress.'}&quot;
                         </p>
@@ -1905,9 +1905,9 @@ export function RequirementLifecycleModal({
 
                       {/* Digital Seal */}
                       <div className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border-2 border-emerald-500 text-emerald-600 dark:text-emerald-400 font-black text-center rotate-[-2deg] shadow-sm select-none shrink-0">
-                        <span className="text-[9px] tracking-wider block uppercase">★ AMAR INFRASTRUCTURE ★</span>
+                        <span className="text-xs tracking-wider block uppercase">★ AMAR INFRASTRUCTURE ★</span>
                         <span className="text-xs tracking-wide block">EXECUTIVE SANCTION SEAL</span>
-                        <span className="text-[8px] font-mono block opacity-80">VERIFIED BY DIRECTOR DESK</span>
+                        <span className="text-xs font-mono block opacity-80">VERIFIED BY DIRECTOR DESK</span>
                       </div>
                     </div>
                   </div>
@@ -1984,7 +1984,7 @@ export function RequirementLifecycleModal({
                   </p>
                   {activeReq.approval_comment && (
                     <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-rose-500/20">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase block mb-0.5">
+                      <span className="text-xs text-slate-400 font-bold uppercase block mb-0.5">
                         Director Rejection Reason
                       </span>
                       <p className="italic text-slate-800 dark:text-slate-200">
@@ -2017,22 +2017,22 @@ export function RequirementLifecycleModal({
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       <div>
-                        <span className="text-[10px] text-slate-400 block">Site Incharge</span>
+                        <span className="text-xs text-slate-400 block">Site Incharge</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
                           {activeReq.requested_by_name}
                         </span>
-                        <span className="text-[10px] text-slate-500 font-mono block">
+                        <span className="text-xs text-slate-500 font-mono block">
                           {activeReq.requested_by_phone}
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block">Required By Date</span>
+                        <span className="text-xs text-slate-400 block">Required By Date</span>
                         <span className="font-bold text-amber-600">
                           {formatDate(activeReq.required_by_date)}
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block">Category</span>
+                        <span className="text-xs text-slate-400 block">Category</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
                           {activeReq.item_category}
                         </span>
@@ -2061,7 +2061,7 @@ export function RequirementLifecycleModal({
                           <span className="font-bold text-slate-800 dark:text-slate-200 block">
                             Site Diary / Physical Slip Attached
                           </span>
-                          <span className="text-[10px] text-slate-500">
+                          <span className="text-xs text-slate-500">
                             Click thumbnail to inspect handwritten requisition
                           </span>
                         </div>
@@ -2091,7 +2091,7 @@ export function RequirementLifecycleModal({
 
                     <div className="space-y-2">
                       <div>
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
                           Director who confirmed *
                         </label>
                         <DirectorSelect
@@ -2103,7 +2103,7 @@ export function RequirementLifecycleModal({
                       </div>
 
                       <div>
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
                           Director Remarks / Sanction Conditions
                         </label>
                         <input
@@ -2127,7 +2127,7 @@ export function RequirementLifecycleModal({
                             key={chip}
                             type="button"
                             onClick={() => setDirectorRemarks(chip)}
-                            className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-medium transition-colors"
+                            className="text-xs px-2 py-0.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-medium transition-colors"
                           >
                             + {chip}
                           </button>
@@ -2137,7 +2137,7 @@ export function RequirementLifecycleModal({
                       {/* Conditional Rejection Box */}
                       {showRejectForm && (
                         <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 space-y-2 animate-in fade-in">
-                          <label className="text-[10px] font-bold text-rose-700 dark:text-rose-400 uppercase block">
+                          <label className="text-xs font-bold text-rose-700 dark:text-rose-400 uppercase block">
                             Mandatory Reason for Rejection *
                           </label>
                           <textarea

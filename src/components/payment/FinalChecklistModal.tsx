@@ -167,8 +167,8 @@ export function FinalChecklistModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#22365A]">
+      <div className="w-full max-w-xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
+        <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
               <ShieldCheck className="w-5 h-5" />
@@ -240,12 +240,12 @@ export function FinalChecklistModal({
                   >
                     {item.title}
                   </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
                     {item.description}
                   </p>
                 </div>
               </div>
-              <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">
+              <span className="text-xs font-mono font-bold text-slate-400 shrink-0">
                 {item.refId}
               </span>
             </motion.div>
@@ -259,7 +259,7 @@ export function FinalChecklistModal({
               <Unlock className="w-4 h-4 text-amber-500" />
               <span>Director Override Authorized by {status.director_override_by}</span>
             </div>
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+            <p className="text-xs text-amber-700 dark:text-amber-400">
               Justification: {status.director_override_reason}
             </p>
           </div>
@@ -267,7 +267,7 @@ export function FinalChecklistModal({
 
         {/* Director Override Form Toggle (Available to Director Role) */}
         {!status.is_all_passed && currentUser.role === 'director' && (
-          <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#22365A]">
+          <div className="mt-3 pt-3 border-t border-line">
             {!showOverrideForm ? (
               <button
                 type="button"
@@ -290,18 +290,18 @@ export function FinalChecklistModal({
                   className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                   required
                 />
-                {overrideError && <p className="text-[10px] text-rose-500">{overrideError}</p>}
+                {overrideError && <p className="text-xs text-rose-500">{overrideError}</p>}
                 <div className="flex items-center gap-2 justify-end">
                   <button
                     type="button"
                     onClick={() => setShowOverrideForm(false)}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-slate-500"
+                    className="px-2.5 py-1 text-xs font-semibold text-slate-500"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
+                    className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
                   >
                     Confirm Override
                   </button>
@@ -312,7 +312,7 @@ export function FinalChecklistModal({
         )}
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between gap-2 mt-5 pt-3 border-t border-slate-200 dark:border-[#22365A]">
+        <div className="flex items-center justify-between gap-2 mt-5 pt-3 border-t border-line">
           <button
             type="button"
             onClick={handleDownloadChecklistPDF}

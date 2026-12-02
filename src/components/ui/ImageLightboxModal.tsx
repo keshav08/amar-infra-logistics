@@ -220,13 +220,13 @@ export function ImageLightboxModal() {
             <h3 className="text-xs sm:text-sm font-bold text-white truncate flex items-center gap-2">
               <span>{currentImage.title || 'Site Document & Evidence'}</span>
               {filterMode !== 'normal' && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 uppercase">
+                <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 uppercase">
                   {filterMode.replace('_', ' ')}
                 </span>
               )}
             </h3>
             {(currentImage.subtitle || currentImage.timestamp) && (
-              <div className="flex items-center gap-2 text-[10px] sm:text-[11px] text-slate-400 truncate">
+              <div className="flex items-center gap-2 text-xs text-slate-400 truncate">
                 {currentImage.subtitle && <span>{currentImage.subtitle}</span>}
                 {currentImage.subtitle && currentImage.timestamp && <span>•</span>}
                 {currentImage.timestamp && (
@@ -365,7 +365,7 @@ export function ImageLightboxModal() {
             title="Toggle Slip Filter (Carbon Copy, Invert, Brightness)"
           >
             <Contrast className="w-4 h-4" />
-            <span className="text-[11px] hidden sm:inline">
+            <span className="text-xs hidden sm:inline">
               {filterMode === 'normal' && 'Filter'}
               {filterMode === 'high_contrast' && 'High Contrast'}
               {filterMode === 'invert' && 'Inverted Neg'}
@@ -384,7 +384,7 @@ export function ImageLightboxModal() {
         </div>
 
         {/* Helpful Hint on desktop */}
-        <p className="text-[10px] text-slate-500 hidden sm:block">
+        <p className="text-xs text-slate-500 hidden sm:block">
           Use mouse wheel to zoom • Drag to pan when zoomed • R to rotate • C to cycle filters • Esc to close
         </p>
       </div>

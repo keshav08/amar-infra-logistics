@@ -211,7 +211,7 @@ export function InvoiceUploadPanel({
     <div
       className={
         isModal
-          ? 'w-full max-w-5xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8'
+          ? 'w-full max-w-5xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8'
           : 'space-y-5'
       }
     >
@@ -219,10 +219,10 @@ export function InvoiceUploadPanel({
         className={
           isModal
             ? 'space-y-4'
-            : 'bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 sm:p-6 shadow-sm text-slate-800 dark:text-slate-100 space-y-4'
+            : 'bg-surface border border-line rounded-2xl p-4 sm:p-6 shadow-sm text-slate-800 dark:text-slate-100 space-y-4'
         }
       >
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-[#22365A]">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-line">
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
               <FileUp className="w-5 h-5" aria-hidden="true" />
@@ -286,14 +286,14 @@ export function InvoiceUploadPanel({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Fields */}
           <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-3.5 text-xs">
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3">
+            <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-3">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
                 1. Bill Details &amp; PO Reference
               </span>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Target PO Reference *
                   </label>
                   <select
@@ -317,7 +317,7 @@ export function InvoiceUploadPanel({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Vendor / Party Name
                   </label>
                   <input
@@ -330,7 +330,7 @@ export function InvoiceUploadPanel({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Against challan (optional)
                 </label>
                 <select
@@ -349,7 +349,7 @@ export function InvoiceUploadPanel({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Number *
                   </label>
                   <input
@@ -363,7 +363,7 @@ export function InvoiceUploadPanel({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Date *
                   </label>
                   <input
@@ -376,7 +376,7 @@ export function InvoiceUploadPanel({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Amount (₹) *
                   </label>
                   <input
@@ -391,12 +391,12 @@ export function InvoiceUploadPanel({
             </div>
 
             {/* Multi-File Upload Section */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-2">
+            <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
                   2. Invoice Attachments (Multi-file Scan/PDF)
                 </span>
-                <label className="cursor-pointer px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[10px] flex items-center gap-1 shadow-sm">
+                <label className="cursor-pointer px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm">
                   <Upload className="w-3 h-3" aria-hidden="true" />
                   <span>Attach Scan</span>
                   <input type="file" multiple accept="image/*,application/pdf" onChange={handleFileUpload} className="hidden" />
@@ -419,13 +419,13 @@ export function InvoiceUploadPanel({
                       <div className="flex items-center gap-2 min-w-0 pr-2">
                         <Paperclip className="w-3.5 h-3.5 text-teal-500 shrink-0" aria-hidden="true" />
                         <span className="font-medium truncate">{file.name}</span>
-                        <span className="text-[10px] text-slate-400">({Math.round(file.size / 1024)} KB)</span>
+                        <span className="text-xs text-slate-400">({Math.round(file.size / 1024)} KB)</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => openLightbox({ url: file.url, title: file.name })}
-                          className="text-teal-600 dark:text-teal-400 hover:underline text-[10px] font-bold"
+                          className="text-teal-600 dark:text-teal-400 hover:underline text-xs font-bold"
                         >
                           Preview
                         </button>
@@ -466,7 +466,7 @@ export function InvoiceUploadPanel({
           </form>
 
           {/* Right Column: Bundled Side-by-Side View (PO + Challan / Kata proofs) */}
-          <div className="lg:col-span-5 space-y-3 text-xs border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#22365A] pt-4 lg:pt-0 lg:pl-5">
+          <div className="lg:col-span-5 space-y-3 text-xs border-t lg:border-t-0 lg:border-l border-line pt-4 lg:pt-0 lg:pl-5">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-teal-500" aria-hidden="true" />
               <span>Bundled Procurement Documents</span>
@@ -474,7 +474,7 @@ export function InvoiceUploadPanel({
 
             {/* PO Bundle Card */}
             {activePO && (
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-2">
+              <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-2">
                 <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
                   <div className="flex items-center gap-1.5">
                     <FileSpreadsheet className="w-4 h-4 text-blue-500" aria-hidden="true" />
@@ -503,7 +503,7 @@ export function InvoiceUploadPanel({
                   </div>
                 </div>
                 {settlementSummary && (
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 mt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] tabular-nums">
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 mt-2 border-t border-slate-200 dark:border-slate-800 text-xs tabular-nums">
                     <dt className="text-slate-500">Invoiced so far</dt>
                     <dd className="text-right font-semibold">{formatINR(settlementSummary.invoiced)}</dd>
                     <dt className="text-slate-500">Settled</dt>
@@ -519,7 +519,7 @@ export function InvoiceUploadPanel({
 
             {/* Challans & Kata Delivery Bundle */}
             <div className="space-y-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
                 <Truck className="w-3.5 h-3.5 text-teal-500" aria-hidden="true" />
                 <span>Challans Delivered ({activeChallans.length})</span>
               </span>
@@ -541,7 +541,7 @@ export function InvoiceUploadPanel({
                         <span className="font-bold text-teal-600 dark:text-teal-400 font-mono text-xs">
                           {c.challan_number}
                         </span>
-                        <span className="text-[10px] text-slate-400">{formatDate(c.date)}</span>
+                        <span className="text-xs text-slate-400">{formatDate(c.date)}</span>
                       </div>
                       <div className="flex justify-between text-slate-500 dark:text-slate-400">
                         <span>Vehicle: <strong className="text-slate-800 dark:text-slate-200">{c.vehicle_number}</strong></span>
@@ -576,12 +576,12 @@ export function InvoiceUploadPanel({
 
       {/* Uploaded Invoices Log (in Tab Mode) */}
       {!isModal && (
-        <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#22365A] pb-2.5">
+        <div className="bg-surface border border-line rounded-2xl p-4 sm:p-5 shadow-sm space-y-3 text-xs">
+          <div className="flex items-center justify-between border-b border-line pb-2.5">
             <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
               Uploaded Vendor Invoices ({allInvoices.length})
             </span>
-            <span className="text-[11px] font-mono text-teal-600 dark:text-teal-400 font-semibold">
+            <span className="text-xs font-mono text-teal-600 dark:text-teal-400 font-semibold">
               3-Way Payment Ready Ledger
             </span>
           </div>
@@ -594,7 +594,7 @@ export function InvoiceUploadPanel({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-[#22365A] text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-line text-slate-500 dark:text-slate-400">
                     <th className="py-2 pr-3 font-bold">Invoice #</th>
                     <th className="py-2 px-3 font-bold">PO #</th>
                     <th className="py-2 px-3 font-bold">Vendor</th>
@@ -607,11 +607,11 @@ export function InvoiceUploadPanel({
                     <th className="py-2 pl-3 font-bold text-right">Attachments</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/50">
+                <tbody className="divide-y divide-slate-100 dark:divide-line/50">
                   {allInvoices.map((inv) => {
                     const settlement = invoiceSettlement(inv, allPayments);
                     return (
-                    <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-[#162744]/40">
+                    <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-elevated/40">
                       <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100">
                         {inv.invoice_number}
                       </td>
@@ -638,7 +638,7 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className="py-2.5 px-3">
                         <span
-                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${
+                          className={`px-2 py-0.5 rounded-full border text-xs font-bold whitespace-nowrap ${
                             settlement.status === 'Paid'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
                               : settlement.status === 'Partially Paid'

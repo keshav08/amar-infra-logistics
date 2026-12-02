@@ -122,7 +122,7 @@ export function RequirementList({
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
           {/* Lifecycle */}
           <div>
-            <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Lifecycle Stage</span>
+            <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Lifecycle Stage</span>
             <button type="button" onClick={() => setLifecycleReq(req)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-400 border border-teal-500/30 font-bold transition-all active:scale-95">
               <GitBranch className="w-3.5 h-3.5" /><span>View Lifecycle</span>
             </button>
@@ -130,7 +130,7 @@ export function RequirementList({
 
           {/* Meta */}
           <div>
-            <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Required By</span>
+            <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Required By</span>
             <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
             {req.approval_comment && (
               <p className="text-slate-500 italic mt-1 line-clamp-2">&quot;{req.approval_comment}&quot;</p>
@@ -146,7 +146,7 @@ export function RequirementList({
               <>
                 {approvingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
-                    <label className="text-[10px] font-bold uppercase text-slate-500" htmlFor={`director-${layout}-${req.id}`}>
+                    <label className="text-xs font-bold uppercase text-slate-500" htmlFor={`director-${layout}-${req.id}`}>
                       Confirmed with
                     </label>
                     <DirectorSelect
@@ -266,7 +266,7 @@ export function RequirementList({
               </>
             )}
             {req.po_id && (
-              <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">Linked: {req.po_id}</span>
+              <span className="text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">Linked: {req.po_id}</span>
             )}
             {req.media_url && (
               <button onClick={() => openLightbox({ url: req.media_url!, title: `${req.id} • ${req.item_category}`, subtitle: req.site_name })} className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
@@ -325,10 +325,10 @@ export function RequirementList({
         </div>
       ) : (
         <>
-        <div className="hidden md:block bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden">
+        <div className="hidden md:block bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-[#162744] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-[#22365A]">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
                 <tr>
                   <th className="p-3 font-bold">Date</th>
                   <th className="p-3 font-bold">ID</th>
@@ -358,7 +358,7 @@ export function RequirementList({
                         </td>
                         <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">
                           {req.id}
-                          {req.priority === 'urgent' && <span className="ml-1 text-[9px] font-bold text-rose-500">URGENT</span>}
+                          {req.priority === 'urgent' && <span className="ml-1 text-xs font-bold text-rose-500">URGENT</span>}
                         </td>
                         <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
                           {req.item_category}
@@ -376,7 +376,7 @@ export function RequirementList({
                       {/* Expandable detail row */}
                       {isExpanded && (
                         <tr>
-                          <td colSpan={7} className="p-4 bg-slate-50/60 dark:bg-[#162744]/70 border-b border-slate-200 dark:border-[#22365A]">
+                          <td colSpan={7} className="p-4 bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             {renderDetail(req, 'table')}
                           </td>
                         </tr>
@@ -397,7 +397,7 @@ export function RequirementList({
             return (
               <li
                 key={req.id}
-                className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-sm overflow-hidden"
+                className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden"
               >
                 <button
                   type="button"
@@ -408,12 +408,12 @@ export function RequirementList({
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-mono font-bold text-xs text-amber-600 dark:text-amber-400">
                       {req.id}
-                      {req.priority === 'urgent' && <span className="ml-1.5 text-[9px] font-bold text-rose-500">URGENT</span>}
+                      {req.priority === 'urgent' && <span className="ml-1.5 text-xs font-bold text-rose-500">URGENT</span>}
                     </span>
                     <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
                   </div>
                   <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{req.item_category}</p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                     <span className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500" />{req.site_name}</span>
                     <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{qty}</span>
                     <span>{req.requested_by_name}</span>
@@ -421,7 +421,7 @@ export function RequirementList({
                   </div>
                 </button>
                 {isExpanded && (
-                  <div className="p-3.5 border-t border-slate-200 dark:border-[#22365A] bg-slate-50/60 dark:bg-[#162744]/70">
+                  <div className="p-3.5 border-t border-line bg-slate-50/60 dark:bg-elevated/70">
                     {renderDetail(req, 'card')}
                   </div>
                 )}

@@ -803,11 +803,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     <h4 className="font-black text-xs text-amber-700 dark:text-amber-300">
                       Adding New Construction Site & Requisition
                     </h4>
-                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
+                    <span className="text-xs font-black uppercase px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
                       Non-Blocking Flow
                     </span>
                   </div>
-                  <p className="text-[10px] text-amber-600/90 dark:text-amber-400/80">
+                  <p className="text-xs text-amber-600/90 dark:text-amber-400/80">
                     Requirement will be recorded immediately. Real-time notification sent to Director Amar Agarwal.
                   </p>
                 </div>
@@ -898,7 +898,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <button
                     type="button"
                     onClick={() => setIsNewSiteMode(true)}
-                    className="text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
+                    className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
                     title="Add new construction site (Admin only)"
                   >
                     <Plus className="w-3 h-3" />
@@ -941,7 +941,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <HardHat className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                   <span>Project Manager *</span>
                 </label>
-                <span className="text-[9px] font-bold uppercase text-teal-600 dark:text-teal-400 bg-teal-500/10 px-1.5 py-0.2 rounded">
+                <span className="text-xs font-bold uppercase text-teal-600 dark:text-teal-400 bg-teal-500/10 px-1.5 py-0.2 rounded">
                   Required
                 </span>
               </div>
@@ -961,7 +961,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 const curSite = sites.find((s) => s.id === siteId);
                 if (curSite && curSite.incharge_name) {
                   return (
-                    <div className="flex items-center gap-1 mt-1 text-[10px] text-teal-700 dark:text-teal-300 font-semibold bg-teal-500/10 px-2 py-0.5 rounded-lg border border-teal-500/20">
+                    <div className="flex items-center gap-1 mt-1 text-xs text-teal-700 dark:text-teal-300 font-semibold bg-teal-500/10 px-2 py-0.5 rounded-lg border border-teal-500/20">
                       <CheckCircle2 className="w-3 h-3 text-teal-600 dark:text-teal-400 shrink-0" />
                       <span className="truncate">
                         Contact Person: <strong>{curSite.incharge_name}</strong> {curSite.incharge_phone ? `(${clean10DigitPhone(curSite.incharge_phone)})` : ''}
@@ -1050,7 +1050,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
             {/* Quick 1-Click Package Templates */}
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                 Templates:
               </span>
               <button
@@ -1085,7 +1085,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs min-w-[820px]">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-300 font-bold uppercase tracking-wider text-[10px]">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-300 font-bold uppercase tracking-wider text-xs">
                     <th className="py-3 px-3 text-center w-10">#</th>
                     <th className="py-3 px-3 min-w-[190px]">Material Category *</th>
                     <th className="py-3 px-3 min-w-[210px]">Item Description / Grade *</th>
@@ -1106,7 +1106,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                       <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors group">
                         {/* S.No */}
                         <td className="py-2.5 px-3 text-center align-middle">
-                          <span className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center text-[11px] mx-auto">
+                          <span className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center text-xs mx-auto">
                             {index + 1}
                           </span>
                         </td>
@@ -1151,7 +1151,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                                     key={sz}
                                     type="button"
                                     onClick={() => handleUpdateLineItem(item.id, { item_name: `TMT ${sz}` })}
-                                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold transition-all ${
+                                    className={`px-1.5 py-0.2 rounded text-xs font-bold transition-all ${
                                       item.item_name.includes(sz)
                                         ? 'bg-teal-600 text-white'
                                         : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
@@ -1213,7 +1213,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
                         {/* Purchase Lead */}
                         <td className="py-2.5 px-3 align-middle">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/25 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/25 whitespace-nowrap">
                             <ShieldCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
                             <span className="truncate max-w-[130px]">{lead}</span>
                           </span>
@@ -1252,7 +1252,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 hidden sm:block" />
 
                 <div className="flex items-center gap-1 flex-wrap">
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1">
                     + Steel TMT:
                   </span>
                   {STANDARD_STEEL_SIZES.map((sz) => (
@@ -1260,7 +1260,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                       key={sz}
                       type="button"
                       onClick={() => handleAddSteelSize(sz)}
-                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-slate-800 text-teal-700 dark:text-teal-300 border border-slate-200 dark:border-slate-800 text-[11px] font-semibold transition-all active:scale-95"
+                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-slate-800 text-teal-700 dark:text-teal-300 border border-slate-200 dark:border-slate-800 text-xs font-semibold transition-all active:scale-95"
                     >
                       +{sz}
                     </button>
@@ -1275,7 +1275,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                       key={cat}
                       type="button"
                       onClick={() => handleAddLineItem(cat)}
-                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 text-[11px] font-medium transition-colors"
+                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 text-xs font-medium transition-colors"
                     >
                       +{cat}
                     </button>
@@ -1300,7 +1300,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <Camera className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                   <span>Physical Site Slip / Handwritten Indent Photo</span>
                 </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {t('photo_hint')} Table entry is optional when a slip photo is uploaded.
                 </p>
               </div>
@@ -1327,7 +1327,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">
                   {isCompressing ? 'Compressing & stamping GPS metadata...' : 'Take Camera Photo or Select Site Slip'}
                 </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   Accepts JPG, PNG, WEBP (auto-scaled for low-bandwidth sites)
                 </span>
               </div>
@@ -1362,7 +1362,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <Mic className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                   <span>Spoken Indent Voice Memo</span>
                 </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {t('voice_hint')} (e.g. &quot;Send 60 tons 16mm rebar to Kodwa bridge urgently by Friday&quot;)
                 </p>
               </div>
@@ -1400,7 +1400,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-300 flex items-start gap-2">
                 <Volume2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
                     Recorded Audio Transcript:
                   </span>
                   <span className="italic font-medium">&quot;{voiceTranscript}&quot;</span>
@@ -1458,7 +1458,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
                     Propose New Construction Site
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     Submit a new package/location to Admin (Director Amar Agarwal)
                   </p>
                 </div>
@@ -1489,7 +1489,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             )}
 
             {/* Emergency Guidance Banner */}
-            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-[11px]">
+            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-xs">
               <div className="flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-400">
                 <Info className="w-4 h-4 shrink-0" />
                 <span>What happens when you propose a new site?</span>
@@ -1497,7 +1497,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                 New construction projects require cost-center registration and budget sign-off. Your proposal goes straight to <strong>Director Amar Agarwal&apos;s</strong> pending approvals queue.
               </p>
-              <div className="pt-1.5 border-t border-amber-500/20 text-amber-800 dark:text-amber-300/90 text-[10px]">
+              <div className="pt-1.5 border-t border-amber-500/20 text-amber-800 dark:text-amber-300/90 text-xs">
                 <strong className="text-amber-700 dark:text-amber-400">🚨 Critical Site Breakdown / Emergency?</strong> If material is needed urgently before admin setup, select the nearest active corridor package, mark the requirement as <strong>Urgent 🔥</strong>, and write the specific chainage / road stretch in your description or voice note.
               </div>
             </div>
@@ -1505,7 +1505,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             {/* Form */}
             <form onSubmit={handleProposeSiteSubmit} className="space-y-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Project / Site Name *
                 </label>
                 <input
@@ -1520,7 +1520,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Site Code (3-4 Letters) *
                   </label>
                   <input
@@ -1535,7 +1535,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     State *
                   </label>
                   <select
@@ -1553,7 +1553,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Location / Highway Chainage / Landmark
                 </label>
                 <input
@@ -1567,7 +1567,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Site Incharge (You)
                   </label>
                   <input
@@ -1579,7 +1579,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Estimated Budget (₹)
                   </label>
                   <input

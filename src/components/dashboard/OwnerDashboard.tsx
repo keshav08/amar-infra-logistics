@@ -13,6 +13,7 @@ import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
+import { PurchaseOverviewHero } from './PurchaseOverviewHero';
 import { SiteRequirement, PaymentRecord } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
 import { CORE_MATERIAL_CONFIG } from './OwnerDashboardConstants';
@@ -35,11 +36,7 @@ import {
   ArrowRight,
   ArrowLeft,
   Search,
-  Clock,
   ShieldCheck,
-  Calendar,
-  ExternalLink,
-  FileSpreadsheet,
   Download,
   AlertTriangle,
 } from 'lucide-react';
@@ -144,42 +141,13 @@ export function OwnerDashboard({
   const pendingPayments = allPayments.filter((p) => p.status === 'Pending' || p.status === 'Approved');
   const pendingPOs = allPOs.filter((p) => p.status === 'Pending Approval');
   const pendingUsers = dbStore.getPendingUsersForRole('director');
-  const totalPendingApprovals =
-    pendingPayments.length + pendingSites.length + pendingPOs.length + pendingUsers.length;
 
-  // 4. Executive KPIs (Period Responsive)
-  const totalCommittedPOValue = useMemo(
-    () => posInPeriod.reduce((sum, p) => sum + p.grand_total, 0),
-    [posInPeriod]
-  );
-
-  const totalDeliveredValue = useMemo(
-    () => posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns), 0),
-    [posInPeriod, allGrns]
-  );
-
-  const totalPaidAmount = useMemo(() => {
-    return paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
-  }, [paymentsInPeriod]);
-
-  const totalOutstandingPayables = useMemo(() => {
-    return allPayments.reduce((sum, p) => sum + outstandingAmountOf(p), 0);
-  }, [allPayments]);
-
-  const activePOCount = useMemo(
-    () => allPOs.filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length,
-    [allPOs]
-  );
-
-  const deliveryRatePct =
-    totalCommittedPOValue > 0
-      ? Math.min(100, Math.round((totalDeliveredValue / totalCommittedPOValue) * 100))
-      : 0;
-
-  const settlementRatePct =
-    totalDeliveredValue > 0
-      ? Math.min(100, Math.round((totalPaidAmount / totalDeliveredValue) * 100))
-      : 0;
+  // 4. Executive KPIs (Period Responsive). Computed each render on purpose: dbStore edits
+  // records in place, so memoising on its array references would show stale totals.
+  const totalCommittedPOValue = posInPeriod.reduce((sum, p) => sum + p.grand_total, 0);
+  const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns), 0);
+  const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
+  const totalOutstandingPayables = allPayments.reduce((sum, p) => sum + outstandingAmountOf(p), 0);
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {
@@ -463,231 +431,34 @@ export function OwnerDashboard({
 
   return (
     <div className="space-y-6 pb-12 font-sans">
-      {/* ======================================================== */}
-      {/* 1. TOP HEADER: "PURCHASE" WITH GLOBAL PERIOD FILTER       */}
-      {/* ======================================================== */}
-      <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl p-4 sm:p-5 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-600/10 border border-teal-600/20 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-                  Purchase Overview
-                </h1>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
-                  {company.company_name} Executive Desk
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Multi-site procurement analytics, material breakdown &amp; creditor reconciliation
-              </p>
-            </div>
-          </div>
-
-          {/* Active Period Pill */}
-          <div className="flex items-center gap-2 self-start sm:self-center">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-medium text-slate-700 dark:text-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span>Period: <strong className="font-semibold text-slate-900 dark:text-slate-100">{presetLabel}</strong></span>
-              <span className="text-[10px] text-slate-400 font-mono hidden md:inline ml-1 tabular-nums">
-                {range.from} – {range.to}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Executive KPI Summary Cards (Interactive Drill-Through) */}
-        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-5">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('pos')}
-            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-blue-500/80 transition-all hover:border-blue-500/50 hover:shadow-sm cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
-              <span>Total Committed (POs)</span>
-              <FileSpreadsheet className="w-4 h-4 text-blue-500 group-hover:scale-110 transition-transform" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums tracking-tight">
-              {formatINR(totalCommittedPOValue, true)}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex items-center justify-between gap-1">
-              <span>{posInPeriod.length} POs in period</span>
-              <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">
-                {standardSites.length} Sites
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('grn')}
-            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-emerald-500/80 transition-all hover:border-emerald-500/50 hover:shadow-sm cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
-              <span>Material Received</span>
-              <Package className="w-4 h-4 text-emerald-500 group-hover:scale-110 transition-transform" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums tracking-tight">
-              {formatINR(totalDeliveredValue, true)}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex items-center justify-between gap-1">
-              <span>{challansInPeriod.length} verified deliveries</span>
-              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                {deliveryRatePct}% fulfilled
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('payments')}
-            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-teal-500/80 transition-all hover:border-teal-500/50 hover:shadow-sm cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
-              <span>Payments Settled</span>
-              <CreditCard className="w-4 h-4 text-teal-500 group-hover:scale-110 transition-transform" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums tracking-tight">
-              {formatINR(totalPaidAmount, true)}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex items-center justify-between gap-1">
-              <span>{paymentsInPeriod.filter((p) => p.status === 'Paid').length} paid txns</span>
-              <span className="text-[10px] font-bold text-teal-600 dark:text-teal-400">
-                {settlementRatePct}% settled
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('creditors')}
-            className="text-left p-3.5 sm:p-4 rounded-xl bg-slate-50/80 dark:bg-[#162744]/60 border border-slate-200 dark:border-[#22365A] border-t-2 border-t-amber-500/80 transition-all hover:border-amber-500/50 hover:shadow-sm cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
-              <span>O/S Creditors (Payable)</span>
-              <Clock className="w-4 h-4 text-amber-500 group-hover:scale-110 transition-transform" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1.5 tabular-nums tracking-tight">
-              {formatINR(totalOutstandingPayables, true)}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center justify-between gap-1">
-              <span>3-Way Match payables</span>
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                View Ledger →
-              </span>
-            </div>
-          </button>
-        </div>
-      </div>
-
-      {/* ======================================================== */}
-      {/* 2. EXECUTIVE OPERATIONAL ALERTS (COMPACT & UNCLUTTERED)  */}
-      {/* ======================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* Pending Approvals Strip */}
-        <div className="bg-white dark:bg-[#0F1D33] border border-amber-500/25 dark:border-amber-500/20 rounded-2xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Pending Approvals
-                </span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-500 text-slate-950">
-                  {totalPendingApprovals}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {pendingPayments.length} Payables • {pendingPOs.length} POs • {pendingUsers.length} Users
-                {pendingSites.length > 0 ? ` • ${pendingSites.length} Sites` : ''}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {pendingUsers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('users')}
-                className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-all cursor-pointer"
-              >
-                Users ({pendingUsers.length})
-              </button>
-            )}
-            {pendingPOs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('pos')}
-                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all cursor-pointer"
-              >
-                POs ({pendingPOs.length})
-              </button>
-            )}
-            {pendingPayments.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('payments')}
-                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-all cursor-pointer"
-              >
-                Payables ({pendingPayments.length})
-              </button>
-            )}
-            {pendingSites.length > 0 && (
-              <button
-                type="button"
-                onClick={onOpenAddSite}
-                className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold transition-all cursor-pointer"
-              >
-                Sites ({pendingSites.length})
-              </button>
-            )}
-            {totalPendingApprovals > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowApprovalsDrawer((v) => !v)}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#162744] dark:hover:bg-[#22365A] text-slate-900 dark:text-slate-100 text-xs font-bold transition-all cursor-pointer"
-              >
-                {showApprovalsDrawer ? 'Hide' : 'Review'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* PO Outstanding Deliveries Summary */}
-        <div className="bg-white dark:bg-[#0F1D33] border border-teal-500/25 dark:border-teal-500/20 rounded-2xl p-3.5 shadow-sm flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
-              <Truck className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Delivery Tracking
-                </span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-teal-600 text-white">
-                  {activePOCount} Open POs
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {poOutstandingLines} lines pending challan delivery
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => setShowPOOutstandingView(!showPOOutstandingView)}
-            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#162744] dark:hover:bg-[#22365A] text-slate-900 dark:text-slate-100 text-xs font-bold transition-all flex items-center gap-1"
-          >
-            <span>{showPOOutstandingView ? 'Hide' : 'Track'}</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+      <PurchaseOverviewHero
+        periodLabel={presetLabel}
+        rangeFrom={range.from}
+        rangeTo={range.to}
+        committed={totalCommittedPOValue}
+        received={totalDeliveredValue}
+        paid={totalPaidAmount}
+        owedToCreditors={totalOutstandingPayables}
+        poCount={posInPeriod.length}
+        siteCount={standardSites.length}
+        linesAwaitingChallan={poOutstandingLines}
+        pending={{
+          payments: pendingPayments.length,
+          pos: pendingPOs.length,
+          users: pendingUsers.length,
+          sites: pendingSites.length,
+        }}
+        approvalsOpen={showApprovalsDrawer}
+        trackingOpen={showPOOutstandingView}
+        onOpenReceipts={() => onNavigateTab('grn')}
+        onOpenPayments={() => onNavigateTab('payments')}
+        onOpenPOs={() => onNavigateTab('pos')}
+        onOpenUsers={() => onNavigateTab('users')}
+        onOpenSites={onOpenAddSite}
+        onOpenCreditors={() => setActiveTab('creditors')}
+        onToggleApprovals={() => setShowApprovalsDrawer((v) => !v)}
+        onToggleTracking={() => setShowPOOutstandingView((v) => !v)}
+      />
 
       {/* Inline Pending Approvals Drawer */}
       {showApprovalsDrawer && (
@@ -709,9 +480,9 @@ export function OwnerDashboard({
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: 'auto' }}
           exit={{ opacity: 0, height: 0 }}
-          className="bg-white dark:bg-[#0F1D33] border border-teal-500/40 rounded-3xl p-5 shadow-xl space-y-4"
+          className="bg-surface border border-teal-500/40 rounded-3xl p-5 shadow-xl space-y-4"
         >
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#22365A] pb-3">
+          <div className="flex items-center justify-between border-b border-line pb-3">
             <div className="flex items-center gap-2">
               <Truck className="w-5 h-5 text-teal-600 dark:text-teal-400" />
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -741,7 +512,7 @@ export function OwnerDashboard({
       <div
         role="tablist"
         aria-label="Executive dashboard sections"
-        className="flex items-center gap-2 border-b border-slate-200 dark:border-[#22365A] pb-1"
+        className="flex items-center gap-2 border-b border-line pb-1"
       >
         <button
           type="button"
@@ -826,7 +597,7 @@ export function OwnerDashboard({
                     <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                       {t('sites_overview_title')}
                     </h2>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
                       {filteredSites.length} of {standardSites.length} Sites
                     </span>
                   </div>
@@ -843,7 +614,7 @@ export function OwnerDashboard({
                       placeholder="Search sites (name, code, incharge)..."
                       value={siteSearchQuery}
                       onChange={(e) => setSiteSearchQuery(e.target.value)}
-                      className="w-full h-9 pl-9 pr-8 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500"
+                      className="w-full h-9 pl-9 pr-8 rounded-xl bg-surface border border-line text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500"
                     />
                     {siteSearchQuery && (
                       <button
@@ -861,7 +632,7 @@ export function OwnerDashboard({
                     onChange={(e) =>
                       setSiteSort(e.target.value as 'spend_desc' | 'budget_pct_desc' | 'alpha')
                     }
-                    className="h-9 px-2.5 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500 cursor-pointer"
+                    className="h-9 px-2.5 rounded-xl bg-surface border border-line text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500 cursor-pointer"
                   >
                     <option value="spend_desc">Sort: Highest Spend</option>
                     <option value="budget_pct_desc">Sort: Budget % Used</option>
@@ -898,10 +669,10 @@ export function OwnerDashboard({
                       key={pill.key}
                       type="button"
                       onClick={() => setSiteBudgetFilter(pill.key)}
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                      className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
                         active
                           ? 'bg-teal-600 text-white shadow-xs'
-                          : 'bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-slate-600 dark:text-slate-300 hover:border-teal-500/50'
+                          : 'bg-surface border border-line text-slate-600 dark:text-slate-300 hover:border-teal-500/50'
                       }`}
                     >
                       {pill.key === 'near_over' && nearOrOverBudgetCount > 0 && (
@@ -917,7 +688,7 @@ export function OwnerDashboard({
               {siteViewMode === 'table' && filteredSites.length > 0 ? (
                 <>
                   {/* Mobile Compact List (< md) */}
-                  <div className="md:hidden bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl divide-y divide-slate-100 dark:divide-[#22365A]/40 shadow-sm overflow-hidden">
+                  <div className="md:hidden bg-surface border border-line rounded-2xl divide-y divide-slate-100 dark:divide-line/40 shadow-sm overflow-hidden">
                     {filteredSites.map((site) => {
                       const m = siteMetricsMap[site.id] || {
                         poCount: 0,
@@ -933,18 +704,18 @@ export function OwnerDashboard({
                           key={site.id}
                           type="button"
                           onClick={() => setSelectedSiteDrilldown(site.id)}
-                          className="w-full text-left p-3.5 hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                          className="w-full text-left p-3.5 hover:bg-slate-50/70 dark:hover:bg-elevated/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-600 dark:text-teal-400 font-mono text-[10px] font-bold shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-600 dark:text-teal-400 font-mono text-xs font-bold shrink-0">
                                 {site.code}
                               </span>
                               <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
                                 {site.name}
                               </span>
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2">
+                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2">
                               <span>{m.poCount} POs</span>
                               <span>•</span>
                               <span>{m.challanCount} Deliv.</span>
@@ -966,7 +737,7 @@ export function OwnerDashboard({
                             <div className="font-black text-xs text-slate-900 dark:text-white">
                               {formatINR(m.spend, true)}
                             </div>
-                            <div className="text-[10px] font-bold text-teal-600 dark:text-teal-400 mt-0.5">
+                            <div className="text-xs font-bold text-teal-600 dark:text-teal-400 mt-0.5">
                               View →
                             </div>
                           </div>
@@ -976,11 +747,11 @@ export function OwnerDashboard({
                   </div>
 
                   {/* Desktop/Tablet Table (md+) */}
-                  <div className="hidden md:block bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
+                  <div className="hidden md:block bg-surface border border-line rounded-3xl overflow-hidden shadow-sm">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           <th className="p-3.5">Site</th>
                           <th className="p-3.5">Incharge</th>
                           <th className="p-3.5">POs</th>
@@ -990,7 +761,7 @@ export function OwnerDashboard({
                           <th className="p-3.5 text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                      <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                         {filteredSites.map((site) => {
                           const m = siteMetricsMap[site.id] || {
                             poCount: 0,
@@ -1005,10 +776,10 @@ export function OwnerDashboard({
                             <tr
                               key={site.id}
                               onClick={() => setSelectedSiteDrilldown(site.id)}
-                              className="hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors cursor-pointer"
+                              className="hover:bg-slate-50/70 dark:hover:bg-elevated/40 transition-colors cursor-pointer"
                             >
                               <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
-                                <span className="inline-block px-2 py-0.5 rounded bg-teal-500/10 text-teal-600 dark:text-teal-400 font-mono text-[10px] mr-2">
+                                <span className="inline-block px-2 py-0.5 rounded bg-teal-500/10 text-teal-600 dark:text-teal-400 font-mono text-xs mr-2">
                                   {site.code}
                                 </span>
                                 {site.name}
@@ -1023,7 +794,7 @@ export function OwnerDashboard({
                               </td>
                               <td className="p-3.5">
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                                     isOver
                                       ? 'status-chip-rejected'
                                       : isNear
@@ -1050,7 +821,7 @@ export function OwnerDashboard({
               ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredSites.length === 0 ? (
-                  <div className="col-span-full p-8 text-center bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl space-y-2">
+                  <div className="col-span-full p-8 text-center bg-surface border border-line rounded-3xl space-y-2">
                     <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                       No project sites match the current filter
@@ -1093,32 +864,32 @@ export function OwnerDashboard({
                           setSelectedSiteDrilldown(site.id);
                         }
                       }}
-                      className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+                      className="cursor-pointer group bg-surface border border-line hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="min-w-10 h-10 px-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-bold text-[11px] whitespace-nowrap flex items-center justify-center shrink-0 border border-teal-500/20">
+                            <span className="min-w-10 h-10 px-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-bold text-xs whitespace-nowrap flex items-center justify-center shrink-0 border border-teal-500/20">
                               {site.code}
                             </span>
                             <div className="min-w-0">
                               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
                                 {site.name}
                               </h3>
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                              <span className="text-xs text-slate-500 dark:text-slate-400 block">
                                 {site.state}
                               </span>
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                              <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                                 Incharge: {site.incharge_name} {site.incharge_phone ? `(${site.incharge_phone})` : ''}
                               </span>
                             </div>
                           </div>
                           {site.remarks?.includes('OFF') || site.active === false ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                               Standby (OFF)
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                               Active
                             </span>
                           )}
@@ -1132,20 +903,20 @@ export function OwnerDashboard({
                               {formatINR(siteSpend, true)}
                             </span>
                           </div>
-                          <div className="w-full bg-slate-100 dark:bg-[#162744] h-2 rounded-full overflow-hidden">
+                          <div className="w-full bg-slate-100 dark:bg-elevated h-2 rounded-full overflow-hidden">
                             <div
                               className="bg-teal-600 dark:bg-teal-400 h-full rounded-full transition-all duration-500"
                               style={{ width: `${Math.max(8, pct)}%` }}
                             />
                           </div>
-                          <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                          <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
                             <span>Allocated: {formatINR(budget, true)}</span>
                             <span>{pct}% Utilized</span>
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-4 mt-3 border-t border-slate-100 dark:border-[#22365A]/60 text-xs">
+                      <div className="flex items-center justify-between pt-4 mt-3 border-t border-slate-100 dark:border-line/60 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">
                           {sitePOsCount} POs • {siteChallansCount} Challans
                         </span>
@@ -1193,11 +964,11 @@ export function OwnerDashboard({
               className="space-y-5"
             >
               {/* Back to All Sites Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-4 sm:p-5 rounded-3xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface border border-line p-4 sm:p-5 rounded-3xl">
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => setSelectedSiteDrilldown(null)}
-                    className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#162744] dark:hover:bg-[#22365A] text-slate-800 dark:text-slate-200 transition-all"
+                    className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-elevated dark:hover:bg-line text-slate-800 dark:text-slate-200 transition-all"
                   >
                     <ArrowLeft className="w-5 h-5" />
                   </button>
@@ -1222,7 +993,7 @@ export function OwnerDashboard({
                     aria-label="Select site"
                     value={selectedSiteDrilldown}
                     onChange={(e) => setSelectedSiteDrilldown(e.target.value)}
-                    className="w-full sm:w-auto max-w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] text-xs font-bold text-slate-800 dark:text-slate-200"
+                    className="w-full sm:w-auto max-w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs font-bold text-slate-800 dark:text-slate-200"
                   >
                     {standardSites.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1242,7 +1013,7 @@ export function OwnerDashboard({
                     value={siteItemSearch}
                     onChange={(e) => setSiteItemSearch(e.target.value)}
                     placeholder="Search material or spec..."
-                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100"
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-surface border border-line text-xs text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
@@ -1253,7 +1024,7 @@ export function OwnerDashboard({
                   <select
                     value={siteItemCategoryFilter}
                     onChange={(e) => setSiteItemCategoryFilter(e.target.value)}
-                    className="w-full sm:w-auto px-3 py-2 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs font-bold text-slate-900 dark:text-slate-100"
+                    className="w-full sm:w-auto px-3 py-2 rounded-xl bg-surface border border-line text-xs font-bold text-slate-900 dark:text-slate-100"
                   >
                     <option value="all">All Material Categories</option>
                     <option value="Steel">Steel (TMT)</option>
@@ -1293,11 +1064,11 @@ export function OwnerDashboard({
               </div>
 
               {/* Item Breakdown Table */}
-              <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
+              <div className="bg-surface border border-line rounded-3xl overflow-hidden shadow-sm">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-slate-600 dark:text-slate-300">
+                      <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
                         <th className="p-3.5 font-bold">Item Description</th>
                         <th className="p-3.5 font-bold">Category</th>
                         <th className="p-3.5 font-bold">Qty Consumed</th>
@@ -1307,7 +1078,7 @@ export function OwnerDashboard({
                         <th className="p-3.5 font-bold">Last Delivery</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                    <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                       {filteredSiteItems.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="p-8 text-center text-slate-500">
@@ -1318,13 +1089,13 @@ export function OwnerDashboard({
                         filteredSiteItems.map((item, idx) => (
                           <tr
                             key={idx}
-                            className="hover:bg-slate-50/50 dark:hover:bg-[#162744]/40 transition-colors"
+                            className="hover:bg-slate-50/50 dark:hover:bg-elevated/40 transition-colors"
                           >
                             <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
                               {item.name}
                             </td>
                             <td className="p-3.5">
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
                                 {item.category}
                               </span>
                             </td>
@@ -1342,7 +1113,7 @@ export function OwnerDashboard({
                                 {item.pos.slice(0, 2).map((po, pIdx) => (
                                   <span
                                     key={pIdx}
-                                    className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[10px] font-mono font-bold"
+                                    className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-mono font-bold"
                                   >
                                     {po}
                                   </span>
@@ -1350,7 +1121,7 @@ export function OwnerDashboard({
                                 {item.challans.slice(0, 2).map((ch, cIdx) => (
                                   <span
                                     key={cIdx}
-                                    className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 text-[10px] font-mono font-bold"
+                                    className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 text-xs font-mono font-bold"
                                   >
                                     {ch}
                                   </span>
@@ -1385,7 +1156,7 @@ export function OwnerDashboard({
                     <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                       Materials & Commodity Intelligence
                     </h2>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
                       {filteredMaterialAggregates.length} of {materialAggregates.length} Categories
                     </span>
                   </div>
@@ -1402,7 +1173,7 @@ export function OwnerDashboard({
                       placeholder="Search materials (Steel, Cement, Lead)..."
                       value={materialSearchQuery}
                       onChange={(e) => setMaterialSearchQuery(e.target.value)}
-                      className="w-full h-9 pl-9 pr-8 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500"
+                      className="w-full h-9 pl-9 pr-8 rounded-xl bg-surface border border-line text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500"
                     />
                     {materialSearchQuery && (
                       <button
@@ -1422,7 +1193,7 @@ export function OwnerDashboard({
               {materialViewMode === 'table' && filteredMaterialAggregates.length > 0 ? (
                 <>
                   {/* Mobile Compact List (< md) */}
-                  <div className="md:hidden bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl divide-y divide-slate-100 dark:divide-[#22365A]/40 shadow-sm overflow-hidden">
+                  <div className="md:hidden bg-surface border border-line rounded-2xl divide-y divide-slate-100 dark:divide-line/40 shadow-sm overflow-hidden">
                     {filteredMaterialAggregates.map((mat) => {
                       const Icon = mat.icon;
                       return (
@@ -1430,7 +1201,7 @@ export function OwnerDashboard({
                           key={mat.category}
                           type="button"
                           onClick={() => setSelectedMaterialDrilldown(mat.category)}
-                          className="w-full text-left p-3.5 hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                          className="w-full text-left p-3.5 hover:bg-slate-50/70 dark:hover:bg-elevated/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div
@@ -1442,7 +1213,7 @@ export function OwnerDashboard({
                               <div className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
                                 {mat.category}
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
+                              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
                                 <span>
                                   {mat.totalQty.toLocaleString()} {mat.unit}
                                 </span>
@@ -1455,7 +1226,7 @@ export function OwnerDashboard({
                             <div className="font-black text-xs text-slate-900 dark:text-white">
                               {formatINR(mat.totalSpend, true)}
                             </div>
-                            <div className="text-[10px] font-bold text-teal-600 dark:text-teal-400 mt-0.5">
+                            <div className="text-xs font-bold text-teal-600 dark:text-teal-400 mt-0.5">
                               View →
                             </div>
                           </div>
@@ -1465,11 +1236,11 @@ export function OwnerDashboard({
                   </div>
 
                   {/* Desktop/Tablet Table (md+) */}
-                  <div className="hidden md:block bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
+                  <div className="hidden md:block bg-surface border border-line rounded-3xl overflow-hidden shadow-sm">
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                             <th className="p-3.5">Material</th>
                             <th className="p-3.5">Lead</th>
                             <th className="p-3.5">Total Quantity</th>
@@ -1478,7 +1249,7 @@ export function OwnerDashboard({
                             <th className="p-3.5 text-right">Action</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                        <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                           {filteredMaterialAggregates.map((mat) => {
                             const Icon = mat.icon;
                             return (
@@ -1493,7 +1264,7 @@ export function OwnerDashboard({
                                     setSelectedMaterialDrilldown(mat.category);
                                   }
                                 }}
-                                className="hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors cursor-pointer"
+                                className="hover:bg-slate-50/70 dark:hover:bg-elevated/40 transition-colors cursor-pointer"
                               >
                                 <td className="p-3.5">
                                   <div className="flex items-center gap-2.5">
@@ -1506,7 +1277,7 @@ export function OwnerDashboard({
                                       <div className="font-bold text-slate-900 dark:text-slate-100">
                                         {mat.category}
                                       </div>
-                                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      <div className="text-xs text-slate-500 dark:text-slate-400">
                                         {mat.label}
                                       </div>
                                     </div>
@@ -1527,13 +1298,13 @@ export function OwnerDashboard({
                                       {mat.siteSplit.slice(0, 3).map((s) => (
                                         <span
                                           key={s.siteId}
-                                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162744] text-[10px] font-semibold text-slate-700 dark:text-slate-300"
+                                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-elevated text-xs font-semibold text-slate-700 dark:text-slate-300"
                                         >
                                           {s.siteCode}: {s.sharePct}%
                                         </span>
                                       ))}
                                       {mat.siteSplit.length > 3 && (
-                                        <span className="text-[10px] text-slate-400 font-bold">
+                                        <span className="text-xs text-slate-400 font-bold">
                                           +{mat.siteSplit.length - 3} more
                                         </span>
                                       )}
@@ -1558,7 +1329,7 @@ export function OwnerDashboard({
               ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredMaterialAggregates.length === 0 ? (
-                  <div className="col-span-full p-8 text-center bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl space-y-2">
+                  <div className="col-span-full p-8 text-center bg-surface border border-line rounded-3xl space-y-2">
                     <Package className="w-8 h-8 text-slate-400 mx-auto" />
                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                       No materials match &quot;{materialSearchQuery}&quot;
@@ -1586,7 +1357,7 @@ export function OwnerDashboard({
                           setSelectedMaterialDrilldown(mat.category);
                         }
                       }}
-                      className="cursor-pointer group bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+                      className="cursor-pointer group bg-surface border border-line hover:border-teal-500 dark:hover:border-teal-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between">
@@ -1600,11 +1371,11 @@ export function OwnerDashboard({
                               <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
                                 {mat.category}
                               </h3>
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                              <span className="text-xs text-slate-500 dark:text-slate-400 block">
                                 {mat.label}
                               </span>
                               <div className="flex items-center gap-1 mt-1">
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-bold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
                                   <ShieldCheck className="w-3 h-3 text-teal-600 dark:text-teal-400" />
                                   Lead: {mat.responsiblePerson}
                                 </span>
@@ -1614,7 +1385,7 @@ export function OwnerDashboard({
                         </div>
 
                         {/* Overall Qty & Spend */}
-                        <div className="pt-2 border-t border-slate-100 dark:border-[#22365A]/50 space-y-1">
+                        <div className="pt-2 border-t border-slate-100 dark:border-line/50 space-y-1">
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-slate-500 dark:text-slate-400">Total Quantity</span>
                             <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -1632,20 +1403,20 @@ export function OwnerDashboard({
                         {/* Split by Site preview */}
                         {mat.siteSplit.length > 0 && (
                           <div className="space-y-1 pt-1">
-                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                               Site Split Preview
                             </span>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               {mat.siteSplit.slice(0, 3).map((s, sIdx) => (
                                 <span
                                   key={sIdx}
-                                  className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162744] text-[10px] font-semibold text-slate-700 dark:text-slate-300"
+                                  className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-elevated text-xs font-semibold text-slate-700 dark:text-slate-300"
                                 >
                                   {s.siteCode}: {s.sharePct}%
                                 </span>
                               ))}
                               {mat.siteSplit.length > 3 && (
-                                <span className="text-[10px] text-slate-400 font-bold">
+                                <span className="text-xs text-slate-400 font-bold">
                                   +{mat.siteSplit.length - 3} more
                                 </span>
                               )}
@@ -1654,7 +1425,7 @@ export function OwnerDashboard({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between pt-4 mt-3 border-t border-slate-100 dark:border-[#22365A]/60 text-xs">
+                      <div className="flex items-center justify-between pt-4 mt-3 border-t border-slate-100 dark:border-line/60 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">
                           {mat.sitesCount} Sites consuming
                         </span>
@@ -1677,13 +1448,13 @@ export function OwnerDashboard({
               className="space-y-5"
             >
               {/* Back to All Materials Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-4 sm:p-5 rounded-2xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface border border-line p-4 sm:p-5 rounded-2xl">
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     aria-label="Back to all materials"
                     onClick={() => setSelectedMaterialDrilldown(null)}
-                    className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#162744] dark:hover:bg-[#22365A] text-slate-800 dark:text-slate-200 transition-all"
+                    className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-elevated dark:hover:bg-line text-slate-800 dark:text-slate-200 transition-all"
                   >
                     <ArrowLeft className="w-5 h-5" aria-hidden="true" />
                   </button>
@@ -1700,15 +1471,15 @@ export function OwnerDashboard({
 
                 <button
                   onClick={() => setSelectedMaterialDrilldown(null)}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#162744] text-xs font-bold text-slate-700 dark:text-slate-300"
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-elevated text-xs font-bold text-slate-700 dark:text-slate-300"
                 >
                   View All Materials
                 </button>
               </div>
 
               {/* Site Split Table */}
-              <div className="bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
-                <div className="p-4 border-b border-slate-200 dark:border-[#22365A] flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-surface border border-line rounded-3xl overflow-hidden shadow-sm">
+                <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     Split By Construction Site
                   </h3>
@@ -1732,7 +1503,7 @@ export function OwnerDashboard({
                           ])
                         )
                       }
-                      className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Download className="w-3 h-3" />
                       <span>Export CSV</span>
@@ -1742,7 +1513,7 @@ export function OwnerDashboard({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-slate-600 dark:text-slate-300">
+                      <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
                         <th className="p-3.5 font-bold">Site Code & Name</th>
                         <th className="p-3.5 font-bold">Quantity Consumed</th>
                         <th className="p-3.5 font-bold">Total Spend (₹)</th>
@@ -1750,7 +1521,7 @@ export function OwnerDashboard({
                         <th className="p-3.5 font-bold">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                    <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                       {drilldownMaterialData?.siteSplit.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="p-8 text-center text-slate-500">
@@ -1761,7 +1532,7 @@ export function OwnerDashboard({
                         drilldownMaterialData?.siteSplit.map((split, idx) => (
                           <tr
                             key={idx}
-                            className="hover:bg-slate-50/50 dark:hover:bg-[#162744]/40 transition-colors"
+                            className="hover:bg-slate-50/50 dark:hover:bg-elevated/40 transition-colors"
                           >
                             <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                               <span className="w-8 h-8 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-black text-xs flex items-center justify-center">
@@ -1777,7 +1548,7 @@ export function OwnerDashboard({
                             </td>
                             <td className="p-3.5">
                               <div className="flex items-center gap-2">
-                                <div className="w-24 bg-slate-100 dark:bg-[#162744] h-2 rounded-full overflow-hidden">
+                                <div className="w-24 bg-slate-100 dark:bg-elevated h-2 rounded-full overflow-hidden">
                                   <div
                                     className="bg-teal-600 dark:bg-teal-400 h-full rounded-full"
                                     style={{ width: `${split.sharePct}%` }}
@@ -1794,7 +1565,7 @@ export function OwnerDashboard({
                                   setActiveTab('sites');
                                   setSelectedSiteDrilldown(split.siteId);
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400 font-bold text-[11px]"
+                                className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400 font-bold text-xs"
                               >
                                 View Site Details
                               </button>

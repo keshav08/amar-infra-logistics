@@ -100,12 +100,12 @@ export function RoleContextBanner({
                 {currentUser.name}
               </span>
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${config.badgeColor}`}
+                className={`text-xs font-bold px-2 py-0.5 rounded-full border ${config.badgeColor}`}
               >
                 {config.roleTitle}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
               {config.subtext}
             </p>
           </div>

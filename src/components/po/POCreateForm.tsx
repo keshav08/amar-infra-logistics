@@ -480,12 +480,12 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
             <div className="flex items-center gap-2">
               <h2 className="text-base sm:text-lg font-bold text-slate-100">{t('create_po')}</h2>
               {activeRequirement && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold">
+                <span className="text-xs font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold">
                   Against: {activeRequirement.id}
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-xs text-slate-400">
               Authorized Purchaser Form • Auto-numbered & PDF Generation Ready
             </p>
           </div>
@@ -520,7 +520,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                 type="button"
                 onClick={() => handleSwitchFlowMode('requirement')}
                 disabled={approvedRequirements.length === 0}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   poFlowMode === 'requirement'
                     ? 'bg-amber-500 text-slate-950'
                     : 'text-slate-400 hover:text-white disabled:opacity-40'
@@ -531,7 +531,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               <button
                 type="button"
                 onClick={() => handleSwitchFlowMode('inhouse')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   poFlowMode === 'inhouse'
                     ? 'bg-teal-600 text-white'
                     : 'text-slate-400 hover:text-white'
@@ -544,11 +544,11 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
 
           {poFlowMode === 'inhouse' ? (
             <div className="space-y-2">
-              <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-[11px] text-teal-300">
+              <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs text-teal-300">
                 <strong>In-House Store Purchase Lifecycle:</strong> PO → GRN → Invoice → Payment (No Site Requirement or Challan required).
               </div>
               <div>
-                <label className="block text-slate-300 mb-1 text-[11px] font-semibold">
+                <label className="block text-slate-300 mb-1 text-xs font-semibold">
                   In-House Store Category (Spare Parts / Crusher &amp; Plant Parts / Site Maintenance / Shuttering Plates) *
                 </label>
                 <select
@@ -571,11 +571,11 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           ) : (
             <>
               <div className="flex items-center justify-between">
-                <label className="block text-slate-300 text-[11px] font-semibold">
+                <label className="block text-slate-300 text-xs font-semibold">
                   Select Approved Requirement to Order Against *
                 </label>
                 {activeRequirement && (
-                  <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border bg-emerald-500/15 text-emerald-400 border-emerald-500/30">
+                  <span className="text-xs px-2.5 py-0.5 rounded-full font-bold border bg-emerald-500/15 text-emerald-400 border-emerald-500/30">
                     ✓ Purchase Head Approved
                   </span>
                 )}
@@ -593,7 +593,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                 ))}
               </select>
               {activeRequirement && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-300 border-t border-amber-500/20">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-300 border-t border-amber-500/20">
                   <span>
                     Site: <strong className="text-white">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-300">{activeRequirement.item_category}</strong>
                   </span>
@@ -612,7 +612,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                 <Banknote className="w-4 h-4 text-purple-400" />
                 <span>Advance Disbursed: {formatINR(linkedAdvance.amount)} (UTR: {linkedAdvance.utr_reference})</span>
               </div>
-              <span className="text-[10px] text-purple-300/80 bg-purple-500/20 px-2 py-0.5 rounded font-bold">
+              <span className="text-xs text-purple-300/80 bg-purple-500/20 px-2 py-0.5 rounded font-bold">
                 Auto-Deducted from PO
               </span>
             </div>
@@ -683,7 +683,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                 <button
                   type="button"
                   onClick={() => setShowAllVendors((prev) => !prev)}
-                  className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-teal-500/30 bg-teal-500/10 text-teal-400 hover:bg-teal-500/20 transition-colors"
+                  className="text-xs font-bold px-2 py-0.5 rounded-full border border-teal-500/30 bg-teal-500/10 text-teal-400 hover:bg-teal-500/20 transition-colors"
                 >
                   {showAllVendors
                     ? `All ${vendors.length} Vendors • Filter to ${activeRequirement.item_category} (${categoryMatchedVendors.length})`
@@ -694,7 +694,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
             <button
               type="button"
               onClick={() => setShowAddVendorModal(true)}
-              className="text-amber-400 hover:underline text-[11px] font-bold flex items-center gap-1"
+              className="text-amber-400 hover:underline text-xs font-bold flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t('add_new_vendor')}</span>
@@ -734,13 +734,13 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                   {(selectedVendor.categories || (selectedVendor.category ? [selectedVendor.category] : [])).map((cat) => (
                     <span
                       key={cat}
-                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                      className="text-xs font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20"
                     >
                       {cat}
                     </span>
                   ))}
                   {selectedVendor.assigned_owner && selectedVendor.assigned_owner !== 'General' && (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
                       Owner: {selectedVendor.assigned_owner}
                     </span>
                   )}
@@ -752,7 +752,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                 <label className="block text-slate-400">GSTIN & Contact</label>
                 {selectedVendor?.gstin && (
                   <span
-                    className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                    className={`text-xs font-mono font-bold px-1.5 py-0.5 rounded ${
                       validateIndianGSTIN(selectedVendor.gstin)
                         ? 'bg-emerald-500/15 text-emerald-400'
                         : 'bg-amber-500/15 text-amber-400'
@@ -773,7 +773,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
 
           {/* Last Rates Reference Pill */}
           {selectedVendor?.last_rates && selectedVendor.last_rates.length > 0 && (
-            <div className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-2">
+            <div className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-400 flex items-center gap-2">
               <span className="font-bold text-amber-400">Past Rate History:</span>
               <span>
                 {selectedVendor.last_rates[0].item_name}: ₹
@@ -791,7 +791,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
             <button
               type="button"
               onClick={addLineItem}
-              className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-[11px] font-bold flex items-center gap-1"
+              className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t('add_line_item')}</span>
@@ -828,7 +828,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
                   <div>
-                    <label className="text-[10px] text-slate-500 block">Quantity</label>
+                    <label className="text-xs text-slate-500 block">Quantity</label>
                     <input
                       type="number"
                       step="any"
@@ -842,7 +842,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-slate-500 block">Unit</label>
+                    <label className="text-xs text-slate-500 block">Unit</label>
                     <input
                       type="text"
                       value={item.unit}
@@ -852,7 +852,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-slate-500 block">{t('base_rate')}</label>
+                    <label className="text-xs text-slate-500 block">{t('base_rate')}</label>
                     <input
                       type="number"
                       step="any"
@@ -865,7 +865,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-slate-500 block">{t('gst_percent')}</label>
+                    <label className="text-xs text-slate-500 block">{t('gst_percent')}</label>
                     <select
                       value={item.gst_percent}
                       onChange={(e) =>
@@ -881,7 +881,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                     </select>
                   </div>
                   <div>
-                    <label className="text-[10px] text-slate-500 block">{t('freight')}</label>
+                    <label className="text-xs text-slate-500 block">{t('freight')}</label>
                     <input
                       type="number"
                       value={item.freight_amount}
@@ -901,7 +901,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                   const variance = calculateRateVariance(item.rate, baseline, 10);
                   if (!variance.isHighVariance) return null;
                   return (
-                    <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-300 flex items-center gap-1.5 font-semibold">
+                    <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-1.5 font-semibold">
                       <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span>
                         Rate Variance Alert: Quoted rate ₹{item.rate.toLocaleString('en-IN')} is +{variance.variancePct}% above typical baseline (₹{baseline.toLocaleString('en-IN')}).
@@ -978,7 +978,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               <span className="font-bold text-amber-400 block text-xs">
                 6. Is Delivery Challan Required for this PO? *
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-xs text-slate-400">
                 Choose No for service, transport, or direct-invoice POs that skip site challan/kata entry.
               </span>
             </div>

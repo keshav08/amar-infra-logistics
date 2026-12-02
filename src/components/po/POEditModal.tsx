@@ -108,8 +108,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#22365A]">
+      <div className="w-full max-w-2xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
+        <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
               <FileEdit className="w-5 h-5" />
@@ -162,14 +162,14 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
               {items.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
+                  className="p-3 rounded-xl bg-surface-muted border border-line grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
                 >
                   <div className="sm:col-span-2">
                     <span className="font-bold block truncate">{item.item_name}</span>
-                    <span className="text-[10px] text-slate-400">{item.specifications}</span>
+                    <span className="text-xs text-slate-400">{item.specifications}</span>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400">Rate (₹/{item.unit})</label>
+                    <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
                     <input
                       type="number"
                       value={item.rate}
@@ -179,7 +179,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400">Quantity ({item.unit})</label>
+                    <label className="block text-xs text-slate-400">Quantity ({item.unit})</label>
                     <input
                       type="number"
                       value={item.quantity}
@@ -270,7 +270,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#22365A]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
             <button
               type="button"
               onClick={onClose}

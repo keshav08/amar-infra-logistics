@@ -200,8 +200,8 @@ export function PurchaseReturnModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-2xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#22365A]">
+      <div className="w-full max-w-2xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
+        <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400">
               <RotateCcw className="w-5 h-5" />
@@ -246,10 +246,10 @@ export function PurchaseReturnModal({
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-xs">
           {/* Header Info */}
-          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] space-y-3">
+          <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Target PO Reference *
                 </label>
                 <select
@@ -267,7 +267,7 @@ export function PurchaseReturnModal({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Return Reason *
                 </label>
                 <select
@@ -282,7 +282,7 @@ export function PurchaseReturnModal({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Return Date *
                 </label>
                 <input
@@ -305,16 +305,16 @@ export function PurchaseReturnModal({
               {returnLines.map((line, idx) => (
                 <div
                   key={idx}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#162744] border border-slate-200 dark:border-[#22365A] grid grid-cols-1 sm:grid-cols-4 gap-2 items-center text-xs"
+                  className="p-3 rounded-xl bg-surface-muted border border-line grid grid-cols-1 sm:grid-cols-4 gap-2 items-center text-xs"
                 >
                   <div className="sm:col-span-2">
                     <span className="font-bold block truncate">{line.item_name}</span>
-                    <span className="text-[10px] text-slate-400">
+                    <span className="text-xs text-slate-400">
                       Rate: ₹{line.unit_rate}/{line.unit} • Returnable (received − returned): {line.max_qty} {line.unit}
                     </span>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400">Return Qty ({line.unit})</label>
+                    <label className="block text-xs text-slate-400">Return Qty ({line.unit})</label>
                     <input
                       type="number"
                       step="0.1"
@@ -327,7 +327,7 @@ export function PurchaseReturnModal({
                     />
                   </div>
                   <div className="text-right">
-                    <span className="text-[10px] text-slate-400 block">Deduction</span>
+                    <span className="text-xs text-slate-400 block">Deduction</span>
                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
                       {formatINR(lineCredit(line))}
                     </span>
@@ -343,7 +343,7 @@ export function PurchaseReturnModal({
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
                 Evidence / Damage Photos
               </span>
-              <label className="cursor-pointer px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] flex items-center gap-1 shadow-sm">
+              <label className="cursor-pointer px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm">
                 <Camera className="w-3 h-3" />
                 <span>Snap / Upload Photo</span>
                 <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
@@ -386,7 +386,7 @@ export function PurchaseReturnModal({
             </span>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#22365A]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
             <button
               type="button"
               onClick={onClose}

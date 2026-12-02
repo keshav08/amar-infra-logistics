@@ -34,7 +34,7 @@ export function ThreeWayMatchCard({
         </span>
 
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1 ${
+          className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold uppercase tracking-wider flex items-center gap-1 ${
             isExact
               ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
               : 'bg-rose-500/15 text-rose-400 border border-rose-500/30 animate-pulse'
@@ -49,44 +49,44 @@ export function ThreeWayMatchCard({
       <div className="grid grid-cols-3 gap-2 text-center">
         {/* Pillar 1: Purchase Order */}
         <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400">
+          <div className="flex items-center justify-center gap-1 text-xs text-slate-400">
             <FileSpreadsheet className="w-3 h-3 text-blue-400" />
             <span>1. PO Value</span>
           </div>
           <div className="font-bold text-slate-100 text-xs sm:text-sm">{formatINR(poValue)}</div>
-          <div className="text-[9px] text-slate-500">Agreed Contract</div>
+          <div className="text-xs text-slate-500">Agreed Contract</div>
         </div>
 
         {/* Pillar 2: GRN Delivered */}
         <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400">
+          <div className="flex items-center justify-center gap-1 text-xs text-slate-400">
             <Truck className="w-3 h-3 text-emerald-400" />
             <span>2. GRN Received</span>
           </div>
           <div className="font-bold text-emerald-400 text-xs sm:text-sm">
             {formatINR(match.grn_calculated_value)}
           </div>
-          <div className="text-[9px] text-slate-500">
+          <div className="text-xs text-slate-500">
             {grnQuantityVerified} {unit} Verified
           </div>
         </div>
 
         {/* Pillar 3: Vendor Invoice */}
         <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400">
+          <div className="flex items-center justify-center gap-1 text-xs text-slate-400">
             <FileText className="w-3 h-3 text-purple-400" />
             <span>3. Bill Claim</span>
           </div>
           <div className="font-bold text-purple-300 text-xs sm:text-sm">
             {formatINR(billAmount)}
           </div>
-          <div className="text-[9px] text-slate-500">Vendor Challan</div>
+          <div className="text-xs text-slate-500">Vendor Challan</div>
         </div>
       </div>
 
       {/* Warnings / Discrepancy details */}
       {match.warnings && match.warnings.length > 0 && (
-        <div className="p-2 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-[11px] space-y-1">
+        <div className="p-2 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs space-y-1">
           <div className="font-bold flex items-center gap-1">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span>Mismatch Detected in Audit Check:</span>

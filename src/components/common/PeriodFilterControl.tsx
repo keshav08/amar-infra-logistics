@@ -89,7 +89,7 @@ export function PeriodFilterControl({
             <span className="sm:hidden">{presetShortLabel}</span>
             <span className="hidden sm:inline">{presetLabel}</span>
           </span>
-          <span className="hidden md:inline text-[10px] text-teal-700/80 dark:text-teal-400/80 font-normal">
+          <span className="hidden md:inline text-xs text-teal-700/80 dark:text-teal-400/80 font-normal">
             ({range.from} to {range.to})
           </span>
         </div>
@@ -104,11 +104,11 @@ export function PeriodFilterControl({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.95 }}
             transition={{ duration: 0.15 }}
-            className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-xl p-3 z-50 text-slate-800 dark:text-slate-100"
+            className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 rounded-xl bg-surface border border-line shadow-xl p-3 z-50 text-slate-800 dark:text-slate-100"
           >
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <span>Select Active Period</span>
-              <span className="text-[10px] lowercase font-normal">url synced</span>
+              <span className="text-xs lowercase font-normal">url synced</span>
             </div>
 
             {/* Presets List */}
@@ -144,7 +144,7 @@ export function PeriodFilterControl({
               <form onSubmit={handleApplyCustom} className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <label className="block text-[10px] text-slate-500 font-medium mb-1">From</label>
+                    <label className="block text-xs text-slate-500 font-medium mb-1">From</label>
                     <input
                       type="date"
                       value={customFrom}
@@ -154,7 +154,7 @@ export function PeriodFilterControl({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500 font-medium mb-1">To</label>
+                    <label className="block text-xs text-slate-500 font-medium mb-1">To</label>
                     <input
                       type="date"
                       value={customTo}

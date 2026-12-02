@@ -76,7 +76,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           {toasts.map((item) => (
             <div
               key={item.id}
-              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl bg-white dark:bg-[#0F1D33] border ${borderFor(
+              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl bg-surface border ${borderFor(
                 item.type
               )} shadow-2xl text-xs text-slate-900 dark:text-slate-100 animate-in fade-in slide-in-from-bottom-2 duration-150`}
             >

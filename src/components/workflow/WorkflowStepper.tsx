@@ -35,10 +35,10 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
   const progressPercent = (currentIndex / (STEPS.length - 1)) * 100;
 
   return (
-    <div className={`w-full py-3 px-2 sm:px-4 bg-slate-50/80 dark:bg-[#0F1D33]/70 rounded-xl border border-slate-200/80 dark:border-[#22365A]/80 ${compact ? 'py-2' : 'py-3'}`}>
+    <div className={`w-full py-3 px-2 sm:px-4 bg-slate-50/80 dark:bg-surface/70 rounded-xl border border-slate-200/80 dark:border-line/80 ${compact ? 'py-2' : 'py-3'}`}>
       <div className="relative flex items-center justify-between max-w-4xl mx-auto">
         {/* Background Track */}
-        <div className="absolute top-1/2 left-0 right-0 h-1 -translate-y-1/2 bg-slate-200 dark:bg-[#22365A] z-0 mx-4" />
+        <div className="absolute top-1/2 left-0 right-0 h-1 -translate-y-1/2 bg-slate-200 dark:bg-line z-0 mx-4" />
 
         {/* Animated Progress Line */}
         <motion.div
@@ -71,7 +71,7 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
                     ? 'text-white'
                     : isCurrent
                     ? 'text-slate-950 font-black ring-4 ring-teal-500/20 dark:ring-teal-400/30'
-                    : 'text-slate-500 dark:text-slate-400 dark:bg-[#162744]'
+                    : 'text-slate-500 dark:text-slate-400 dark:bg-elevated'
                 }`}
               >
                 {isCompleted ? (
@@ -83,7 +83,7 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
 
               {!compact && (
                 <span
-                  className={`mt-1.5 text-[10px] sm:text-xs text-center font-medium max-w-[56px] sm:max-w-[85px] leading-tight break-words ${
+                  className={`mt-1.5 text-xs text-center font-medium max-w-[56px] sm:max-w-[85px] leading-tight break-words ${
                     isCurrent
                       ? 'font-bold text-teal-700 dark:text-teal-300'
                       : isCompleted

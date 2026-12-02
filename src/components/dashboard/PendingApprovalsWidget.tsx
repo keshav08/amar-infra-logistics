@@ -118,7 +118,7 @@ export function PendingApprovalsWidget({
             {t('pending_approvals')} ({totalPending})
           </h3>
         </div>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">Inline One-Click Decision</span>
+        <span className="text-xs text-slate-500 dark:text-slate-400">Inline One-Click Decision</span>
       </div>
 
       <div className="space-y-2.5">
@@ -137,11 +137,11 @@ export function PendingApprovalsWidget({
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">
                   New Construction Site Proposal
                 </span>
-                <span className="text-[9px] font-black uppercase bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">
+                <span className="text-xs font-black uppercase bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">
                   Admin Sign-off Required
                 </span>
               </div>
-              <div className="text-[11px] text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-2">
+              <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-slate-900 dark:text-slate-200">{site.name}</span>
                 <span>•</span>
                 <span>{site.state}</span>
@@ -223,12 +223,12 @@ export function PendingApprovalsWidget({
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-200 text-xs">{req.item_category}</span>
                 {req.priority === 'urgent' && (
-                  <span className="text-[9px] font-bold uppercase bg-rose-500/15 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded border border-rose-500/30">
+                  <span className="text-xs font-bold uppercase bg-rose-500/15 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded border border-rose-500/30">
                     Urgent
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
                 <span>{req.site_name}</span>
                 <span>•</span>
                 <span>By: {req.requested_by_name}</span>
@@ -276,9 +276,9 @@ export function PendingApprovalsWidget({
                   {pay.id}
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-200 text-xs">Payment Release</span>
-                <span className="text-[10px] text-slate-500">PO: {pay.po_number}</span>
+                <span className="text-xs text-slate-500">PO: {pay.po_number}</span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
                 <span>{pay.site_name}</span>
                 <span>•</span>
                 <span>Vendor: {pay.vendor_name}</span>
@@ -308,12 +308,12 @@ export function PendingApprovalsWidget({
           >
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30">
+                <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30">
                   New User • {u.role.replace('_', ' ')}
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">{u.name}</span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                 Contact: {u.phone}
               </div>
             </div>

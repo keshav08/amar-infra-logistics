@@ -176,7 +176,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
               <button
                 type="button"
                 onClick={onDismiss}
-                className="px-2 py-0.5 rounded-lg bg-slate-950/20 hover:bg-slate-950/40 text-[11px] font-black text-slate-950 flex items-center gap-1 transition-colors"
+                className="px-2 py-0.5 rounded-lg bg-slate-950/20 hover:bg-slate-950/40 text-xs font-black text-slate-950 flex items-center gap-1 transition-colors"
               >
                 <ArrowLeft className="w-3 h-3" />
                 <span>Back</span>
@@ -210,7 +210,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
                 {isRequirement && req && (
                   <span
-                    className={`text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
                       req.priority === 'urgent'
                         ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 animate-pulse'
                         : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
@@ -221,7 +221,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 )}
 
                 {pay && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30">
                     PO: {pay.po_number}
                   </span>
                 )}
@@ -277,7 +277,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                             <div className="font-bold text-slate-200 truncate">
                               {it.item_name || it.category}
                             </div>
-                            <div className="text-[10px] text-slate-400 truncate">
+                            <div className="text-xs text-slate-400 truncate">
                               Category: <span className="text-amber-400 font-medium">{it.category}</span>
                               {it.specs_or_description ? ` • ${it.specs_or_description}` : ''}
                             </div>
@@ -301,19 +301,19 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     </div>
                     <div className="grid grid-cols-4 gap-2 text-center text-xs">
                       <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
-                        <div className="text-[10px] text-slate-500">10 mm</div>
+                        <div className="text-xs text-slate-500">10 mm</div>
                         <div className="font-bold text-slate-200">{req.steel_details.tmt_10mm} T</div>
                       </div>
                       <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
-                        <div className="text-[10px] text-slate-500">12 mm</div>
+                        <div className="text-xs text-slate-500">12 mm</div>
                         <div className="font-bold text-slate-200">{req.steel_details.tmt_12mm} T</div>
                       </div>
                       <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
-                        <div className="text-[10px] text-slate-500">16 mm</div>
+                        <div className="text-xs text-slate-500">16 mm</div>
                         <div className="font-bold text-slate-200">{req.steel_details.tmt_16mm} T</div>
                       </div>
                       <div className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
-                        <div className="text-[10px] text-slate-500">20 mm</div>
+                        <div className="text-xs text-slate-500">20 mm</div>
                         <div className="font-bold text-slate-200">{req.steel_details.tmt_20mm} T</div>
                       </div>
                     </div>
@@ -337,7 +337,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 {/* Voice Note Transcript if voice input */}
                 {req.voice_transcript && (
                   <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
-                    <span className="font-bold block text-[10px] uppercase text-amber-400">
+                    <span className="font-bold block text-xs uppercase text-amber-400">
                       Voice Recording Transcript:
                     </span>
                     {req.voice_transcript}
@@ -347,7 +347,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 {/* Attached Image with Tap-to-Zoom */}
                 {req.media_url && (
                   <div className="mt-2">
-                    <span className="text-[11px] text-slate-400 font-medium block mb-1">
+                    <span className="text-xs text-slate-400 font-medium block mb-1">
                       Attached Requisition Slip (Tap to zoom):
                     </span>
                     <div
@@ -391,21 +391,21 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-slate-300 pt-1">
                   <div>
-                    <span className="text-slate-500 block text-[10px]">PO Total:</span>
+                    <span className="text-slate-500 block text-xs">PO Total:</span>
                     <span className="font-semibold">{formatINR(pay.po_value)}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[10px]">Advance Adjusted:</span>
+                    <span className="text-slate-500 block text-xs">Advance Adjusted:</span>
                     <span className="font-semibold text-amber-400">
                       -{formatINR(pay.advance_adjusted)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[10px]">Bill Ref:</span>
+                    <span className="text-slate-500 block text-xs">Bill Ref:</span>
                     <span className="font-semibold">{pay.bill_number}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[10px]">3-Way Match:</span>
+                    <span className="text-slate-500 block text-xs">3-Way Match:</span>
                     <span className="font-semibold text-emerald-400">0% Variance (Exact)</span>
                   </div>
                 </div>
@@ -421,11 +421,11 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <span>Approved by Director *</span>
                   </span>
                   {currentUser.role === 'director' ? (
-                    <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                    <span className="text-xs text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                       Auto-filled (You)
                     </span>
                   ) : (
-                    <span className="text-[10px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                    <span className="text-xs text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
                       Purchaser Recording
                     </span>
                   )}
@@ -442,7 +442,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     </option>
                   ))}
                 </select>
-                <p className="text-[10px] text-slate-400">
+                <p className="text-xs text-slate-400">
                   Select which director sanctioned this procurement (CBR, MR, NR, SR, Sushil B., Raghav B.).
                 </p>
               </div>
@@ -456,7 +456,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <span>{t('send_back_query')} / Notes:</span>
                     <button
                       onClick={() => setShowCommentBox(false)}
-                      className="text-[10px] text-slate-500 hover:text-slate-300"
+                      className="text-xs text-slate-500 hover:text-slate-300"
                     >
                       Hide
                     </button>
@@ -481,7 +481,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
             </div>
 
             {/* Mobile Swipe Guide Banner */}
-            <div className="sm:hidden text-center py-1 border-t border-b border-slate-800 text-[11px] text-slate-400 flex items-center justify-between px-2">
+            <div className="sm:hidden text-center py-1 border-t border-b border-slate-800 text-xs text-slate-400 flex items-center justify-between px-2">
               <span className="flex items-center gap-1 text-rose-400">
                 <ArrowLeft className="w-3 h-3" /> Swipe Left (Reject)
               </span>

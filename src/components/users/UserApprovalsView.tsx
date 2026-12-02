@@ -166,7 +166,7 @@ export function UserApprovalsView() {
             <span>{scopeNote}</span>
           </div>
           {pendingUsers.length > 0 && (
-            <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-bold">
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold">
               {pendingUsers.length} Pending Approval{pendingUsers.length > 1 ? 's' : ''}
             </span>
           )}
@@ -198,7 +198,7 @@ export function UserApprovalsView() {
                 >
                   <span>{key}</span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                    className={`px-1.5 py-0.5 rounded-full text-xs ${
                       active
                         ? 'bg-white/20 text-white'
                         : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
@@ -283,12 +283,12 @@ export function UserApprovalsView() {
                             <div className="font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
                               <span className="truncate">{u.name}</span>
                               {isSelf && (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-500">
                                   You
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
                               {u.phone}
                             </div>
                           </>
@@ -297,19 +297,19 @@ export function UserApprovalsView() {
                     </div>
 
                     {status === 'Pending' && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold status-chip-pending shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold status-chip-pending shrink-0">
                         <Clock className="w-3 h-3" />
                         Pending
                       </span>
                     )}
                     {status === 'Approved' && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold status-chip-approved shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold status-chip-approved shrink-0">
                         <CheckCircle2 className="w-3 h-3" />
                         Approved
                       </span>
                     )}
                     {status === 'Rejected' && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold status-chip-rejected shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold status-chip-rejected shrink-0">
                         <XCircle className="w-3 h-3" />
                         Declined
                       </span>
@@ -322,7 +322,7 @@ export function UserApprovalsView() {
                         aria-label={`Change role for ${u.name}`}
                         value={u.role}
                         onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
-                        className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold"
+                        className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
                       >
                         {ROLE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -331,7 +331,7 @@ export function UserApprovalsView() {
                         ))}
                       </select>
                     ) : (
-                      <span className="text-[11px] font-semibold text-teal-600 dark:text-teal-400">
+                      <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
                         {meta.label}
                       </span>
                     )}
@@ -342,14 +342,14 @@ export function UserApprovalsView() {
                           <button
                             type="button"
                             onClick={() => setEditingUserId(null)}
-                            className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold"
+                            className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold"
                           >
                             Cancel
                           </button>
                           <button
                             type="button"
                             onClick={() => saveEditUser(u)}
-                            className="px-2.5 py-1 rounded-lg bg-teal-600 text-white text-[11px] font-bold"
+                            className="px-2.5 py-1 rounded-lg bg-teal-600 text-white text-xs font-bold"
                           >
                             Save
                           </button>
@@ -370,7 +370,7 @@ export function UserApprovalsView() {
                             <button
                               type="button"
                               onClick={() => handleReject(u)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 text-[11px] font-bold"
+                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold"
                             >
                               Decline
                             </button>
@@ -379,7 +379,7 @@ export function UserApprovalsView() {
                             <button
                               type="button"
                               onClick={() => handleApprove(u)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold"
                             >
                               {status === 'Rejected' ? 'Re-Approve' : 'Approve'}
                             </button>
@@ -398,7 +398,7 @@ export function UserApprovalsView() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-4">User</th>
                   <th className="py-3 px-4">Contact</th>
                   <th className="py-3 px-4">Role</th>
@@ -439,7 +439,7 @@ export function UserApprovalsView() {
                               <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                                 <span className="truncate">{u.name}</span>
                                 {isSelf && (
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500">
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-500">
                                     You
                                   </span>
                                 )}
@@ -489,26 +489,26 @@ export function UserApprovalsView() {
 
                       <td className="py-3 px-4 whitespace-nowrap">
                         {status === 'Pending' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold status-chip-pending">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold status-chip-pending">
                             <Clock className="w-3 h-3" />
                             Pending
                           </span>
                         )}
                         {status === 'Approved' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold status-chip-approved">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold status-chip-approved">
                             <CheckCircle2 className="w-3 h-3" />
                             Approved
                           </span>
                         )}
                         {status === 'Rejected' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold status-chip-rejected">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold status-chip-rejected">
                             <XCircle className="w-3 h-3" />
                             Declined
                           </span>
                         )}
                       </td>
 
-                      <td className="py-3 px-4 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {u.approved_by_name ? (
                           <span>
                             <strong className="text-slate-700 dark:text-slate-300">
@@ -528,7 +528,7 @@ export function UserApprovalsView() {
                               <button
                                 type="button"
                                 onClick={() => setEditingUserId(null)}
-                                className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <X className="w-3.5 h-3.5" />
                                 <span>Cancel</span>
@@ -536,7 +536,7 @@ export function UserApprovalsView() {
                               <button
                                 type="button"
                                 onClick={() => saveEditUser(u)}
-                                className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5" />
                                 <span>Save</span>
@@ -559,7 +559,7 @@ export function UserApprovalsView() {
                                 <button
                                   type="button"
                                   onClick={() => handleReject(u)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
                                 >
                                   <UserX className="w-3.5 h-3.5" />
                                   <span>Decline</span>
@@ -569,7 +569,7 @@ export function UserApprovalsView() {
                                 <button
                                   type="button"
                                   onClick={() => handleApprove(u)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
                                 >
                                   <UserCheck className="w-3.5 h-3.5" />
                                   <span>{status === 'Rejected' ? 'Re-Approve' : 'Approve'}</span>

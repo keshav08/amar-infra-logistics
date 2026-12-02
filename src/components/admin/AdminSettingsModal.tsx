@@ -164,7 +164,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
                 {t('admin_settings_title')}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Expand Construction Sites, Admin Approval Gates & System Masters
               </p>
             </div>
@@ -210,7 +210,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 <Building className="w-4 h-4 text-amber-500" />
                 <span>Construction Sites Lifecycle</span>
               </span>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Sites can be expanded across states. All new sites require Admin approval.
               </p>
             </div>
@@ -220,7 +220,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <button
                 type="button"
                 onClick={() => setSiteViewTab('pending')}
-                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg font-bold text-xs transition-all flex items-center gap-1.5 ${
                   siteViewTab === 'pending'
                     ? 'bg-amber-500 text-slate-950 shadow'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -229,7 +229,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 <Clock className="w-3.5 h-3.5" />
                 <span>Pending</span>
                 {pendingSites.length > 0 && (
-                  <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${
+                  <span className={`px-1.5 py-0.2 rounded-full text-xs font-black ${
                     siteViewTab === 'pending' ? 'bg-slate-950 text-amber-400' : 'bg-rose-500 text-white'
                   }`}>
                     {pendingSites.length}
@@ -240,7 +240,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <button
                 type="button"
                 onClick={() => setSiteViewTab('active')}
-                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg font-bold text-xs transition-all flex items-center gap-1.5 ${
                   siteViewTab === 'active'
                     ? 'bg-amber-500 text-slate-950 shadow'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -253,7 +253,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <button
                 type="button"
                 onClick={() => setSiteViewTab('add')}
-                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg font-bold text-xs transition-all flex items-center gap-1.5 ${
                   siteViewTab === 'add'
                     ? 'bg-amber-500 text-slate-950 shadow'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -272,7 +272,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 <div className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-1">
                   <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
                   <p className="font-bold text-slate-800 dark:text-slate-200">All Construction Sites Approved</p>
-                  <p className="text-[11px] text-slate-400">There are no construction sites awaiting administrative review.</p>
+                  <p className="text-xs text-slate-400">There are no construction sites awaiting administrative review.</p>
                 </div>
               ) : (
                 pendingSites.map((site) => (
@@ -289,23 +289,23 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                           {site.name}
                         </span>
                       </div>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1 self-start sm:self-auto">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1 self-start sm:self-auto">
                         <Clock className="w-3 h-3" />
                         <span>Awaiting Admin Approval</span>
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 dark:text-slate-300">
                       <div>
-                        <span className="text-slate-400 block text-[10px]">Location & State:</span>
+                        <span className="text-slate-400 block text-xs">Location & State:</span>
                         <span className="font-semibold">{site.address} ({site.state})</span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[10px]">Site Incharge:</span>
+                        <span className="text-slate-400 block text-xs">Site Incharge:</span>
                         <span className="font-semibold">{site.incharge_name} • {site.incharge_phone}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[10px]">Allocated Budget:</span>
+                        <span className="text-slate-400 block text-xs">Allocated Budget:</span>
                         <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
                           {formatINR(site.allocated_budget)}
                         </span>
@@ -313,7 +313,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     </div>
 
                     {site.requested_by_name && (
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 italic">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 italic">
                         Proposed by {site.requested_by_name} {site.requested_at ? `on ${formatDate(site.requested_at)}` : ''}
                       </p>
                     )}
@@ -394,17 +394,17 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                       <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
                         {s.name}
                       </span>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate block">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 truncate block">
                         Incharge: {s.incharge_name} • {s.state}
                       </span>
                     </div>
                   </div>
 
                   <div className="text-right shrink-0">
-                    <span className="text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300 block">
+                    <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300 block">
                       {formatINR(s.allocated_budget)}
                     </span>
-                    <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">
+                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold uppercase">
                       ✓ Approved & Active
                     </span>
                   </div>
@@ -420,7 +420,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 <span className="font-bold text-slate-900 dark:text-slate-100">
                   New Construction Site Registration
                 </span>
-                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
+                <span className="text-xs text-amber-600 dark:text-amber-400 font-semibold">
                   {currentUser.role === 'director' ? 'Admin Action' : 'Requires Admin Approval'}
                 </span>
               </div>
@@ -539,7 +539,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   </label>
                 </div>
               ) : (
-                <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-[11px]">
+                <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
                   <strong>Admin Gate Notice:</strong> This proposal will be submitted to Amar Agarwal (Director) for approval before becoming active.
                 </div>
               )}
@@ -564,7 +564,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             </span>
             <span className="font-mono text-amber-600 dark:text-amber-400 font-extrabold">{slaHours} Hours</span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Requisitions pending longer than this threshold trigger priority escalation alerts.
           </p>
           <input
@@ -582,12 +582,12 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
           <span className="font-bold text-rose-600 dark:text-rose-400 text-xs">
             Reset Demonstration Database
           </span>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Revert all Requirements, POs, GRNs, payments, and site masters back to clean pre-seeded data.
           </p>
           {confirmingReset ? (
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+              <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
                 Confirm resetting all local records to seed data?
               </span>
               <div className="flex items-center gap-2">

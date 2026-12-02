@@ -484,11 +484,11 @@ export function LoginModal({ variant }: LoginModalProps) {
                     <span className="leading-tight">{opt.label}</span>
                     {active && <CheckCircle2 className="w-3.5 h-3.5 text-teal-500 shrink-0" />}
                   </div>
-                  <span className="text-[10px] leading-tight text-slate-500 dark:text-slate-400 block">
+                  <span className="text-xs leading-tight text-slate-500 dark:text-slate-400 block">
                     {opt.subtitle}
                   </span>
                   {mode === 'register' && (
-                    <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 block mt-0.5">
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 block mt-0.5">
                       {opt.approvalRule}
                     </span>
                   )}
@@ -512,7 +512,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                 Sites Incharge Of <span className="text-rose-500">*</span>
               </span>
             </label>
-            <span className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">
+            <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
               {assignedSiteIds.length} selected
             </span>
           </div>
@@ -541,7 +541,7 @@ export function LoginModal({ variant }: LoginModalProps) {
 
           {openScopeDropdown === 'sites' && (
             <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 space-y-1.5">
-              <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 dark:border-slate-800 text-[10px] font-bold">
+              <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 dark:border-slate-800 text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => {
@@ -566,7 +566,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                   return (
                     <label
                       key={site.id}
-                      className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-[11px]"
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-xs"
                     >
                       <input
                         type="checkbox"
@@ -608,7 +608,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                 Materials Head Of <span className="text-rose-500">*</span>
               </span>
             </label>
-            <span className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">
+            <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
               {assignedMaterials.length} selected
             </span>
           </div>
@@ -634,7 +634,7 @@ export function LoginModal({ variant }: LoginModalProps) {
 
           {openScopeDropdown === 'materials' && (
             <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 space-y-1.5">
-              <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 dark:border-slate-800 text-[10px] font-bold">
+              <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 dark:border-slate-800 text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => {
@@ -659,7 +659,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                   return (
                     <label
                       key={cat}
-                      className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-[11px]"
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-xs"
                     >
                       <input
                         type="checkbox"
@@ -696,7 +696,7 @@ export function LoginModal({ variant }: LoginModalProps) {
             </span>
           </label>
           {purchaseHeads.length === 0 ? (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
+            <p className="text-xs text-amber-600 dark:text-amber-400 font-semibold">
               No approved Purchase Head registered yet. Once a Purchase Head is approved, you can link directly to them.
             </p>
           ) : (
@@ -721,7 +721,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                 ))}
               </select>
               {reportsToHeadId && (
-                <p className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold">
+                <p className="text-xs text-teal-600 dark:text-teal-400 font-semibold">
                   Scope inherits materials managed by{' '}
                   {purchaseHeads.find((h) => h.id === reportsToHeadId)?.name}.
                 </p>
@@ -732,7 +732,7 @@ export function LoginModal({ variant }: LoginModalProps) {
       )}
 
       {selectedRole === 'director' && (
-        <div className="px-3 py-2 rounded-xl bg-teal-500/10 border border-teal-500/20 text-[11px] font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
+        <div className="px-3 py-2 rounded-xl bg-teal-500/10 border border-teal-500/20 text-xs font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
           <Crown className="w-3.5 h-3.5 shrink-0" />
           <span>Admin Access: Full visibility across all sites &amp; material categories.</span>
         </div>
@@ -751,7 +751,7 @@ export function LoginModal({ variant }: LoginModalProps) {
             type="button"
             onClick={() => setShowPin((v) => !v)}
             aria-label={showPin ? 'Hide security PIN' : 'Show security PIN'}
-            className="text-[11px] font-semibold text-slate-500 hover:text-teal-600 dark:hover:text-teal-400 flex items-center gap-1 cursor-pointer transition-colors"
+            className="text-xs font-semibold text-slate-500 hover:text-teal-600 dark:hover:text-teal-400 flex items-center gap-1 cursor-pointer transition-colors"
           >
             {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
             <span>{showPin ? 'Hide PIN' : 'Show PIN'}</span>
@@ -795,8 +795,8 @@ export function LoginModal({ variant }: LoginModalProps) {
 
       {/* Quick Fill Approved Accounts */}
       {SHOW_DEMO_LOGIN && demoUsers.length > 0 && (
-        <div className="pt-3 border-t border-slate-200 dark:border-[#22365A]">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
+        <div className="pt-3 border-t border-line">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
             <span>Quick Fill Approved Account (PIN: 1234)</span>
           </div>
@@ -812,11 +812,11 @@ export function LoginModal({ variant }: LoginModalProps) {
                   <span className="font-bold text-xs text-slate-900 dark:text-slate-100 block truncate">
                     {u.name}
                   </span>
-                  <span className="text-[10px] text-teal-600 dark:text-teal-400 uppercase font-mono">
+                  <span className="text-xs text-teal-600 dark:text-teal-400 uppercase font-mono">
                     {u.role.replace('_', ' ')}
                   </span>
                 </div>
-                <span className="text-[10px] font-mono text-slate-400 shrink-0">{u.phone}</span>
+                <span className="text-xs font-mono text-slate-400 shrink-0">{u.phone}</span>
               </button>
             ))}
           </div>
@@ -834,8 +834,8 @@ export function LoginModal({ variant }: LoginModalProps) {
         aria-labelledby="login-modal-title"
         className="fixed inset-0 z-70 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
       >
-        <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 my-4">
-          <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744] flex items-center justify-between gap-2">
+        <div className="w-full max-w-lg rounded-3xl bg-surface border border-line shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 my-4">
+          <div className="p-4 sm:p-5 border-b border-line bg-surface-muted flex items-center justify-between gap-2">
             <div className="flex items-center gap-3">
               <div className="rounded-xl bg-white px-2.5 py-1 border border-slate-200 shadow-xs shrink-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -845,7 +845,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                 <h2 id="login-modal-title" className="font-black text-sm sm:text-base tracking-tight">
                   SiteProcure Access
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Switch Account • PIN-verified Role Portal
                 </p>
               </div>
@@ -882,7 +882,7 @@ export function LoginModal({ variant }: LoginModalProps) {
 
   // Centered single-pane page layout
   return (
-    <main className="min-h-screen w-full bg-slate-50 dark:bg-[#0A1424] text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center p-4 sm:p-8">
+    <main className="min-h-screen w-full bg-slate-50 dark:bg-canvas text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center p-4 sm:p-8">
       <div className="w-full max-w-md space-y-5">
         <div className="flex items-center justify-between gap-3 px-1">
           <div className="rounded-xl bg-white px-3 py-1.5 border border-slate-200 shadow-xs">
@@ -890,14 +890,14 @@ export function LoginModal({ variant }: LoginModalProps) {
             <img src="/amar-logo.png" alt="Amar Infra" className="h-7 w-auto object-contain" />
           </div>
           <div className="flex items-center gap-2.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+            <span className="text-xs font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
               SiteProcure Portal
             </span>
             <ThemeToggleButton />
           </div>
         </div>
 
-        <div className="rounded-3xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-xl p-5 sm:p-7 space-y-5">
+        <div className="rounded-3xl bg-surface border border-line shadow-xl p-5 sm:p-7 space-y-5">
           <div className="space-y-1">
             <h1 className="text-lg sm:text-xl font-black tracking-tight text-slate-900 dark:text-white">
               {mode === 'login' ? 'Sign in to SiteProcure' : 'Request Team Access'}
@@ -912,7 +912,7 @@ export function LoginModal({ variant }: LoginModalProps) {
           {formContent}
         </div>
 
-        <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
+        <p className="text-center text-xs text-slate-500 dark:text-slate-400">
           Authorized Amar Infra personnel only • Session protected by HMAC-signed cookies
         </p>
       </div>

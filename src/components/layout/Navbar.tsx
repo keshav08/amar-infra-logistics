@@ -155,10 +155,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             />
           </div>
           <div className="min-w-0 hidden md:block">
-            <span className="inline-block text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
+            <span className="inline-block text-xs uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
               SiteProcure
             </span>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight font-medium truncate mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-tight font-medium truncate mt-0.5">
               Site Procurement &amp; Logistics
             </p>
           </div>
@@ -179,7 +179,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
               title="Quick Search (Ctrl/⌘ + K)"
             >
               <Search className="w-3.5 h-3.5" />
-              <span className="hidden md:inline text-[11px] font-mono text-slate-400">⌘K</span>
+              <span className="hidden md:inline text-xs font-mono text-slate-400">⌘K</span>
             </button>
           )}
           {/* Global Period Filter Control */}
@@ -241,7 +241,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
             >
               <Bell className="w-4 h-4" />
               {mounted && unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-rose-500 text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center animate-bounce shadow-md">
+                <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full leading-none bg-rose-500 text-white text-xs font-bold flex items-center justify-center animate-bounce shadow-md">
                   {unreadCount}
                 </span>
               )}
@@ -254,7 +254,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm">{t('notification_center')}</span>
                     {unreadCount > 0 && (
-                      <span className="text-[10px] bg-rose-500/20 text-rose-500 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/30">
+                      <span className="text-xs bg-rose-500/20 text-rose-500 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/30">
                         {unreadCount} new
                       </span>
                     )}
@@ -263,7 +263,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                     <button
                       type="button"
                       onClick={handleEnablePush}
-                      className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition-colors ${
+                      className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 border transition-colors ${
                         pushEnabled
                           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
                           : 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
@@ -310,13 +310,13 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {notif.type === 'NEW_SITE_PROPOSAL' && (
-                              <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
+                              <span className="text-xs font-black uppercase px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
                                 SITE APPROVAL
                               </span>
                             )}
                             <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{notif.title}</p>
                           </div>
-                          <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                          <span className="text-xs text-slate-500 whitespace-nowrap">
                             {formatDateTime(notif.timestamp)}
                           </span>
                         </div>
@@ -343,9 +343,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
               <div className="w-2 h-2 rounded-full bg-current animate-pulse shrink-0" />
               <div className="text-left hidden sm:block">
                 <span className="block font-bold leading-none">{mounted ? currentUser.name.split(' ')[0] : 'Director'}</span>
-                <span className="text-[10px] opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
+                <span className="text-xs opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
               </div>
-              <span className="sm:hidden font-black text-[11px]">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
+              <span className="sm:hidden font-black text-xs">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
             </button>
 
             {/* Profile Popover */}
@@ -369,11 +369,11 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                     }}
                     className="space-y-2 pb-2 border-b border-slate-200 dark:border-slate-800"
                   >
-                    <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
                       Edit My Profile
                     </div>
                     {profileError && (
-                      <div className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                      <div className="text-xs font-semibold text-rose-600 dark:text-rose-400">
                         {profileError}
                       </div>
                     )}
@@ -400,13 +400,13 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                           setIsEditingProfile(false);
                           setProfileError('');
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300"
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300"
                       >
                         Cancel
                       </button>
                       <button
                         type="submit"
-                        className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1"
                       >
                         <Check className="w-3 h-3" />
                         <span>Save</span>
@@ -419,10 +419,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                       <div className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
                         {currentUser.name}
                       </div>
-                      <div className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold">
+                      <div className="text-xs text-teal-600 dark:text-teal-400 font-semibold">
                         {getRoleDisplayName(currentUser.role)}
                       </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
                         {currentUser.phone}
                       </div>
                     </div>
@@ -447,7 +447,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                   <button
                     type="button"
                     onClick={toggleLanguage}
-                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
+                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1"
                   >
                     <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                     <span>{(mounted ? language : 'en') === 'en' ? 'हिन्दी' : 'EN'}</span>
@@ -455,7 +455,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
+                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1"
                   >
                     {(mounted ? theme : 'light') === 'dark' ? (
                       <Sun className="w-3.5 h-3.5 text-amber-400" />
@@ -471,7 +471,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                         setActiveMenu(null);
                         onOpenAdmin();
                       }}
-                      className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
+                      className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-1"
                     >
                       <Settings className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                       <span>Admin</span>
@@ -485,7 +485,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                       setActiveMenu(null);
                       setIsLoginModalOpen(true);
                     }}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-xs font-bold flex items-center justify-center gap-1 transition-colors"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>Switch Account</span>
@@ -496,7 +496,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                       setActiveMenu(null);
                       logout();
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center justify-center gap-1 transition-colors"
                     title="Logout"
                   >
                     <LogOut className="w-3.5 h-3.5" />

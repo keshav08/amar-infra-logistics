@@ -126,9 +126,9 @@ export function GlobalSearchModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-3xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100"
+        className="w-full max-w-2xl rounded-3xl bg-surface border border-line shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100"
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]">
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-line bg-surface-muted">
           <Search className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
           <input
             type="text"
@@ -138,7 +138,7 @@ export function GlobalSearchModal({
             placeholder="Jump to PO number, vendor, vehicle plate (CG-04...), material, or site..."
             className="flex-1 bg-transparent border-0 outline-none text-sm font-medium placeholder:text-slate-400"
           />
-          <span className="hidden sm:inline-block text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-500">
+          <span className="hidden sm:inline-block text-xs font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-500">
             ESC
           </span>
           <button
@@ -160,7 +160,7 @@ export function GlobalSearchModal({
             <>
               {results.matchedPOs.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                     <FileSpreadsheet className="w-3.5 h-3.5 text-teal-500" />
                     <span>Purchase Orders</span>
                   </div>
@@ -178,7 +178,7 @@ export function GlobalSearchModal({
                         <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
                           {po.po_number} • {po.vendor_name}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-xs text-slate-500 truncate">
                           {po.site_name} • {formatINR(po.grand_total)} • {po.status}
                         </div>
                       </div>
@@ -190,7 +190,7 @@ export function GlobalSearchModal({
 
               {results.matchedReqs.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                     <ClipboardList className="w-3.5 h-3.5 text-amber-500" />
                     <span>Site Requirements</span>
                   </div>
@@ -208,7 +208,7 @@ export function GlobalSearchModal({
                         <div className="font-bold truncate">
                           {req.id} • {req.item_details?.item_name || req.item_category}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-xs text-slate-500 truncate">
                           {req.site_name} • {req.status}
                         </div>
                       </div>
@@ -220,7 +220,7 @@ export function GlobalSearchModal({
 
               {results.matchedChallans.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                     <Truck className="w-3.5 h-3.5 text-blue-500" />
                     <span>Delivery Challans &amp; Vehicles</span>
                   </div>
@@ -238,7 +238,7 @@ export function GlobalSearchModal({
                         <div className="font-bold truncate">
                           {c.challan_number} • Veh {c.vehicle_number}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-xs text-slate-500 truncate">
                           {c.po_number} • {c.vendor_name} → {c.site_to_name}
                         </div>
                       </div>
@@ -250,7 +250,7 @@ export function GlobalSearchModal({
 
               {results.matchedPayments.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                     <CreditCard className="w-3.5 h-3.5 text-emerald-500" />
                     <span>Payments &amp; Invoices</span>
                   </div>
@@ -268,7 +268,7 @@ export function GlobalSearchModal({
                         <div className="font-bold truncate">
                           {p.vendor_name} • {p.bill_number}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-xs text-slate-500 truncate">
                           {p.po_number} • {formatINR(p.net_payable)} • {p.status}
                         </div>
                       </div>
@@ -280,7 +280,7 @@ export function GlobalSearchModal({
 
               {results.matchedSites.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-purple-500" />
                     <span>Project Sites</span>
                   </div>
@@ -298,7 +298,7 @@ export function GlobalSearchModal({
                         <div className="font-bold truncate">
                           {s.code} — {s.name}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-xs text-slate-500 truncate">
                           {s.state} • Incharge: {s.incharge_name}
                         </div>
                       </div>
