@@ -89,25 +89,28 @@ export function POList({
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
   const allChallans = dbStore.getChallans();
 
-  const pendingApprovalPOs = allPOs.filter((po) => po.status === 'Pending Approval');
+  const pendingApprovalPOs = allPOs.filter(
+    (po) => po.status === 'Pending Approval' && isDateInRange(po.created_at)
+  );
   // Requirements the Purchase Head approved that still need a PO: they wait here for the Purchase Associate
   const requirementsAwaitingPO = dbStore
     .getRequirements()
     .filter((req) => req.status === 'Approved' && !req.po_id)
     .filter((req) => !allPOs.some((po) => po.requirement_id === req.id && po.status !== 'Cancelled'))
     .filter((req) => isRequirementVisibleToUser(req, currentUser, dbStore.getUsers()));
-  const approvedPOs = allPOs.filter((po) => po.status !== 'Pending Approval');
+  const approvedPOs = allPOs.filter(
+    (po) => po.status !== 'Pending Approval' && isDateInRange(po.created_at)
+  );
   const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
 
   const filteredPOs = (poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {
-    const matchPeriod = isDateInRange(po.created_at);
     const matchStatus = poSection === 'approve' || statusFilter === 'all' || po.status === statusFilter;
     const matchSearch =
       searchQuery === '' ||
       po.po_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
       po.vendor_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       po.site_name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchPeriod && matchStatus && matchSearch;
+    return matchStatus && matchSearch;
   });
 
   const handleApprovePO = (po: PurchaseOrder) => {
