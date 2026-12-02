@@ -1,0 +1,217 @@
+'use client';
+
+import React, { useState } from 'react';
+import { dbStore } from '@/lib/db-store';
+import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
+import { poStage } from '@/lib/lifecycle';
+import { useAuth } from '@/context/AuthContext';
+import { formatDate } from '@/lib/utils';
+import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
+import type { Challan, PurchaseOrder } from '@/types';
+import { ChevronDown, ChevronRight, Plus, Search, Truck } from 'lucide-react';
+
+interface ChallanListProps {
+  onNewChallan: (po: PurchaseOrder | null) => void;
+}
+
+function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
+  const effective = status ?? 'Received';
+  const classes =
+    effective === 'Dispatched'
+      ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+      : effective === 'Discrepancy' || effective === 'Rejected'
+        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
+        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
+  const label =
+    effective === 'Dispatched'
+      ? 'In Transit'
+      : effective === 'Discrepancy'
+        ? 'Received - Discrepancy'
+        : effective === 'Rejected'
+          ? 'Rejected at site'
+          : 'Received';
+  return <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${classes}`}>{label}</span>;
+}
+
+/**
+ * Challans grouped by the PO they fulfil, like the PO list is grouped by requirement. Each PO shows its
+ * delivery matrix (ordered / sent / in transit / received / still to send) and every challan raised against it.
+ */
+export function ChallanList({ onNewChallan }: ChallanListProps) {
+  const { currentUser } = useAuth();
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  const allUsers = dbStore.getUsers();
+  const records = getLifecycleRecords();
+  const pos = dbStore
+    .getPOs()
+    .filter((po) => po.status !== 'Pending Approval' && po.status !== 'Cancelled')
+    .filter((po) => isPOVisibleToUser(po, currentUser, allUsers))
+    .filter((po) => {
+      const q = search.trim().toLowerCase();
+      return (
+        !q ||
+        po.po_number.toLowerCase().includes(q) ||
+        po.vendor_name.toLowerCase().includes(q) ||
+        po.site_name.toLowerCase().includes(q)
+      );
+    });
+  const challans = dbStore.getChallans().filter((c) => isChallanVisibleToUser(c, currentUser));
+  const inTransitCount = challans.filter((c) => c.status === 'Dispatched').length;
+
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+          <input
+            type="text"
+            placeholder="Search PO number, vendor, site..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full h-10 pl-9 pr-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:border-teal-500"
+          />
+        </div>
+        <span className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center gap-1.5">
+          <Truck className="w-3.5 h-3.5" /> {inTransitCount} in transit
+        </span>
+        <button
+          type="button"
+          onClick={() => onNewChallan(null)}
+          className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700"
+        >
+          Standalone challan
+        </button>
+      </div>
+
+      {pos.length === 0 ? (
+        <p className="text-xs text-slate-500 dark:text-slate-400 p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
+          No issued POs yet. Once a PO is issued, you can raise challans against it here.
+        </p>
+      ) : (
+        <ul className="space-y-3">
+          {pos.map((po) => {
+            const matrix = dbStore.getPODeliveryMatrix(po.id);
+            const poChallans = challans.filter((c) => c.po_id === po.id);
+            const totalOrdered = matrix.reduce((sum, row) => sum + row.ordered, 0);
+            const totalSent = matrix.reduce((sum, row) => sum + Math.min(row.sent, row.ordered), 0);
+            const percentSent = totalOrdered > 0 ? Math.round((totalSent / totalOrdered) * 100) : 0;
+            const nothingLeft = matrix.every((row) => row.outstandingToSend <= 0);
+            const isOpen = expanded.has(po.id);
+
+            return (
+              <li key={po.id} className="rounded-2xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33] shadow-xs overflow-hidden">
+                <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <button type="button" onClick={() => toggle(po.id)} className="flex items-center gap-2 text-left min-w-0" aria-expanded={isOpen}>
+                    {isOpen ? <ChevronDown className="w-4 h-4 text-teal-500 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-teal-600 dark:text-teal-400 text-sm block">{po.po_number}</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                        {po.vendor_name} • {po.site_name}
+                      </span>
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-3">
+                    <div className="w-32">
+                      <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5">
+                        <span>Sent</span>
+                        <span>{percentSent}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-100 dark:bg-[#162744] overflow-hidden">
+                        <div className="h-full bg-teal-600 dark:bg-teal-400" style={{ width: `${Math.min(100, percentSent)}%` }} />
+                      </div>
+                    </div>
+                    <StageBadge stage={poStage(po, records)} />
+                    <button
+                      type="button"
+                      disabled={nothingLeft}
+                      onClick={() => onNewChallan(po)}
+                      className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1 active:scale-95"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> New challan
+                    </button>
+                  </div>
+                </div>
+
+                {isOpen && (
+                  <div className="border-t border-slate-200 dark:border-[#22365A] p-3.5 space-y-4 bg-slate-50/60 dark:bg-[#162744]/30">
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33]">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#162744]/60">
+                            <th className="p-2.5">Item</th>
+                            <th className="p-2.5 text-right">Ordered</th>
+                            <th className="p-2.5 text-right">Sent</th>
+                            <th className="p-2.5 text-right">In transit</th>
+                            <th className="p-2.5 text-right">Received</th>
+                            <th className="p-2.5 text-right">Outstanding to send</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                          {matrix.map((row) => (
+                            <tr key={row.lineId}>
+                              <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-100">{row.itemName}</td>
+                              <td className="p-2.5 text-right font-mono">{row.ordered} {row.unit}</td>
+                              <td className="p-2.5 text-right font-mono">{row.sent}</td>
+                              <td className="p-2.5 text-right font-mono text-blue-600 dark:text-blue-400">{row.inTransit}</td>
+                              <td className="p-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{row.received}</td>
+                              <td className={`p-2.5 text-right font-mono font-bold ${row.outstandingToSend > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
+                                {row.outstandingToSend}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Challans ({poChallans.length})
+                      </span>
+                      {poChallans.length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">No challan raised against this PO yet.</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {poChallans.map((challan) => (
+                            <li key={challan.id} className="rounded-xl border border-slate-200 dark:border-[#22365A] bg-white dark:bg-[#0F1D33] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="min-w-0">
+                                <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                                  {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}
+                                </span>
+                                {challan.status === 'Rejected' ? (
+                                  <span className="text-[10px] text-rose-500 block">
+                                    Rejected by {challan.received_by_name ?? 'Site'}: {challan.rejection_reason}
+                                  </span>
+                                ) : challan.status === 'Received' || challan.status === 'Discrepancy' ? (
+                                  <span className="text-[10px] text-slate-400 block">
+                                    Received by {challan.received_by_name ?? 'Site'}
+                                    {challan.received_at ? ` on ${formatDate(challan.received_at)}` : ''}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <ChallanStatusBadge status={challan.status} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

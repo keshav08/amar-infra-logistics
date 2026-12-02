@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
-import { PurchaseOrder, POStatus } from '@/types';
+import { PurchaseOrder, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
-import { isPOVisibleToUser } from '@/lib/access-scope';
-import { useLanguage } from '@/context/LanguageContext';
+import { isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
+import { poStage } from '@/lib/lifecycle';
+import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { formatINR, formatDate, validateIndianGSTIN, playChime } from '@/lib/utils';
@@ -29,6 +30,8 @@ interface POListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
   selectedSiteId?: string;
   onSelectPOForGRN?: (po: PurchaseOrder) => void;
+  /** Starts a PO for an approved requirement that has none yet. */
+  onCreatePO?: (req: SiteRequirement) => void;
   onOpenInvoiceUpload?: (poId?: string) => void;
   onOpenPurchaseReturn?: (poId?: string) => void;
   onOpenOutstandingView?: () => void;
@@ -40,13 +43,13 @@ export function POList({
   onOpenAudit,
   selectedSiteId,
   onSelectPOForGRN,
+  onCreatePO,
   onOpenInvoiceUpload,
   onOpenPurchaseReturn,
   onOpenOutstandingView,
   highlightedPOId,
   onClearHighlight,
 }: POListProps) {
-  const { t } = useLanguage();
   const { currentUser } = useAuth();
   const { isDateInRange } = usePeriodFilter();
   const [searchQuery, setSearchQuery] = useState('');
@@ -79,12 +82,20 @@ export function POList({
   }, [highlightedPOId, onClearHighlight]);
 
   const allUsers = dbStore.getUsers();
+  const lifecycleRecords = getLifecycleRecords();
+  const canCreatePO = currentUser.role === 'purchaser' || currentUser.role === 'director';
   const allPOs = dbStore
     .getPOs(selectedSiteId)
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
   const allChallans = dbStore.getChallans();
 
   const pendingApprovalPOs = allPOs.filter((po) => po.status === 'Pending Approval');
+  // Requirements the Purchase Head approved that still need a PO: they wait here for the Purchase Associate
+  const requirementsAwaitingPO = dbStore
+    .getRequirements()
+    .filter((req) => req.status === 'Approved' && !req.po_id)
+    .filter((req) => !allPOs.some((po) => po.requirement_id === req.id && po.status !== 'Cancelled'))
+    .filter((req) => isRequirementVisibleToUser(req, currentUser, dbStore.getUsers()));
   const approvedPOs = allPOs.filter((po) => po.status !== 'Pending Approval');
   const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
 
@@ -126,41 +137,6 @@ export function POList({
       outstanding,
       stock: Math.max(0, stock),
     };
-  };
-
-  const getStatusBadge = (status: POStatus) => {
-    switch (status) {
-      case 'Pending Approval':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/30 animate-pulse">
-            Pending PO Approval
-          </span>
-        );
-      case 'Issued':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/15 text-blue-400 border border-blue-500/30">
-            {t('status_issued')}
-          </span>
-        );
-      case 'Partially Received':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 animate-pulse">
-            {t('status_partially_received')}
-          </span>
-        );
-      case 'Received':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-            {t('status_received')}
-          </span>
-        );
-      case 'Cancelled':
-        return (
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-            {t('status_cancelled')}
-          </span>
-        );
-    }
   };
 
   const handleDownloadPDF = (po: PurchaseOrder) => {
@@ -230,6 +206,44 @@ export function POList({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Approved requirements waiting for a PO */}
+      {poSection === 'pos' && requirementsAwaitingPO.length > 0 && (
+        <section
+          aria-label="Approved requirements awaiting PO"
+          className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3.5 space-y-2"
+        >
+          <h2 className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
+            Approved - PO pending ({requirementsAwaitingPO.length})
+          </h2>
+          <ul className="space-y-2">
+            {requirementsAwaitingPO.map((req) => (
+              <li
+                key={req.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{req.id}</span>
+                  <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {req.item_category}</span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {req.site_name} • Approved by {req.reviewed_by ?? 'Purchase Head'}
+                    {req.confirmed_with_director_name ? ` (confirmed with ${req.confirmed_with_director_name})` : ''}
+                  </span>
+                </div>
+                {canCreatePO && onCreatePO && (
+                  <button
+                    type="button"
+                    onClick={() => onCreatePO(req)}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs active:scale-95"
+                  >
+                    Create PO
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* Search and Filters */}
@@ -337,7 +351,7 @@ export function POList({
                           {formatINR(po.balance_payable)}
                         </td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                          {getStatusBadge(po.status)}
+                          <StageBadge stage={poStage(po, lifecycleRecords)} />
                         </td>
                       </tr>
 

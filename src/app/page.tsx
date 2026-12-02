@@ -5,7 +5,6 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { LanguageProvider, useLanguage } from '@/context/LanguageContext';
-import { ThemeProvider } from '@/context/ThemeContext';
 import { RealtimeProvider, useRealtime } from '@/context/RealtimeContext';
 import { CompanyProvider } from '@/context/CompanyContext';
 import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
@@ -61,6 +60,15 @@ const GRNList = dynamic(
   () => import('@/components/grn/GRNList').then((m) => m.GRNList),
   { ssr: false, loading: TabLoader }
 );
+const ChallanList = dynamic(
+  () => import('@/components/challan/ChallanList').then((m) => m.ChallanList),
+  { ssr: false, loading: TabLoader }
+);
+const ChallanReceiveView = dynamic(
+  () => import('@/components/grn/ChallanReceiveView').then((m) => m.ChallanReceiveView),
+  { ssr: false }
+);
+
 const ChallanDeliveryView = dynamic(
   () => import('@/components/challan/ChallanDeliveryView').then((m) => m.ChallanDeliveryView),
   { ssr: false, loading: TabLoader }
@@ -108,6 +116,7 @@ const AuditLogDrawer = dynamic(
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
+import { getTabBadges } from '@/lib/badges';
 import { initFirebaseBrowser } from '@/lib/firebase';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import {
@@ -178,6 +187,7 @@ function AppContent() {
   const [isCreatingRequirement, setIsCreatingRequirement] = useState(false);
   const [isCreatingPO, setIsCreatingPO] = useState(false);
   const [isCreatingGRN, setIsCreatingGRN] = useState(false);
+  const [isCreatingChallan, setIsCreatingChallan] = useState(false);
 
   // Cross-reference source selections
   const [sourceRequirementForPO, setSourceRequirementForPO] = useState<SiteRequirement | null>(null);
@@ -390,10 +400,18 @@ function AppContent() {
     setAuditTarget({ type: entityType, id: entityId });
   };
 
-  // Re-calculate badges (requirements go straight to PO without approval gate)
-  const pendingReqsCount = 0;
-  const pendingPaysCount = dbStore.getPayments().filter((p) => p.status === 'Pending' || p.status === 'Approved').length;
-  const pendingChallansCount = dbStore.getPOs().filter((p) => p.status === 'Issued' || p.status === 'Partially Received').length;
+  // Tab badges count what is waiting for this user to act, within their own sites and materials
+  const tabBadges = getTabBadges(currentUser, {
+    requirements: dbStore.getRequirements(),
+    pos: dbStore.getPOs(),
+    challans: dbStore.getChallans(),
+    payments: dbStore.getPayments(),
+    users: dbStore.getUsers(),
+  });
+  const pendingReqsCount = tabBadges.requirements;
+  const pendingPaysCount = tabBadges.payments;
+  const pendingChallansCount = tabBadges.challan;
+  const pendingReceiptsCount = tabBadges.grn;
   const pendingUsersCount = dbStore.getPendingUsersForRole(currentUser.role).length;
 
   if (!mounted || !isLoggedIn) {
@@ -593,6 +611,7 @@ function AppContent() {
                 onOpenAudit={handleOpenAudit}
                 selectedSiteId={selectedSiteId}
                 onSelectPOForGRN={handleOpenCreateGRN}
+                onCreatePO={handleOpenCreatePO}
                 onOpenInvoiceUpload={handleOpenInvoiceModal}
                 onOpenPurchaseReturn={handleOpenPurchaseReturnModal}
                 onOpenOutstandingView={() => setPoSubView('outstanding')}
@@ -612,7 +631,7 @@ function AppContent() {
                   {t('nav_challan')} — Purchase Order Delivery
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Select a PO to record delivery challan, weighbridge net weight, and gate proof angles
+                  Raise challans against issued POs and track what is sent, in transit and received. The Site Engineer receives each challan at site.
                 </p>
               </div>
               <button
@@ -629,20 +648,27 @@ function AppContent() {
               </button>
             </div>
 
-            <ChallanDeliveryView
-              preselectedPO={preselectedPOForGRN}
-              onSuccess={() => {
-                setPreselectedPOForGRN(null);
-                setGrnSubView('deliveries');
-                setIsCreatingGRN(false);
-                navigateToTab('grn');
-                showToast('Delivery Challan recorded and synced to GRN ledger!', 'success');
-              }}
-              onCancel={() => {
-                setPreselectedPOForGRN(null);
-                navigateToTab('pos');
-              }}
-            />
+            {preselectedPOForGRN || isCreatingChallan ? (
+              <ChallanDeliveryView
+                preselectedPO={preselectedPOForGRN}
+                onSuccess={() => {
+                  setPreselectedPOForGRN(null);
+                  setIsCreatingChallan(false);
+                  showToast('Challan dispatched. The Site Engineer can now receive it at site.', 'success');
+                }}
+                onCancel={() => {
+                  setPreselectedPOForGRN(null);
+                  setIsCreatingChallan(false);
+                }}
+              />
+            ) : (
+              <ChallanList
+                onNewChallan={(po) => {
+                  setPreselectedPOForGRN(po);
+                  setIsCreatingChallan(true);
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -659,6 +685,7 @@ function AppContent() {
                 </p>
               </div>
 
+              {currentUser.role !== 'site_engineer' && (
               <button
                 onClick={() => {
                   setPreselectedPOForGRN(null);
@@ -678,7 +705,11 @@ function AppContent() {
                   </>
                 )}
               </button>
+              )}
             </div>
+
+            {/* Challans dispatched to this user's sites, waiting to be verified and received */}
+            {!isCreatingGRN && <ChallanReceiveView />}
 
             {/* Sub-view switcher: GRN Deliveries vs PO Outstanding */}
             {!isCreatingGRN && (
@@ -924,6 +955,7 @@ function AppContent() {
         pendingRequirementsCount={pendingReqsCount}
         pendingPaymentsCount={pendingPaysCount}
         pendingChallansCount={pendingChallansCount}
+        pendingReceiptsCount={pendingReceiptsCount}
         pendingUsersCount={pendingUsersCount}
       />
     </div>
@@ -934,21 +966,19 @@ export default function Home() {
   return (
     <AuthProvider>
       <LanguageProvider>
-        <ThemeProvider>
-          <CompanyProvider>
-            <Suspense fallback={<div className="min-h-screen bg-[#F5F7FA] dark:bg-[#0A1424]" />}>
-              <PeriodFilterProvider>
-                <ToastProvider>
-                  <RealtimeProvider>
-                    <LightboxProvider>
-                      <AppContent />
-                    </LightboxProvider>
-                  </RealtimeProvider>
-                </ToastProvider>
-              </PeriodFilterProvider>
-            </Suspense>
-          </CompanyProvider>
-        </ThemeProvider>
+        <CompanyProvider>
+          <Suspense fallback={<div className="min-h-screen bg-[#F5F7FA] dark:bg-[#0A1424]" />}>
+            <PeriodFilterProvider>
+              <ToastProvider>
+                <RealtimeProvider>
+                  <LightboxProvider>
+                    <AppContent />
+                  </LightboxProvider>
+                </RealtimeProvider>
+              </ToastProvider>
+            </PeriodFilterProvider>
+          </Suspense>
+        </CompanyProvider>
       </LanguageProvider>
     </AuthProvider>
   );

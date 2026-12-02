@@ -6,6 +6,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
 import { CORE_MATERIAL_CATEGORIES } from '@/lib/access-scope';
 import { playChime } from '@/lib/utils';
+import { ThemeToggleButton } from '@/components/common/ThemeToggleButton';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import {
   User,
@@ -840,6 +841,7 @@ export function LoginModal({ variant }: LoginModalProps) {
 
             {isLoggedIn && (
               <div className="flex items-center gap-1.5">
+                <ThemeToggleButton />
                 <button
                   type="button"
                   onClick={() => setIsLoginModalOpen(false)}
@@ -875,9 +877,12 @@ export function LoginModal({ variant }: LoginModalProps) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/amar-logo.png" alt="Amar Infra" className="h-7 w-auto object-contain" />
           </div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
-            SiteProcure Portal
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+              SiteProcure Portal
+            </span>
+            <ThemeToggleButton />
+          </div>
         </div>
 
         <div className="rounded-3xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] shadow-xl p-5 sm:p-7 space-y-5">

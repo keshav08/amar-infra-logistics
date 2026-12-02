@@ -107,7 +107,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     expect(req.status).toBe('Submitted');
 
     // 2. Purchase Head approves the requirement before PO can be issued
-    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
     expect(dbStore.getRequirementById(req.id)?.status).toBe('Approved');
 
     // 3. Issue PO for 50 MT
@@ -187,10 +187,19 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'site_engineer'
     );
     expect(lot1.eway_bill_number).toBe('421009881234');
+    expect(lot1.status).toBe('Dispatched');
+    // Dispatch alone does not make the PO received: the Site Engineer has to receive the lot at site
+    expect(dbStore.getPOById(po.id)?.status).toBe('Issued');
+    dbStore.receiveChallan(lot1.id, {
+      lines: [{ line_id: 'cl-1', qty_received: 20 }],
+      attachments: { site_slip: 'data:image/jpeg;base64,AAA', bill: 'data:image/jpeg;base64,AAA', vehicle_photo_front: 'data:image/jpeg;base64,AAA' },
+      receivedById: 'user-se-1',
+      receivedByName: 'Raju Goyal',
+    });
     expect(dbStore.getPOById(po.id)?.status).toBe('Partially Received');
 
     // 5. Lot #2 Final Challan (30 MT -> 0 MT pending, PO Received)
-    dbStore.addChallan(
+    const lot2 = dbStore.addChallan(
       {
         challan_number: 'CHAL/TEST/2',
         po_id: po.id,
@@ -224,6 +233,12 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'Raju Goyal',
       'site_engineer'
     );
+    dbStore.receiveChallan(lot2.id, {
+      lines: [{ line_id: 'cl-2', qty_received: 30 }],
+      attachments: { site_slip: 'data:image/jpeg;base64,AAA', bill: 'data:image/jpeg;base64,AAA', vehicle_photo_front: 'data:image/jpeg;base64,AAA' },
+      receivedById: 'user-se-1',
+      receivedByName: 'Raju Goyal',
+    });
     expect(dbStore.getPOById(po.id)?.status).toBe('Received');
 
     // 6. Invoice Upload & 5-Point Checklist Verification
@@ -320,7 +335,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_phone: '7974261631',
       status: 'Submitted',
     });
-    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
 
     const po = dbStore.createPO({
       requirement_id: req.id,
@@ -588,7 +603,8 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'Approved',
       'Cleared for procurement',
       'Yogesh Sir',
-      'purchase_head'
+      'purchase_head',
+      { id: 'user-karan', name: 'Karan' }
     );
     expect(approved?.status).toBe('Approved');
 
@@ -675,7 +691,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_phone: '9876543210',
       status: 'Submitted',
     });
-    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
 
     const basePoFields = {
       requirement_id: req.id,
@@ -828,7 +844,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       requested_by_phone: '9876543210',
       status: 'Submitted',
     });
-    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
 
     const pendingPO = dbStore.createPO(
       {
@@ -1008,7 +1024,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       },
       'site_engineer'
     );
-    dbStore.updateRequirementStatus(siteReq.id, 'Approved', 'Approved from In-House Store', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(siteReq.id, 'Approved', 'Approved from In-House Store', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
 
     const grnsBefore = dbStore.getGRNs().length;
     const challan = dbStore.addChallan(
@@ -1047,10 +1063,20 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'purchaser'
     );
     expect(challan.requirement_id).toBe(siteReq.id);
+    // Dispatch creates no GRN: the Site Engineer receives the in-house delivery at site
+    expect(dbStore.getGRNs().length).toBe(grnsBefore);
+
+    dbStore.receiveChallan(challan.id, {
+      lines: [{ line_id: 'line-inhouse-1', qty_received: 50 }],
+      attachments: { site_slip: 'data:image/jpeg;base64,AAA', bill: 'data:image/jpeg;base64,AAA', vehicle_photo_front: 'data:image/jpeg;base64,AAA' },
+      receivedById: 'user-se-1',
+      receivedByName: 'Ramesh Mohanty',
+    });
     const grnsAfter = dbStore.getGRNs();
     expect(grnsAfter.length).toBe(grnsBefore + 1);
     expect(grnsAfter[0].requirement_id).toBe(siteReq.id);
     expect(grnsAfter[0].qty_received).toBe(50);
+    expect(grnsAfter[0].challan_id).toBe(challan.id);
   });
 
   it('routes requirement notifications exclusively to the respective Purchase Head (not other Purchase Heads or Admin)', () => {

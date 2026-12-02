@@ -155,6 +155,8 @@ export function isPaymentVisibleToUser(
   allPOs: PurchaseOrder[]
 ): boolean {
   if (user.role === 'director') return true;
+  // Site Engineers record receipts; payments are a purchase and accounts matter
+  if (user.role === 'site_engineer') return false;
   if (!isSiteVisibleToUser(payment.site_id, user)) return false;
 
   const matScope = getEffectiveMaterialScope(user, allUsers);

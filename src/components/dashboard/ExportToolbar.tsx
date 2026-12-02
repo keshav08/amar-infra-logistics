@@ -4,6 +4,7 @@ import React from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
 import { formatINR } from '@/lib/utils';
+import { downloadCsv } from '@/lib/csv-export';
 import { FileDown, FileText } from 'lucide-react';
 
 interface ExportToolbarProps {
@@ -32,25 +33,20 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
 
     const rows = requirements.map((r) => [
       r.id,
-      `"${r.site_name}"`,
+      r.site_name,
       r.item_category,
-      r.steel_details ? `"${r.steel_details.total_ton} MT"` : `"${r.item_details?.quantity || ''} ${r.item_details?.unit || ''}"`,
+      r.steel_details
+        ? `${r.steel_details.total_ton} MT`
+        : `${r.item_details?.quantity || ''} ${r.item_details?.unit || ''}`.trim(),
       r.priority,
       r.status,
-      `"${r.requested_by_name}"`,
+      r.requested_by_name,
       r.required_by_date,
       r.po_id || '',
       r.created_at,
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `AmarInfra_Procurement_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`AmarInfra_Procurement_${Date.now()}`, headers, rows);
   };
 
   const handleExportExecutivePDF = async () => {

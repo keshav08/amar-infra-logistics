@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { PurchaseOrder, POLineItem } from '@/types';
-import { dbStore } from '@/lib/db-store';
+import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useModalDismiss } from '@/lib/modal-stack';
@@ -61,9 +61,11 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const newGrandTotal = Math.round(totalBase + totalTax + totalFreight);
   const newBalancePayable = Math.max(0, newGrandTotal - (po.advance_amount_paid || 0));
 
-  const threshold = companySettings.reapproval_threshold_percentage || 10;
-  const percentageIncrease = po.grand_total > 0 ? ((newGrandTotal - po.grand_total) / po.grand_total) * 100 : 0;
-  const willTriggerReapproval = percentageIncrease > threshold;
+  const threshold = companySettings.reapproval_threshold_percentage ?? DEFAULT_REAPPROVAL_THRESHOLD_PCT;
+  const approvedBaseline = po.approved_grand_total ?? po.grand_total;
+  const percentageIncrease =
+    approvedBaseline > 0 ? ((newGrandTotal - approvedBaseline) / approvedBaseline) * 100 : 0;
+  const willTriggerReapproval = Boolean(po.requires_director_reapproval) || percentageIncrease > threshold;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +93,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
         reason.trim(),
         currentUser.id,
         currentUser.name,
-        currentUser.role
+        currentUser.role,
+        threshold
       );
 
       setIsSubmitting(false);
@@ -250,7 +253,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             </div>
             {percentageIncrease !== 0 && (
               <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                <span>Value Delta:</span>
+                <span>Value Delta (vs approved total):</span>
                 <span className={`font-bold ${percentageIncrease > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
                   {percentageIncrease > 0 ? `+${percentageIncrease.toFixed(1)}%` : `${percentageIncrease.toFixed(1)}%`}
                 </span>

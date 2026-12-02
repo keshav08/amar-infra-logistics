@@ -87,7 +87,7 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
       status: 'Submitted',
     });
     expect(req.status).toBe('Submitted');
-    dbStore.updateRequirementStatus(req.id, 'Approved', 'Purchase Head approved', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'Purchase Head approved', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
 
     const adv = dbStore.createAdvancePayment({
       requirement_id: req.id,
@@ -191,7 +191,7 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
       requested_by_phone: '9876543210',
       status: 'Submitted',
     });
-    dbStore.updateRequirementStatus(overrideReq.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(overrideReq.id, 'Approved', 'Approved by Purchase Head', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
     const freshPO = dbStore.createPO({
       requirement_id: overrideReq.id,
       site_id: existingPO.site_id,
@@ -274,6 +274,60 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
     const failedReplay = await offlineSyncManager.replayQueue(async () => false);
     expect(failedReplay).toEqual({ processed: 0, remaining: 1 });
     vi.stubGlobal('navigator', { onLine: false });
+  });
+
+  describe('PO revision re-approval rules', () => {
+    const revise = (poId: string, grandTotal: number, thresholdPct?: number) =>
+      dbStore.editPO(
+        poId,
+        { grand_total: grandTotal },
+        'Revision under test',
+        'user-purchaser',
+        'Alok Khandelwal',
+        'purchaser',
+        thresholdPct
+      );
+
+    it('keeps a pending Director re-approval flagged when a later small edit follows a large one', () => {
+      const po = dbStore.getPOs()[0];
+      const flagged = revise(po.id, Math.round(po.grand_total * 1.2));
+      expect(flagged.requires_director_reapproval).toBe(true);
+
+      const afterSmallEdit = revise(po.id, Math.round(flagged.grand_total * 1.008));
+      expect(afterSmallEdit.requires_director_reapproval).toBe(true);
+    });
+
+    it('measures the threshold against the last approved total, not the previous revision', () => {
+      const po = dbStore.getPOs()[0];
+      const first = revise(po.id, Math.round(po.grand_total * 1.099));
+      expect(first.requires_director_reapproval).toBe(false);
+
+      // +9.9% again is under 10% of the previous revision but ~20.8% over the approved total
+      const second = revise(po.id, Math.round(first.grand_total * 1.099));
+      expect(second.requires_director_reapproval).toBe(true);
+    });
+
+    it('uses the supplied threshold, including 0 meaning any increase needs re-approval', () => {
+      const po = dbStore.getPOs()[0];
+      const sevenPct = revise(po.id, Math.round(po.grand_total * 1.07), 5);
+      expect(sevenPct.requires_director_reapproval).toBe(true);
+      dbStore.reapproveRevisedPO(po.id, 'Yogesh Sir');
+
+      const base = dbStore.getPOs().find((p) => p.id === po.id)!;
+      const tinyIncrease = revise(po.id, base.grand_total + 1, 0);
+      expect(tinyIncrease.requires_director_reapproval).toBe(true);
+    });
+
+    it('resets the approved baseline when the Director re-approves', () => {
+      const po = dbStore.getPOs()[0];
+      const flagged = revise(po.id, Math.round(po.grand_total * 1.25));
+      expect(flagged.requires_director_reapproval).toBe(true);
+      dbStore.reapproveRevisedPO(po.id, 'Yogesh Sir');
+
+      // +5% over the re-approved total must not be measured against the original total
+      const afterReapproval = revise(po.id, Math.round(flagged.grand_total * 1.05));
+      expect(afterReapproval.requires_director_reapproval).toBe(false);
+    });
   });
 
   it('handles utility formatters and validator edge cases cleanly', () => {

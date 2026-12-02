@@ -1,19 +1,21 @@
 'use client';
 
 import React, { useState } from 'react';
-import { SiteRequirement, RequirementStatus, PurchaseOrder } from '@/types';
+import { SiteRequirement, PurchaseOrder } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { isRequirementVisibleToUser } from '@/lib/access-scope';
+import { requirementStage } from '@/lib/lifecycle';
+import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { formatDate } from '@/lib/utils';
 import { RequirementLifecycleModal } from './RequirementLifecycleModal';
+import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
+import { useToast } from '@/context/ToastContext';
 import {
-  Clock,
   CheckCircle2,
   XCircle,
-  HelpCircle,
   FileSpreadsheet,
   Banknote,
   Search,
@@ -49,6 +51,33 @@ export function RequirementList({
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
+  const { showToast } = useToast();
+
+  // A Purchase Head must name the director who confirmed before approving a requirement.
+  const [approvingReqId, setApprovingReqId] = useState<string | null>(null);
+  const [approvalDirectorId, setApprovalDirectorId] = useState('');
+  const directors = getApprovedDirectors();
+
+  const approveRequirement = (req: SiteRequirement, directorId: string) => {
+    const director = directors.find((d) => d.id === directorId);
+    if (!director) {
+      showToast('Select the director who confirmed this approval first.', 'warning');
+      return;
+    }
+    try {
+      dbStore.updateRequirementStatus(
+        req.id,
+        'Approved',
+        `Approved by ${currentUser.name}, confirmed with ${director.name}`,
+        currentUser.name,
+        currentUser.role,
+        { id: director.id, name: director.name }
+      );
+      setApprovingReqId(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
+    }
+  };
 
   const [activeStatusFilter, setActiveStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -60,6 +89,8 @@ export function RequirementList({
 
   // Re-read requirements from dbStore (segregated by user's site & material ownership)
   const allUsers = dbStore.getUsers();
+  const stagePOs = dbStore.getPOs();
+  const lifecycleRecords = getLifecycleRecords();
   const allRequirements = dbStore
     .getRequirements(selectedSiteId)
     .filter((req) => isRequirementVisibleToUser(req, currentUser, allUsers));
@@ -176,41 +207,6 @@ export function RequirementList({
     return matchStatus && matchSearch;
   });
 
-  const getStatusBadge = (status: RequirementStatus) => {
-    switch (status) {
-      case 'Submitted':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 animate-pulse">
-            <Clock className="w-3 h-3" /> {t('status_submitted')}
-          </span>
-        );
-      case 'Approved':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-            <CheckCircle2 className="w-3 h-3" /> {t('status_approved')}
-          </span>
-        );
-      case 'Rejected':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-            <XCircle className="w-3 h-3" /> {t('status_rejected')}
-          </span>
-        );
-      case 'Query':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/15 text-purple-400 border border-purple-500/30">
-            <HelpCircle className="w-3 h-3" /> {t('status_query')}
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">
-            {status}
-          </span>
-        );
-    }
-  };
-
   return (
     <div className="space-y-4">
       {/* Filter and Search Bar */}
@@ -303,7 +299,7 @@ export function RequirementList({
                           </div>
                         </td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                          {getStatusBadge(req.status)}
+                          <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
                         </td>
                       </tr>
 
@@ -336,21 +332,48 @@ export function RequirementList({
                                 </button>
                                 {req.status === 'Submitted' && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        dbStore.updateRequirementStatus(
-                                          req.id,
-                                          'Approved',
-                                          'Approved by Purchase Head',
-                                          currentUser.name,
-                                          currentUser.role
-                                        )
-                                      }
-                                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve</span>
-                                    </button>
+                                    {approvingReqId === req.id ? (
+                                      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
+                                        <label className="text-[10px] font-bold uppercase text-slate-500" htmlFor={`director-${req.id}`}>
+                                          Confirmed with
+                                        </label>
+                                        <DirectorSelect
+                                          id={`director-${req.id}`}
+                                          directors={directors}
+                                          value={approvalDirectorId}
+                                          onChange={setApprovalDirectorId}
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => approveRequirement(req, approvalDirectorId)}
+                                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold active:scale-95"
+                                        >
+                                          Confirm approval
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setApprovingReqId(null)}
+                                          className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (currentUser.role === 'director') {
+                                            approveRequirement(req, currentUser.id);
+                                          } else {
+                                            setApprovalDirectorId(directors[0]?.id ?? '');
+                                            setApprovingReqId(req.id);
+                                          }
+                                        }}
+                                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() =>

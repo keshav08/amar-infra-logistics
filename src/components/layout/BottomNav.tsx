@@ -32,6 +32,7 @@ interface BottomNavProps {
   pendingRequirementsCount?: number;
   pendingPaymentsCount?: number;
   pendingChallansCount?: number;
+  pendingReceiptsCount?: number;
   pendingUsersCount?: number;
 }
 
@@ -41,6 +42,7 @@ export function BottomNav({
   pendingRequirementsCount = 0,
   pendingPaymentsCount = 0,
   pendingChallansCount = 0,
+  pendingReceiptsCount = 0,
   pendingUsersCount = 0,
 }: BottomNavProps) {
   const { t } = useLanguage();
@@ -57,7 +59,7 @@ export function BottomNav({
     { id: 'requirements' as ActiveTab, label: t('nav_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
     { id: 'pos' as ActiveTab, label: t('nav_pos'), icon: FileSpreadsheet },
     { id: 'challan' as ActiveTab, label: t('nav_challan'), icon: FilePlus2, badge: pendingChallansCount },
-    { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck },
+    { id: 'grn' as ActiveTab, label: t('nav_grn'), icon: Truck, badge: pendingReceiptsCount },
     { id: 'invoice' as ActiveTab, label: t('nav_invoice'), icon: FileUp },
     { id: 'payments' as ActiveTab, label: t('nav_payments'), icon: CreditCard, badge: pendingPaymentsCount },
     { id: 'users' as ActiveTab, label: t('nav_users'), icon: UserCheck, badge: pendingUsersCount },

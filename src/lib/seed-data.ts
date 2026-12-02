@@ -561,7 +561,7 @@ export const INITIAL_REQUIREMENTS: SiteRequirement[] = [
   {
     id: 'REQ-2026-001',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     item_category: 'Steel, Binding Wire',
     categories: ['Steel', 'Miscellaneous'],
     items: [
@@ -614,7 +614,7 @@ export const INITIAL_REQUIREMENTS: SiteRequirement[] = [
   {
     id: 'REQ-2026-002',
     site_id: 'site-cg3',
-    site_name: 'Chhattisgarh Phase 3 Bridge & Flyover',
+    site_name: 'CG-03 (P1) Hatma Kondagaon',
     item_category: 'Cement, Aggregate, Admixture',
     categories: ['Cement', 'Gitti', 'Miscellaneous'],
     items: [
@@ -665,7 +665,7 @@ export const INITIAL_REQUIREMENTS: SiteRequirement[] = [
   {
     id: 'REQ-2026-003',
     site_id: 'site-rjn',
-    site_name: 'Rajnandgaon Bypass & ROB',
+    site_name: 'RAJNANDGAON SITE (NHAI)',
     item_category: 'Diesel',
     input_mode: 'typed',
     item_details: {
@@ -690,7 +690,7 @@ export const INITIAL_REQUIREMENTS: SiteRequirement[] = [
   {
     id: 'REQ-2026-004',
     site_id: 'site-kodwa',
-    site_name: 'Kodwa Solar Infrastructure Corridor',
+    site_name: 'KUMHI BELODI ROAD (Bemetara)',
     item_category: 'Plant Maintenance',
     input_mode: 'photo',
     item_details: {
@@ -715,7 +715,7 @@ export const INITIAL_REQUIREMENTS: SiteRequirement[] = [
   {
     id: 'REQ-2026-005',
     site_id: 'site-narayanpur',
-    site_name: 'Narayanpur Hill Road Project',
+    site_name: 'NARAYANPUR SITE',
     item_category: 'Gitti',
     input_mode: 'voice',
     item_details: {
@@ -745,7 +745,7 @@ export const INITIAL_POS: PurchaseOrder[] = [
     requirement_id: 'REQ-2026-001',
     po_number: 'PO-2026-0042',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     site_address: 'NH-53 Chainage 142 to 198 km, Sambalpur, Odisha',
     site_incharge_name: 'Ramesh Mohanty',
     site_incharge_mobile: '9876543210',
@@ -787,7 +787,7 @@ export const INITIAL_POS: PurchaseOrder[] = [
     requirement_id: 'REQ-2026-003',
     po_number: 'PO-2026-0043',
     site_id: 'site-rjn',
-    site_name: 'Rajnandgaon Bypass & ROB',
+    site_name: 'RAJNANDGAON SITE (NHAI)',
     site_address: 'NH-49 Bypass, Sector 3, Rajnandgaon, CG',
     site_incharge_name: 'Vikram Singh Verma',
     site_incharge_mobile: '9826111223',
@@ -832,7 +832,7 @@ export const INITIAL_ADVANCE_PAYMENTS: AdvancePaymentRecord[] = [
     requirement_id: 'REQ-2026-001',
     po_id: 'PO-2026-0042',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     vendor_id: 'vendor-jspl',
     vendor_name: 'Jindal Steel & Power Ltd (JSPL)',
     amount: 1000000,
@@ -854,7 +854,7 @@ export const INITIAL_GRNS: GoodsReceiptNote[] = [
     po_number: 'PO-2026-0042',
     requirement_id: 'REQ-2026-001',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     item_name: 'TMT Steel (10/12/16/20mm)',
     unit: 'MT',
     lot_number: 1,
@@ -898,7 +898,7 @@ export const INITIAL_PAYMENTS: PaymentRecord[] = [
     po_number: 'PO-2026-0042',
     grn_ids: ['GRN-2026-0105'],
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     vendor_id: 'vendor-jspl',
     vendor_name: 'Jindal Steel & Power Ltd (JSPL)',
     vendor_bank_account: '50200012345678',
@@ -933,7 +933,7 @@ export const INITIAL_STOCK_LEDGER: StockLedgerEntry[] = [
   {
     id: 'stock-1',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     item_category: 'Steel',
     item_name: 'TMT Steel',
     unit: 'MT',
@@ -947,7 +947,7 @@ export const INITIAL_STOCK_LEDGER: StockLedgerEntry[] = [
   {
     id: 'stock-2',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     item_category: 'Cement',
     item_name: 'OPC 53 Grade Cement',
     unit: 'Bags',
@@ -961,7 +961,7 @@ export const INITIAL_STOCK_LEDGER: StockLedgerEntry[] = [
   {
     id: 'stock-3',
     site_id: 'site-rjn',
-    site_name: 'Rajnandgaon Bypass & ROB',
+    site_name: 'RAJNANDGAON SITE (NHAI)',
     item_category: 'Diesel',
     item_name: 'High Speed Diesel (HSD)',
     unit: 'Litres',
@@ -975,7 +975,7 @@ export const INITIAL_STOCK_LEDGER: StockLedgerEntry[] = [
   {
     id: 'stock-4',
     site_id: 'site-cg3',
-    site_name: 'Chhattisgarh Phase 3 Bridge & Flyover',
+    site_name: 'CG-03 (P1) Hatma Kondagaon',
     item_category: 'Gitti',
     item_name: 'Crushed Basalt Aggregate 20mm',
     unit: 'Brass',
@@ -989,7 +989,7 @@ export const INITIAL_STOCK_LEDGER: StockLedgerEntry[] = [
   {
     id: 'stock-5',
     site_id: 'site-narayanpur',
-    site_name: 'Narayanpur Hill Road Project',
+    site_name: 'NARAYANPUR SITE',
     item_category: 'Gitti',
     item_name: 'Crushed Basalt Aggregate 20mm',
     unit: 'Brass',
@@ -1006,7 +1006,7 @@ export const INITIAL_DIESEL_LOGS: DieselConsumptionEntry[] = [
   {
     id: 'dsl-1',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     vehicle_or_machine_id: 'EXC-01',
     vehicle_name: 'Komatsu PC210 Hydraulic Excavator',
     vehicle_type: 'Excavator',
@@ -1021,7 +1021,7 @@ export const INITIAL_DIESEL_LOGS: DieselConsumptionEntry[] = [
   {
     id: 'dsl-2',
     site_id: 'site-rjn',
-    site_name: 'Rajnandgaon Bypass & ROB',
+    site_name: 'RAJNANDGAON SITE (NHAI)',
     vehicle_or_machine_id: 'TIP-04',
     vehicle_name: 'Tata Signa 2823 Tipper (16 CuM)',
     vehicle_type: 'Tipper',
@@ -1036,7 +1036,7 @@ export const INITIAL_DIESEL_LOGS: DieselConsumptionEntry[] = [
   {
     id: 'dsl-3',
     site_id: 'site-cg3',
-    site_name: 'Chhattisgarh Phase 3 Bridge & Flyover',
+    site_name: 'CG-03 (P1) Hatma Kondagaon',
     vehicle_or_machine_id: 'BP-01',
     vehicle_name: 'Schwing Stetter 30 M3/Hr Batching Plant DG',
     vehicle_type: 'Batching Plant',
@@ -1051,7 +1051,7 @@ export const INITIAL_DIESEL_LOGS: DieselConsumptionEntry[] = [
   {
     id: 'dsl-4',
     site_id: 'site-kodwa',
-    site_name: 'Kodwa Solar Infrastructure Corridor',
+    site_name: 'KUMHI BELODI ROAD (Bemetara)',
     vehicle_or_machine_id: 'ROL-02',
     vehicle_name: 'L&T Case Soil Vibratory Roller',
     vehicle_type: 'Roller',
@@ -1157,7 +1157,7 @@ export const INITIAL_CHALLANS: Challan[] = [
     site_from_id: 'vendor-jspl',
     site_from_name: 'JSPL Mandir Hasaud Yard',
     site_to_id: 'site-odi',
-    site_to_name: 'Odisha Mega Highway (Package 4)',
+    site_to_name: 'OD-01 Narbhangpur Odisha',
     date: '2026-11-23',
     vehicle_number: 'CG-04-JB-8821',
     actual_qty: 34.2,
@@ -1197,7 +1197,7 @@ export const INITIAL_INVOICES: Invoice[] = [
     po_number: 'PO-2026-0042',
     challan_id: 'CHAL-2026-001',
     site_id: 'site-odi',
-    site_name: 'Odisha Mega Highway (Package 4)',
+    site_name: 'OD-01 Narbhangpur Odisha',
     vendor_id: 'vendor-jspl',
     vendor_name: 'Jindal Steel & Power Ltd (JSPL)',
     date: '2026-11-23',

@@ -205,11 +205,11 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={(mounted ? theme : 'dark') === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={(mounted ? theme : 'light') === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             className="hidden sm:flex p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer active:scale-95"
-            title={(mounted ? theme : 'dark') === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            title={(mounted ? theme : 'light') === 'dark' ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
-            {(mounted ? theme : 'dark') === 'dark' ? (
+            {(mounted ? theme : 'light') === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-400" />
             ) : (
               <Moon className="w-4 h-4 text-slate-600" />
@@ -457,12 +457,12 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                     onClick={toggleTheme}
                     className="flex-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1"
                   >
-                    {(mounted ? theme : 'dark') === 'dark' ? (
+                    {(mounted ? theme : 'light') === 'dark' ? (
                       <Sun className="w-3.5 h-3.5 text-amber-400" />
                     ) : (
                       <Moon className="w-3.5 h-3.5 text-slate-600" />
                     )}
-                    <span>{(mounted ? theme : 'dark') === 'dark' ? 'Light' : 'Dark'}</span>
+                    <span>{(mounted ? theme : 'light') === 'dark' ? 'Light' : 'Dark'}</span>
                   </button>
                   {mounted && currentUser.role === 'director' && (
                     <button

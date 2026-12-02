@@ -6,7 +6,8 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
-import { formatINR, formatDate, compressAndWatermarkImage } from '@/lib/utils';
+import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
+import { invoiceSettlement, poSettlementSummary } from '@/lib/finance';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import {
@@ -57,17 +58,23 @@ export function InvoiceUploadPanel({
 
   const allPOs = dbStore
     .getPOs(selectedSiteId)
-    .filter((p) => p.status !== 'Pending Approval' && p.status !== 'Cancelled');
+    // Invoices are logged once goods have been received at site (after the GRN)
+    .filter((p) => p.status === 'Partially Received' || p.status === 'Received');
   const allChallans = dbStore.getChallans();
   const allInvoices = dbStore.getInvoices(selectedSiteId);
+  const allPayments = dbStore.getPayments();
 
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || (allPOs[0]?.id || ''));
   const activePO = allPOs.find((p) => p.id === selectedPOId) || allPOs[0];
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
+  // An invoice can be tied to one of the challans that has been received at site
+  const receivedChallans = activeChallans.filter((c) => c.status !== 'Dispatched' && c.status !== 'Rejected');
+  const [invoiceChallanId, setInvoiceChallanId] = useState('');
+  const settlementSummary = activePO ? poSettlementSummary(activePO, dbStore.getInvoices(), allPayments) : null;
 
   // Form Fields
   const [invoiceNumber, setInvoiceNumber] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().substring(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(() => todayDateKey());
   const [invoiceAmount, setInvoiceAmount] = useState<number>(activePO ? activePO.balance_payable : 0);
   const [uploadedFiles, setUploadedFiles] = useState<{ name: string; url: string; size: number }[]>([]);
 
@@ -123,7 +130,7 @@ export function InvoiceUploadPanel({
     setSuccessBanner('');
 
     if (!activePO) {
-      setErrorMsg('Please select a target Purchase Order.');
+      setErrorMsg('Please select a Purchase Order whose goods have been received at site. Invoices are logged after the GRN.');
       return;
     }
 
@@ -165,7 +172,7 @@ export function InvoiceUploadPanel({
           invoice_number: invoiceNumber.trim(),
           po_id: activePO.id,
           po_number: activePO.po_number,
-          challan_id: activeChallans[0]?.id,
+          challan_id: invoiceChallanId || undefined,
           site_id: activePO.site_id,
           site_name: activePO.site_name,
           vendor_id: activePO.vendor_id,
@@ -187,6 +194,7 @@ export function InvoiceUploadPanel({
 
       setIsSubmitting(false);
       setInvoiceNumber('');
+      setInvoiceChallanId('');
       setUploadedFiles([]);
       setSuccessBanner(`Invoice ${invoiceNumber.trim()} uploaded and moved to Payment-Ready.`);
       onSuccess?.();
@@ -294,6 +302,7 @@ export function InvoiceUploadPanel({
                       const nextId = e.target.value;
                       setSelectedPOId(nextId);
                       const nextPO = allPOs.find((p) => p.id === nextId);
+                      setInvoiceChallanId('');
                       if (nextPO) setInvoiceAmount(nextPO.balance_payable);
                     }}
                     className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
@@ -318,6 +327,24 @@ export function InvoiceUploadPanel({
                     className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 text-slate-500 font-semibold"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Against challan (optional)
+                </label>
+                <select
+                  value={invoiceChallanId}
+                  onChange={(e) => setInvoiceChallanId(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                >
+                  <option value="">Whole PO</option>
+                  {receivedChallans.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.challan_number} • {c.vehicle_number} • {c.lines.map((l) => `${l.item_name} ${l.qty_received_site ?? l.qty_sent_site}`).join(', ')}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -475,6 +502,18 @@ export function InvoiceUploadPanel({
                     <span className="text-teal-600 dark:text-teal-400">{formatINR(activePO.balance_payable)}</span>
                   </div>
                 </div>
+                {settlementSummary && (
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 mt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] tabular-nums">
+                    <dt className="text-slate-500">Invoiced so far</dt>
+                    <dd className="text-right font-semibold">{formatINR(settlementSummary.invoiced)}</dd>
+                    <dt className="text-slate-500">Settled</dt>
+                    <dd className="text-right font-semibold text-emerald-600 dark:text-emerald-400">{formatINR(settlementSummary.settled)}</dd>
+                    <dt className="text-slate-500">Owed on invoices</dt>
+                    <dd className="text-right font-semibold text-amber-600 dark:text-amber-400">{formatINR(settlementSummary.invoiceBalance)}</dd>
+                    <dt className="text-slate-500">Yet to invoice</dt>
+                    <dd className="text-right font-semibold">{formatINR(settlementSummary.yetToInvoice)}</dd>
+                  </dl>
+                )}
               </div>
             )}
 
@@ -562,11 +601,16 @@ export function InvoiceUploadPanel({
                     <th className="py-2 px-3 font-bold">Site</th>
                     <th className="py-2 px-3 font-bold">Date</th>
                     <th className="py-2 px-3 font-bold text-right">Amount</th>
+                    <th className="py-2 px-3 font-bold text-right">Settled</th>
+                    <th className="py-2 px-3 font-bold text-right">Balance</th>
+                    <th className="py-2 px-3 font-bold">Status</th>
                     <th className="py-2 pl-3 font-bold text-right">Attachments</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/50">
-                  {allInvoices.map((inv) => (
+                  {allInvoices.map((inv) => {
+                    const settlement = invoiceSettlement(inv, allPayments);
+                    return (
                     <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-[#162744]/40">
                       <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100">
                         {inv.invoice_number}
@@ -585,6 +629,25 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">
                         {formatINR(inv.amount)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {formatINR(settlement.settled)}
+                      </td>
+                      <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
+                        {formatINR(settlement.balance)}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${
+                            settlement.status === 'Paid'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                              : settlement.status === 'Partially Paid'
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                          }`}
+                        >
+                          {settlement.status}
+                        </span>
                       </td>
                       <td className="py-2.5 pl-3 text-right">
                         {inv.files && inv.files.length > 0 ? (
@@ -606,7 +669,8 @@ export function InvoiceUploadPanel({
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

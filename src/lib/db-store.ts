@@ -15,6 +15,9 @@ import {
   PaymentMode,
   UserRole,
   Challan,
+  GRNAttachments,
+  AttachmentTimestamps,
+  GRNDiscrepancy,
   Invoice,
   PurchaseReturn,
   PORevision,
@@ -49,6 +52,29 @@ import {
   DEMO_USERS,
 } from './seed-data';
 import { offlineSyncManager } from './offline-sync';
+import {
+  allocateAdvance,
+  allocateCredit,
+  computeGrnValue,
+  computeThreeWayMatch,
+  findPOLine,
+  invoiceSettlement,
+  outstandingAmountOf,
+  poDeliveryMatrix,
+  poReceiptStatus,
+  type DeliveryMatrixLine,
+} from './finance';
+import { missingRequiredGrnPhotos } from './grn-rules';
+import { isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
+import { todayDateKey } from './utils';
+import { renameLegacySiteNames } from './legacy-site-names';
+
+function normaliseName(name: string): string {
+  return name.toLowerCase().replace(/\b(sir|ji)\b/g, '').replace(/[^a-z0-9]/g, '');
+}
+
+/** Fallback when no company-level re-approval threshold is configured. */
+export const DEFAULT_REAPPROVAL_THRESHOLD_PCT = 10;
 
 const STORAGE_KEYS = {
   SITES: 'siteprocure_sites',
@@ -137,6 +163,7 @@ class DatabaseStore {
           STORAGE_KEYS.USERS,
           DEMO_USERS.map((u) => ({ ...u, pin: u.pin || '1234', account_status: 'Approved' as const }))
         );
+        this.migrateLegacySiteNames();
         // Ensure live Admin Karan is present and remove legacy demo accounts
         const liveDemoIds = new Set(DEMO_USERS.map((u) => u.id));
         this.users = this.users.filter(
@@ -232,6 +259,28 @@ class DatabaseStore {
         }
       });
     }
+  }
+
+  /** Renames site names saved by older seed data so every record uses the site-list name. */
+  private migrateLegacySiteNames(): void {
+    const collections: [string, unknown[], (records: never[]) => void][] = [
+      [STORAGE_KEYS.REQUIREMENTS, this.requirements, (r) => (this.requirements = r as unknown as typeof this.requirements)],
+      [STORAGE_KEYS.POS, this.pos, (r) => (this.pos = r as unknown as typeof this.pos)],
+      [STORAGE_KEYS.GRNS, this.grns, (r) => (this.grns = r as unknown as typeof this.grns)],
+      [STORAGE_KEYS.PAYMENTS, this.payments, (r) => (this.payments = r as unknown as typeof this.payments)],
+      [STORAGE_KEYS.ADVANCE, this.advancePayments, (r) => (this.advancePayments = r as unknown as typeof this.advancePayments)],
+      [STORAGE_KEYS.STOCK, this.stockLedger, (r) => (this.stockLedger = r as unknown as typeof this.stockLedger)],
+      [STORAGE_KEYS.DIESEL, this.dieselLogs, (r) => (this.dieselLogs = r as unknown as typeof this.dieselLogs)],
+      [STORAGE_KEYS.CHALLANS, this.challans, (r) => (this.challans = r as unknown as typeof this.challans)],
+      [STORAGE_KEYS.INVOICES, this.invoices, (r) => (this.invoices = r as unknown as typeof this.invoices)],
+      [STORAGE_KEYS.RETURNS, this.purchaseReturns, (r) => (this.purchaseReturns = r as unknown as typeof this.purchaseReturns)],
+    ];
+    collections.forEach(([key, records, assign]) => {
+      const result = renameLegacySiteNames(records as object[]);
+      if (!result.changed) return;
+      assign(result.records as never[]);
+      this.save(key, result.records);
+    });
   }
 
   private load<T>(key: string, defaults: T): T {
@@ -513,6 +562,31 @@ class DatabaseStore {
     this.notificationListeners.forEach((listener) => listener(payload));
   }
 
+  /** Ids of the approved Purchase Associates working under a head; undefined when none are assigned (notify all). */
+  private associateIdsFor(headName: string | undefined): string[] | undefined {
+    if (!headName) return undefined;
+    const key = normaliseName(headName);
+    const assigned = this.users.filter(
+      (u) =>
+        u.role === 'purchaser' &&
+        (u.account_status || 'Approved') === 'Approved' &&
+        u.reports_to_head_name &&
+        normaliseName(u.reports_to_head_name) === key
+    );
+    return assigned.length > 0 ? assigned.map((u) => u.id) : undefined;
+  }
+
+  /** Ids of the approved Site Engineers whose sites include the given site; undefined when none are found. */
+  private siteEngineerIdsFor(siteId: string): string[] | undefined {
+    const engineers = this.users.filter(
+      (u) =>
+        u.role === 'site_engineer' &&
+        (u.account_status || 'Approved') === 'Approved' &&
+        isSiteVisibleToUser(siteId, u)
+    );
+    return engineers.length > 0 ? engineers.map((u) => u.id) : undefined;
+  }
+
   public getResponsiblePurchaseHead(category?: string): string | undefined {
     this.init();
     if (!category) return undefined;
@@ -788,8 +862,10 @@ class DatabaseStore {
     newStatus: RequirementStatus,
     comment?: string,
     actorName: string = 'Yogesh Sir',
-    actorRole: UserRole = 'purchase_head'
+    actorRole: UserRole = 'purchase_head',
+    confirmedWithDirector?: { id: string; name: string }
   ): SiteRequirement | undefined {
+    this.init();
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
 
@@ -801,11 +877,36 @@ class DatabaseStore {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
+    // A Purchase Head acts only on requirements for the materials they are responsible for.
+    if (actorRole === 'purchase_head') {
+      const actorUser = this.users.find(
+        (u) => u.role === 'purchase_head' && normaliseName(u.name) === normaliseName(actorName)
+      );
+      if (actorUser && !isRequirementVisibleToUser(req, actorUser, this.users)) {
+        throw new Error('You can only act on requirements for the materials you are responsible for.');
+      }
+    }
+
+    // A Purchase Head approves on behalf of a director, so the approval must name who was consulted.
+    let consultedDirector: UserProfile | undefined;
+    if (newStatus === 'Approved' && actorRole === 'purchase_head') {
+      consultedDirector = this.users.find(
+        (u) => u.id === confirmedWithDirector?.id && u.role === 'director' && (u.account_status || 'Approved') === 'Approved'
+      );
+      if (!consultedDirector) {
+        throw new Error('Select the director who confirmed this approval before approving the requirement.');
+      }
+    }
+
     const oldStatus = req.status;
     req.status = newStatus;
     req.approval_comment = comment || req.approval_comment;
     req.reviewed_by = actorName;
     req.reviewed_at = new Date().toISOString();
+    if (consultedDirector) {
+      req.confirmed_with_director_id = consultedDirector.id;
+      req.confirmed_with_director_name = consultedDirector.name;
+    }
     req.updated_at = new Date().toISOString();
 
     this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
@@ -823,11 +924,25 @@ class DatabaseStore {
     });
 
     if (newStatus === 'Approved') {
+      // Tell the Purchase Associates who work under this head (or all of them if none are assigned),
+      // and let the requesting Site Engineer know it was approved.
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Requirement Approved: ${req.id}`,
-        message: `${req.item_category} approved by ${actorName}. Ready for PO creation.`,
+        message: `${req.item_category} approved by ${actorName}${
+          consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
+        }. Ready for PO creation.`,
         data: req,
+        targetRoles: ['purchaser'],
+        targetUserIds: this.associateIdsFor(actorName),
+      });
+      this.broadcastNotification({
+        type: 'REQUIREMENT_APPROVED',
+        title: `Your requirement ${req.id} was approved`,
+        message: `${req.item_category} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
+        data: req,
+        targetRoles: ['site_engineer'],
+        targetUserIds: [req.requested_by_id],
       });
     }
 
@@ -957,7 +1072,7 @@ class DatabaseStore {
               item_name: item.item_name,
               rate: item.rate,
               unit: item.unit,
-              date: new Date().toISOString().split('T')[0],
+              date: todayDateKey(),
             },
             ...vendor.last_rates.slice(0, 4),
           ];
@@ -1103,13 +1218,13 @@ class DatabaseStore {
     this.grns = [newGRN, ...this.grns];
     this.save(STORAGE_KEYS.GRNS, this.grns);
 
-    // Update parent PO status to Partially Received or Received
+    // Update parent PO status from what has been received on each of its lines
     const po = this.pos.find((p) => p.id === newGRN.po_id || p.po_number === newGRN.po_number);
     if (po) {
-      if (newGRN.balance_remaining <= 0) {
-        po.status = 'Received';
-      } else {
-        po.status = 'Partially Received';
+      const receiptStatus = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns));
+      if (receiptStatus) {
+        po.status = receiptStatus;
+        po.updated_at = new Date().toISOString();
       }
       this.save(STORAGE_KEYS.POS, this.pos);
     }
@@ -1120,22 +1235,31 @@ class DatabaseStore {
     );
     if (stock) {
       stock.received_qty += newGRN.qty_received;
-      stock.updated_at = new Date().toISOString();
+      this.recomputeClosingStock(stock);
       this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     }
 
-    // Check if Payment Task should be generated for Purchaser
-    const existingPayment = this.payments.find((p) => p.po_id === newGRN.po_id);
-    if (po && !existingPayment) {
-      const estimatedValue = (po.grand_total / po.items[0]?.quantity || 1) * newGRN.qty_received;
-      const match = {
-        po_amount: po.grand_total,
-        grn_calculated_value: Math.round(estimatedValue),
-        bill_amount: Math.round(estimatedValue),
-        is_matched: true,
-        variance_percentage: 0.0,
-        warnings: [] as string[],
-      };
+    // Every lot generates its own payment task, priced against its own PO line.
+    if (po) {
+      const { value: lotValue, matched: poLineFound } = computeGrnValue(po, newGRN.item_name, newGRN.qty_received);
+      const advanceApplied = allocateAdvance({
+        advanceTotal: po.advance_amount_paid,
+        alreadyApplied: this.payments
+          .filter((p) => p.po_id === po.id)
+          .reduce((sum, p) => sum + (p.advance_adjusted || 0), 0),
+        lotValue,
+      });
+      const invoice = this.takeUnbilledInvoice(po.id);
+      const match = computeThreeWayMatch({
+        poAmount: po.grand_total,
+        grnValue: lotValue,
+        billAmount: invoice?.amount,
+      });
+      if (!poLineFound) {
+        match.warnings.push(`"${newGRN.item_name}" is not a line on ${po.po_number}; delivered value could not be priced`);
+      }
+      const netPayable = lotValue - advanceApplied;
+      const vendor = this.vendors.find((v) => v.id === po.vendor_id);
 
       const payCount = this.payments.length + 89;
       const payId = `PAY-2026-${String(payCount).padStart(4, '0')}`;
@@ -1148,19 +1272,19 @@ class DatabaseStore {
         site_name: newGRN.site_name,
         vendor_id: po.vendor_id,
         vendor_name: po.vendor_name,
-        vendor_bank_account: '50200012345678',
-        vendor_ifsc: 'HDFC0000123',
+        vendor_bank_account: vendor?.account_number,
+        vendor_ifsc: vendor?.ifsc,
         po_value: po.grand_total,
-        advance_adjusted: po.advance_amount_paid,
-        net_payable: Math.max(0, estimatedValue - po.advance_amount_paid),
+        advance_adjusted: advanceApplied,
+        net_payable: netPayable,
         grn_quantity_verified: newGRN.qty_received,
-        bill_number: `INV-${newGRN.vehicle_number.replace(/[^a-zA-Z0-9]/g, '')}`,
-        bill_amount: Math.round(estimatedValue),
+        bill_number: invoice?.invoice_number ?? `INV-${newGRN.vehicle_number.replace(/[^a-zA-Z0-9]/g, '')}`,
+        bill_amount: invoice?.amount ?? 0,
         bill_photo_url: newGRN.attachments.bill,
         three_way_match: match,
         status: 'Pending',
         approval_requested_at: new Date().toISOString(),
-        amount_to_pay: Math.max(0, estimatedValue - po.advance_amount_paid),
+        amount_to_pay: netPayable,
         amount_paid: 0,
         is_partial: newGRN.balance_remaining > 0,
         created_at: new Date().toISOString(),
@@ -1255,7 +1379,7 @@ class DatabaseStore {
     const linkedPO = this.pos.find((p) => p.id === payment.po_id);
     if (linkedPO?.requires_director_reapproval) {
       throw new Error(
-        `PO ${linkedPO.po_number} exceeded the 10% revision threshold and requires Director Re-Approval before payment release.`
+        `PO ${linkedPO.po_number} exceeded the revision re-approval threshold and requires Director Re-Approval before payment release.`
       );
     }
 
@@ -1279,7 +1403,7 @@ class DatabaseStore {
     payment.reference_number = utr;
     payment.payment_proof_url = proofUrl;
     payment.paid_by = paidBy;
-    payment.payment_date = new Date().toISOString().split('T')[0];
+    payment.payment_date = todayDateKey();
     payment.is_partial = isPartial;
     if (remarks) payment.remarks = remarks;
     payment.updated_at = new Date().toISOString();
@@ -1292,6 +1416,7 @@ class DatabaseStore {
     }
 
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    this.syncInvoiceSettlement(payment.po_id);
 
     this.logAudit({
       entity_type: 'payment',
@@ -1329,7 +1454,7 @@ class DatabaseStore {
     payment.utr_number = details.utr;
     payment.payment_proof_url = details.proofUrl;
     payment.paid_by = details.paidBy;
-    payment.payment_date = new Date().toISOString().split('T')[0];
+    payment.payment_date = todayDateKey();
     payment.remarks = details.remarks || payment.remarks;
     payment.updated_at = new Date().toISOString();
 
@@ -1359,6 +1484,12 @@ class DatabaseStore {
   }
 
   // --- Stock & Diesel ---
+  /** Keeps the ledger identity Opening + Received - Issued = Closing true after any movement. */
+  private recomputeClosingStock(stock: StockLedgerEntry): void {
+    stock.closing_stock = stock.opening_stock + stock.received_qty - stock.issued_qty;
+    stock.updated_at = new Date().toISOString();
+  }
+
   public getStockLedger(siteId?: string): StockLedgerEntry[] {
     this.init();
     if (!siteId || siteId === 'all') return this.stockLedger;
@@ -1386,7 +1517,7 @@ class DatabaseStore {
     );
     if (dieselStock) {
       dieselStock.issued_qty += entry.litres_filled;
-      dieselStock.updated_at = new Date().toISOString();
+      this.recomputeClosingStock(dieselStock);
       this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     }
 
@@ -1412,89 +1543,46 @@ class DatabaseStore {
     actorRole: UserRole
   ): Challan {
     this.init();
+
+    // A challan cannot send more than is still outstanding on its PO (the Director may override).
+    const orderPO = entry.po_id ? this.pos.find((p) => p.id === entry.po_id) : undefined;
+    if (orderPO && actorRole !== 'director') {
+      const before = poDeliveryMatrix(orderPO, this.challans, this.grns);
+      const after = poDeliveryMatrix(
+        orderPO,
+        [...this.challans, { po_id: orderPO.id, status: 'Dispatched', lines: entry.lines }],
+        this.grns
+      );
+      const over = after.find((row, i) => row.sent > row.ordered + 1e-9 && row.sent > before[i].sent + 1e-9);
+      if (over) {
+        throw new Error(
+          `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${before[after.indexOf(over)].outstandingToSend} ${over.unit} left to send.`
+        );
+      }
+    }
+
     const id = `CHAL-${Date.now()}`;
+    // A new challan is on its way: the Site Engineer receives it at site (see receiveChallan), and only
+    // that receipt updates the GRNs, stock, PO status and payments.
     const newChallan: Challan = {
       id,
       ...entry,
+      status: entry.status ?? 'Dispatched',
       created_at: new Date().toISOString(),
     };
 
     this.challans = [newChallan, ...this.challans];
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
 
-    // For REQ -> CHALLAN -> GRN (in-house store dispatch without PO), auto-create GRN for Site Engineer validation
-    if (entry.requirement_id && !entry.po_id && entry.lines.length > 0) {
-      const primaryLine = entry.lines[0];
-      const grnId = `GRN-2026-${String(this.grns.length + 105).padStart(4, '0')}`;
-      const qtyReceived = primaryLine.qty_sent_site || entry.actual_qty;
-      const qtyOrdered = primaryLine.qty_required_po || qtyReceived;
-      const newGRN: GoodsReceiptNote = {
-        id: grnId,
-        po_id: 'IN-HOUSE-STORE',
-        po_number: 'IN-HOUSE-STORE',
-        requirement_id: entry.requirement_id,
-        site_id: entry.site_to_id,
-        site_name: entry.site_to_name,
-        item_name: primaryLine.item_name,
-        unit: 'Nos',
-        lot_number: 1,
-        vehicle_number: entry.vehicle_number,
-        qty_ordered: qtyOrdered,
-        qty_received: qtyReceived,
-        cumulative_received_so_far: qtyReceived,
-        balance_remaining: Math.max(0, qtyOrdered - qtyReceived),
-        discrepancy_flag: qtyReceived < qtyOrdered ? 'short' : qtyReceived > qtyOrdered ? 'excess' : 'exact',
-        attachments: entry.attachments,
-        attachment_timestamps: entry.attachment_timestamps || {},
-        remarks: entry.remarks || `In-house store dispatch (${newChallan.challan_number})`,
-        received_by_name: actorName,
-        received_by_id: actorRole,
-        site_validation_status: 'Pending',
-        created_at: new Date().toISOString(),
-      };
-      this.grns = [newGRN, ...this.grns];
-      this.save(STORAGE_KEYS.GRNS, this.grns);
-    }
-
-    // Update PO status based on lot delivery running totals
-    const targetPO = this.pos.find((p) => p.id === entry.po_id);
-    if (targetPO) {
-      // Calculate cumulative sent for this PO across all challans
-      const allChallansForPO = this.challans.filter((c) => c.po_id === targetPO.id);
-      let totalRequired = 0;
-      let totalSent = 0;
-
-      targetPO.items.forEach((item) => {
-        totalRequired += item.quantity;
-      });
-
-      allChallansForPO.forEach((c) => {
-        c.lines.forEach((l) => {
-          totalSent += l.qty_sent_site;
-        });
-      });
-
-      if (totalSent >= totalRequired) {
-        targetPO.status = 'Received';
-      } else if (totalSent > 0) {
-        targetPO.status = 'Partially Received';
-      }
-      targetPO.updated_at = new Date().toISOString();
-      this.save(STORAGE_KEYS.POS, this.pos);
-    }
-
-    // Update Stock Ledger for site
-    entry.lines.forEach((line) => {
-      const stock = this.stockLedger.find(
-        (s) => s.site_id === entry.site_to_id && s.item_name.toLowerCase().includes(line.item_name.toLowerCase())
-      );
-      if (stock) {
-        stock.received_qty += line.qty_sent_site;
-        stock.closing_stock = stock.opening_stock + stock.received_qty - stock.issued_qty;
-        stock.updated_at = new Date().toISOString();
-      }
+    // Tell the Site Engineers of the destination site that a delivery is on its way.
+    this.broadcastNotification({
+      type: 'GRN_CREATED',
+      title: `Challan dispatched: ${newChallan.challan_number}`,
+      message: `${newChallan.lines.length} line(s) on vehicle ${newChallan.vehicle_number} for ${newChallan.site_to_name}. Verify and receive it at site.`,
+      data: newChallan,
+      targetRoles: ['site_engineer'],
+      targetUserIds: this.siteEngineerIdsFor(newChallan.site_to_id),
     });
-    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
 
     // Audit log
     this.logAudit({
@@ -1509,6 +1597,227 @@ class DatabaseStore {
 
     this.notify();
     return newChallan;
+  }
+
+  /** Only the Site Engineer of the destination site (or the Director) may receive or reject a challan. */
+  private assertCanReceiveAtSite(challan: Challan, userId: string): void {
+    const user = this.users.find((u) => u.id === userId);
+    if (!user || user.role === 'director') return;
+    if (user.role !== 'site_engineer') {
+      throw new Error('Only the Site Engineer of the destination site can receive a challan.');
+    }
+    if (!isSiteVisibleToUser(challan.site_to_id, user)) {
+      throw new Error(`You are not assigned to this site (${challan.site_to_name}), so you cannot receive this challan.`);
+    }
+  }
+
+  /**
+   * The Site Engineer refuses a dispatched challan (wrong material, damaged lot, wrong site). Nothing is
+   * received, and the quantity goes back to being outstanding on the PO so it can be sent again.
+   */
+  public rejectChallan(
+    challanId: string,
+    input: { reason: string; rejectedById: string; rejectedByName: string; actorRole?: UserRole }
+  ): Challan {
+    this.init();
+    const challan = this.challans.find((c) => c.id === challanId);
+    if (!challan) throw new Error('Challan not found.');
+    if (challan.status !== 'Dispatched') throw new Error('This challan has already been received or rejected.');
+    this.assertCanReceiveAtSite(challan, input.rejectedById);
+    if (!input.reason.trim()) throw new Error('Enter the reason for rejecting this challan.');
+
+    const now = new Date().toISOString();
+    challan.status = 'Rejected';
+    challan.rejection_reason = input.reason.trim();
+    challan.rejected_at = now;
+    challan.received_by_name = input.rejectedByName;
+    this.save(STORAGE_KEYS.CHALLANS, this.challans);
+
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: challan.id,
+      action: 'CHALLAN_REJECTED',
+      actor_id: input.rejectedById,
+      actor_name: input.rejectedByName,
+      actor_role: input.actorRole ?? 'site_engineer',
+      comment: `Challan ${challan.challan_number} rejected at ${challan.site_to_name}: ${challan.rejection_reason}`,
+    });
+
+    const po = this.pos.find((p) => p.id === challan.po_id);
+    const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
+    const headName = this.getResponsiblePurchaseHead(
+      linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
+    );
+    const message = `${challan.rejection_reason} (rejected by ${input.rejectedByName} at ${challan.site_to_name}). The quantity is outstanding again.`;
+    this.broadcastNotification({
+      type: 'GRN_CREATED',
+      title: `Challan rejected: ${challan.challan_number}`,
+      message,
+      data: challan,
+      targetRoles: ['purchase_head'],
+      targetNames: headName ? [headName] : undefined,
+    });
+    this.broadcastNotification({
+      type: 'GRN_CREATED',
+      title: `Challan rejected: ${challan.challan_number}`,
+      message,
+      data: challan,
+      targetRoles: ['purchaser'],
+      targetUserIds: this.associateIdsFor(headName),
+    });
+
+    this.notify();
+    return challan;
+  }
+
+  /** Sent / received / outstanding quantities for every line of a PO, across all its challans. */
+  public getPODeliveryMatrix(poId: string): DeliveryMatrixLine[] {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    return po ? poDeliveryMatrix(po, this.challans, this.grns) : [];
+  }
+
+  /**
+   * The Site Engineer's receipt of a dispatched challan: confirms the quantity that arrived for each line
+   * (with the mandatory photos), records one GRN per line received, and closes the challan. Stock, PO status
+   * and payment tasks follow from those GRNs.
+   */
+  public receiveChallan(
+    challanId: string,
+    input: {
+      lines: { line_id: string; qty_received: number }[];
+      attachments: GRNAttachments;
+      attachment_timestamps?: AttachmentTimestamps;
+      remarks?: string;
+      receivedById: string;
+      receivedByName: string;
+      actorRole?: UserRole;
+    }
+  ): { challan: Challan; grns: GoodsReceiptNote[] } {
+    this.init();
+    const challan = this.challans.find((c) => c.id === challanId);
+    if (!challan) throw new Error('Challan not found.');
+    if (challan.status !== 'Dispatched') throw new Error('This challan has already been received.');
+
+    this.assertCanReceiveAtSite(challan, input.receivedById);
+
+    const missingPhotos = missingRequiredGrnPhotos(input.attachments);
+    if (missingPhotos.length > 0) {
+      throw new Error(`Upload the required photos before receiving: ${missingPhotos.join(', ')}.`);
+    }
+
+    const receivedByLine = new Map<string, number>();
+    for (const line of challan.lines) {
+      const entered = input.lines.find((l) => l.line_id === line.id)?.qty_received;
+      if (entered === undefined || !Number.isFinite(entered) || entered < 0) {
+        throw new Error('Enter the received quantity (zero or more) for every challan line.');
+      }
+      receivedByLine.set(line.id, entered);
+    }
+
+    const actorRole = input.actorRole ?? 'site_engineer';
+    const now = new Date().toISOString();
+    const po = this.pos.find((p) => p.id === challan.po_id);
+    const grns: GoodsReceiptNote[] = [];
+
+    challan.lines.forEach((line) => {
+      const qtyReceived = receivedByLine.get(line.id) ?? 0;
+      line.qty_received_site = qtyReceived;
+      if (qtyReceived <= 0) return;
+
+      const poLine = po ? findPOLine(po.items, line.item_name) : undefined;
+      const matrixLine = po ? poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
+      const ordered = poLine?.quantity ?? line.qty_required_po;
+      const receivedBefore = matrixLine?.received ?? 0;
+      const poRef = challan.po_id || 'IN-HOUSE-STORE';
+      const lotNumber = this.grns.filter((g) => g.po_id === poRef && g.item_name === line.item_name).length + 1;
+      const difference = qtyReceived - line.qty_sent_site;
+      const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
+
+      grns.push(
+        this.createGRN(
+          {
+            po_id: poRef,
+            po_number: challan.po_number || poRef,
+            requirement_id: challan.requirement_id,
+            site_id: challan.site_to_id,
+            site_name: challan.site_to_name,
+            item_name: line.item_name,
+            unit: poLine?.unit ?? 'Nos',
+            lot_number: lotNumber,
+            challan_id: challan.id,
+            vehicle_number: challan.vehicle_number,
+            qty_ordered: ordered,
+            qty_received: qtyReceived,
+            cumulative_received_so_far: receivedBefore + qtyReceived,
+            balance_remaining: ordered - (receivedBefore + qtyReceived),
+            discrepancy_flag: flag,
+            discrepancy_notes:
+              flag === 'exact'
+                ? `Received in full against challan ${challan.challan_number}.`
+                : `${flag === 'short' ? 'Short' : 'Excess'} against challan ${challan.challan_number}: sent ${line.qty_sent_site}, received ${qtyReceived}.`,
+            attachments: input.attachments,
+            attachment_timestamps: input.attachment_timestamps ?? {},
+            remarks: input.remarks,
+            received_by_name: input.receivedByName,
+            received_by_id: input.receivedById,
+            site_validation_status: 'Validated',
+            validated_by_name: input.receivedByName,
+            validated_at: now,
+          },
+          input.receivedByName,
+          actorRole
+        )
+      );
+    });
+
+    const hasDiscrepancy = challan.lines.some(
+      (line) => Math.abs((line.qty_received_site ?? 0) - line.qty_sent_site) >= 0.001
+    );
+    challan.status = hasDiscrepancy ? 'Discrepancy' : 'Received';
+    challan.received_at = now;
+    challan.received_by_name = input.receivedByName;
+    this.save(STORAGE_KEYS.CHALLANS, this.challans);
+
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: challan.id,
+      action: 'CHALLAN_RECEIVED',
+      actor_id: input.receivedById,
+      actor_name: input.receivedByName,
+      actor_role: actorRole,
+      comment: `Challan ${challan.challan_number} received at ${challan.site_to_name}${
+        hasDiscrepancy ? ' with a quantity discrepancy' : ' in full'
+      }.`,
+    });
+
+    // Tell the Purchase Head responsible for the material and their associates that the goods have arrived.
+    const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
+    const headName = this.getResponsiblePurchaseHead(
+      linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
+    );
+    const receivedMessage = `${challan.lines.length} line(s) received at ${challan.site_to_name}${
+      hasDiscrepancy ? ' with a quantity discrepancy' : ''
+    }. Invoices can now be logged.`;
+    this.broadcastNotification({
+      type: 'GRN_CREATED',
+      title: `Challan received: ${challan.challan_number}`,
+      message: receivedMessage,
+      data: challan,
+      targetRoles: ['purchase_head'],
+      targetNames: headName ? [headName] : undefined,
+    });
+    this.broadcastNotification({
+      type: 'GRN_CREATED',
+      title: `Challan received: ${challan.challan_number}`,
+      message: receivedMessage,
+      data: challan,
+      targetRoles: ['purchaser'],
+      targetUserIds: this.associateIdsFor(headName),
+    });
+
+    this.notify();
+    return { challan, grns };
   }
 
   // --- Invoices ---
@@ -1538,6 +1847,7 @@ class DatabaseStore {
 
     this.invoices = [newInvoice, ...this.invoices];
     this.save(STORAGE_KEYS.INVOICES, this.invoices);
+    this.attachInvoiceToOldestUnbilledPayment(newInvoice);
 
     this.logAudit({
       entity_type: 'payment',
@@ -1551,6 +1861,52 @@ class DatabaseStore {
 
     this.notify();
     return newInvoice;
+  }
+
+  /** Re-derives Payment Ready / Partially Paid / Paid for every invoice of a PO from its payments. */
+  private syncInvoiceSettlement(poId: string): void {
+    const poPayments = this.payments.filter((p) => p.po_id === poId);
+    let changed = false;
+    this.invoices
+      .filter((inv) => inv.po_id === poId)
+      .forEach((inv) => {
+        const { status } = invoiceSettlement(inv, poPayments);
+        if (inv.status !== status) {
+          inv.status = status;
+          changed = true;
+        }
+      });
+    if (changed) this.save(STORAGE_KEYS.INVOICES, this.invoices);
+  }
+
+  /** Oldest invoice on the PO that no payment task has been billed with yet (invoices are stored newest first). */
+  private takeUnbilledInvoice(poId: string): Invoice | undefined {
+    const billedNumbers = new Set(
+      this.payments.filter((p) => p.po_id === poId && p.bill_amount > 0).map((p) => p.bill_number)
+    );
+    return [...this.invoices]
+      .reverse()
+      .find((inv) => inv.po_id === poId && !billedNumbers.has(inv.invoice_number));
+  }
+
+  /** Bills the oldest payment task on the PO that is still waiting for an invoice and re-runs its 3-way match. */
+  private attachInvoiceToOldestUnbilledPayment(invoice: Invoice): void {
+    const payment = [...this.payments]
+      .reverse()
+      .find((p) => p.po_id === invoice.po_id && !(p.bill_amount > 0));
+    if (!payment) return;
+
+    payment.bill_number = invoice.invoice_number;
+    payment.invoice_number = invoice.invoice_number;
+    payment.bill_amount = invoice.amount;
+    payment.three_way_match = computeThreeWayMatch({
+      poAmount: payment.three_way_match.po_amount,
+      grnValue: payment.three_way_match.grn_calculated_value,
+      billAmount: invoice.amount,
+    });
+    payment.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    this.syncInvoiceSettlement(invoice.po_id);
   }
 
   public updateInvoiceStatus(id: string, status: Invoice['status']) {
@@ -1585,6 +1941,28 @@ class DatabaseStore {
       created_at: new Date().toISOString(),
     };
 
+    // Apply the debit note to the PO's open payment tasks; any excess becomes a vendor receivable.
+    const openPayments = this.payments.filter(
+      (p) => p.po_id === entry.po_id && outstandingAmountOf(p) > 0
+    );
+    const { allocations, unapplied } = allocateCredit(
+      openPayments.map((p) => outstandingAmountOf(p)),
+      entry.debit_note_amount
+    );
+    openPayments.forEach((payment, index) => {
+      const credit = allocations[index];
+      if (!credit) return;
+      payment.net_payable = Math.max(0, payment.net_payable - credit);
+      payment.amount_to_pay = Math.max(0, payment.amount_to_pay - credit);
+      if (payment.balance_outstanding !== undefined) {
+        payment.balance_outstanding = Math.max(0, payment.balance_outstanding - credit);
+      }
+      payment.updated_at = new Date().toISOString();
+    });
+    this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    newReturn.credit_applied = entry.debit_note_amount - unapplied;
+    newReturn.credit_unapplied = unapplied;
+
     this.purchaseReturns = [newReturn, ...this.purchaseReturns];
     this.save(STORAGE_KEYS.RETURNS, this.purchaseReturns);
 
@@ -1595,19 +1973,10 @@ class DatabaseStore {
       );
       if (stock) {
         stock.received_qty = Math.max(0, stock.received_qty - line.qty_returned);
-        stock.closing_stock = stock.opening_stock + stock.received_qty - stock.issued_qty;
-        stock.updated_at = new Date().toISOString();
+        this.recomputeClosingStock(stock);
       }
     });
     this.save(STORAGE_KEYS.STOCK, this.stockLedger);
-
-    // Reduce payable on payments table if exists
-    const payment = this.payments.find((p) => p.po_id === entry.po_id);
-    if (payment) {
-      payment.net_payable = Math.max(0, payment.net_payable - entry.debit_note_amount);
-      payment.amount_to_pay = Math.max(0, payment.amount_to_pay - entry.debit_note_amount);
-      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
-    }
 
     this.logAudit({
       entity_type: 'po',
@@ -1665,7 +2034,8 @@ class DatabaseStore {
     reason: string,
     actorId: string,
     actorName: string,
-    actorRole: UserRole
+    actorRole: UserRole,
+    reapprovalThresholdPct: number = DEFAULT_REAPPROVAL_THRESHOLD_PCT
   ): PurchaseOrder {
     this.init();
     const poIndex = this.pos.findIndex((p) => p.id === poId);
@@ -1688,8 +2058,13 @@ class DatabaseStore {
 
     const previousTotal = oldPO.grand_total;
     const newTotal = updatedPO.grand_total || oldPO.grand_total;
-    const percentageIncrease = previousTotal > 0 ? ((newTotal - previousTotal) / previousTotal) * 100 : 0;
-    const requiresReapproval = percentageIncrease > 10;
+    // Measure against the last Director-approved total so repeated small bumps cannot creep past the
+    // threshold, and never clear a pending re-approval until the Director explicitly re-approves.
+    const approvedBaseline = oldPO.approved_grand_total ?? oldPO.grand_total;
+    const percentageIncrease =
+      approvedBaseline > 0 ? ((newTotal - approvedBaseline) / approvedBaseline) * 100 : 0;
+    const requiresReapproval =
+      Boolean(oldPO.requires_director_reapproval) || percentageIncrease > reapprovalThresholdPct;
 
     const revision: PORevision = {
       id: `rev-${Date.now()}`,
@@ -1714,6 +2089,7 @@ class DatabaseStore {
       ...updatedPO,
       revision_number: revNo,
       revisions: [revision, ...(oldPO.revisions || [])],
+      approved_grand_total: approvedBaseline,
       requires_director_reapproval: requiresReapproval,
       updated_at: new Date().toISOString(),
     };
@@ -1746,6 +2122,7 @@ class DatabaseStore {
 
     const updated: PurchaseOrder = {
       ...this.pos[poIndex],
+      approved_grand_total: this.pos[poIndex].grand_total,
       requires_director_reapproval: false,
       updated_at: new Date().toISOString(),
     };

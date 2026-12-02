@@ -684,6 +684,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
     try {
       if (!offlineSyncManager.isOnline()) {
+        // Create the requirement locally right away and queue only the remote sync.
+        dbStore.createRequirement({ ...payload, is_offline_pending: true }, currentUser.role);
         offlineSyncManager.enqueue('CREATE_REQUIREMENT', payload);
         playChime('success');
         setIsSuccess(true);

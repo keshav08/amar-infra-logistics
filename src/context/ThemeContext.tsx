@@ -15,14 +15,14 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 const THEME_STORAGE_KEY = 'siteprocure_theme';
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Industrial theme defaults to dark for high contrast construction visibility
-  const [theme, setThemeState] = useState<Theme>('dark');
+  // Light is the default everywhere; dark applies only after the user opts in via a toggle.
+  const [theme, setThemeState] = useState<Theme>('light');
 
   useEffect(() => {
     const t = setTimeout(() => {
       try {
         const stored = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-        const initialTheme: Theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+        const initialTheme: Theme = stored === 'light' || stored === 'dark' ? stored : 'light';
         setThemeState(initialTheme);
         const root = document.documentElement;
         if (initialTheme === 'dark') {
@@ -31,7 +31,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           root.classList.remove('dark');
         }
       } catch {
-        document.documentElement.classList.add('dark');
+        document.documentElement.classList.remove('dark');
       }
     }, 0);
     return () => clearTimeout(t);

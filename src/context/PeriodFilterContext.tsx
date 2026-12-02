@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { toLocalDateKey } from '@/lib/utils';
 
 export type PeriodPreset =
   | 'today'
@@ -197,12 +198,8 @@ export function PeriodFilterProvider({ children }: { children: React.ReactNode }
   const isDateInRange = useCallback(
     (dateString?: string): boolean => {
       if (!dateString) return true;
-      try {
-        const dStr = dateString.substring(0, 10);
-        return dStr >= range.from && dStr <= range.to;
-      } catch {
-        return true;
-      }
+      const dayKey = toLocalDateKey(dateString);
+      return dayKey !== '' && dayKey >= range.from && dayKey <= range.to;
     },
     [range.from, range.to]
   );

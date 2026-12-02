@@ -1,0 +1,450 @@
+import type {
+  GoodsReceiptNote,
+  POLineItem,
+  PaymentRecord,
+  PurchaseOrder,
+  ThreeWayMatchResult,
+} from '@/types';
+import { toLocalDateKey } from './utils';
+
+/** Allowed difference between the vendor bill and the delivered (GRN) value, in percent. */
+export const THREE_WAY_MATCH_TOLERANCE_PCT = 2;
+
+type PriceablePO = Pick<PurchaseOrder, 'items' | 'grand_total'>;
+
+function normalise(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** Finds the PO line a received item belongs to: exact name, then the only line, then a partial name match. */
+export function findPOLine(items: POLineItem[], itemName: string): POLineItem | undefined {
+  const wanted = normalise(itemName);
+  const exact = items.find((it) => normalise(it.item_name) === wanted);
+  if (exact) return exact;
+  if (items.length === 1) return items[0];
+  return items.find((it) => {
+    const candidate = normalise(it.item_name);
+    return candidate.includes(wanted) || wanted.includes(candidate);
+  });
+}
+
+/**
+ * Values a goods receipt against its own PO line: qty × rate × (1 + GST) plus the share of the line's
+ * freight that the received quantity represents.
+ *
+ * Returns `matched: false` (value 0) when the item cannot be tied to a PO line, so callers can flag it
+ * instead of silently pricing it against an unrelated line.
+ */
+export function computeGrnValue(
+  po: PriceablePO,
+  itemName: string,
+  qtyReceived: number
+): { value: number; matched: boolean } {
+  const poLine = findPOLine(po.items, itemName);
+  if (!poLine) return { value: 0, matched: false };
+
+  const taxedValue = qtyReceived * poLine.rate * (1 + poLine.gst_percent / 100);
+  const proratedFreight =
+    poLine.quantity > 0 ? ((poLine.freight_amount || 0) * qtyReceived) / poLine.quantity : 0;
+  return { value: Math.round(taxedValue + proratedFreight), matched: true };
+}
+
+interface ThreeWayMatchInput {
+  poAmount: number;
+  grnValue: number;
+  /** Vendor invoice amount; omit (or 0) while the invoice has not been received. */
+  billAmount?: number;
+  tolerancePct?: number;
+}
+
+/** Compares delivered value with the vendor bill and reports the variance against the tolerance. */
+export function computeThreeWayMatch({
+  poAmount,
+  grnValue,
+  billAmount,
+  tolerancePct = THREE_WAY_MATCH_TOLERANCE_PCT,
+}: ThreeWayMatchInput): ThreeWayMatchResult {
+  if (!billAmount || billAmount <= 0) {
+    return {
+      po_amount: poAmount,
+      grn_calculated_value: grnValue,
+      bill_amount: 0,
+      is_matched: false,
+      variance_percentage: 0,
+      warnings: ['Vendor invoice not received yet'],
+    };
+  }
+
+  const rawVariance = grnValue > 0 ? ((billAmount - grnValue) / grnValue) * 100 : 100;
+  const variancePct = Math.round(rawVariance * 100) / 100;
+  const warnings: string[] = [];
+  if (variancePct > tolerancePct) {
+    warnings.push(`Vendor bill exceeds delivered value by ${variancePct}%`);
+  } else if (variancePct < -tolerancePct) {
+    warnings.push(`Vendor bill is ${Math.abs(variancePct)}% below delivered value`);
+  }
+
+  return {
+    po_amount: poAmount,
+    grn_calculated_value: grnValue,
+    bill_amount: billAmount,
+    is_matched: Math.abs(variancePct) <= tolerancePct,
+    variance_percentage: variancePct,
+    warnings,
+  };
+}
+
+/** How much of the PO advance can be deducted from this lot: what is left, capped at the lot value. */
+export function allocateAdvance({
+  advanceTotal,
+  alreadyApplied,
+  lotValue,
+}: {
+  advanceTotal: number | undefined;
+  alreadyApplied: number;
+  lotValue: number;
+}): number {
+  const remaining = Math.max(0, (advanceTotal ?? 0) - alreadyApplied);
+  return Math.max(0, Math.min(remaining, lotValue));
+}
+
+type PaymentAmounts = Pick<PaymentRecord, 'status' | 'amount_to_pay' | 'amount_paid'> &
+  Partial<Pick<PaymentRecord, 'paid_amount' | 'balance_outstanding'>>;
+
+/** Cash already disbursed against a payment task (full or partial). */
+export function paidAmountOf(payment: PaymentAmounts): number {
+  if (payment.status === 'Paid') return payment.paid_amount || payment.amount_paid || payment.amount_to_pay;
+  if (payment.status === 'Partially Paid') return payment.paid_amount ?? payment.amount_paid ?? 0;
+  return 0;
+}
+
+/** Amount still owed on a payment task; Pending, Approved and Partially Paid bills are all open. */
+export function outstandingAmountOf(payment: PaymentAmounts): number {
+  const isOpen =
+    payment.status === 'Pending' || payment.status === 'Approved' || payment.status === 'Partially Paid';
+  if (!isOpen) return 0;
+  const balance = payment.balance_outstanding ?? payment.amount_to_pay - (payment.amount_paid || 0);
+  return Math.max(0, balance);
+}
+
+/**
+ * Resolves the single material category an item is reported under, so one line is never counted twice.
+ * Both spellings of bitumen map to one category; a name hint is used only when the item has no category.
+ */
+export function resolveMaterialCategory(item: { category?: string; item_name: string }): string {
+  const category = item.category?.trim();
+  if (category) {
+    return /bitumen|bitumin/i.test(category) ? 'Bitumen' : category;
+  }
+  return /\btmt\b/i.test(item.item_name) ? 'Steel' : 'Miscellaneous';
+}
+
+/** Value of what has actually been received against a PO, from its GRNs rather than an assumed share. */
+export function deliveredValueOfPO(
+  po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'>,
+  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[]
+): number {
+  if (po.status === 'Received') return po.grand_total;
+  if (po.status !== 'Partially Received') return 0;
+
+  const receivedValue = grns
+    .filter((grn) => grn.po_id === po.id)
+    .reduce((sum, grn) => sum + computeGrnValue(po, grn.item_name, grn.qty_received).value, 0);
+  return Math.min(receivedValue, po.grand_total);
+}
+
+function isSameItem(a: string, b: string): boolean {
+  const left = normalise(a);
+  const right = normalise(b);
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+/** Credit a vendor owes for returned goods: goods value plus GST (freight is not refunded). */
+export function computeReturnCredit(po: PriceablePO, itemName: string, qtyReturned: number): number {
+  const poLine = findPOLine(po.items, itemName);
+  if (!poLine) return 0;
+  return Math.round(qtyReturned * poLine.rate * (1 + poLine.gst_percent / 100));
+}
+
+/**
+ * Quantity of an item that can still be sent back: what was received minus earlier returns.
+ * A delivery recorded as both a GRN and a challan is counted once (the larger figure wins).
+ */
+export function returnableQty({
+  poId,
+  itemName,
+  grns,
+  challans,
+  priorReturns,
+}: {
+  poId: string;
+  itemName: string;
+  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[];
+  challans: { po_id: string; lines: { item_name: string; qty_sent_site: number }[] }[];
+  priorReturns: { po_id: string; lines: { item_name: string; qty_returned: number }[] }[];
+}): number {
+  const viaGrn = grns
+    .filter((g) => g.po_id === poId && isSameItem(g.item_name, itemName))
+    .reduce((sum, g) => sum + g.qty_received, 0);
+  const viaChallan = challans
+    .filter((c) => c.po_id === poId)
+    .flatMap((c) => c.lines)
+    .filter((l) => isSameItem(l.item_name, itemName))
+    .reduce((sum, l) => sum + l.qty_sent_site, 0);
+  const alreadyReturned = priorReturns
+    .filter((r) => r.po_id === poId)
+    .flatMap((r) => r.lines)
+    .filter((l) => isSameItem(l.item_name, itemName))
+    .reduce((sum, l) => sum + l.qty_returned, 0);
+
+  return Math.max(0, Math.max(viaGrn, viaChallan) - alreadyReturned);
+}
+
+/** Spreads a credit over open balances in order; whatever they cannot absorb is returned as `unapplied`. */
+export function allocateCredit(
+  openBalances: number[],
+  credit: number
+): { allocations: number[]; unapplied: number } {
+  let remaining = Math.max(0, credit);
+  const allocations = openBalances.map((balance) => {
+    const applied = Math.min(Math.max(0, balance), remaining);
+    remaining -= applied;
+    return applied;
+  });
+  return { allocations, unapplied: remaining };
+}
+
+export type AgeingBucket = '0-30' | '31-60' | '61+';
+
+function dayNumber(dateKey: string): number {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return Date.UTC(year, month - 1, day) / 86400000;
+}
+
+/** Whole calendar days between a bill date and today (local days); 0 for future or unreadable dates. */
+export function ageingDays(fromDate: string, now: Date = new Date()): number {
+  const fromKey = toLocalDateKey(fromDate);
+  if (!fromKey) return 0;
+  const todayKey = toLocalDateKey(now.toISOString());
+  return Math.max(0, dayNumber(todayKey) - dayNumber(fromKey));
+}
+
+export function ageingBucket(days: number): AgeingBucket {
+  if (days > 60) return '61+';
+  if (days > 30) return '31-60';
+  return '0-30';
+}
+
+/** Open balances grouped by the age of the bill they belong to. */
+export function bucketOutstanding(
+  items: { date: string; balance: number }[],
+  now: Date = new Date()
+): Record<AgeingBucket, number> {
+  const totals: Record<AgeingBucket, number> = { '0-30': 0, '31-60': 0, '61+': 0 };
+  items.forEach((item) => {
+    if (item.balance > 0) totals[ageingBucket(ageingDays(item.date, now))] += item.balance;
+  });
+  return totals;
+}
+
+/** Age in days of the oldest bill that still has a balance; 0 when everything is settled. */
+export function oldestOpenAgeingDays(items: { date: string; balance: number }[], now: Date = new Date()): number {
+  return items
+    .filter((item) => item.balance > 0)
+    .reduce((oldest, item) => Math.max(oldest, ageingDays(item.date, now)), 0);
+}
+
+/**
+ * Fuel efficiency as shown on the diesel log: kilometres per litre for tippers (odometer based),
+ * litres per hour for hour-metered machines. Returns 0 when it cannot be computed.
+ */
+export function fuelEfficiency(vehicleType: string, hoursOrKm: number, litres: number): number {
+  if (hoursOrKm <= 0 || litres <= 0) return 0;
+  const raw = vehicleType === 'Tipper' ? hoursOrKm / litres : litres / hoursOrKm;
+  return Number(raw.toFixed(2));
+}
+
+/** A PO counts towards committed spend once it is approved and issued, and until it is cancelled. */
+export function isCommittedPO(po: Pick<PurchaseOrder, 'status'>): boolean {
+  return po.status !== 'Pending Approval' && po.status !== 'Cancelled';
+}
+
+/** Rate assumed for diesel that only exists as consumption logs (no PO price); shown as an estimate. */
+export const DIESEL_FALLBACK_RATE_PER_LITRE = 92.5;
+
+type SiteRef = { id: string; code: string; name: string };
+
+/**
+ * Name and code to display for a site. The site list is the source of truth, so renames show up
+ * everywhere; the name saved on a record is only a fallback for sites that are no longer listed.
+ */
+export function labelSite(
+  siteId: string,
+  sites: SiteRef[],
+  fallbackName?: string
+): { siteName: string; siteCode: string } {
+  const site = sites.find((s) => s.id === siteId);
+  const siteName = site?.name || fallbackName || 'Site';
+  return { siteName, siteCode: site?.code || siteName.substring(0, 3).toUpperCase() };
+}
+
+/** Diesel consumption logs grouped by site, priced at the fallback rate. */
+export function dieselSiteSplit(
+  logs: { site_id: string; site_name: string; litres_filled: number }[],
+  sites: SiteRef[],
+  ratePerLitre: number = DIESEL_FALLBACK_RATE_PER_LITRE
+): { siteId: string; siteName: string; siteCode: string; qty: number; spend: number }[] {
+  const litresBySite = new Map<string, { litres: number; savedName: string }>();
+  logs.forEach((log) => {
+    const entry = litresBySite.get(log.site_id) ?? { litres: 0, savedName: log.site_name };
+    entry.litres += log.litres_filled;
+    litresBySite.set(log.site_id, entry);
+  });
+
+  return Array.from(litresBySite, ([siteId, { litres, savedName }]) => ({
+    siteId,
+    ...labelSite(siteId, sites, savedName),
+    qty: litres,
+    spend: Math.round(litres * ratePerLitre),
+  }));
+}
+
+export interface DeliveryMatrixLine {
+  lineId: string;
+  itemName: string;
+  unit: string;
+  ordered: number;
+  /** Everything dispatched on challans, whether or not it has arrived yet. */
+  sent: number;
+  /** What the Site Engineer has received (from GRNs). */
+  received: number;
+  /** Dispatched but not yet received at site. */
+  inTransit: number;
+  /** Ordered quantity not yet dispatched on any challan. */
+  outstandingToSend: number;
+}
+
+/**
+ * The sent / received / outstanding matrix of a PO, one row per PO line. A PO is fulfilled by several
+ * challans, so every figure is a running total across all of them.
+ */
+export function poDeliveryMatrix(
+  po: Pick<PurchaseOrder, 'id' | 'items'>,
+  challans: {
+    po_id: string;
+    status?: string;
+    lines: { po_line_id?: string; item_name: string; qty_sent_site: number }[];
+  }[],
+  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[]
+): DeliveryMatrixLine[] {
+  const rows = po.items.map((item) => ({
+    lineId: item.id,
+    itemName: item.item_name,
+    unit: item.unit,
+    ordered: item.quantity,
+    sent: 0,
+    received: 0,
+    inTransit: 0,
+    outstandingToSend: 0,
+  }));
+  const rowFor = (lineId: string | undefined, itemName: string) => {
+    const byId = rows.find((row) => row.lineId === lineId);
+    if (byId) return byId;
+    const poLine = findPOLine(po.items, itemName);
+    return rows.find((row) => row.lineId === poLine?.id);
+  };
+
+  challans
+    // A rejected challan was refused at site, so its quantity is outstanding again
+    .filter((challan) => challan.po_id === po.id && challan.status !== 'Rejected')
+    .forEach((challan) =>
+      challan.lines.forEach((line) => {
+        const row = rowFor(line.po_line_id, line.item_name);
+        if (!row) return;
+        row.sent += line.qty_sent_site;
+        if (challan.status === 'Dispatched') row.inTransit += line.qty_sent_site;
+      })
+    );
+
+  grns
+    .filter((grn) => grn.po_id === po.id)
+    .forEach((grn) => {
+      const row = rowFor(undefined, grn.item_name);
+      if (row) row.received += grn.qty_received;
+    });
+
+  return rows.map((row) => ({ ...row, outstandingToSend: Math.max(0, row.ordered - row.sent) }));
+}
+
+/** PO status implied by what has been received: every line in full, some of it, or nothing yet. */
+export function poReceiptStatus(matrix: DeliveryMatrixLine[]): 'Received' | 'Partially Received' | undefined {
+  if (matrix.length === 0) return undefined;
+  if (matrix.every((line) => line.received >= line.ordered)) return 'Received';
+  if (matrix.some((line) => line.received > 0)) return 'Partially Received';
+  return undefined;
+}
+
+/**
+ * How much of a vendor invoice has been settled. Cash paid, TDS, retention held and any advance already
+ * adjusted against it all count towards the bill; payments are matched to the invoice by its number.
+ */
+export function invoiceSettlement(
+  invoice: { invoice_number: string; amount: number },
+  payments: Pick<
+    PaymentRecord,
+    'invoice_number' | 'bill_number' | 'amount_paid' | 'tds_amount' | 'retention_amount' | 'advance_adjusted'
+  >[]
+): { settled: number; balance: number; status: 'Payment Ready' | 'Partially Paid' | 'Paid' } {
+  const settled = payments
+    .filter((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number)
+    .reduce(
+      (sum, p) =>
+        sum + (p.amount_paid || 0) + (p.tds_amount || 0) + (p.retention_amount || 0) + (p.advance_adjusted || 0),
+      0
+    );
+  const balance = Math.max(0, invoice.amount - settled);
+  const status = settled <= 0 ? 'Payment Ready' : balance <= 0 ? 'Paid' : 'Partially Paid';
+  return { settled, balance, status };
+}
+
+/** The quantities a new challan proposes for each PO line: whatever has not been sent on earlier challans. */
+export function defaultChallanLines(
+  po: Pick<PurchaseOrder, 'items'>,
+  matrix: DeliveryMatrixLine[]
+): {
+  po_line_id: string;
+  item_name: string;
+  qty_required_po: number;
+  qty_received_shop: number;
+  qty_sent_site: number;
+}[] {
+  return po.items.map((item) => {
+    const alreadySent = matrix.find((row) => row.lineId === item.id)?.sent ?? 0;
+    const remaining = Math.max(0, item.quantity - alreadySent);
+    return {
+      po_line_id: item.id,
+      item_name: item.item_name,
+      qty_required_po: item.quantity,
+      qty_received_shop: remaining,
+      qty_sent_site: remaining,
+    };
+  });
+}
+
+/** A PO's invoicing position: its value, what vendors have billed, what is settled and what is still owed. */
+export function poSettlementSummary(
+  po: Pick<PurchaseOrder, 'id' | 'grand_total'>,
+  invoices: { po_id: string; invoice_number: string; amount: number }[],
+  payments: Parameters<typeof invoiceSettlement>[1]
+): { poValue: number; invoiced: number; settled: number; invoiceBalance: number; yetToInvoice: number } {
+  const poInvoices = invoices.filter((inv) => inv.po_id === po.id);
+  const settlements = poInvoices.map((inv) => invoiceSettlement(inv, payments));
+  const invoiced = poInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+  return {
+    poValue: po.grand_total,
+    invoiced,
+    settled: settlements.reduce((sum, s) => sum + s.settled, 0),
+    invoiceBalance: settlements.reduce((sum, s) => sum + s.balance, 0),
+    yetToInvoice: Math.max(0, po.grand_total - invoiced),
+  };
+}

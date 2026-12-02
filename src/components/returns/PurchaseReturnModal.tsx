@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { PurchaseReturnLine } from '@/types';
+import { PurchaseOrder, PurchaseReturnLine } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
-import { formatINR, compressAndWatermarkImage } from '@/lib/utils';
+import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
+import { computeReturnCredit, returnableQty } from '@/lib/finance';
 import {
   RotateCcw,
   X,
@@ -22,7 +23,30 @@ function buildReturnLineId(idx: number): string {
 }
 
 function buildReturnNumber(): string {
-  return `RET-2026-${String(Date.now()).slice(-4)}`;
+  return `RET-2026-${String(Date.now()).slice(-8)}`;
+}
+
+interface ReturnLineDraft {
+  item_name: string;
+  unit: string;
+  unit_rate: number;
+  qty_returned: number;
+  max_qty: number;
+}
+
+/** One draft line per PO item, capped at what was received minus earlier returns. */
+function buildReturnLines(po: PurchaseOrder | undefined): ReturnLineDraft[] {
+  if (!po) return [];
+  const grns = dbStore.getGRNs();
+  const challans = dbStore.getChallans();
+  const priorReturns = dbStore.getPurchaseReturns();
+  return po.items.map((it) => ({
+    item_name: it.item_name,
+    unit: it.unit,
+    unit_rate: it.rate,
+    qty_returned: 0,
+    max_qty: returnableQty({ poId: po.id, itemName: it.item_name, grns, challans, priorReturns }),
+  }));
 }
 
 interface PurchaseReturnModalProps {
@@ -56,7 +80,7 @@ export function PurchaseReturnModal({
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
 
   const [returnReason, setReturnReason] = useState<'damaged' | 'wrong_spec' | 'excess'>('damaged');
-  const [returnDate, setReturnDate] = useState(new Date().toISOString().substring(0, 10));
+  const [returnDate, setReturnDate] = useState(todayDateKey());
   const [remarks, setRemarks] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [, setIsUploading] = useState(false);
@@ -64,30 +88,12 @@ export function PurchaseReturnModal({
   const [errorMsg, setErrorMsg] = useState('');
 
   // Selected lines for return
-  const [returnLines, setReturnLines] = useState<
-    { item_name: string; unit: string; unit_rate: number; qty_returned: number; max_qty: number }[]
-  >(
-    (activePO?.items || []).map((it) => ({
-      item_name: it.item_name,
-      unit: it.unit,
-      unit_rate: it.rate,
-      qty_returned: 0,
-      max_qty: it.quantity,
-    }))
-  );
+  const [returnLines, setReturnLines] = useState<ReturnLineDraft[]>(() => buildReturnLines(activePO));
 
   React.useEffect(() => {
     if (!activePO) return;
     const t = setTimeout(() => {
-      setReturnLines(
-        activePO.items.map((it) => ({
-          item_name: it.item_name,
-          unit: it.unit,
-          unit_rate: it.rate,
-          qty_returned: 0,
-          max_qty: it.quantity,
-        }))
-      );
+      setReturnLines(buildReturnLines(activePO));
     }, 0);
     return () => clearTimeout(t);
   }, [activePO]);
@@ -122,10 +128,10 @@ export function PurchaseReturnModal({
     }
   };
 
-  const totalDeduction = returnLines.reduce(
-    (sum, line) => sum + line.qty_returned * line.unit_rate,
-    0
-  );
+  // Debit note per line = goods value + GST, rounded per line so the lines add up to the total.
+  const lineCredit = (line: ReturnLineDraft): number =>
+    activePO ? computeReturnCredit(activePO, line.item_name, line.qty_returned) : 0;
+  const totalDeduction = returnLines.reduce((sum, line) => sum + lineCredit(line), 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,7 +152,7 @@ export function PurchaseReturnModal({
         qty_returned: l.qty_returned,
         unit: l.unit,
         unit_rate: l.unit_rate,
-        total_deduction: Math.round(l.qty_returned * l.unit_rate),
+        total_deduction: lineCredit(l),
       }));
 
       const returnNumber = buildReturnNumber();
@@ -165,7 +171,7 @@ export function PurchaseReturnModal({
           reason: returnReason,
           status: 'Raised',
           photos,
-          debit_note_amount: Math.round(totalDeduction),
+          debit_note_amount: totalDeduction,
           lines: formattedLines,
           remarks: remarks.trim() || undefined,
           created_by_id: currentUser.id,
@@ -304,7 +310,7 @@ export function PurchaseReturnModal({
                   <div className="sm:col-span-2">
                     <span className="font-bold block truncate">{line.item_name}</span>
                     <span className="text-[10px] text-slate-400">
-                      Rate: ₹{line.unit_rate}/{line.unit} • Max Available: {line.max_qty} {line.unit}
+                      Rate: ₹{line.unit_rate}/{line.unit} • Returnable (received − returned): {line.max_qty} {line.unit}
                     </span>
                   </div>
                   <div>
@@ -314,6 +320,7 @@ export function PurchaseReturnModal({
                       step="0.1"
                       min="0"
                       max={line.max_qty}
+                      disabled={line.max_qty <= 0}
                       value={line.qty_returned}
                       onChange={(e) => handleQtyChange(idx, parseFloat(e.target.value) || 0)}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-rose-500"
@@ -322,7 +329,7 @@ export function PurchaseReturnModal({
                   <div className="text-right">
                     <span className="text-[10px] text-slate-400 block">Deduction</span>
                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
-                      {formatINR(line.qty_returned * line.unit_rate)}
+                      {formatINR(lineCredit(line))}
                     </span>
                   </div>
                 </div>

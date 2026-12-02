@@ -5,29 +5,42 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// Compact units for Indian currency, largest first.
+const COMPACT_UNITS = [
+  { divisor: 10000000, label: 'Cr', digits: 2 },
+  { divisor: 100000, label: 'L', digits: 2 },
+  { divisor: 1000, label: 'K', digits: 1 },
+];
+
+/** "1.50 L" style text for an absolute amount >= 1,000, rolling up when rounding reaches the next unit. */
+function formatCompactAmount(absAmount: number): string {
+  const index = COMPACT_UNITS.findIndex((unit) => absAmount >= unit.divisor);
+  const unit = COMPACT_UNITS[index];
+  const text = (absAmount / unit.divisor).toFixed(unit.digits);
+  const larger = COMPACT_UNITS[index - 1];
+  if (larger && Number(text) >= larger.divisor / unit.divisor) {
+    return `${(absAmount / larger.divisor).toFixed(larger.digits)} ${larger.label}`;
+  }
+  return `${text} ${unit.label}`;
+}
+
 // Indian Currency Formatter (₹)
 export function formatINR(amount: number | undefined | null, compact: boolean = false): string {
-  if (amount === undefined || amount === null || isNaN(amount)) return '₹0';
-  
-  if (compact) {
-    if (Math.abs(amount) >= 10000000) {
-      return `₹${(amount / 10000000).toFixed(2)} Cr`;
-    }
-    if (Math.abs(amount) >= 100000) {
-      return `₹${(amount / 100000).toFixed(2)} L`;
-    }
-    if (Math.abs(amount) >= 1000) {
-      return `₹${(amount / 1000).toFixed(1)} K`;
-    }
+  if (amount === undefined || amount === null || !Number.isFinite(amount)) return '₹0';
+
+  const absAmount = Math.abs(amount);
+  const fixed = absAmount.toFixed(2);
+  // A value that rounds to zero is shown as zero, never as "-₹0"
+  const sign = amount < 0 && Number(fixed) !== 0 ? '-' : '';
+
+  if (compact && absAmount >= 1000) {
+    return `${sign}₹${formatCompactAmount(absAmount)}`;
   }
 
   // Standard Indian comma separator format
-  const parts = amount.toFixed(2).split('.');
-  let integerPart = parts[0];
+  const parts = fixed.split('.');
+  const integerPart = parts[0];
   const decimalPart = parts[1] === '00' ? '' : `.${parts[1]}`;
-  
-  const isNegative = integerPart.startsWith('-');
-  if (isNegative) integerPart = integerPart.substring(1);
 
   let lastThree = integerPart.substring(integerPart.length - 3);
   const otherNumbers = integerPart.substring(0, integerPart.length - 3);
@@ -36,7 +49,26 @@ export function formatINR(amount: number | undefined | null, compact: boolean = 
   }
   const formatted = otherNumbers.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + lastThree;
 
-  return `${isNegative ? '-' : ''}₹${formatted}${decimalPart}`;
+  return `${sign}₹${formatted}${decimalPart}`;
+}
+
+/**
+ * Calendar day (YYYY-MM-DD) of a timestamp in the viewer's local time zone.
+ * Plain dates pass through; unparseable input gives ''. Using the UTC prefix of an ISO string would
+ * file anything before 05:30 IST under the previous day.
+ */
+export function toLocalDateKey(dateString: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateString)) return dateString;
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return '';
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** Today's calendar day (YYYY-MM-DD) in local time, for stamping records created now. */
+export function todayDateKey(): string {
+  return toLocalDateKey(new Date().toISOString());
 }
 
 // Date formatter

@@ -16,6 +16,16 @@ import { POOutstandingView } from '@/components/challan/POOutstandingView';
 import { SiteRequirement, PaymentRecord } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
 import { CORE_MATERIAL_CONFIG } from './OwnerDashboardConstants';
+import { ViewModeToggle, type ViewMode } from './ViewModeToggle';
+import {
+  deliveredValueOfPO,
+  dieselSiteSplit,
+  isCommittedPO,
+  labelSite,
+  outstandingAmountOf,
+  paidAmountOf,
+  resolveMaterialCategory,
+} from '@/lib/finance';
 import {
   Building2,
   Package,
@@ -31,8 +41,6 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Download,
-  LayoutGrid,
-  List,
   AlertTriangle,
 } from 'lucide-react';
 
@@ -83,7 +91,8 @@ export function OwnerDashboard({
   // Fast Search, Sorting & View Controls for Sites and Materials
   const [siteSearchQuery, setSiteSearchQuery] = useState<string>('');
   const [siteSort, setSiteSort] = useState<'spend_desc' | 'budget_pct_desc' | 'alpha'>('spend_desc');
-  const [siteViewMode, setSiteViewMode] = useState<'grid' | 'table'>('table');
+  const [siteViewMode, setSiteViewMode] = useState<ViewMode>('table');
+  const [materialViewMode, setMaterialViewMode] = useState<ViewMode>('table');
   const [siteBudgetFilter, setSiteBudgetFilter] = useState<'all' | 'near_over' | 'active'>('all');
   const [materialSearchQuery, setMaterialSearchQuery] = useState<string>('');
 
@@ -119,13 +128,14 @@ export function OwnerDashboard({
 
   const allPOs = dbStore.getPOs();
   const allChallans = dbStore.getChallans();
+  const allGrns = dbStore.getGRNs();
   const allPayments = dbStore.getPayments();
   const allDieselLogs = dbStore.getDieselLogs();
   const allVendors = dbStore.getVendors();
   const allItems = dbStore.getItems();
 
   // 2. Period Filtered Collections
-  const posInPeriod = allPOs.filter((p) => p.status !== 'Cancelled' && isDateInRange(p.created_at));
+  const posInPeriod = allPOs.filter((p) => isCommittedPO(p) && isDateInRange(p.created_at));
   const challansInPeriod = allChallans.filter((c) => isDateInRange(c.created_at || c.challan_date));
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
@@ -143,24 +153,17 @@ export function OwnerDashboard({
     [posInPeriod]
   );
 
-  const totalDeliveredValue = useMemo(() => {
-    return posInPeriod.reduce((sum, p) => {
-      if (p.status === 'Received') return sum + p.grand_total;
-      if (p.status === 'Partially Received') return sum + Math.round(p.grand_total * 0.55);
-      return sum;
-    }, 0);
-  }, [posInPeriod]);
+  const totalDeliveredValue = useMemo(
+    () => posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns), 0),
+    [posInPeriod, allGrns]
+  );
 
   const totalPaidAmount = useMemo(() => {
-    return paymentsInPeriod
-      .filter((p) => p.status === 'Paid')
-      .reduce((sum, p) => sum + (p.paid_amount || p.amount_to_pay), 0);
+    return paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
   }, [paymentsInPeriod]);
 
   const totalOutstandingPayables = useMemo(() => {
-    return allPayments
-      .filter((p) => p.status === 'Pending' || p.status === 'Approved')
-      .reduce((sum, p) => sum + (p.balance_outstanding !== undefined ? p.balance_outstanding : p.amount_to_pay), 0);
+    return allPayments.reduce((sum, p) => sum + outstandingAmountOf(p), 0);
   }, [allPayments]);
 
   const activePOCount = useMemo(
@@ -363,13 +366,14 @@ export function OwnerDashboard({
   // TAB 2 DATA: MATERIAL WISE CALCULATIONS
   // ==========================================
   const materialAggregates = useMemo(() => {
-    // List of core categories: Diesel, Gitti, Steel, Bitumin, Sand, Miscellaneous, Cement
-    const categories = ['Diesel', 'Gitti', 'Steel', 'Bitumin', 'Sand', 'Miscellaneous', 'Cement'];
+    // List of core categories: Diesel, Gitti, Steel, Bitumen, Sand, Miscellaneous, Cement
+    const categories = ['Diesel', 'Gitti', 'Steel', 'Bitumen', 'Sand', 'Miscellaneous', 'Cement'];
 
-    // Additional categories from Item master if any
+    // Additional categories from Item master if any (spelling variants resolve to one category)
     allItems.forEach((itm) => {
-      if (itm.category && !categories.includes(itm.category)) {
-        categories.push(itm.category);
+      const resolved = itm.category ? resolveMaterialCategory({ category: itm.category, item_name: itm.name }) : '';
+      if (resolved && !categories.includes(resolved)) {
+        categories.push(resolved);
       }
     });
 
@@ -389,23 +393,18 @@ export function OwnerDashboard({
 
       posInPeriod.forEach((po) => {
         po.items.forEach((item) => {
-          const itemCat = item.category || 'Miscellaneous';
-          const isMatch =
-            itemCat.toLowerCase() === cat.toLowerCase() ||
-            (cat === 'Bitumin' && itemCat.toLowerCase().includes('bitumen')) ||
-            (cat === 'Steel' && item.item_name.toLowerCase().includes('tmt'));
+          // Each PO line belongs to exactly one category so totals never double count.
+          const isMatch = resolveMaterialCategory(item).toLowerCase() === cat.toLowerCase();
 
           if (isMatch) {
             totalQty += item.quantity;
             totalSpend += item.amount;
 
             const sId = po.site_id;
-            const siteObj = allSites.find((s) => s.id === sId);
-            const sName = po.site_name || siteObj?.name || 'Site';
-            const sCode = siteObj?.code || sName.substring(0, 3).toUpperCase();
 
             if (!siteSplit[sId]) {
-              siteSplit[sId] = { siteName: sName, siteCode: sCode, qty: 0, spend: 0 };
+              const { siteName, siteCode } = labelSite(sId, allSites, po.site_name);
+              siteSplit[sId] = { siteName, siteCode, qty: 0, spend: 0 };
             }
             siteSplit[sId].qty += item.quantity;
             siteSplit[sId].spend += item.amount;
@@ -415,10 +414,13 @@ export function OwnerDashboard({
 
       // Also incorporate direct diesel consumption logs if category is Diesel
       if (cat === 'Diesel') {
-        const dieselLitres = dieselInPeriod.reduce((sum, d) => sum + d.litres_filled, 0);
-        if (totalQty === 0 && dieselLitres > 0) {
-          totalQty = dieselLitres;
-          totalSpend = Math.round(dieselLitres * 92.5);
+        // No diesel POs in the period: report consumption from the logs, split by the site that burned it.
+        if (totalQty === 0) {
+          dieselSiteSplit(dieselInPeriod, allSites).forEach(({ siteId, ...entry }) => {
+            siteSplit[siteId] = entry;
+            totalQty += entry.qty;
+            totalSpend += entry.spend;
+          });
         }
       }
 
@@ -866,36 +868,7 @@ export function OwnerDashboard({
                     <option value="alpha">Sort: Name (A–Z)</option>
                   </select>
 
-                  <div className="inline-flex rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] p-0.5">
-                    <button
-                      type="button"
-                      aria-label="List view"
-                      aria-pressed={siteViewMode === 'table'}
-                      onClick={() => setSiteViewMode('table')}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
-                        siteViewMode === 'table'
-                          ? 'bg-teal-600 text-white'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      <List className="w-3.5 h-3.5" />
-                      <span>List</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Grid view"
-                      aria-pressed={siteViewMode === 'grid'}
-                      onClick={() => setSiteViewMode('grid')}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
-                        siteViewMode === 'grid'
-                          ? 'bg-teal-600 text-white'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      <span>Grid</span>
-                    </button>
-                  </div>
+                  <ViewModeToggle value={siteViewMode} onChange={setSiteViewMode} />
 
                   <button
                     onClick={onOpenAddSite}
@@ -1421,27 +1394,168 @@ export function OwnerDashboard({
                   </p>
                 </div>
 
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="Search materials (Steel, Cement, Lead)..."
-                    value={materialSearchQuery}
-                    onChange={(e) => setMaterialSearchQuery(e.target.value)}
-                    className="w-full h-9 pl-9 pr-8 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500"
-                  />
-                  {materialSearchQuery && (
-                    <button
-                      onClick={() => setMaterialSearchQuery('')}
-                      className="absolute right-2.5 top-2.5 text-xs text-slate-400 hover:text-slate-600"
-                    >
-                      ✕
-                    </button>
-                  )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Search materials (Steel, Cement, Lead)..."
+                      value={materialSearchQuery}
+                      onChange={(e) => setMaterialSearchQuery(e.target.value)}
+                      className="w-full h-9 pl-9 pr-8 rounded-xl bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500"
+                    />
+                    {materialSearchQuery && (
+                      <button
+                        onClick={() => setMaterialSearchQuery('')}
+                        className="absolute right-2.5 top-2.5 text-xs text-slate-400 hover:text-slate-600"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  <ViewModeToggle value={materialViewMode} onChange={setMaterialViewMode} />
                 </div>
               </div>
 
-              {/* Material Tiles Grid */}
+              {/* Material List View (Mobile compact list + Desktop table) or Tiles Grid */}
+              {materialViewMode === 'table' && filteredMaterialAggregates.length > 0 ? (
+                <>
+                  {/* Mobile Compact List (< md) */}
+                  <div className="md:hidden bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-2xl divide-y divide-slate-100 dark:divide-[#22365A]/40 shadow-sm overflow-hidden">
+                    {filteredMaterialAggregates.map((mat) => {
+                      const Icon = mat.icon;
+                      return (
+                        <button
+                          key={mat.category}
+                          type="button"
+                          onClick={() => setSelectedMaterialDrilldown(mat.category)}
+                          className="w-full text-left p-3.5 hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${mat.bg}`}
+                            >
+                              <Icon className="w-4 h-4 stroke-[2.5]" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                                {mat.category}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
+                                <span>
+                                  {mat.totalQty.toLocaleString()} {mat.unit}
+                                </span>
+                                <span>•</span>
+                                <span>{mat.sitesCount} Sites</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-black text-xs text-slate-900 dark:text-white">
+                              {formatINR(mat.totalSpend, true)}
+                            </div>
+                            <div className="text-[10px] font-bold text-teal-600 dark:text-teal-400 mt-0.5">
+                              View →
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop/Tablet Table (md+) */}
+                  <div className="hidden md:block bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl overflow-hidden shadow-sm">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-[#22365A] bg-slate-50 dark:bg-[#162744]/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            <th className="p-3.5">Material</th>
+                            <th className="p-3.5">Lead</th>
+                            <th className="p-3.5">Total Quantity</th>
+                            <th className="p-3.5">Period Spend</th>
+                            <th className="p-3.5">Site Split</th>
+                            <th className="p-3.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-[#22365A]/40">
+                          {filteredMaterialAggregates.map((mat) => {
+                            const Icon = mat.icon;
+                            return (
+                              <tr
+                                key={mat.category}
+                                tabIndex={0}
+                                aria-label={`Open ${mat.category} site split breakdown`}
+                                onClick={() => setSelectedMaterialDrilldown(mat.category)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setSelectedMaterialDrilldown(mat.category);
+                                  }
+                                }}
+                                className="hover:bg-slate-50/70 dark:hover:bg-[#162744]/40 transition-colors cursor-pointer"
+                              >
+                                <td className="p-3.5">
+                                  <div className="flex items-center gap-2.5">
+                                    <div
+                                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${mat.bg}`}
+                                    >
+                                      <Icon className="w-4 h-4 stroke-[2.5]" />
+                                    </div>
+                                    <div>
+                                      <div className="font-bold text-slate-900 dark:text-slate-100">
+                                        {mat.category}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        {mat.label}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="p-3.5 text-slate-600 dark:text-slate-300">
+                                  {mat.responsiblePerson || '—'}
+                                </td>
+                                <td className="p-3.5 font-mono font-bold text-slate-900 dark:text-slate-100">
+                                  {mat.totalQty.toLocaleString()} {mat.unit}
+                                </td>
+                                <td className="p-3.5 font-black text-slate-900 dark:text-white">
+                                  {formatINR(mat.totalSpend, true)}
+                                </td>
+                                <td className="p-3.5">
+                                  {mat.siteSplit.length > 0 ? (
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      {mat.siteSplit.slice(0, 3).map((s) => (
+                                        <span
+                                          key={s.siteId}
+                                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162744] text-[10px] font-semibold text-slate-700 dark:text-slate-300"
+                                        >
+                                          {s.siteCode}: {s.sharePct}%
+                                        </span>
+                                      ))}
+                                      {mat.siteSplit.length > 3 && (
+                                        <span className="text-[10px] text-slate-400 font-bold">
+                                          +{mat.siteSplit.length - 3} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="p-3.5 text-right">
+                                  <span className="text-teal-600 dark:text-teal-400 font-bold">
+                                    Split Breakdown →
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredMaterialAggregates.length === 0 ? (
                   <div className="col-span-full p-8 text-center bg-white dark:bg-[#0F1D33] border border-slate-200 dark:border-[#22365A] rounded-3xl space-y-2">
@@ -1553,6 +1667,7 @@ export function OwnerDashboard({
                   );
                 }))}
               </div>
+              )}
             </div>
           ) : (
             /* Material Drill-down View */

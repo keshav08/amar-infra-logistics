@@ -2,7 +2,7 @@
 
 > **Production-Quality, Mobile-First Construction Site Procurement & Approval System with Executive Owner Dashboard**
 >
-> 📖 **Comprehensive Operational Architecture & Role Workflows**: See [OPERATIONAL_WORKFLOW.md](file:///Users/keshavmaheshwari/Documents/WebDev/amar-infra-logistics/OPERATIONAL_WORKFLOW.md) for the complete 7-stage procurement guide, Mermaid flowcharts, role-to-tab visibility matrices, and anti-double billing rules.
+> 📖 **Comprehensive Operational Architecture & Role Workflows**: See [OPERATIONAL_WORKFLOW.md](./OPERATIONAL_WORKFLOW.md) for the complete 7-stage procurement guide, Mermaid flowcharts, role-to-tab visibility matrices, and anti-double billing rules.
 
 SiteProcure streamlines the end-to-end material supply chain for multi-site construction infrastructure projects: from field engineers raising material requisitions with camera compression and voice notes, to authorized purchasers issuing purchase orders (POs), site in-charges recording lot deliveries with Goods Receipt Notes (GRNs) and weighbridge kata slips, to 3-way match payment verification and live executive monitoring across all project sites.
 
@@ -37,32 +37,28 @@ SiteProcure enforces role-based access control (RBAC) backed by PostgreSQL Row-L
 ## 🔄 End-to-End Workflow & Statuses
 
 ```
-Site Requirement (Draft / Submitted)
-   │
+Site Engineer raises a requirement (photo or typed, own sites only)
+   │  └──► Notifies the Purchase Head responsible for the material
    ▼
-Director / Purchaser Approval (Approved / Rejected / Query)
-   │
-   ├──► [Optional] Advance Payment (Paid with UTR & Receipt Proof)
-   │
+Purchase Head decides (Approved / Query / Rejected) - own materials only
+   │  └──► Approval names the director who confirmed it
+   │  └──► Notifies the Purchase Associates under that head
    ▼
-Purchase Order Issued (Auto PO#, GST%, Freight, Terms, PDF & WhatsApp)
-   │
+Purchase Associate raises the PO (from the Requirements tab or the PO tab)
    ▼
-Goods Receipt Note (GRN) Lot Recording (Vehicle No validation, Kata Weights, 6 Photo Slots)
-   │  └──► Updates PO status (Partially Received / Received)
-   │  └──► Updates Stock Ledger (Opening + Received - Issued = Closing)
-   │
+Challans against the PO (several per PO; sent / in transit / received / outstanding matrix)
+   │  └──► A challan cannot send more than is outstanding
    ▼
-Payment Task & 3-Way Match Verification (PO Value vs GRN Value vs Bill Amount)
-   │
+Site Engineer receives the challan at site (GRN tab)
+   │  └──► Quantity tally per line, 3 mandatory photos, Mark received / Reject
+   │  └──► Updates stock ledger, PO status per line, and raises payment tasks
    ▼
-Director Payment Approval
-   │
+Purchase Head / Associate log the vendor invoices (after receipt)
+   │  └──► 3-way match: PO vs delivered value vs bill
    ▼
-Purchaser / Accounts Disbursal (NEFT/RTGS, UPI, UTR, Bank Slip, Partial Payment)
-   │
+Settlement (Partially Paid / Paid per invoice), Director approval, disbursal with UTR
    ▼
-Paid & Closed (Immutable Audit Log entry recorded at each stage)
+Settled (Immutable audit log entry recorded at each stage)
 ```
 
 ---

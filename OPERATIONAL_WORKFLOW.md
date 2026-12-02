@@ -65,16 +65,15 @@ flowchart TD
 - **Priority**: Marked as `Normal` or `Urgent` with a target "Required By" date.
 - **Status Outcome**: Initial state set to `Submitted` (Pending Director Approval).
 
-### Step 2: Executive Approval & AI Risk Review
-- **Actor**: Director / Owner.
-- **Trigger**: Real-time push alert and popup notification appear on the Director's screen.
-- **Review Elements**:
-  - Requisition details, site urgency, and uploaded photos.
-  - **Neon AI Procurement Copilot**: Evaluates price arbitrage across other sites, alerts if fuel consumption spiked abnormally on that project, or if requisition is within project BOM budget.
+### Step 2: Purchase Head Approval (confirmed with a Director)
+- **Actor**: the **Purchase Head** responsible for the requested material.
+- **Trigger**: a requirement is submitted. Only the Purchase Head who owns that material is notified, and sees it in the Requirements tab (the tab badge counts requirements awaiting their decision).
+- **Scope**: a Purchase Head sees and can act on requirements for their own materials only. The rule is enforced when the decision is saved, not only in the screen.
 - **Decision**:
-  - **Approved**: Automatically queues the item for commercial purchasing.
-  - **Query / Send Back**: Returns to the site engineer with specific instructions.
-  - **Rejected**: Closes the request with documented reasons.
+  - **Approved**: the Purchase Head must **name the director who confirmed** the approval. The director is recorded on the requirement (it is a record, not a second approval step). The Purchase Associates working under that head are notified, and the requesting Site Engineer is told it was approved.
+  - **Query / Send Back**: returns to the Site Engineer with instructions.
+  - **Rejected**: closes the request with documented reasons.
+- **Director**: may approve or reject any requirement directly, without naming another director.
 
 ### Step 3: Mobilization Advance Disbursal (Optional / Prerequisite)
 - **Actor**: Authorised Purchaser or Store/Accounts.
@@ -100,36 +99,28 @@ flowchart TD
     - Standard legal terms and delivery deadline embedded.
     - Exportable high-resolution PO PDF and one-click WhatsApp vendor dispatch link.
 
-### Step 5: Gate Arrival, Weighbridge Kata Slip & GRN
-- **Actor**: Site Engineer / Gate Clerk.
-- **Trigger**: Material trailer or tanker arrives at the project site gate.
-- **Action**:
-  - Physical weighbridge (*Dharamkanta*) gross, tare, and net weights recorded.
-  - **Mandatory 6 Photographic Proofs**:
-    1. Site Receiving Slip
-    2. Vendor Bill / Challan Copy
-    3. Vehicle Front Photo (with visible registration plate, e.g. `CG-04-JB-8821`)
-    4. Vehicle Back Photo
-    5. Weighbridge *Kata Parchi*
-    6. Material Receipt Register Entry
-  - **Cumulative Lot Tracking**: System tracks multi-lot deliveries against a single PO (e.g., Lot 1 arrived: 34.2 MT received of 68.0 MT ordered; 33.8 MT balance remaining).
-  - **Interactive Inspection**: Photos can be inspected via the built-in Lightbox ($0.5\times$ to $5\times$ drag-pan zoom, rotation, and high-contrast carbon-copy slip filter).
-  - **Inventory Update**: Creating the GRN automatically increments the project site's physical stock ledger!
+### Step 5: Challan Dispatch and Receipt at Site (GRN)
+- **Dispatch** - Purchase Associate, *Challan tab*:
+  - The Challan tab lists issued POs. Each PO shows its **delivery matrix** per line: ordered, sent, in transit, received and outstanding to send. One PO is fulfilled by several challans.
+  - A challan cannot send more than is outstanding on its PO (the Director may override). Dispatching changes nothing at site yet: no stock, no PO status change.
+  - The Site Engineers of the destination site are alerted.
+- **Receipt** - Site Engineer, *GRN tab*, "Challans awaiting receipt at site":
+  - Only the Site Engineer assigned to the destination site (or the Director) can receive a challan.
+  - For each line the engineer checks the sent quantity and enters the quantity actually received. A difference is flagged as short or excess.
+  - **Three photos are mandatory**: GRN site slip, vendor bill / challan, and vehicle front with the number plate. Three more are optional (vehicle back, weighbridge slip, receipt register). Photos can be taken or uploaded from the gallery.
+  - **Mark as received** creates one GRN per line, adds the quantity to the site stock ledger, updates the PO status line by line (Partially Received until every line has arrived in full) and raises the payment tasks. A quantity difference marks the challan *Received - Discrepancy*.
+  - **Reject challan**: the engineer can refuse a delivery with a reason (wrong material, damaged lot). Nothing is received and the quantity becomes outstanding again.
+  - The Purchase Head and Purchase Associate are notified of every receipt or rejection.
 
-### Step 6: Automated 3-Way Match & Payment Release
-- **Actor**: Store & Accounts + Director.
-- **Trigger**: GRN verified and vendor commercial invoice uploaded.
-- **The 3-Way Match Algorithm**:
-  $$\text{Match} = \text{Purchase Order (Rate \& Spec)} \iff \text{Site GRN (Kata Weighed Qty)} \iff \text{Vendor Bill (Billed Amount)}$$
-  - **Exact Match ($\le 2\%$ variance)**: Green indicator `3-Way Match Verified`.
-  - **Discrepancy ($> 2\%$ variance)**: Flagged with warnings (e.g. *"Billed 36.0 MT but site Kata weighed only 34.2 MT"*).
-- **Payment Disbursal**:
-  - Director approves final payment release.
-  - Accounts releases funds via RTGS/NEFT.
-  - Net payable reflects:
-    $$\text{Payment Released} = \text{Bill Amount} - \text{Advance Already Disbursed}$$
-  - Accounts enters the bank UTR reference and attaches the bank confirmation slip.
-  - Payment status becomes `Paid & Closed`.
+### Step 6: Invoices, 3-Way Match and Settlement
+- **Actors**: Purchase Head and Purchase Associate (invoices), Store & Accounts and Director (payments).
+- **Invoices are logged after goods are received**: only POs with a received GRN can be invoiced. An invoice can be tied to a specific received challan.
+- **The 3-Way Match**: PO <-> delivered value (GRN) <-> vendor bill. A payment task is *not matched* until its invoice is logged; then the variance is computed against a 2% tolerance and flagged above it.
+- **Settlement**: each invoice shows what has been settled (cash, TDS, retention and advance adjusted) and its balance, and moves from *Payment Ready* to *Partially Paid* to *Paid* as payments are made. The invoice screen also shows, per PO, what is invoiced, settled, owed and still to invoice.
+- **Payment**: the Director approves, Accounts disburses (RTGS/NEFT/UPI), enters the UTR and attaches the bank slip.
+
+### Lifecycle stages
+A requirement and its PO show one stage that follows the work: *Awaiting Purchase Head*, *Query Raised*, *Rejected*, *Approved - PO Pending*, *PO Awaiting Approval*, *PO Issued*, *In Transit*, *Partially Received*, *Received*, *Invoiced*, *Settled*, *Cancelled*.
 
 ### Step 7: Consumption & Equipment Fuel Ledger
 - **Actor**: Site Engineer & Store Manager.

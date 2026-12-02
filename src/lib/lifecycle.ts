@@ -1,0 +1,101 @@
+import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement } from '@/types';
+import { outstandingAmountOf } from './finance';
+
+export type PoStage =
+  | 'PO Awaiting Approval'
+  | 'PO Issued'
+  | 'In Transit'
+  | 'Partially Received'
+  | 'Received'
+  | 'Invoiced'
+  | 'Settled'
+  | 'Cancelled';
+
+export type RequirementStage =
+  | 'Draft'
+  | 'Awaiting Purchase Head'
+  | 'Query Raised'
+  | 'Rejected'
+  | 'Approved - PO Pending'
+  | PoStage;
+
+export type StageTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger';
+
+/** Records linked to a PO that decide how far its lifecycle has progressed. */
+export interface LifecycleRecords {
+  challans: Pick<Challan, 'po_id' | 'status'>[];
+  grns: Pick<GoodsReceiptNote, 'po_id'>[];
+  invoices: Pick<Invoice, 'po_id'>[];
+  payments: Pick<PaymentRecord, 'po_id' | 'status' | 'amount_to_pay' | 'amount_paid' | 'paid_amount' | 'balance_outstanding'>[];
+}
+
+/**
+ * Where a PO is in its lifecycle: approval, issue, delivery (challan dispatched, goods received),
+ * invoicing and settlement. Derived from the linked records so existing data needs no migration.
+ */
+export function poStage(po: Pick<PurchaseOrder, 'id' | 'status'>, records: LifecycleRecords): PoStage {
+  if (po.status === 'Cancelled') return 'Cancelled';
+  if (po.status === 'Pending Approval') return 'PO Awaiting Approval';
+
+  const invoices = records.invoices.filter((inv) => inv.po_id === po.id);
+  const payments = records.payments.filter((pay) => pay.po_id === po.id);
+
+  if (po.status === 'Received') {
+    if (invoices.length > 0) {
+      const allPaid = payments.length > 0 && payments.every((pay) => outstandingAmountOf(pay) === 0);
+      return allPaid ? 'Settled' : 'Invoiced';
+    }
+    return 'Received';
+  }
+
+  if (po.status === 'Partially Received') return 'Partially Received';
+
+  // Legacy challans have no status and count as already received.
+  const hasChallanInTransit = records.challans.some((c) => c.po_id === po.id && c.status === 'Dispatched');
+  return hasChallanInTransit ? 'In Transit' : 'PO Issued';
+}
+
+/** Where a requirement is: its own approval stages first, then the stage of the PO raised against it. */
+export function requirementStage(
+  requirement: Pick<SiteRequirement, 'status'>,
+  po: Pick<PurchaseOrder, 'id' | 'status'> | undefined,
+  records: LifecycleRecords
+): RequirementStage {
+  if (po) return poStage(po, records);
+
+  switch (requirement.status) {
+    case 'Draft':
+      return 'Draft';
+    case 'Submitted':
+      return 'Awaiting Purchase Head';
+    case 'Query':
+      return 'Query Raised';
+    case 'Rejected':
+      return 'Rejected';
+    default:
+      return 'Approved - PO Pending';
+  }
+}
+
+export function stageTone(stage: RequirementStage): StageTone {
+  switch (stage) {
+    case 'Settled':
+    case 'Received':
+      return 'success';
+    case 'Rejected':
+    case 'Cancelled':
+      return 'danger';
+    case 'In Transit':
+    case 'Partially Received':
+    case 'PO Issued':
+    case 'Invoiced':
+      return 'info';
+    case 'Awaiting Purchase Head':
+    case 'Query Raised':
+    case 'Approved - PO Pending':
+    case 'PO Awaiting Approval':
+      return 'warning';
+    default:
+      return 'neutral';
+  }
+}

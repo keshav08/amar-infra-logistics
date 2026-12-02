@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord, SEED_DIRECTORS } from '@/types';
+import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
+import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
 import { dbStore } from '@/lib/db-store';
 import { formatDate, formatDateTime, formatINR, playChime } from '@/lib/utils';
 import {
@@ -77,13 +78,10 @@ export function RequirementLifecycleModal({
   const [activeStageTab, setActiveStageTab] = useState<number | null>(null);
   const [highlightedStage, setHighlightedStage] = useState<number | null>(null);
   const [showDirectorModal, setShowDirectorModal] = useState<boolean>(false);
-  const [selectedDirector, setSelectedDirector] = useState<string>(() => {
-    if (currentUser.role === 'director') {
-      const match = SEED_DIRECTORS.find((d) => currentUser.name.includes(d));
-      return match ? `Director ${match}` : `Director ${SEED_DIRECTORS[0]}`;
-    }
-    return `Director ${SEED_DIRECTORS[0]}`;
-  });
+  const directors = getApprovedDirectors();
+  const [selectedDirectorId, setSelectedDirectorId] = useState<string>(
+    () => (directors.find((d) => d.id === currentUser.id) ?? directors[0])?.id ?? ''
+  );
   const [directorRemarks, setDirectorRemarks] = useState<string>(
     'Sanctioned & approved for field procurement under Amar Infra site budget.'
   );
@@ -334,7 +332,12 @@ export function RequirementLifecycleModal({
     setTimeout(() => setCopiedSummary(false), 2000);
   };
 
-  const handleExecuteApproval = (directorName: string, remarks: string) => {
+  const handleExecuteApproval = (directorId: string, remarks: string) => {
+    const director = directors.find((d) => d.id === directorId);
+    if (!director) {
+      showToast('Select the director who confirmed this approval first.', 'warning');
+      return;
+    }
     playChime('approve');
     try {
       confetti({
@@ -346,21 +349,29 @@ export function RequirementLifecycleModal({
       // ignore
     }
 
-    const approvalNote = remarks.trim() || `Approved by ${directorName}`;
-    dbStore.updateRequirementStatus(
-      activeReq.id,
-      'Approved',
-      approvalNote,
-      directorName,
-      currentUser.role
-    );
+    const approvalNote = remarks.trim() || `Approved by ${currentUser.name}, confirmed with ${director.name}`;
+    try {
+      dbStore.updateRequirementStatus(
+        activeReq.id,
+        'Approved',
+        approvalNote,
+        currentUser.name,
+        currentUser.role,
+        { id: director.id, name: director.name }
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
+      return;
+    }
 
     setCurrentReq((prev) =>
       prev
         ? {
             ...prev,
             status: 'Approved',
-            reviewed_by: directorName,
+            reviewed_by: currentUser.name,
+            confirmed_with_director_id: director.id,
+            confirmed_with_director_name: director.name,
             reviewed_at: new Date().toISOString(),
             approval_comment: approvalNote,
           }
@@ -368,7 +379,7 @@ export function RequirementLifecycleModal({
     );
   };
 
-  const handleExecuteRejection = (directorName: string, reason: string) => {
+  const handleExecuteRejection = (reason: string) => {
     if (!reason.trim()) {
       showToast('Please enter a rejection reason before declining.', 'warning');
       return;
@@ -378,7 +389,7 @@ export function RequirementLifecycleModal({
       activeReq.id,
       'Rejected',
       reason.trim(),
-      directorName,
+      currentUser.name,
       currentUser.role
     );
 
@@ -387,7 +398,7 @@ export function RequirementLifecycleModal({
         ? {
             ...prev,
             status: 'Rejected',
-            reviewed_by: directorName,
+            reviewed_by: currentUser.name,
             reviewed_at: new Date().toISOString(),
             approval_comment: reason.trim(),
           }
@@ -879,20 +890,13 @@ export function RequirementLifecycleModal({
                     <div className="pt-2 border-t border-amber-500/20 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                          Select Director
+                          Director who confirmed *
                         </label>
-                        <select
-                          value={selectedDirector}
-                          onChange={(e) => setSelectedDirector(e.target.value)}
-                          className="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
-                        >
-                          {SEED_DIRECTORS.map((d) => (
-                            <option key={d} value={`Director ${d}`}>
-                              Director {d}
-                            </option>
-                          ))}
-                          <option value="Amar Agarwal (Managing Director)">Amar Agarwal (MD)</option>
-                        </select>
+                        <DirectorSelect
+                          directors={directors}
+                          value={selectedDirectorId}
+                          onChange={setSelectedDirectorId}
+                        />
                       </div>
                       <div>
                         <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
@@ -921,7 +925,7 @@ export function RequirementLifecycleModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleExecuteApproval(selectedDirector, directorRemarks)}
+                        onClick={() => handleExecuteApproval(selectedDirectorId, directorRemarks)}
                         className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow min-h-[34px] flex items-center gap-1.5 active:scale-95"
                       >
                         <CheckCircle2 className="w-4 h-4" />
@@ -1302,15 +1306,18 @@ export function RequirementLifecycleModal({
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
                           <span className="text-slate-600 dark:text-slate-400">
-                            Weighbridge Net Quantity:{' '}
+                            Delivered Quantity:{' '}
                             <strong className="text-teal-600 dark:text-teal-400 font-mono font-bold">
                               {chal.actual_qty} MT
                             </strong>
                           </span>
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> 4 Gate Proofs Stamped
-                            </span>
+                            {Object.values(chal.attachments || {}).filter(Boolean).length > 0 && (
+                              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5" />{' '}
+                                {Object.values(chal.attachments || {}).filter(Boolean).length} Gate Proofs Stamped
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -2085,22 +2092,14 @@ export function RequirementLifecycleModal({
                     <div className="space-y-2">
                       <div>
                         <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                          Sanctioning Director *
+                          Director who confirmed *
                         </label>
-                        <select
-                          value={selectedDirector}
-                          onChange={(e) => setSelectedDirector(e.target.value)}
+                        <DirectorSelect
+                          directors={directors}
+                          value={selectedDirectorId}
+                          onChange={setSelectedDirectorId}
                           className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-amber-500/50"
-                        >
-                          {SEED_DIRECTORS.map((d) => (
-                            <option key={d} value={`Director ${d}`}>
-                              Director {d} (Amar Infra Board)
-                            </option>
-                          ))}
-                          <option value="Amar Agarwal (Managing Director)">
-                            Amar Agarwal (Managing Director)
-                          </option>
-                        </select>
+                        />
                       </div>
 
                       <div>
@@ -2158,7 +2157,7 @@ export function RequirementLifecycleModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleExecuteRejection(selectedDirector, rejectionReason)}
+                              onClick={() => handleExecuteRejection(rejectionReason)}
                               className="px-3 py-1 rounded bg-rose-600 text-white font-bold"
                             >
                               Confirm Rejection
@@ -2182,7 +2181,7 @@ export function RequirementLifecycleModal({
 
                       <button
                         type="button"
-                        onClick={() => handleExecuteApproval(selectedDirector, directorRemarks)}
+                        onClick={() => handleExecuteApproval(selectedDirectorId, directorRemarks)}
                         className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center gap-2 shadow-lg transition-all active:scale-95 min-h-[40px]"
                       >
                         <CheckCircle2 className="w-4 h-4" />

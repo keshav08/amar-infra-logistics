@@ -1,12 +1,28 @@
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?%?$/;
+
 /**
  * Escapes a single cell value for RFC 4180 CSV output.
+ * Text that spreadsheets would execute as a formula (=, +, -, @) is prefixed with an apostrophe so
+ * vendor, site or item names cannot inject formulas; real numbers and percentages are left as they are.
  */
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? '' : String(value);
+  let str = value === null || value === undefined ? '' : String(value);
+  if (typeof value === 'string' && FORMULA_PREFIX.test(str) && !PLAIN_NUMBER.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+/** Builds CSV text (without BOM) from headers and rows. */
+export function buildCsv(
+  headers: string[],
+  rows: Array<Array<string | number | null | undefined>>
+): string {
+  return [headers.map(escapeCsvCell).join(','), ...rows.map((row) => row.map(escapeCsvCell).join(','))].join('\n');
 }
 
 /**
@@ -18,11 +34,7 @@ export function downloadCsv(
   rows: Array<Array<string | number | null | undefined>>
 ): void {
   if (typeof window === 'undefined') return;
-  const csvLines = [
-    headers.map(escapeCsvCell).join(','),
-    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
-  ];
-  const blob = new Blob([`\uFEFF${csvLines.join('\n')}`], {
+  const blob = new Blob([`\uFEFF${buildCsv(headers, rows)}`], {
     type: 'text/csv;charset=utf-8;',
   });
   const url = URL.createObjectURL(blob);
@@ -34,4 +46,3 @@ export function downloadCsv(
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
-

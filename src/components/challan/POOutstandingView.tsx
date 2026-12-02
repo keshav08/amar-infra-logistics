@@ -51,25 +51,21 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
     if (po.status === 'Cancelled' || po.status === 'Pending Approval' || po.challan_required === false) return;
     if (!isDateInRange(po.created_at)) return;
 
-    const poChallans = allChallans.filter((c) => c.po_id === po.id);
+    const poChallans = allChallans.filter((c) => c.po_id === po.id && c.status !== 'Rejected');
+    const matrix = dbStore.getPODeliveryMatrix(po.id);
 
     po.items.forEach((item) => {
-      let sent = 0;
-      let rec = 0;
-      poChallans.forEach((c) => {
-        c.lines.forEach((l) => {
-          if (l.item_name.toLowerCase().includes(item.item_name.toLowerCase())) {
-            sent += l.qty_sent_site;
-            rec += l.qty_received_shop;
-          }
-        });
-      });
-
-      const outstanding = Math.max(0, item.quantity - sent);
+      const matrixLine = matrix.find((row) => row.lineId === item.id);
+      const sent = matrixLine?.sent ?? 0;
+      const outstanding = matrixLine?.outstandingToSend ?? Math.max(0, item.quantity - sent);
+      const rec = poChallans
+        .flatMap((c) => c.lines)
+        .filter((l) => l.po_line_id === item.id || l.item_name === item.item_name)
+        .reduce((sum, l) => sum + l.qty_received_shop, 0);
       const stock = Math.max(0, rec - sent);
 
-      // Only show rows that still have pending quantity to send
-      if (outstanding > 0 || po.status !== 'Received') {
+      // Only lines that still have quantity left to send belong on the dispatch desk
+      if (outstanding > 0) {
         outstandingRows.push({
           poId: po.id,
           poNumber: po.po_number,

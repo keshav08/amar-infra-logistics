@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
-import { formatINR, formatDate, playChime } from '@/lib/utils';
+import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
+import { fuelEfficiency } from '@/lib/finance';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { StockLedgerEntry, DieselConsumptionEntry } from '@/types';
 import {
@@ -55,7 +56,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
   const handleAddDieselLog = (e: React.FormEvent) => {
     e.preventDefault();
     const selectedSite = sites.find((s) => s.id === dieselSiteId) || sites[0];
-    const efficiency = Number((hoursOrKm > 0 ? litresFilled / hoursOrKm : 0).toFixed(2));
+    const efficiency = fuelEfficiency(vehicleType, hoursOrKm, litresFilled);
 
     const createdLog = dbStore.addDieselLog({
       site_id: selectedSite.id,
@@ -65,7 +66,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
       vehicle_type: vehicleType,
       hours_run_or_km: hoursOrKm,
       litres_filled: litresFilled,
-      date: new Date().toISOString().split('T')[0],
+      date: todayDateKey(),
       driver_operator: driverName,
       slip_no: slipNo,
       kmpl_or_lph: efficiency,

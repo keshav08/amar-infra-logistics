@@ -2,6 +2,13 @@
 
 import React, { useState, useMemo } from 'react';
 import { formatINR, formatDate } from '@/lib/utils';
+import {
+  ageingBucket,
+  bucketOutstanding,
+  oldestOpenAgeingDays,
+  outstandingAmountOf,
+  paidAmountOf,
+} from '@/lib/finance';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { PaymentRecord, PurchaseOrder, VendorMaster, CompanySettings } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
@@ -79,13 +86,8 @@ export function OwnerCreditorsTab({
           billedAmount: 0,
           paidAmount: 0,
           balanceOS: 0,
-          ageingDays: pay.ageing_days || 15,
-          ageingCategory:
-            pay.ageing_days && pay.ageing_days > 60
-              ? '61+'
-              : pay.ageing_days && pay.ageing_days > 30
-              ? '31-60'
-              : '0-30',
+          ageingDays: 0,
+          ageingCategory: '0-30',
           invoices: [],
         };
       }
@@ -95,8 +97,8 @@ export function OwnerCreditorsTab({
       }
 
       const billed = pay.amount_to_pay;
-      const paid = pay.paid_amount || (pay.status === 'Paid' ? pay.amount_to_pay : 0);
-      const balance = pay.balance_outstanding !== undefined ? pay.balance_outstanding : billed - paid;
+      const paid = paidAmountOf(pay);
+      const balance = outstandingAmountOf(pay);
 
       partyMap[vName].billedAmount += billed;
       partyMap[vName].paidAmount += paid;
@@ -115,8 +117,26 @@ export function OwnerCreditorsTab({
       });
     });
 
+    // Each party ages by its oldest bill that still has a balance.
+    const now = new Date();
+    Object.values(partyMap).forEach((row) => {
+      row.ageingDays = oldestOpenAgeingDays(
+        row.invoices.map((inv) => ({ date: inv.date, balance: inv.balance })),
+        now
+      );
+      row.ageingCategory = ageingBucket(row.ageingDays);
+    });
+
     return Object.values(partyMap);
   }, [allPayments, allVendors]);
+
+  const ageingTotals = useMemo(
+    () =>
+      bucketOutstanding(
+        allPayments.map((p) => ({ date: p.bill_date || p.created_at, balance: outstandingAmountOf(p) }))
+      ),
+    [allPayments]
+  );
 
   const filteredCreditors = useMemo(() => {
     return creditorRows.filter((row) => {
@@ -285,7 +305,7 @@ export function OwnerCreditorsTab({
                 0 - 30 Days (Current)
               </span>
               <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-                {formatINR(Math.round(totalOutstandingPayables * 0.58), true)}
+                {formatINR(ageingTotals['0-30'], true)}
               </div>
               <span className="text-[10px] text-slate-400">Within payment terms</span>
             </div>
@@ -294,7 +314,7 @@ export function OwnerCreditorsTab({
                 31 - 60 Days (Due)
               </span>
               <div className="text-lg font-bold text-blue-600 dark:text-blue-400 mt-1 tabular-nums">
-                {formatINR(Math.round(totalOutstandingPayables * 0.3), true)}
+                {formatINR(ageingTotals['31-60'], true)}
               </div>
               <span className="text-[10px] text-slate-400">Due for director clearance</span>
             </div>
@@ -303,7 +323,7 @@ export function OwnerCreditorsTab({
                 61+ Days (Overdue)
               </span>
               <div className="text-lg font-bold text-rose-600 dark:text-rose-400 mt-1 tabular-nums">
-                {formatINR(Math.round(totalOutstandingPayables * 0.12), true)}
+                {formatINR(ageingTotals['61+'], true)}
               </div>
               <span className="text-[10px] text-slate-400">Priority release needed</span>
             </div>

@@ -18,7 +18,8 @@ import {
 } from 'recharts';
 import { BarChart3, TrendingUp } from 'lucide-react';
 import { SiteMaster, PurchaseOrder, PaymentRecord } from '@/types';
-import { formatINR } from '@/lib/utils';
+import { formatINR, toLocalDateKey } from '@/lib/utils';
+import { paidAmountOf } from '@/lib/finance';
 
 interface MaterialAggregateSlice {
   category: string;
@@ -74,7 +75,7 @@ export function OwnerAnalyticsCharts({
       if (!isoDate) return null;
       const d = new Date(isoDate);
       if (Number.isNaN(d.getTime())) return null;
-      const dateKey = d.toISOString().slice(0, 10);
+      const dateKey = toLocalDateKey(isoDate);
       if (!byDate[dateKey]) {
         byDate[dateKey] = {
           dateKey,
@@ -92,10 +93,10 @@ export function OwnerAnalyticsCharts({
     });
 
     paymentsInPeriod
-      .filter((p) => p.status === 'Paid')
+      .filter((p) => p.status === 'Paid' || p.status === 'Partially Paid')
       .forEach((pay) => {
         const bucket = ensureBucket(pay.payment_date || pay.created_at);
-        if (bucket) bucket.paid += (pay.paid_amount || pay.amount_to_pay) / 100000;
+        if (bucket) bucket.paid += paidAmountOf(pay) / 100000;
       });
 
     return Object.values(byDate)

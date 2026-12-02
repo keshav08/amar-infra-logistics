@@ -74,6 +74,9 @@ export interface SiteRequirement {
   approval_comment?: string;
   reviewed_by?: string;
   reviewed_at?: string;
+  /** Director the Purchase Head consulted before approving (recorded, not a second approval step). */
+  confirmed_with_director_id?: string;
+  confirmed_with_director_name?: string;
   po_id?: string;
   advance_required?: boolean;
   advance_payment_id?: string;
@@ -136,6 +139,8 @@ export interface PurchaseOrder {
   revision_number?: number;
   revisions?: PORevision[];
   requires_director_reapproval?: boolean;
+  /** Last Director-approved grand total; revision increases are measured against this, not the previous revision. */
+  approved_grand_total?: number;
 }
 
 export interface PORevision {
@@ -187,6 +192,8 @@ export interface GoodsReceiptNote {
   item_name: string;
   unit: string;
   lot_number: number;
+  /** Challan this receipt was recorded against; unset for GRNs raised without a challan. */
+  challan_id?: string;
   vehicle_number: string;
   qty_ordered: number;
   qty_received: number;
@@ -412,13 +419,24 @@ export interface ChallanLine {
   qty_received_shop: number;
   qty_required_po: number;
   qty_sent_site: number;
+  /** Quantity the Site Engineer confirmed on receipt; unset until the challan is received. */
+  qty_received_site?: number;
   outstanding_qty: number;
   stock_qty: number;
 }
 
+/** A challan is Dispatched until the Site Engineer receives it; legacy challans without a status count as Received. */
+export type ChallanStatus = 'Dispatched' | 'Received' | 'Discrepancy' | 'Rejected';
+
 export interface Challan {
   id: string;
   challan_number: string;
+  status?: ChallanStatus;
+  received_at?: string;
+  received_by_name?: string;
+  /** Why the Site Engineer refused the delivery; set only when the challan is Rejected. */
+  rejection_reason?: string;
+  rejected_at?: string;
   po_id: string;
   po_number: string;
   requirement_id?: string;
@@ -498,6 +516,10 @@ export interface PurchaseReturn {
   photos: string[];
   debit_note_number?: string;
   debit_note_amount: number;
+  /** Part of the debit note that reduced open payment tasks on the PO. */
+  credit_applied?: number;
+  /** Part of the debit note nothing payable could absorb: owed back by the vendor. */
+  credit_unapplied?: number;
   lines: PurchaseReturnLine[];
   remarks?: string;
   created_by_id: string;
