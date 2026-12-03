@@ -28,6 +28,19 @@ const AUTH_STORAGE_KEY = 'siteprocure_auth_user';
 
 const SIGNED_OUT_USER: UserProfile = { id: '', name: '', phone: '', role: 'site_engineer' };
 
+/** Set while a logout has not yet reached the server (e.g. offline), so the next load finishes it instead of signing back in. */
+const LOGOUT_PENDING_KEY = 'siteprocure_logout_pending';
+
+/** Asks the server to clear the session cookie. True once it has. */
+async function endServerSession(): Promise<boolean> {
+  try {
+    const res = await apiFetch('/api/auth/session', { method: 'DELETE', keepalive: true, signal: AbortSignal.timeout(8000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function cachedUser(): UserProfile | null {
   try {
     const stored = localStorage.getItem(AUTH_STORAGE_KEY);
@@ -44,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
 
   const signIn = useCallback((user: UserProfile) => {
+    localStorage.removeItem(LOGOUT_PENDING_KEY);
     dbStore.beginSession(user.id);
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
     setCurrentUser(user);
@@ -69,10 +83,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, 0);
 
     let cancelled = false;
-    apiFetch('/api/auth/session', { cache: 'no-store' })
+    // A logout that never reached the server: finish it first, so the leftover cookie cannot sign the person back in
+    const pendingLogout = localStorage.getItem(LOGOUT_PENDING_KEY)
+      ? endServerSession().then((done) => {
+          if (done) localStorage.removeItem(LOGOUT_PENDING_KEY);
+        })
+      : Promise.resolve();
+    pendingLogout
+      .then(() => apiFetch('/api/auth/session', { cache: 'no-store' }))
       .then(async (res) => {
         const json = (await res.json().catch(() => null)) as { authenticated?: boolean; user?: UserProfile } | null;
         if (cancelled || !json || res.status >= 500) return; // server unreachable: carry on offline
+        if (localStorage.getItem(LOGOUT_PENDING_KEY)) {
+          // Signed out on this device, but the server has not heard yet: stay signed out
+          if (cachedUser()) signOutLocally();
+          return;
+        }
         if (json.authenticated && json.user) signIn(json.user);
         else if (cachedUser()) signOutLocally();
       })
@@ -123,8 +149,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const logout = () => {
-    void apiFetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
+  const logout = async () => {
+    // Wait for the server to clear the session cookie before leaving the page: going to /login straight away
+    // cancelled the request, the cookie survived, and the sign-in page signed the person straight back in.
+    localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+    if (await endServerSession()) localStorage.removeItem(LOGOUT_PENDING_KEY);
     setIsLoginModalOpen(true);
     signOutLocally();
   };
