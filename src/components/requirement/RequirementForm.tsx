@@ -65,6 +65,7 @@ import {
   Trash2,
   ShieldCheck,
   Table as TableIcon,
+  Boxes,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -156,7 +157,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     }
   }, [siteId, sites, projectManagers, isNewSiteMode]);
 
-  const [inputMode, setInputMode] = useState<InputMode>('typed');
+  // Most sites send a photo of the handwritten slip, so that is where the form opens.
+  const [inputMode, setInputMode] = useState<InputMode>('photo');
+  // Decides which Purchase Head the requirement goes to, including slip-photo and voice requirements that have no typed lines.
+  const [materialType, setMaterialType] = useState<string>('');
 
   // Multi-Category & Multi-Item Requisition State:
   // Starts with 1 clean item ready for the user's requirement (no dummy preloaded data)
@@ -325,6 +329,16 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         return updated;
       })
     );
+  };
+
+  const handleMaterialTypeChange = (category: string) => {
+    setMaterialType(category);
+    if (!category) return;
+    setErrorMsg('');
+    // Rows the user has not filled in yet follow the chosen material type
+    lineItems
+      .filter((it) => it.quantity === 0 && !it.specs_or_description)
+      .forEach((it) => handleUpdateLineItem(it.id, { category }));
   };
 
   // Quick Package Templates (Culvert Pour, Fuel, Concrete Deck)
@@ -504,6 +518,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       });
       setMediaUrl(cloudOrLocalUrl);
       setInputMode('photo');
+      setErrorMsg('');
     } catch (err) {
       console.error('Image compression failed:', err);
       setErrorMsg('Failed to process image. Please try another image.');
@@ -550,6 +565,16 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       (it) => it.item_name.trim().length > 0 && it.quantity > 0
     );
     const effectiveItems = hasPhoto ? populatedItems : lineItems;
+
+    if (!materialType) {
+      setErrorMsg('Please select the material type.');
+      return;
+    }
+
+    if (!hasPhoto && inputMode === 'photo' && populatedItems.length === 0) {
+      setErrorMsg('Please upload the slip photo, or fill in the Indent Sheet.');
+      return;
+    }
 
     if (!hasPhoto) {
       if (lineItems.length === 0) {
@@ -629,8 +654,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
     setIsSubmitting(true);
 
-    const uniqueCategories = Array.from(new Set(effectiveItems.map((i) => i.category)));
-    const summaryCategory = uniqueCategories.length > 0 ? uniqueCategories.join(', ') : 'Photo Slip';
+    // A slip photo with no typed lines takes its category from the material type
+    const uniqueCategories =
+      effectiveItems.length > 0 ? Array.from(new Set(effectiveItems.map((i) => i.category))) : [materialType];
+    const summaryCategory = uniqueCategories.join(', ');
     const steelItems = effectiveItems.filter((i) => i.category === 'Steel');
     const primaryNonSteel = effectiveItems.find((i) => i.category !== 'Steel');
     const selectedPM = projectManagers.find((pm) => pm.id === selectedPMId);
@@ -653,7 +680,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       project_manager_id: selectedPMId,
       project_manager_name: selectedPM?.name || 'Assigned Project Manager',
       item_category: summaryCategory,
-      categories: uniqueCategories.length > 0 ? uniqueCategories : ['Miscellaneous'],
+      categories: uniqueCategories,
       items: effectiveItems.map((it) => ({
         id: it.id,
         category: it.category,
@@ -715,6 +742,43 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       setIsSubmitting(false);
     }
   };
+
+  const materialTypeField = (
+    <div>
+      <label
+        htmlFor="requirement-material-type"
+        className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 mb-1"
+      >
+        <Boxes className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+        <span>Material Type *</span>
+      </label>
+      <select
+        id="requirement-material-type"
+        value={materialType}
+        onChange={(e) => handleMaterialTypeChange(e.target.value)}
+        className={`w-full h-9 rounded-xl bg-white dark:bg-slate-900 border px-2.5 text-xs font-semibold focus:outline-none focus:border-teal-500 ${
+          materialType
+            ? 'border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100'
+            : 'border-amber-400 dark:border-amber-500/60 text-slate-500 dark:text-slate-400'
+        }`}
+        required
+      >
+        <option value="" disabled>
+          Select material…
+        </option>
+        {Array.from(new Set(itemsMaster.map((im) => im.category))).map((category) => (
+          <option key={category} value={category} className="text-slate-900 dark:text-slate-100">
+            {category}
+          </option>
+        ))}
+      </select>
+      {materialType && dbStore.getResponsiblePurchaseHead(materialType) && (
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+          Goes to {dbStore.getResponsiblePurchaseHead(materialType)}
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-6 pb-6 sm:pb-8 shadow-xl relative overflow-hidden transition-colors mb-12 sm:mb-16">
@@ -871,6 +935,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {materialTypeField}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
                 Highway Stretch / Chainage / Landmark
@@ -883,10 +949,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 placeholder-slate-400"
               />
             </div>
+            </div>
           </div>
         ) : (
           /* COMPACT 3-COLUMN METADATA BAR */
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {/* Site Selector */}
             <div>
               <div className="flex items-center justify-between mb-1">
@@ -933,6 +1000,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </option>
               </select>
             </div>
+
+            {materialTypeField}
 
             {/* Project Manager Selector */}
             <div>
@@ -992,21 +1061,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
           </div>
         )}
 
-        {/* WORKSPACE MODE TABS (Indent Sheet / Photo Slip / Voice Note) */}
+        {/* WORKSPACE MODE TABS (Slip Photo / Indent Sheet / Voice Note) */}
         <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={() => setInputMode('typed')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition-all min-h-[36px] ${
-              inputMode === 'typed'
-                ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-sm border border-slate-200 dark:border-slate-800'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <TableIcon className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-            <span>Indent Sheet ({lineItems.length})</span>
-          </button>
-
           <button
             type="button"
             onClick={() => setInputMode('photo')}
@@ -1018,6 +1074,19 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
           >
             <Camera className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
             <span>Slip Photo {mediaUrl ? '✓' : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setInputMode('typed')}
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition-all min-h-[36px] ${
+              inputMode === 'typed'
+                ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-sm border border-slate-200 dark:border-slate-800'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <TableIcon className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            <span>Indent Sheet ({lineItems.length})</span>
           </button>
 
           <button
@@ -1242,7 +1311,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => handleAddLineItem('Cement')}
+                  onClick={() => handleAddLineItem(materialType || 'Cement')}
                   className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 transition-all active:scale-95 shadow-xs"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1433,7 +1502,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <>
                 <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
                 <span>
-                  Submit Requisition Package ({lineItems.length} {lineItems.length === 1 ? 'Line' : 'Lines'}) →
+                  {mediaUrl && !lineItems.some((it) => it.quantity > 0)
+                    ? 'Submit Requirement with Slip Photo →'
+                    : `Submit Requisition Package (${lineItems.length} ${lineItems.length === 1 ? 'Line' : 'Lines'}) →`}
                 </span>
               </>
             )}
