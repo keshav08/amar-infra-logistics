@@ -1,20 +1,20 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { playChime } from '@/lib/utils';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/context/AuthContext';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
-import { SiteRequirement, PaymentRecord, UserRole } from '@/types';
+import { SiteRequirement, PaymentRecord, UserRole, NotificationType } from '@/types';
 
 export interface AppNotification {
   id: string;
-  type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'REQUIREMENT_QUERY' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
+  type: NotificationType;
   title: string;
   message: string;
-  data: unknown;
+  entityId?: string;
   timestamp: string;
   read: boolean;
   targetRoles?: UserRole[];
@@ -39,61 +39,71 @@ interface RealtimeContextType {
 
 const RealtimeContext = createContext<RealtimeContextType | undefined>(undefined);
 
-const NOTIFS_STORAGE_KEY = 'siteprocure_notifications';
+/** Which notifications a user has opened is kept per user on this device. */
+const readStorageKey = (userId: string) => `siteprocure_notif_read:${userId}`;
+
+function loadReadIds(userId: string): Set<string> {
+  try {
+    const stored = localStorage.getItem(readStorageKey(userId));
+    return new Set(stored ? (JSON.parse(stored) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [, setStoreTick] = useState(0);
+  const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const [activePopupItem, setActivePopupItem] = useState<SiteRequirement | PaymentRecord | null>(null);
   const [popupType, setPopupType] = useState<'requirement' | 'payment' | null>(null);
   const [offlineQueueCount, setOfflineQueueCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  // Notifications already shown to the signed-in user; anything new beyond these gets the chime.
+  const seenIdsRef = useRef<Set<string> | null>(null);
+
+  // False on the server and the first client render, so the bell matches the server-rendered HTML.
+  const [hydrated, setHydrated] = useState(false);
+
+  // Notifications live in the store and sync through Neon, so they reach the recipient on any device.
+  const visibleRecords = hydrated
+    ? dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser))
+    : [];
 
   useEffect(() => {
+    // Defer so the read state loads after hydration, like the rest of the app's localStorage reads.
     const t = setTimeout(() => {
-      try {
-        const stored = localStorage.getItem(NOTIFS_STORAGE_KEY);
-        if (stored) {
-          setNotifications(JSON.parse(stored));
-        } else {
-          // Pre-fill initial notifications
-          const initial: AppNotification[] = [
-            {
-              id: 'notif-1',
-              type: 'NEW_REQUIREMENT',
-              title: 'New Requirement: Cement (Deck Slab)',
-              message: 'Sunil Deshmukh submitted REQ-2026-002 at CG3 Flyover (1,200 Bags)',
-              data: null,
-              timestamp: new Date(Date.now() - 3600000).toISOString(),
-              read: false,
-            },
-            {
-              id: 'notif-2',
-              type: 'PAYMENT_DUE',
-              title: 'Payment Verification Due: PO-2026-0042',
-              message: 'GRN-2026-0105 received 34.2 MT steel at Odisha site. 3-Way Match ready.',
-              data: null,
-              timestamp: new Date(Date.now() - 7200000).toISOString(),
-              read: false,
-            },
-          ];
-          setNotifications(initial);
-          localStorage.setItem(NOTIFS_STORAGE_KEY, JSON.stringify(initial));
-        }
-      } catch {
-        // ignore
-      }
+      setReadIds(loadReadIds(currentUser.id));
+      setHydrated(true);
     }, 0);
+    seenIdsRef.current = null;
     return () => clearTimeout(t);
-  }, []);
+  }, [currentUser.id]);
 
-  const saveNotifs = useCallback((list: AppNotification[]) => {
-    try {
-      localStorage.setItem(NOTIFS_STORAGE_KEY, JSON.stringify(list));
-    } catch {
-      // ignore
-    }
-  }, []);
+  useEffect(() => {
+    const announceNew = () => {
+      const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser));
+      const seen = seenIdsRef.current;
+      seenIdsRef.current = new Set(mine.map((n) => n.id));
+      if (!seen) return; // first look for this user: the list is shown, but nothing is announced
+      const fresh = mine.filter((n) => !seen.has(n.id));
+      if (fresh.length === 0) return;
+      playChime('notification');
+      // The payment pop-up approves a payment, so it is only ever opened for the Director.
+      const paymentDue =
+        currentUser.role === 'director' ? fresh.find((n) => n.type === 'PAYMENT_DUE' && n.entity_id) : undefined;
+      const payment = paymentDue && dbStore.getPayments().find((p) => p.id === paymentDue.entity_id);
+      if (payment) {
+        setActivePopupItem(payment);
+        setPopupType('payment');
+      }
+    };
+    announceNew();
+    return dbStore.subscribe(() => {
+      setStoreTick((v) => v + 1);
+      announceNew();
+    });
+  }, [currentUser]);
 
   useEffect(() => {
     let disposed = false;
@@ -156,39 +166,6 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       setOfflineQueueCount(q.length);
     });
 
-    // Listen to dbStore events
-    const unsubscribe = dbStore.subscribeNotifications((payload) => {
-      const newNotif: AppNotification = {
-        id: `notif-${Date.now()}`,
-        type: payload.type,
-        title: payload.title,
-        message: payload.message,
-        data: payload.data,
-        timestamp: new Date().toISOString(),
-        read: false,
-        targetRoles: payload.targetRoles,
-        targetUserIds: payload.targetUserIds,
-        targetNames: payload.targetNames,
-      };
-
-      setNotifications((prev) => {
-        const updated = [newNotif, ...prev];
-        saveNotifs(updated);
-        return updated;
-      });
-
-      if (shouldDeliverNotification(newNotif, currentUser)) {
-        // Play alert chime only if this notification is for the current user
-        playChime('notification');
-
-        // If payment due, display spring slide-in popup
-        if (payload.type === 'PAYMENT_DUE') {
-          setActivePopupItem(payload.data as PaymentRecord);
-          setPopupType('payment');
-        }
-      }
-    });
-
     return () => {
       disposed = true;
       if (ws && ws.readyState <= WebSocket.OPEN) {
@@ -200,9 +177,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       }
       clearInterval(interval);
       unsubQueue();
-      unsubscribe();
     };
-  }, [saveNotifs, currentUser]);
+  }, []);
 
   const syncNow = useCallback(async () => {
     setIsSyncing(true);
@@ -214,20 +190,24 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const saveReadIds = (ids: Set<string>) => {
+    setReadIds(ids);
+    try {
+      // Only ids still on the list are worth remembering
+      const current = new Set(dbStore.getNotifications().map((n) => n.id));
+      localStorage.setItem(readStorageKey(currentUser.id), JSON.stringify([...ids].filter((id) => current.has(id))));
+    } catch {
+      // ignore
+    }
+  };
+
   const markAsRead = (id: string) => {
-    setNotifications((prev) => {
-      const updated = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
-      saveNotifs(updated);
-      return updated;
-    });
+    if (readIds.has(id)) return;
+    saveReadIds(new Set([...readIds, id]));
   };
 
   const markAllAsRead = () => {
-    setNotifications((prev) => {
-      const updated = prev.map((n) => ({ ...n, read: true }));
-      saveNotifs(updated);
-      return updated;
-    });
+    saveReadIds(new Set([...readIds, ...visibleRecords.map((n) => n.id)]));
   };
 
   const dismissPopup = () => {
@@ -245,9 +225,18 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     setPopupType('payment');
   };
 
-  const visibleNotifications = notifications.filter((n) =>
-    shouldDeliverNotification(n, currentUser)
-  );
+  const visibleNotifications: AppNotification[] = visibleRecords.map((n) => ({
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    message: n.message,
+    entityId: n.entity_id,
+    timestamp: n.created_at,
+    read: readIds.has(n.id),
+    targetRoles: n.targetRoles,
+    targetUserIds: n.targetUserIds,
+    targetNames: n.targetNames,
+  }));
   const unreadCount = visibleNotifications.filter((n) => !n.read).length;
 
   return (

@@ -53,6 +53,17 @@ describe('getTabBadges', () => {
     expect(getTabBadges(user('purchaser'), { ...empty, pos, challans }).challan).toBe(1);
   });
 
+  it('leaves out POs marked "Challan not required" from the Challan tab', () => {
+    const line = [{ id: 'l', item_name: 'Steel', quantity: 10, unit: 'MT' }];
+    const pos = [
+      { id: 'po1', status: 'Issued', site_id: 'site-a', challan_required: true, items: line },
+      { id: 'po2', status: 'Issued', site_id: 'site-a', challan_required: false, items: line },
+      { id: 'po3', status: 'Partially Received', site_id: 'site-a', challan_required: false, items: line },
+      { id: 'po4', status: 'Issued', site_id: 'site-a', items: line },
+    ] as never[];
+    expect(getTabBadges(user('purchaser'), { ...empty, pos }).challan).toBe(2);
+  });
+
   it('counts pending payments the user can see, and none for a Site Engineer', () => {
     const payments = [
       { id: 'p1', status: 'Pending', site_id: 'site-a', po_id: 'x' },

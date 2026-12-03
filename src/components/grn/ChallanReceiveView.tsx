@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser } from '@/lib/access-scope';
 import { isRequiredGrnPhoto, missingRequiredGrnPhotos } from '@/lib/grn-rules';
@@ -322,17 +322,13 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
 export function ChallanReceiveView() {
   const { currentUser } = useAuth();
   const [activeChallanId, setActiveChallanId] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
+  const [, setVersion] = useState(0);
 
-  const awaiting = useMemo(
-    () =>
-      dbStore
-        .getChallans()
-        .filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser)),
-    // `version` is bumped after a receipt so the list refreshes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentUser, version]
-  );
+  // Read on every render (not memoised): challans dispatched from another device arrive through the
+  // Neon sync, and the page re-renders when the store changes, so they must show up here at once.
+  const awaiting = dbStore
+    .getChallans()
+    .filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser));
   const activeChallan = awaiting.find((challan) => challan.id === activeChallanId);
   const canReceive = canReceiveAtSite(currentUser.role);
 

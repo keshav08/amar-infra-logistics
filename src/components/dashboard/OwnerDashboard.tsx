@@ -21,6 +21,7 @@ import { ViewModeToggle, type ViewMode } from './ViewModeToggle';
 import {
   deliveredValueOfPO,
   dieselSiteSplit,
+  isChallanPO,
   isCommittedPO,
   labelSite,
   outstandingAmountOf,
@@ -153,7 +154,7 @@ export function OwnerDashboard({
   const poOutstandingLines = useMemo(() => {
     let pendingLotsCount = 0;
     allPOs.forEach((po) => {
-      if (po.status === 'Received' || po.status === 'Cancelled') return;
+      if (!isChallanPO(po)) return;
       const poChallans = allChallans.filter((c) => c.po_id === po.id);
       po.items.forEach((item) => {
         let sent = 0;

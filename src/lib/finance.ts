@@ -269,6 +269,19 @@ export function isCommittedPO(po: Pick<PurchaseOrder, 'status'>): boolean {
   return po.status !== 'Pending Approval' && po.status !== 'Cancelled';
 }
 
+/**
+ * A PO takes challans when it is approved, still open, and was not marked "Challan not required"
+ * (service, transport and direct-invoice POs, and in-house store purchases, skip the challan and GRN).
+ */
+export function isChallanPO(po: Pick<PurchaseOrder, 'status' | 'challan_required'>): boolean {
+  return (
+    po.challan_required !== false &&
+    po.status !== 'Pending Approval' &&
+    po.status !== 'Cancelled' &&
+    po.status !== 'Received'
+  );
+}
+
 /** Rate assumed for diesel that only exists as consumption logs (no PO price); shown as an estimate. */
 export const DIESEL_FALLBACK_RATE_PER_LITRE = 92.5;
 

@@ -5,7 +5,7 @@ import {
   isPaymentVisibleToUser,
   isRequirementVisibleToUser,
 } from './access-scope';
-import { poDeliveryMatrix } from './finance';
+import { isChallanPO, poDeliveryMatrix } from './finance';
 
 export interface TabBadges {
   requirements: number;
@@ -38,11 +38,11 @@ export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
   };
   const wantsRequirement = requirementStatusWanted[user.role] ?? (() => false);
 
-  // Challan tab: issued POs that still have quantity left to dispatch
+  // Challan tab: issued POs that take challans (not marked "Challan not required") with quantity left to dispatch
   const canDispatch = user.role !== 'site_engineer';
   const challan = canDispatch
     ? data.pos
-        .filter((po) => (po.status === 'Issued' || po.status === 'Partially Received') && isPOVisibleToUser(po, user, data.users))
+        .filter((po) => isChallanPO(po) && isPOVisibleToUser(po, user, data.users))
         .filter((po) => poDeliveryMatrix(po, data.challans, []).some((row) => row.outstandingToSend > 0)).length
     : 0;
 

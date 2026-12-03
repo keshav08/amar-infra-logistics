@@ -46,7 +46,8 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
   const records = getLifecycleRecords();
   const pos = dbStore
     .getPOs()
-    .filter((po) => po.status !== 'Pending Approval' && po.status !== 'Cancelled')
+    // Received POs stay listed for their challan history; "Challan not required" POs never take one.
+    .filter((po) => po.challan_required !== false && po.status !== 'Pending Approval' && po.status !== 'Cancelled')
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers))
     .filter((po) => {
       const q = search.trim().toLowerCase();

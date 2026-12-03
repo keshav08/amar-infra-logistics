@@ -563,3 +563,32 @@ export interface FinalChecklistStatus {
 }
 
 
+
+export type NotificationType =
+  | 'NEW_REQUIREMENT'
+  | 'REQUIREMENT_APPROVED'
+  | 'REQUIREMENT_QUERY'
+  | 'REQUIREMENT_REJECTED'
+  | 'PO_SUBMITTED'
+  | 'PO_APPROVED'
+  | 'GRN_CREATED'
+  | 'PAYMENT_DUE'
+  | 'PAYMENT_APPROVED'
+  | 'NEW_SITE_PROPOSAL';
+
+/**
+ * A notification as stored and synced through Neon, so it reaches the recipient on any device.
+ * It carries only the id of the record it is about, never the record itself (which can hold photos).
+ */
+export interface NotificationRecord {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  entity_id?: string;
+  targetRoles?: UserRole[];
+  targetUserIds?: string[];
+  targetNames?: string[];
+  created_at: string;
+  updated_at: string;
+}

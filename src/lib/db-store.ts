@@ -24,6 +24,8 @@ import {
   UserItemPermission,
   FinalChecklistStatus,
   UserProfile,
+  NotificationRecord,
+  NotificationType,
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
@@ -94,11 +96,19 @@ const STORAGE_KEYS = {
   REVISIONS: 'siteprocure_po_revisions',
   PERMISSIONS: 'siteprocure_permissions',
   USERS: 'siteprocure_users',
+  NOTIFICATIONS: 'siteprocure_app_notifications',
 };
+
+/** Newest notifications kept on a device; older ones stay in Neon but are not loaded. */
+const MAX_NOTIFICATIONS = 150;
+
+function newestNotifications(list: NotificationRecord[]): NotificationRecord[] {
+  return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, MAX_NOTIFICATIONS);
+}
 
 type StoreListener = () => void;
 type RealtimeNotificationListener = (payload: {
-  type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'REQUIREMENT_QUERY' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
+  type: NotificationType;
   title: string;
   message: string;
   data: unknown;
@@ -125,6 +135,7 @@ class DatabaseStore {
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
+  private notifications: NotificationRecord[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
 
   private listeners: Set<StoreListener> = new Set();
@@ -159,6 +170,7 @@ class DatabaseStore {
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, INITIAL_PURCHASE_RETURNS);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, INITIAL_PO_REVISIONS);
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
+        this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
         this.users = this.load(
           STORAGE_KEYS.USERS,
           DEMO_USERS.map((u) => ({ ...u, pin: u.pin || '1234', account_status: 'Approved' as const }))
@@ -492,6 +504,12 @@ class DatabaseStore {
           this.userItemPermissions = mergeById(this.userItemPermissions, collections[STORAGE_KEYS.PERMISSIONS] as UserItemPermission[]);
           localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(this.userItemPermissions));
         }
+        if (collections[STORAGE_KEYS.NOTIFICATIONS]) {
+          this.notifications = newestNotifications(
+            mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[])
+          );
+          localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(this.notifications));
+        }
       } finally {
         this.enableRemoteSync = prevRemoteSync;
       }
@@ -526,6 +544,7 @@ class DatabaseStore {
     this.poRevisions = [...INITIAL_PO_REVISIONS];
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
+    this.notifications = [];
 
     if (typeof window !== 'undefined') {
       Object.keys(STORAGE_KEYS).forEach((k) => {
@@ -550,8 +569,12 @@ class DatabaseStore {
     this.listeners.forEach((listener) => listener());
   }
 
+  /**
+   * Records a notification and syncs it through Neon, so it reaches the recipient on whichever device
+   * they are signed in on. Listeners on this device are told straight away.
+   */
   public broadcastNotification(payload: {
-    type: 'NEW_REQUIREMENT' | 'REQUIREMENT_APPROVED' | 'REQUIREMENT_QUERY' | 'GRN_CREATED' | 'PAYMENT_DUE' | 'PAYMENT_APPROVED' | 'NEW_SITE_PROPOSAL';
+    type: NotificationType;
     title: string;
     message: string;
     data: unknown;
@@ -559,7 +582,30 @@ class DatabaseStore {
     targetUserIds?: string[];
     targetNames?: string[];
   }) {
+    this.init();
+    const now = new Date().toISOString();
+    const entityId = (payload.data as { id?: unknown } | null)?.id;
+    const record: NotificationRecord = {
+      id: `NOTIF-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      type: payload.type,
+      title: payload.title,
+      message: payload.message,
+      entity_id: typeof entityId === 'string' ? entityId : undefined,
+      targetRoles: payload.targetRoles,
+      targetUserIds: payload.targetUserIds,
+      targetNames: payload.targetNames,
+      created_at: now,
+      updated_at: now,
+    };
+    this.notifications = newestNotifications([record, ...this.notifications]);
+    this.save(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
     this.notificationListeners.forEach((listener) => listener(payload));
+  }
+
+  /** Every stored notification, newest first; callers filter to the signed-in user. */
+  public getNotifications(): NotificationRecord[] {
+    this.init();
+    return this.notifications;
   }
 
   /** Ids of the approved Purchase Associates working under a head; undefined when none are assigned (notify all). */
@@ -585,6 +631,23 @@ class DatabaseStore {
         isSiteVisibleToUser(siteId, u)
     );
     return engineers.length > 0 ? engineers.map((u) => u.id) : undefined;
+  }
+
+  /** The Purchase Head responsible for a PO's material, from its requirement, else its first line. */
+  private purchaseHeadForPO(po: PurchaseOrder): string | undefined {
+    const linkedRequirement = this.requirements.find((r) => r.id === po.requirement_id);
+    return this.getResponsiblePurchaseHead(
+      linkedRequirement?.item_category ?? po.items[0]?.category ?? po.items[0]?.item_name
+    );
+  }
+
+  /** Notifies the Purchase Head for a material and the associates working under them. */
+  private notifyPurchaseTeam(
+    note: { type: NotificationType; title: string; message: string; data: unknown },
+    headName: string | undefined
+  ): void {
+    this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: headName ? [headName] : undefined });
+    this.broadcastNotification({ ...note, targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) });
   }
 
   public getResponsiblePurchaseHead(category?: string): string | undefined {
@@ -729,6 +792,7 @@ class DatabaseStore {
         title: `New Construction Site Added: ${newSite.name} (${newSite.code})`,
         message: `${creatorName} added new construction site "${newSite.name}". Director approval required.`,
         data: newSite,
+        targetRoles: ['director'],
       });
     }
 
@@ -851,6 +915,17 @@ class DatabaseStore {
         targetRoles: ['purchase_head'],
         targetNames: respectiveHead ? [respectiveHead] : undefined,
       });
+      if (newReq.status === 'Approved') {
+        // Raised already approved: the associates who raise the PO need to know straight away.
+        this.broadcastNotification({
+          type: 'REQUIREMENT_APPROVED',
+          title: `Requirement Approved: ${newReq.id}`,
+          message: `${newReq.item_category} at ${newReq.site_name}, raised by ${newReq.requested_by_name}. Ready for PO creation.`,
+          data: newReq,
+          targetRoles: ['purchaser'],
+          targetUserIds: this.associateIdsFor(respectiveHead),
+        });
+      }
     }
 
     this.notify();
@@ -955,6 +1030,17 @@ class DatabaseStore {
         type: 'REQUIREMENT_QUERY',
         title: `Query on your requirement ${req.id}`,
         message: `${actorName} asked: ${comment?.trim()}`,
+        data: req,
+        targetRoles: ['site_engineer'],
+        targetUserIds: [req.requested_by_id],
+      });
+    }
+
+    if (newStatus === 'Rejected') {
+      this.broadcastNotification({
+        type: 'REQUIREMENT_REJECTED',
+        title: `Your requirement ${req.id} was rejected`,
+        message: `${req.item_category} at ${req.site_name} rejected by ${actorName}${comment?.trim() ? `: ${comment.trim()}` : '.'}`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],
@@ -1110,6 +1196,30 @@ class DatabaseStore {
           : `Issued Purchase Order ${poNumber} to ${newPO.vendor_name} for ₹${newPO.grand_total.toLocaleString('en-IN')}`,
     });
 
+    const amount = `₹${newPO.grand_total.toLocaleString('en-IN')}`;
+    if (newPO.status === 'Pending Approval') {
+      // Ask the Director, and the Purchase Head responsible for the material, to approve it.
+      const message = `${creatorName} raised ${poNumber} for ${newPO.vendor_name} (${amount}) at ${newPO.site_name}. It needs approval before it is issued.`;
+      this.broadcastNotification({
+        type: 'PO_SUBMITTED',
+        title: `PO waiting for approval: ${poNumber}`,
+        message,
+        data: newPO,
+        targetRoles: ['director'],
+      });
+      const headName = this.getResponsiblePurchaseHead(newPO.items[0]?.category);
+      this.broadcastNotification({
+        type: 'PO_SUBMITTED',
+        title: `PO waiting for approval: ${poNumber}`,
+        message,
+        data: newPO,
+        targetRoles: ['purchase_head'],
+        targetNames: headName ? [headName] : undefined,
+      });
+    } else {
+      this.notifyPOIssued(newPO);
+    }
+
     this.notify();
     return newPO;
   }
@@ -1142,8 +1252,40 @@ class DatabaseStore {
       comment: `PO ${po.po_number} approved by ${actorName} and moved to Active POs`,
     });
 
+    if (oldStatus === 'Pending Approval') {
+      // Tell whoever raised it that it can go ahead.
+      this.broadcastNotification({
+        type: 'PO_APPROVED',
+        title: `PO approved: ${po.po_number}`,
+        message: `${actorName} approved ${po.po_number} for ${po.vendor_name} (₹${po.grand_total.toLocaleString('en-IN')}). ${
+          po.challan_required === false ? 'No challan is needed for this PO.' : 'Raise the challan when the material is sent.'
+        }`,
+        data: po,
+        targetUserIds: po.created_by_id ? [po.created_by_id] : undefined,
+        targetNames: po.created_by_id ? undefined : [po.created_by_name],
+      });
+      this.notifyPOIssued(po);
+    }
+
     this.notify();
     return po;
+  }
+
+  /** Tells the Site Engineers of the PO's site that material has been ordered for them. */
+  private notifyPOIssued(po: PurchaseOrder): void {
+    if (po.is_inhouse_store) return;
+    this.broadcastNotification({
+      type: 'PO_APPROVED',
+      title: `PO issued for ${po.site_name}: ${po.po_number}`,
+      message: `${po.items.map((it) => it.item_name).join(', ')} ordered from ${po.vendor_name}. ${
+        po.challan_required === false
+          ? 'This PO has no challan, so there is nothing to receive in the app.'
+          : 'You will be notified when the challan is dispatched, to receive it on the GRN tab.'
+      }`,
+      data: po,
+      targetRoles: ['site_engineer'],
+      targetUserIds: this.siteEngineerIdsFor(po.site_id),
+    });
   }
 
   public updatePOStatus(id: string, status: POStatus, comment?: string): PurchaseOrder | undefined {
@@ -1309,13 +1451,15 @@ class DatabaseStore {
       this.payments = [newPayment, ...this.payments];
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
 
-      // Trigger "Payment Due" task notification for purchaser
-      this.broadcastNotification({
-        type: 'PAYMENT_DUE',
+      // "Payment Due": the Director approves the release; the purchase team for the material follows it up.
+      const dueNote = {
+        type: 'PAYMENT_DUE' as const,
         title: `Payment Due: ${po.po_number}`,
         message: `${newGRN.qty_received} ${newGRN.unit} received via ${newGRN.vehicle_number}. Payment 3-way match task generated.`,
         data: newPayment,
-      });
+      };
+      this.broadcastNotification({ ...dueNote, targetRoles: ['director'] });
+      this.notifyPurchaseTeam(dueNote, this.purchaseHeadForPO(po));
     }
 
     this.logAudit({
@@ -1365,12 +1509,16 @@ class DatabaseStore {
       comment: `Payment approved for ₹${payment.amount_to_pay.toLocaleString('en-IN')}. Authorised for NEFT release.`,
     });
 
-    this.broadcastNotification({
-      type: 'PAYMENT_APPROVED',
-      title: `Payment Approved: ${payment.po_number}`,
-      message: `Director approved payment release of ₹${payment.amount_to_pay.toLocaleString('en-IN')}`,
-      data: payment,
-    });
+    const paymentPO = this.pos.find((p) => p.id === payment.po_id);
+    this.notifyPurchaseTeam(
+      {
+        type: 'PAYMENT_APPROVED',
+        title: `Payment Approved: ${payment.po_number}`,
+        message: `${approvedByName} approved payment release of ₹${payment.amount_to_pay.toLocaleString('en-IN')}`,
+        data: payment,
+      },
+      paymentPO ? this.purchaseHeadForPO(paymentPO) : undefined
+    );
 
     this.notify();
     return payment;
@@ -2333,15 +2481,21 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.USERS, this.users);
 
     if (newUser.account_status === 'Pending') {
-      const targetRoles: UserRole[] =
-        newUser.role === 'purchaser' ? ['director', 'purchase_head'] : ['director'];
-      this.broadcastNotification({
-        type: 'NEW_SITE_PROPOSAL',
+      // The Director approves every account; a Purchase Associate can also be approved by their own head.
+      const accountNote = {
+        type: 'NEW_SITE_PROPOSAL' as const,
         title: `New Account Approval: ${newUser.name}`,
         message: `${newUser.name} (${newUser.phone}) registered as ${newUser.role}. Approval required.`,
         data: newUser,
-        targetRoles,
-      });
+      };
+      this.broadcastNotification({ ...accountNote, targetRoles: ['director'] });
+      if (newUser.role === 'purchaser') {
+        this.broadcastNotification({
+          ...accountNote,
+          targetRoles: ['purchase_head'],
+          targetNames: newUser.reports_to_head_name ? [newUser.reports_to_head_name] : undefined,
+        });
+      }
     }
 
     this.notify();
