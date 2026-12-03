@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import type { UserRole } from '@/types';
 
-export const SESSION_COOKIE_NAME = 'amar_siteprocure_session';
+/** Named __session because Firebase Hosting passes only a cookie of that name through to the app behind amar-infra-ltd.web.app. */
+export const SESSION_COOKIE_NAME = '__session';
 
 /** How long a sign-in lasts. After this the person signs in again with their PIN. */
 export const SESSION_TTL_SECONDS = 12 * 60 * 60;

@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { dbStore } from '@/lib/db-store';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { playChime } from '@/lib/utils';
-import { apiFetch } from '@/lib/api-client';
+import { startChangeSignal } from '@/lib/realtime-signal';
 import { useAuth } from '@/context/AuthContext';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { SiteRequirement, PaymentRecord, UserRole, NotificationType } from '@/types';
@@ -106,75 +106,37 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   }, [currentUser]);
 
   useEffect(() => {
-    let disposed = false;
-    let ws: WebSocket | null = null;
-
-    // Hydrate from Neon Postgres on boot & poll incrementally for multi-user updates
-    void dbStore.hydrateFromNeon();
-    const interval = setInterval(() => {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
-        void dbStore.hydrateFromNeon();
+    // Hydrate from Neon Postgres on boot, then pull changes as soon as Neon Realtime says something was saved.
+    // The 25-second check stays as a safety net for when the live connection is down.
+    let pulling = false;
+    let pullAgain = false;
+    const pull = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (pulling) {
+        pullAgain = true;
+        return;
       }
-    }, 25000);
-
-    // Connect WebSocket realtime stream when Neon Realtime credentials are active
-    const connectRealtime = async () => {
+      pulling = true;
       try {
-        if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
-        const res = await apiFetch('/api/neon/realtime');
-        if (!res.ok || disposed) return;
-        const cfg = (await res.json()) as {
-          enabled?: boolean;
-          realtimeUrl?: string;
-          token?: string;
-        };
-        if (!cfg.enabled || !cfg.realtimeUrl || !cfg.token || disposed) return;
-
-        const wsUrl = cfg.realtimeUrl
-          .replace(/^https:\/\//i, 'wss://')
-          .replace(/^http:\/\//i, 'ws://');
-
-        ws = new WebSocket(wsUrl);
-        ws.onopen = () => {
-          try {
-            ws?.send(
-              JSON.stringify({
-                type: 'subscribe',
-                token: cfg.token,
-                sql: 'SELECT collection, record_id, updated_at FROM public.siteprocure_entities ORDER BY updated_at DESC LIMIT 20',
-              })
-            );
-          } catch {
-            // Ignore send error on closing socket
-          }
-        };
-        ws.onmessage = () => {
-          if (!disposed) {
-            void dbStore.hydrateFromNeon();
-          }
-        };
-        ws.onerror = () => {
-          // Polling interval continues cleanly as resilient fallback
-        };
-      } catch {
-        // Realtime endpoint optional; fallback polling stays active
+        do {
+          pullAgain = false;
+          await dbStore.hydrateFromNeon();
+        } while (pullAgain);
+      } finally {
+        pulling = false;
       }
     };
-    void connectRealtime();
+
+    void pull();
+    const interval = setInterval(() => void pull(), 25000);
+    const stopLive = startChangeSignal(() => void pull());
 
     const unsubQueue = offlineSyncManager.subscribeQueue((q) => {
       setOfflineQueueCount(q.length);
     });
 
     return () => {
-      disposed = true;
-      if (ws && ws.readyState <= WebSocket.OPEN) {
-        try {
-          ws.close();
-        } catch {
-          // Ignore close error
-        }
-      }
+      stopLive();
       clearInterval(interval);
       unsubQueue();
     };

@@ -65,7 +65,7 @@ describe('the session cookie', () => {
   it('is read from the request cookie header', () => {
     const token = signSession(claims);
     const request = new Request('https://amarinfra.co.in/api/neon/sync', {
-      headers: { cookie: `theme=dark; amar_siteprocure_session=${encodeURIComponent(token)}` },
+      headers: { cookie: `theme=dark; __session=${encodeURIComponent(token)}` },
     });
     expect(sessionFromRequest(request)?.role).toBe('site_engineer');
     expect(sessionFromRequest(new Request('https://amarinfra.co.in/api/neon/sync'))).toBeNull();

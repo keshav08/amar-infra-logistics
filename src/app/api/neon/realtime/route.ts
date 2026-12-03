@@ -1,24 +1,20 @@
 import { NextResponse } from 'next/server';
-import { signRealtimeQuery } from '@/lib/neon-realtime';
-import { requireUser } from '@/lib/server/request-auth';
+import { sealChangeSignal } from '@/lib/neon-realtime';
+import { requireUser, serverError } from '@/lib/server/request-auth';
 
-/** A signed live-update subscription (record ids and times only, no record contents) for signed-in users. */
-export async function GET(request: Request) {
-  const signedIn = await requireUser(request);
-  if (signedIn instanceof NextResponse) return signedIn;
-
-  const realtimeUrl = process.env.NEON_REALTIME_URL;
-  const secret = process.env.NEON_REALTIME_SECRET;
-  if (!realtimeUrl || !secret) {
-    return NextResponse.json({ enabled: false });
-  }
-
+/**
+ * A sealed live-update subscription for signed-in users: it says when something changed, never what. The browser
+ * calls this again about once a minute to renew it, so a signed-out page stops getting updates within a minute.
+ */
+export async function POST(request: Request) {
   try {
-    const token = signRealtimeQuery(
-      'SELECT collection, record_id, updated_at FROM public.siteprocure_entities ORDER BY updated_at DESC LIMIT 20'
-    );
-    return NextResponse.json({ enabled: true, realtimeUrl, token });
-  } catch {
-    return NextResponse.json({ enabled: false });
+    const signedIn = await requireUser(request);
+    if (signedIn instanceof NextResponse) return signedIn;
+
+    const signal = await sealChangeSignal();
+    if (!signal) return NextResponse.json({ enabled: false });
+    return NextResponse.json({ enabled: true, url: signal.url, sealed: signal.sealed });
+  } catch (error) {
+    return serverError('neon/realtime POST', error);
   }
 }

@@ -58,7 +58,7 @@ import type { SiteRequirement, UserRole } from '@/types';
 type Store = (typeof import('@/lib/db-store'))['dbStore'];
 type Device = { storage: Map<string, string>; store: Store; cookie: string; signedOut: number };
 
-const cookieFor = (uid: string, role: UserRole, pv = 1) => `amar_siteprocure_session=${encodeURIComponent(signSession({ uid, role, pv }))}`;
+const cookieFor = (uid: string, role: UserRole, pv = 1) => `__session=${encodeURIComponent(signSession({ uid, role, pv }))}`;
 
 /** Opens the app on a device and signs in, as the app does: a fresh store over that device's storage. */
 async function openApp(uid: string, storage = new Map<string, string>()): Promise<Device> {

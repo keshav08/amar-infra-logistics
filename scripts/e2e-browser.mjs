@@ -113,7 +113,7 @@ try {
   // ---- 0. Nothing without signing in ----
   const anon = await fetch(`${BASE}/api/neon/sync`);
   check('the data API refuses a request without a session', anon.status === 401, `status ${anon.status}`);
-  const forged = await fetch(`${BASE}/api/neon/sync`, { headers: { cookie: 'amar_siteprocure_session=eyJ1aWQiOiJ1c2VyLWthcmFuIn0.forged' } });
+  const forged = await fetch(`${BASE}/api/neon/sync`, { headers: { cookie: '__session=eyJ1aWQiOiJ1c2VyLWthcmFuIn0.forged' } });
   check('the data API refuses a forged session cookie', forged.status === 401, `status ${forged.status}`);
   const crossSite = await fetch(`${BASE}/api/auth/session`, { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' });
   check('a sign-in posted from another website is refused', crossSite.status === 403, `status ${crossSite.status}`);
@@ -132,10 +132,10 @@ try {
   await sleep(3000);
   const afterLogin = await eng.ev('location.pathname');
   check('the engineer signs in with the right PIN', afterLogin === '/', afterLogin);
-  const ck = (await eng.cookies()).find((c) => c.name === 'amar_siteprocure_session');
+  const ck = (await eng.cookies()).find((c) => c.name === '__session');
   check('session cookie is httpOnly, SameSite=Strict, 12 hours', ck && ck.httpOnly && ck.sameSite === 'Strict' && Math.abs(ck.expires - Date.now() / 1000 - 43200) < 120,
     ck ? `httpOnly=${ck.httpOnly} sameSite=${ck.sameSite} secure=${ck.secure} (http on localhost) ttl=${Math.round(ck.expires - Date.now() / 1000)}s` : 'no cookie');
-  check('page scripts cannot read the session cookie', !(await eng.ev('document.cookie')).includes('amar_siteprocure_session'));
+  check('page scripts cannot read the session cookie', !(await eng.ev('document.cookie')).includes('__session'));
 
   await eng.tab('Requests');
   await eng.shot('2-requests');

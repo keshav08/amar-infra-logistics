@@ -134,7 +134,7 @@ export function NeonStatusModal({ isOpen, onClose }: NeonStatusModalProps) {
       color: 'cyan',
       data: statusData?.services?.realtime,
       detail: 'Live Query Sealing Active',
-      metric: statusData?.services?.realtime?.hasSecret ? 'HMAC-SHA256' : 'Connecting...',
+      metric: statusData?.services?.realtime?.hasSecret ? 'Sealed live query' : 'Connecting...',
     },
   ];
 

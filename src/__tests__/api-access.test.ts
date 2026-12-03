@@ -29,6 +29,7 @@ import * as directory from '@/app/api/auth/directory/route';
 import * as upload from '@/app/api/neon/upload/route';
 import * as files from '@/app/api/files/[...key]/route';
 import * as status from '@/app/api/neon/status/route';
+import * as realtime from '@/app/api/neon/realtime/route';
 import type { PaymentRecord, PurchaseOrder, UserProfile, VendorMaster, Invoice, GoodsReceiptNote } from '@/types';
 
 const BASE = 'https://amarinfra.co.in';
@@ -79,7 +80,7 @@ function seed() {
 }
 
 const cookieFor = (who: keyof typeof people) =>
-  `amar_siteprocure_session=${encodeURIComponent(signSession({ uid: people[who].id, role: people[who].role, pv: 1 }))}`;
+  `__session=${encodeURIComponent(signSession({ uid: people[who].id, role: people[who].role, pv: 1 }))}`;
 const get = (path: string, who?: keyof typeof people) =>
   new Request(`${BASE}${path}`, { headers: who ? { cookie: cookieFor(who) } : {} });
 const post = (path: string, body: unknown, who?: keyof typeof people) =>
@@ -245,7 +246,7 @@ describe('signing in and up through the API', () => {
     const res = await session.POST(post('/api/auth/session', { phone: '98260 11122', role: 'site_engineer', pin: '4826' }));
     expect(res.status).toBe(200);
     const cookie = res.headers.get('set-cookie') ?? '';
-    expect(cookie).toMatch(/amar_siteprocure_session=/);
+    expect(cookie).toMatch(/__session=/);
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/Secure/i);
     expect(cookie).toMatch(/SameSite=strict/i);
@@ -284,5 +285,45 @@ describe('uploads', () => {
     const res = await upload.POST(post('/api/neon/upload', { dataUrl: `data:image/jpeg;base64,${html}` }, 'ravi'));
     expect(res.status).toBe(415);
     expect(stored).toHaveLength(0);
+  });
+});
+
+describe('live updates', () => {
+  it('seal a change signal only for signed-in users, and never put the secret or any record in it', async () => {
+    // A made-up key in the format Neon issues (prefix + 32 random bytes, base64url)
+    const secret = `nrt_live_1${Buffer.alloc(32, 7).toString('base64url')}`;
+    vi.stubEnv('NEON_REALTIME_URL', 'wss://example.rt.neon.tech/');
+    vi.stubEnv('NEON_REALTIME_SECRET', secret);
+    vi.stubEnv('DATABASE_URL', 'postgresql://u:p@example.neon.tech/neondb');
+    try {
+      expect((await realtime.POST(post('/api/neon/realtime', {}))).status).toBe(401);
+
+      const res = await realtime.POST(post('/api/neon/realtime', {}, 'ravi'));
+      const body = (await res.json()) as { enabled: boolean; url: string; sealed: { capability: string; expiresAt: number; queryFingerprint: string } };
+      expect(res.status).toBe(200);
+      expect(body.enabled).toBe(true);
+      expect(body.url).toBe('wss://example.rt.neon.tech/');
+      expect(body.sealed.expiresAt).toBeGreaterThan(Date.now());
+      const text = JSON.stringify(body);
+      expect(text).not.toContain(secret);
+      expect(text).not.toContain('siteprocure_entities');
+      expect(text).not.toContain('REQ-ODI');
+
+      // Everyone gets the same query, so renewals keep the same subscription
+      const again = (await (await realtime.POST(post('/api/neon/realtime', {}, 'karan'))).json()) as typeof body;
+      expect(again.sealed.queryFingerprint).toBe(body.sealed.queryFingerprint);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('report live updates as off when Realtime is not configured', async () => {
+    vi.stubEnv('NEON_REALTIME_URL', '');
+    try {
+      const res = await realtime.POST(post('/api/neon/realtime', {}, 'ravi'));
+      expect(await res.json()).toEqual({ enabled: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

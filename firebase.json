@@ -1,7 +1,7 @@
 {
   "hosting": {
     "site": "amar-infra-ltd",
-    "public": "out",
+    "public": "hosting-public",
     "cleanUrls": true,
     "trailingSlash": false,
     "ignore": [
@@ -9,10 +9,16 @@
       "**/.*",
       "**/node_modules/**"
     ],
-    "rewrites": [
+    "redirects": [
       {
-        "source": "**",
-        "destination": "/index.html"
+        "source": "/",
+        "destination": "https://amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app/",
+        "type": 302
+      },
+      {
+        "source": "/:path*",
+        "destination": "https://amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app/:path",
+        "type": 302
       }
     ]
   },
