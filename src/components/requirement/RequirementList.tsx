@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import { dbStore } from '@/lib/db-store';
-import { isRequirementVisibleToUser } from '@/lib/access-scope';
+import { canCreatePOForRequirement, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { requirementStage } from '@/lib/lifecycle';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
@@ -258,7 +258,7 @@ export function RequirementList({
                     <Banknote className="w-3.5 h-3.5" /><span>Advance</span>
                   </button>
                 )}
-                {onCreatePO && (
+                {onCreatePO && canCreatePOForRequirement(req, currentUser) && (
                   <button onClick={() => onCreatePO(req)} className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1 shadow active:scale-95">
                     <FileSpreadsheet className="w-3.5 h-3.5" /><span>{t('create_po')}</span>
                   </button>

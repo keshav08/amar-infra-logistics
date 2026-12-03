@@ -7,6 +7,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { SiteRequirement, POLineItem } from '@/types';
 import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVariance } from '@/lib/utils';
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
+import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
 import { useLightbox } from '@/context/LightboxContext';
 import {
@@ -31,7 +32,7 @@ interface POCreateFormProps {
   onCancel?: () => void;
 }
 
-export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreateFormProps) {
+export function POCreateForm({ sourceRequirement: requestedRequirement, onSuccess, onCancel }: POCreateFormProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
@@ -40,14 +41,21 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   const vendors = dbStore.getVendors();
   const itemsMaster = dbStore.getItems();
   const allRequirements = dbStore.getRequirements();
-  const approvedRequirements = allRequirements.filter((r) => r.status === 'Approved');
+  // A Purchase Head orders only the materials they look after; everyone else who raises POs orders any material
+  const approvedRequirements = allRequirements.filter(
+    (r) => r.status === 'Approved' && canCreatePOForRequirement(r, currentUser)
+  );
+  const sourceRequirement =
+    requestedRequirement && canCreatePOForRequirement(requestedRequirement, currentUser) ? requestedRequirement : null;
+  const inhouseCategories: string[] = INHOUSE_STORE_CATEGORIES.filter((c) => canCreatePOForCategory(c, currentUser));
+  const nothingToOrder = approvedRequirements.length === 0 && !sourceRequirement && inhouseCategories.length === 0;
   const advancePayments = dbStore.getAdvancePayments();
 
   // PO Mode: Site Requirement vs In-House Store Purchase (Spare Parts, Crusher/Plant Parts, Site Maintenance, Shuttering Plates)
   const [poFlowMode, setPoFlowMode] = useState<'requirement' | 'inhouse'>(
     sourceRequirement ? 'requirement' : approvedRequirements.length === 0 ? 'inhouse' : 'requirement'
   );
-  const [inhouseCategory, setInhouseCategory] = useState<string>(INHOUSE_STORE_CATEGORIES[0]);
+  const [inhouseCategory, setInhouseCategory] = useState<string>(inhouseCategories[0] ?? '');
 
   // Active requirement selection state (only Purchase Head–approved requirements are eligible for PO)
   const [selectedReqId, setSelectedReqId] = useState<string>(
@@ -187,7 +195,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   const [lineItems, setLineItems] = useState<POLineItem[]>(
     activeRequirement
       ? buildLineItemsForReq(activeRequirement)
-      : buildInHouseLineItems(INHOUSE_STORE_CATEGORIES[0])
+      : buildInHouseLineItems(inhouseCategories[0] ?? '')
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -309,6 +317,11 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
     e.preventDefault();
     setErrorMsg('');
 
+    if (poFlowMode === 'inhouse' && !canCreatePOForCategory(inhouseCategory, currentUser)) {
+      setErrorMsg('You can raise a Purchase Order only for the materials you look after.');
+      return;
+    }
+
     if (poFlowMode === 'requirement' && (!activeRequirement || !selectedReqId || activeRequirement.status !== 'Approved')) {
       setErrorMsg('Purchase Order cannot be created: Requirement must be approved by the Purchase Head first.');
       return;
@@ -385,6 +398,22 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
   };
 
   const selectedVendor = vendors.find((v) => v.id === vendorId);
+
+  if (nothingToOrder) {
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-3 text-slate-100">
+        <h3 className="font-bold text-sm text-amber-400">Nothing to order yet</h3>
+        <p className="text-xs text-slate-300">
+          There is no approved requirement for your materials. Approve one in Requirements, then raise its Purchase Order here.
+        </p>
+        {onCancel && (
+          <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold">
+            Back
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl space-y-5 text-slate-100">
@@ -551,10 +580,11 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               <button
                 type="button"
                 onClick={() => handleSwitchFlowMode('inhouse')}
+                disabled={inhouseCategories.length === 0}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   poFlowMode === 'inhouse'
                     ? 'bg-teal-600 text-white'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-slate-400 hover:text-white disabled:opacity-40'
                 }`}
               >
                 In-House Store (No Req)
@@ -580,7 +610,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
                   }}
                   className="w-full h-10 rounded-xl bg-slate-950 border border-teal-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-teal-400 cursor-pointer"
                 >
-                  {INHOUSE_STORE_CATEGORIES.map((cat) => (
+                  {inhouseCategories.map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
                     </option>

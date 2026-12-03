@@ -63,3 +63,30 @@ export function materialTypeFor(category?: string | null): MaterialType | undefi
 export function materialTypeLabel(category: string): string {
   return materialTypeFor(category)?.label ?? category;
 }
+
+/** A person's name as words, without "Sir" or "Ji": "YOGESH SIR" -> ["yogesh"]. */
+const nameWords = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && w !== 'sir' && w !== 'ji');
+
+/** Same person when every word of the shorter name is a word of the longer: "Vijay" is "Vijay Sahu", "Ram" is not "Sundram". */
+function samePerson(a: string, b: string): boolean {
+  const [short, long] = [nameWords(a), nameWords(b)].sort((x, y) => x.length - y.length);
+  return short.length > 0 && short.every((w) => long.includes(w));
+}
+
+/** The material types the sheet gives to a person, matched by name ("Yogesh Sir" heads Cement, Steel, …). */
+export function materialTypesHeadedBy(personName: string): MaterialType[] {
+  return MATERIAL_TYPES.filter((t) => t.head.split(/[/,]/).some((head) => samePerson(head, personName)));
+}
+
+/** Whether a saved category is one of the given materials, allowing for the sheet's spelling variants. */
+export function isCategoryInMaterials(category: string | null | undefined, materials: readonly string[]): boolean {
+  if (!category) return false;
+  const canonical = (s: string) => norm(materialTypeFor(s)?.category ?? s);
+  const wanted = canonical(category);
+  return materials.some((m) => canonical(m) === wanted);
+}

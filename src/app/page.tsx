@@ -119,7 +119,7 @@ import { dbStore } from '@/lib/db-store';
 import { notificationTab } from '@/lib/notification-links';
 import type { AppNotification } from '@/context/RealtimeContext';
 import { getTabBadges } from '@/lib/badges';
-import { canDispatchChallan } from '@/lib/access-scope';
+import { canCreatePO, canDispatchChallan } from '@/lib/access-scope';
 import { initFirebaseBrowser } from '@/lib/firebase';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import {
@@ -565,7 +565,7 @@ function AppContent() {
                 </p>
               </div>
 
-              {(currentUser.role === 'purchaser' || currentUser.role === 'director') && (
+              {canCreatePO(currentUser.role) && (
                 <button
                   onClick={() => {
                     setSourceRequirementForPO(null);
@@ -860,7 +860,7 @@ function AppContent() {
             </button>
           )}
 
-          {activeTab === 'pos' && (currentUser.role === 'purchaser' || currentUser.role === 'director') && (
+          {activeTab === 'pos' && canCreatePO(currentUser.role) && (
             <button
               onClick={() => {
                 setSourceRequirementForPO(null);

@@ -7,6 +7,7 @@ import {
   PaymentRecord,
   UserRole,
 } from '@/types';
+import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
 
 export const CORE_MATERIAL_CATEGORIES = [
   'Steel',
@@ -80,6 +81,44 @@ export function getEffectiveMaterialScope(
     }
   }
   return null;
+}
+
+/**
+ * The materials a Purchase Head may raise a PO for: the ones on their account, else the ones the client's sheet gives
+ * them by name. Null means no limit (every other role, and a head the sheet does not name and who chose none).
+ */
+export function getPOMaterialScope(user: UserProfile): string[] | null {
+  if (user.role !== 'purchase_head') return null;
+  if (user.assigned_materials && user.assigned_materials.length > 0) return user.assigned_materials;
+  const fromSheet = materialTypesHeadedBy(user.name).map((t) => t.category);
+  return fromSheet.length > 0 ? fromSheet : null;
+}
+
+/** The categories a requirement is for, from its summary, its category list and its lines. */
+function requirementCategories(req: SiteRequirement): string[] {
+  return [
+    ...(req.categories || []),
+    ...(req.item_category ? req.item_category.split(',').map((s) => s.trim()) : []),
+    ...(req.items ? req.items.map((i) => i.category) : []),
+  ].filter(Boolean);
+}
+
+/** Whether this user may raise a PO against the requirement: a Purchase Head only for their own materials. */
+export function canCreatePOForRequirement(req: SiteRequirement, user: UserProfile): boolean {
+  const scope = getPOMaterialScope(user);
+  if (!scope) return true;
+  return requirementCategories(req).some((c) => isCategoryInMaterials(c, scope));
+}
+
+/** Whether this user may buy this in-house store category: a Purchase Head only within their own materials. */
+export function canCreatePOForCategory(category: string, user: UserProfile): boolean {
+  const scope = getPOMaterialScope(user);
+  return !scope || isCategoryInMaterials(category, scope);
+}
+
+/** Roles that raise Purchase Orders. */
+export function canCreatePO(role: UserRole): boolean {
+  return role === 'purchaser' || role === 'purchase_head' || role === 'director';
 }
 
 export function isSiteVisibleToUser(siteId: string, user: UserProfile): boolean {

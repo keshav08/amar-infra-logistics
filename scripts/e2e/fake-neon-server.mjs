@@ -39,6 +39,9 @@ for (const u of users) {
 for (const s of sites) db.put('siteprocure_sites', { ...s, updated_at: at });
 db.put('siteprocure_requirements', requirement('REQ-2026-001', sites[0], 'Steel'));
 db.put('siteprocure_requirements', requirement('REQ-2026-002', sites[1], 'Cement'));
+// Approved and waiting for a PO: Steel is Yogesh Sir's material, Diesel is Arvind Sir's
+db.put('siteprocure_requirements', { ...requirement('REQ-2026-003', sites[0], 'Steel'), status: 'Approved' });
+db.put('siteprocure_requirements', { ...requirement('REQ-2026-004', sites[0], 'Diesel'), status: 'Approved' });
 db.put('siteprocure_vendors', { id: 'vendor-1', name: 'Test Vendor', account_number: '123456789012', ifsc: 'TEST0000001', updated_at: at });
 db.put('siteprocure_payments', { id: 'PAY-1', po_id: 'PO-1', site_id: 'site-odi', vendor_id: 'vendor-1', amount_to_pay: 90000, status: 'Pending', updated_at: at });
 

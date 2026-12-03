@@ -175,7 +175,18 @@ try {
   check('the engineer changes their PIN', (await fake.db.credentials.get('user-engineer'))?.pin_version >= 2, `${nInputs} PIN fields, pin_version ${fake.db.credentials.get('user-engineer')?.pin_version}`);
   const stillIn = await eng.api('/api/auth/session');
   check('this phone stays signed in after its own PIN change', JSON.parse(stillIn.body).authenticated === true);
+  // A phone's network delay: the old logout left the page before the server's reply, and the cookie survived
+  await eng.s('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: -1, uploadThroughput: -1 });
   await eng.logout();
+  await sleep(2500);
+  await eng.s('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  const afterLogout = await eng.api('/api/auth/session');
+  const cookieLeft = (await eng.cookies()).some((c) => c.name === '__session');
+  await eng.go('/');
+  await sleep(1500);
+  check('logout ends the session: cookie gone, server says signed out, reload stays on sign-in',
+    !cookieLeft && JSON.parse(afterLogout.body).authenticated === false && (await eng.ev('location.pathname')) === '/login',
+    `cookie=${cookieLeft} authenticated=${JSON.parse(afterLogout.body).authenticated} path=${await eng.ev('location.pathname')}`);
   await eng.go('/login');
   await eng.signIn('9826100099', 'Site Engineer', fake.PINS['user-engineer']);
   check('the old PIN no longer works', /incorrect/.test(await eng.alert()), await eng.alert());
@@ -233,6 +244,34 @@ try {
   const ownerStatus = await owner.api('/api/neon/status');
   const engStatus = await eng.api('/api/neon/status');
   check('database status is for the Director only', ownerStatus.status === 200 && engStatus.status === 403, `${ownerStatus.status}/${engStatus.status}`);
+
+  // ---- 5. Purchase Head raises a PO, only for the materials they look after ----
+  const head = await phone('purchase-head');
+  await head.go('/login');
+  await head.signIn('9826110001', 'Purchase Head', fake.PINS['user-yogesh']);
+  await sleep(2500);
+  await head.tab('POs');
+  const formOpened = await head.click('Issue Purchase Order');
+  await sleep(1500);
+  await head.shot('8-head-create-po');
+  const reqOptions = (await head.ev(`[...document.querySelectorAll('select option')].map(o => o.textContent.trim())`)).filter((o) => o.startsWith('REQ-'));
+  check('the Purchase Head can open Create PO', formOpened && reqOptions.length > 0, reqOptions.join(' / '));
+  check('the Purchase Head\'s PO form lists only their materials (Steel, not Diesel)',
+    reqOptions.some((o) => o.includes('REQ-2026-003')) && !reqOptions.some((o) => o.includes('REQ-2026-004')), reqOptions.join(' / '));
+  const inHouseOff = await head.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('In-House Store'))?.disabled === true`);
+  check('in-house store categories outside their materials are not offered', inHouseOff);
+  // The test site has no incharge on record, so fill them in as the head would
+  for (const value of ['Site Incharge', '9826100099']) {
+    await head.ev(`document.querySelector('form :invalid')?.focus()`);
+    await head.s('Input.insertText', { text: value });
+  }
+  const blocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.name || e.id || e.placeholder || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
+  await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
+  await sleep(3000);
+  await head.shot('9-head-po-issued');
+  const headPO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-003');
+  check('the Purchase Head issues the PO and it reaches the database as Issued',
+    headPO?.payload.status === 'Issued' && headPO?.payload.created_by_id === 'user-yogesh', JSON.stringify(headPO?.payload ?? null).slice(0, 160) + ' | ' + (await head.alert()) + ' | blocking: ' + blocking);
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

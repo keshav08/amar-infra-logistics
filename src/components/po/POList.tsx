@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { PurchaseOrder, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
-import { isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
+import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
@@ -84,7 +84,7 @@ export function POList({
 
   const allUsers = dbStore.getUsers();
   const lifecycleRecords = getLifecycleRecords();
-  const canCreatePO = currentUser.role === 'purchaser' || currentUser.role === 'director';
+  const canCreatePO = roleCanCreatePO(currentUser.role);
   const allPOs = dbStore
     .getPOs(selectedSiteId)
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
