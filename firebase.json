@@ -12,18 +12,18 @@
     "redirects": [
       {
         "source": "/",
-        "destination": "https://amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app/",
+        "destination": "https://siteprocure--amar-infra-ltd.asia-southeast1.hosted.app/",
         "type": 302
       },
       {
         "source": "/:path*",
-        "destination": "https://amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app/:path",
+        "destination": "https://siteprocure--amar-infra-ltd.asia-southeast1.hosted.app/:path",
         "type": 302
       }
     ]
   },
   "apphosting": {
-    "backendId": "amar-infra-siteprocure",
+    "backendId": "siteprocure",
     "rootDir": "/",
     "ignore": [
       "node_modules",

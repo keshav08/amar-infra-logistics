@@ -170,6 +170,7 @@ class DatabaseStore {
   private enableRemoteSync: boolean = false;
   private syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   private lastHydratedAt: string | null = null;
+  private firstSyncDone = false;
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
   /** Saves go to the server one request at a time, in the order they were made (a receipt before its payment). */
@@ -426,6 +427,7 @@ class DatabaseStore {
     this.notifications = [];
     this.syncedJson = {};
     this.lastHydratedAt = null;
+    this.firstSyncDone = false;
     Object.values(this.syncTimers).forEach(clearTimeout);
     this.syncTimers = {};
     for (const [key, records] of this.syncedCollections()) {
@@ -529,6 +531,11 @@ class DatabaseStore {
     }
   }
 
+  /** True once this session's first full download, and the upload of anything Neon lacked, has finished. */
+  public hasFinishedFirstSync(): boolean {
+    return this.firstSyncDone;
+  }
+
   public async hydrateFromNeon(): Promise<boolean> {
     if (typeof window === 'undefined' || !navigator.onLine) return false;
     try {
@@ -562,7 +569,10 @@ class DatabaseStore {
         remoteRecords.forEach((record) => record?.id && synced.set(String(record.id), JSON.stringify(record)));
       }
       if (Object.keys(collections).length === 0) {
-        if (isFullDownload) await this.uploadUnsyncedRecords();
+        if (isFullDownload) {
+          await this.uploadUnsyncedRecords();
+          this.firstSyncDone = true;
+        }
         return true;
       }
 
@@ -669,6 +679,7 @@ class DatabaseStore {
 
       this.notify();
       if (isFullDownload && this.enableRemoteSync) await this.uploadUnsyncedRecords();
+      if (isFullDownload) this.firstSyncDone = true;
       return true;
     } catch {
       return false;

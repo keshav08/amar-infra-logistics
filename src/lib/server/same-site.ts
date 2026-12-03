@@ -9,6 +9,8 @@ export const ALLOWED_ORIGINS = new Set([
   'https://amar-infra-ltd.web.app',
   'https://amar-infra-ltd.firebaseapp.com',
   'https://amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app',
+  'https://siteprocure--amar-infra-ltd.asia-southeast1.hosted.app',
+  'https://siteprocure-demo--amar-infra-ltd.asia-southeast1.hosted.app',
   'http://localhost:3000',
   'http://localhost:3005',
   'http://localhost:5000',

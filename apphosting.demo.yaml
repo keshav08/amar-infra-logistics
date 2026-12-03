@@ -1,4 +1,4 @@
-# The DEMO site (backend amar-infra-demo): the same app on the Neon "demo" branch, a copy of the dummy data, with the
+# The DEMO site (backend siteprocure-demo, Singapore): the same app on the Neon "demo" branch, a copy of the dummy data, with the
 # four quick-fill demo accounts on the sign-in page. Deployed by `node scripts/deploy-demo.mjs`, which uses this file
 # in place of apphosting.yaml. Every database, session and storage secret here is the demo's own (DEMO_*), so nothing
 # done on the demo site reaches the live system.

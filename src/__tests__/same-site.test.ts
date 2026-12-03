@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isCrossSiteWrite } from '@/lib/server/same-site';
 
-const LIVE = 'amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app';
+const LIVE = 'siteprocure--amar-infra-ltd.asia-southeast1.hosted.app';
+const OLD_LIVE = 'amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app';
 
 function req(method: string, headers: Record<string, string>, serverOrigin = 'http://0.0.0.0:8080') {
   return { method, headers: new Headers(headers), nextUrl: { origin: serverOrigin } };
@@ -15,6 +16,8 @@ describe('same-site check for writes', () => {
 
   it('accepts listed app addresses', () => {
     expect(isCrossSiteWrite(req('POST', { origin: `https://${LIVE}` }))).toBe(false);
+    expect(isCrossSiteWrite(req('POST', { origin: `https://${OLD_LIVE}` }))).toBe(false);
+    expect(isCrossSiteWrite(req('POST', { origin: 'https://siteprocure-demo--amar-infra-ltd.asia-southeast1.hosted.app' }))).toBe(false);
     expect(isCrossSiteWrite(req('POST', { origin: 'https://amarinfra.co.in' }))).toBe(false);
   });
 

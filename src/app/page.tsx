@@ -120,6 +120,7 @@ import { notificationTab } from '@/lib/notification-links';
 import type { AppNotification } from '@/context/RealtimeContext';
 import { getTabBadges } from '@/lib/badges';
 import { canCreatePO, canDispatchChallan } from '@/lib/access-scope';
+import { SiteMoveRedirect } from '@/components/layout/SiteMoveRedirect';
 import { initFirebaseBrowser } from '@/lib/firebase';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import {
@@ -1004,6 +1005,7 @@ export default function Home() {
                 <RealtimeProvider>
                   <LightboxProvider>
                     <AppContent />
+                    <SiteMoveRedirect />
                   </LightboxProvider>
                 </RealtimeProvider>
               </ToastProvider>
