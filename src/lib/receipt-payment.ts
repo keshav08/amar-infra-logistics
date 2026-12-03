@@ -1,0 +1,85 @@
+import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
+import { allocateAdvance, applyDebitNote, availableReturnCredit, computeGrnValue, computeThreeWayMatch } from './finance';
+
+export interface ReceiptPaymentInput {
+  id: string;
+  po: PurchaseOrder;
+  grn: Pick<
+    GoodsReceiptNote,
+    'id' | 'item_name' | 'qty_received' | 'site_id' | 'site_name' | 'vehicle_number' | 'attachments' | 'balance_remaining'
+  >;
+  /** Payments already raised on this PO (not including this one). */
+  paymentsOfPO: PaymentRecord[];
+  /** Invoices on this PO, newest first as stored. */
+  invoicesOfPO: Invoice[];
+  /** Purchase returns on this PO: debit-note credit no earlier bill absorbed comes off this one. */
+  returnsOfPO?: Pick<PurchaseReturn, 'debit_note_amount' | 'debit_note_number'>[];
+  vendor?: Pick<VendorMaster, 'account_number' | 'ifsc'>;
+  now: string;
+}
+
+/** Oldest invoice on the PO that no payment task has been billed with yet (invoices are stored newest first). */
+export function unbilledInvoice(paymentsOfPO: PaymentRecord[], invoicesOfPO: Invoice[]): Invoice | undefined {
+  const billed = new Set(paymentsOfPO.filter((p) => p.bill_amount > 0).map((p) => p.bill_number));
+  return [...invoicesOfPO].reverse().find((inv) => !billed.has(inv.invoice_number));
+}
+
+/**
+ * The payment task a received lot creates: its value priced against its own PO line, less the part of the PO's
+ * advance not yet used and any debit-note credit from returns that earlier bills could not absorb, billed against
+ * the oldest unbilled invoice, with the vendor's bank details.
+ *
+ * Shared by the device that records the receipt and by the server, which rebuilds it from its own records
+ * when a Site Engineer (who cannot see payments, invoices or vendor bank details) records the receipt.
+ */
+export function buildReceiptPayment({ id, po, grn, paymentsOfPO, invoicesOfPO, returnsOfPO = [], vendor, now }: ReceiptPaymentInput): PaymentRecord {
+  const { value: lotValue, matched: poLineFound } = computeGrnValue(po, grn.item_name, grn.qty_received);
+  const advanceApplied = allocateAdvance({
+    advanceTotal: po.advance_amount_paid,
+    alreadyApplied: paymentsOfPO.reduce((sum, p) => sum + (p.advance_adjusted || 0), 0),
+    lotValue,
+  });
+  const invoice = unbilledInvoice(paymentsOfPO, invoicesOfPO);
+  const match = computeThreeWayMatch({
+    poAmount: po.grand_total,
+    grnValue: lotValue,
+    billAmount: invoice?.amount,
+  });
+  if (!poLineFound) {
+    match.warnings.push(`"${grn.item_name}" is not a line on ${po.po_number}; delivered value could not be priced`);
+  }
+  const netPayable = lotValue - advanceApplied;
+
+  const payment: PaymentRecord = {
+    id,
+    po_id: po.id,
+    po_number: po.po_number,
+    grn_ids: [grn.id],
+    site_id: grn.site_id,
+    site_name: grn.site_name,
+    vendor_id: po.vendor_id,
+    vendor_name: po.vendor_name,
+    vendor_bank_account: vendor?.account_number,
+    vendor_ifsc: vendor?.ifsc,
+    po_value: po.grand_total,
+    advance_adjusted: advanceApplied,
+    net_payable: netPayable,
+    grn_quantity_verified: grn.qty_received,
+    bill_number: invoice?.invoice_number ?? `INV-${grn.vehicle_number.replace(/[^a-zA-Z0-9]/g, '')}`,
+    bill_amount: invoice?.amount ?? 0,
+    bill_photo_url: grn.attachments.bill,
+    three_way_match: match,
+    status: 'Pending',
+    approval_requested_at: now,
+    amount_to_pay: netPayable,
+    amount_paid: 0,
+    is_partial: grn.balance_remaining > 0,
+    created_at: now,
+    updated_at: now,
+  };
+
+  const carriedCredit = Math.min(availableReturnCredit(returnsOfPO, paymentsOfPO), payment.amount_to_pay);
+  if (carriedCredit <= 0) return payment;
+  const debitNotes = returnsOfPO.map((r) => r.debit_note_number).filter((n): n is string => Boolean(n));
+  return applyDebitNote(payment, carriedCredit, debitNotes);
+}

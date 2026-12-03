@@ -400,8 +400,32 @@ export function generateDebitNotePDF(
   doc.text(`Against PO: ${ret.po_number}`, 18, y + 22);
   doc.text(`Return Reason: ${ret.reason === 'damaged' ? 'Damaged in Transit' : ret.reason === 'wrong_spec' ? 'Wrong Specification' : 'Excess Delivery'}`, 18, y + 28);
   doc.text(`Site: ${ret.site_name}`, 18, y + 34);
+  const rightX = pageWidth / 2 + 4;
+  if (ret.return_number) doc.text(`Return No.: ${ret.return_number}`, rightX, y + 16);
+  if (ret.vendor_return_challan_number) doc.text(`Vendor Return Challan: ${ret.vendor_return_challan_number}`, rightX, y + 22);
 
   y += 48;
+  const lines = ret.lines ?? [];
+  if (lines.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(11, 27, 51);
+    doc.text('GOODS RETURNED', 14, y);
+    doc.text('Qty', pageWidth - 80, y, { align: 'right' });
+    doc.text('Rate', pageWidth - 50, y, { align: 'right' });
+    doc.text('Debit (incl. GST)', pageWidth - 14, y, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    for (const line of lines) {
+      y += 7;
+      doc.text(String(line.item_name).slice(0, 60), 14, y);
+      doc.text(`${line.qty_returned} ${line.unit}`, pageWidth - 80, y, { align: 'right' });
+      doc.text(formatPdfINR(line.unit_rate), pageWidth - 50, y, { align: 'right' });
+      doc.text(formatPdfINR(line.total_deduction), pageWidth - 14, y, { align: 'right' });
+    }
+    y += 10;
+  }
   doc.setFillColor(254, 242, 242);
   doc.roundedRect(14, y, pageWidth - 28, 24, 2, 2, 'FD');
   doc.setTextColor(185, 28, 28);

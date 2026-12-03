@@ -1,0 +1,288 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const { neon, stored } = vi.hoisted(() => {
+  process.env.SESSION_SECRET = 'route-test-secret-0123456789-abcdefghij';
+  return { neon: { current: null as unknown as ReturnType<typeof import('./helpers/fake-neon').fakeNeon> }, stored: [] as string[] };
+});
+
+// Route handlers run here without Next's request scope, which connection() needs
+vi.mock('next/server', async (load) => ({ ...(await load<typeof import('next/server')>()), connection: async () => {} }));
+vi.mock('@/lib/neon-postgres', () => ({ getNeonSql: () => neon.current.sql }));
+vi.mock('@/lib/neon-storage', () => ({
+  uploadToNeonStorage: async (key: string) => {
+    stored.push(key);
+    return { key };
+  },
+  getFromNeonStorage: async () => {
+    throw new Error('not found');
+  },
+}));
+
+import { fakeNeon } from './helpers/fake-neon';
+import { signSession } from '@/lib/server/session';
+import { hashPin } from '@/lib/server/pin';
+import { buildReceiptPayment } from '@/lib/receipt-payment';
+import * as sync from '@/app/api/neon/sync/route';
+import * as session from '@/app/api/auth/session/route';
+import * as register from '@/app/api/auth/register/route';
+import * as directory from '@/app/api/auth/directory/route';
+import * as upload from '@/app/api/neon/upload/route';
+import * as files from '@/app/api/files/[...key]/route';
+import * as status from '@/app/api/neon/status/route';
+import type { PaymentRecord, PurchaseOrder, UserProfile, VendorMaster, Invoice, GoodsReceiptNote } from '@/types';
+
+const BASE = 'https://amarinfra.co.in';
+const people: Record<string, UserProfile> = {
+  ravi: { id: 'user-ravi', name: 'Ravi Kumar', phone: '9826011122', role: 'site_engineer', account_status: 'Approved', site_id: 'site-odi', assigned_site_ids: ['site-odi'], pin: '1234' },
+  karan: { id: 'user-karan', name: 'Karan', phone: '9826099999', role: 'director', account_status: 'Approved' },
+  alok: { id: 'user-alok', name: 'Alok', phone: '9826044556', role: 'purchaser', account_status: 'Approved' },
+  yogesh: { id: 'user-yogesh', name: 'Yogesh', phone: '9826000001', role: 'purchase_head', account_status: 'Approved', assigned_materials: ['Cement'] },
+  santosh: { id: 'user-santosh', name: 'Santosh', phone: '9826033242', role: 'site_engineer', account_status: 'Pending', site_id: 'site-cg3' },
+};
+
+const t = '2026-12-01T10:00:00.000Z';
+const vendor = { id: 'vendor-1', name: 'Shree Cement Traders', gstin: '22AAAAA0000A1Z5', phone: '9000000000', address: 'Raipur', account_number: '50100099887766', ifsc: 'HDFC0001234' } as unknown as VendorMaster;
+const poOdi = {
+  id: 'PO-ODI', po_number: 'PO/26/001', requirement_id: 'REQ-ODI', site_id: 'site-odi', site_name: 'OD-01', vendor_id: vendor.id, vendor_name: vendor.name,
+  items: [{ id: 'l1', item_name: 'OPC 53 Cement', category: 'Cement', specifications: '', unit: 'Bags', quantity: 100, rate: 400, gst_percent: 18, amount: 40000, freight_amount: 0 }],
+  total_base_amount: 40000, total_tax_amount: 7200, total_freight: 0, grand_total: 47200, advance_amount_paid: 10000, balance_payable: 37200,
+  status: 'Issued', created_at: t, updated_at: t,
+} as unknown as PurchaseOrder;
+
+function seed() {
+  const db = fakeNeon();
+  neon.current = db;
+  for (const u of Object.values(people)) {
+    db.put('siteprocure_users', u as unknown as Record<string, unknown>);
+    db.credentials.set(u.id, { user_id: u.id, pin_hash: 'scrypt$unused', pin_version: 1, failed_attempts: 0, locked_until: null });
+  }
+  db.put('siteprocure_sites', { id: 'site-odi', code: 'OD-01', name: 'Narbhangpur Odisha', active: true, incharge_phone: '7000000001' });
+  db.put('siteprocure_sites', { id: 'site-cg3', code: 'CG-03', name: 'Raipur Bypass', active: true });
+  db.put('siteprocure_requirements', { id: 'REQ-ODI', site_id: 'site-odi', item_category: 'Cement', updated_at: t });
+  db.put('siteprocure_requirements', { id: 'REQ-CG3', site_id: 'site-cg3', item_category: 'Steel', updated_at: t });
+  db.put('siteprocure_pos', poOdi as unknown as Record<string, unknown>);
+  db.put('siteprocure_pos', { ...poOdi, id: 'PO-CG3', site_id: 'site-cg3' } as unknown as Record<string, unknown>);
+  db.put('siteprocure_challans', { id: 'CH-ODI', site_to_id: 'site-odi', site_from_id: 'shop', po_id: 'PO-ODI', status: 'Dispatched', updated_at: t });
+  db.put('siteprocure_challans', { id: 'CH-CG3', site_to_id: 'site-cg3', site_from_id: 'shop', updated_at: t });
+  db.put('siteprocure_vendors', vendor as unknown as Record<string, unknown>);
+  db.put('siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', advance_adjusted: 4000, amount_to_pay: 9000, bill_amount: 0, bill_number: 'X', status: 'Pending', updated_at: t });
+  db.put('siteprocure_invoices', { id: 'INV-1', po_id: 'PO-ODI', site_id: 'site-odi', invoice_number: 'SCT/77', amount: 23600, created_at: t, updated_at: t });
+  db.put('siteprocure_advance', { id: 'ADV-1', po_id: 'PO-ODI', site_id: 'site-odi', amount: 10000 });
+  db.put('siteprocure_permissions', { id: 'uip-1', user_id: 'user-alok', item_category: 'all', can_view_payment: true });
+  db.put('siteprocure_diesel', { id: 'D-1', site_id: 'site-odi', litres: 200 });
+  db.put('siteprocure_audit', { id: 'AUD-1', entity_type: 'requirement', entity_id: 'REQ-ODI', comment: 'Raised' });
+  db.put('siteprocure_audit', { id: 'AUD-2', entity_type: 'requirement', entity_id: 'REQ-CG3', comment: 'Raised' });
+  db.put('siteprocure_audit', { id: 'AUD-3', entity_type: 'payment', entity_id: 'PAY-1', comment: 'Payment approved ₹9,000' });
+  db.put('siteprocure_app_notifications', { id: 'N-1', type: 'PO_ISSUED', title: 'PO for your site', targetRoles: ['site_engineer'], created_at: t, updated_at: t });
+  db.put('siteprocure_app_notifications', { id: 'N-2', type: 'PAYMENT_DUE', title: 'Payment due ₹23,600', targetRoles: ['director'], created_at: t, updated_at: t });
+  return db;
+}
+
+const cookieFor = (who: keyof typeof people) =>
+  `amar_siteprocure_session=${encodeURIComponent(signSession({ uid: people[who].id, role: people[who].role, pv: 1 }))}`;
+const get = (path: string, who?: keyof typeof people) =>
+  new Request(`${BASE}${path}`, { headers: who ? { cookie: cookieFor(who) } : {} });
+const post = (path: string, body: unknown, who?: keyof typeof people) =>
+  new Request(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(who ? { cookie: cookieFor(who) } : {}) },
+    body: JSON.stringify(body),
+  });
+
+async function download(who: keyof typeof people, query = '') {
+  const res = await sync.GET(get(`/api/neon/sync${query}`, who));
+  const json = (await res.json()) as { collections: Record<string, Array<Record<string, unknown>>> };
+  const ids = (c: string) => (json.collections[`siteprocure_${c}`] ?? []).map((r) => r.id);
+  return { res, json, ids };
+}
+
+async function save(who: keyof typeof people, collection: string, record: Record<string, unknown>) {
+  const res = await sync.POST(post('/api/neon/sync', { items: [{ collection, record }] }, who));
+  return (await res.json()) as { success: boolean; syncedCount: number; rejected: Array<{ id: string; reason: string }>; retry: Array<{ id: string }> };
+}
+
+beforeEach(() => {
+  seed();
+  stored.length = 0;
+});
+
+describe('a Site Engineer signed in at OD-01', () => {
+  it("cannot read another site's requirements, POs, challans or site record", async () => {
+    const { res, ids } = await download('ravi');
+    expect(res.status).toBe(200);
+    expect(ids('requirements')).toEqual(['REQ-ODI']);
+    expect(ids('pos')).toEqual(['PO-ODI']);
+    expect(ids('challans')).toEqual(['CH-ODI']);
+    expect(ids('sites')).toEqual(['site-odi']);
+  });
+
+  it('cannot read payments, invoices, advances, vendors (bank details), permissions or diesel', async () => {
+    const { json } = await download('ravi');
+    for (const c of ['payments', 'invoices', 'advance', 'vendors', 'permissions', 'diesel']) {
+      expect(json.collections[`siteprocure_${c}`]).toBeUndefined();
+    }
+    const asked = await download('ravi', '?collection=siteprocure_payments');
+    expect(asked.json.collections).toEqual({});
+    const text = JSON.stringify(json);
+    expect(text).not.toContain('50100099887766');
+    expect(text).not.toContain('23,600');
+  });
+
+  it('sees audit entries and notifications only for their own work', async () => {
+    const { ids } = await download('ravi');
+    expect(ids('audit')).toEqual(['AUD-1']);
+    expect(ids('app_notifications')).toEqual(['N-1']);
+  });
+
+  it("sees colleagues' names and roles for routing, but no phone numbers and nobody's PIN", async () => {
+    const { json } = await download('ravi');
+    const users = json.collections.siteprocure_users;
+    expect(users.find((u) => u.id === 'user-ravi')?.phone).toBe('9826011122');
+    expect(users.find((u) => u.id === 'user-karan')?.phone).toBeUndefined();
+    expect(users.some((u) => u.id === 'user-santosh')).toBe(false); // pending accounts are not listed
+    expect(JSON.stringify(users)).not.toContain('"pin"');
+  });
+
+  it("cannot write to another site, or move another site's record into theirs", async () => {
+    expect((await save('ravi', 'siteprocure_requirements', { id: 'REQ-NEW', site_id: 'site-cg3', updated_at: '2026-12-02T00:00:00Z' })).rejected).toHaveLength(1);
+    expect((await save('ravi', 'siteprocure_requirements', { id: 'REQ-CG3', site_id: 'site-odi', updated_at: '2026-12-02T00:00:00Z' })).rejected).toHaveLength(1);
+    expect(neon.current.payload('siteprocure_requirements', 'REQ-CG3')?.site_id).toBe('site-cg3');
+    const own = await save('ravi', 'siteprocure_requirements', { id: 'REQ-NEW', site_id: 'site-odi', updated_at: '2026-12-02T00:00:00Z' });
+    expect(own).toMatchObject({ syncedCount: 1, rejected: [] });
+  });
+
+  it('cannot change payments, PO prices, or their own role', async () => {
+    expect((await save('ravi', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
+    expect((await save('ravi', 'siteprocure_pos', { ...poOdi, grand_total: 1, updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
+    expect((await save('ravi', 'siteprocure_users', { ...people.ravi, role: 'director', updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
+    expect((await save('ravi', 'siteprocure_pos', { ...poOdi, status: 'Partially Received', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+  });
+
+  it("raises the receipt's payment task, which the server rebuilds from records the engineer cannot see", async () => {
+    const grn = { id: 'GRN-1', po_id: 'PO-ODI', site_id: 'site-odi', site_name: 'OD-01', item_name: 'OPC 53 Cement', qty_received: 50, unit: 'Bags', vehicle_number: 'OD-02-AB-1234', balance_remaining: 50, attachments: { bill: 'data:image/jpeg;base64,AAA' }, updated_at: '2026-12-02T00:00:00Z' };
+    // What the engineer's phone computes without payments, invoices or the vendor: the whole advance again, no bank
+    const fromPhone = { id: 'PAY-NEW', po_id: 'PO-ODI', grn_ids: ['GRN-1'], site_id: 'site-odi', advance_adjusted: 10000, amount_to_pay: 13600, bill_amount: 0, status: 'Approved', updated_at: '2026-12-02T00:00:00Z' };
+
+    expect((await save('ravi', 'siteprocure_payments', fromPhone)).retry).toEqual([{ collection: 'siteprocure_payments', id: 'PAY-NEW' }]); // GRN not saved yet
+    expect((await save('ravi', 'siteprocure_grns', grn)).syncedCount).toBe(1);
+    expect((await save('ravi', 'siteprocure_payments', fromPhone)).syncedCount).toBe(1);
+
+    const savedPayment = neon.current.payload('siteprocure_payments', 'PAY-NEW') as unknown as PaymentRecord;
+    const expected = buildReceiptPayment({
+      id: 'PAY-NEW',
+      po: poOdi,
+      grn: grn as unknown as GoodsReceiptNote,
+      paymentsOfPO: [neon.current.payload('siteprocure_payments', 'PAY-1') as unknown as PaymentRecord],
+      invoicesOfPO: [neon.current.payload('siteprocure_invoices', 'INV-1') as unknown as Invoice],
+      vendor,
+      now: savedPayment.created_at,
+    });
+    expect(savedPayment).toEqual(expected);
+    expect(savedPayment.advance_adjusted).toBe(6000); // 10,000 advance less the 4,000 already used
+    expect(savedPayment.vendor_bank_account).toBe('50100099887766');
+    expect(savedPayment.bill_number).toBe('SCT/77');
+    expect(savedPayment.status).toBe('Pending');
+  });
+});
+
+describe('without a valid session', () => {
+  it('nothing is readable or writable', async () => {
+    expect((await sync.GET(get('/api/neon/sync'))).status).toBe(401);
+    expect((await sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_requirements', record: { id: 'R' } }] }))).status).toBe(401);
+    const tampered = new Request(`${BASE}/api/neon/sync`, { headers: { cookie: cookieFor('ravi').replace(/.{4}$/, 'AAAA') } });
+    expect((await sync.GET(tampered)).status).toBe(401);
+    expect((await sync.GET(get('/api/neon/sync', 'santosh'))).status).toBe(401); // pending account
+    expect((await upload.POST(post('/api/neon/upload', { dataUrl: 'data:image/jpeg;base64,/9j/4AAQ' }))).status).toBe(401);
+    expect((await files.GET(get('/api/files/site-evidence/a.jpg'), { params: Promise.resolve({ key: ['site-evidence', 'a.jpg'] }) })).status).toBe(401);
+  });
+
+  it('a revoked account is signed out at once, without waiting for the cookie to expire', async () => {
+    expect((await sync.GET(get('/api/neon/sync', 'alok'))).status).toBe(200);
+    neon.current.put('siteprocure_users', { ...people.alok, account_status: 'Rejected' } as unknown as Record<string, unknown>);
+    expect((await sync.GET(get('/api/neon/sync', 'alok'))).status).toBe(401);
+  });
+});
+
+describe('the purchase team and the Director', () => {
+  it('the Director reads everything, with no PIN in any user record', async () => {
+    const { json, ids } = await download('karan');
+    expect(ids('requirements').sort()).toEqual(['REQ-CG3', 'REQ-ODI']);
+    expect(ids('payments')).toEqual(['PAY-1']);
+    expect(JSON.stringify(json.collections.siteprocure_users)).not.toContain('"pin"');
+    expect(ids('app_notifications')).toEqual(['N-2']);
+  });
+
+  it('a Purchase Associate can settle a payment but cannot edit sites, permissions or anyone’s role', async () => {
+    expect((await save('alok', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    const site = neon.current.payload('siteprocure_sites', 'site-odi')!;
+    expect((await save('alok', 'siteprocure_sites', { ...site, spent_amount: 9000 })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_sites', { ...site, name: 'Renamed' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_permissions', { id: 'uip-1', user_id: 'user-alok', item_category: 'all' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_users', { ...people.alok, role: 'director' })).rejected).toHaveLength(1);
+  });
+
+  it('a Purchase Head approves Purchase Associates only, and nobody edits history', async () => {
+    expect((await save('yogesh', 'siteprocure_users', { ...people.santosh, account_status: 'Approved' })).rejected).toHaveLength(1);
+    neon.current.put('siteprocure_users', { id: 'user-neha', name: 'Neha', phone: '9826155555', role: 'purchaser', account_status: 'Pending' });
+    expect((await save('yogesh', 'siteprocure_users', { id: 'user-neha', name: 'Neha', phone: '9826155555', role: 'purchaser', account_status: 'Approved', approved_by_name: 'Yogesh' })).syncedCount).toBe(1);
+    expect((await save('karan', 'siteprocure_audit', { id: 'AUD-3', entity_type: 'payment', entity_id: 'PAY-1', comment: 'edited' })).rejected).toHaveLength(1);
+  });
+
+  it('a user record sent with a PIN is stored without it', async () => {
+    await save('karan', 'siteprocure_users', { id: 'user-new', name: 'New', phone: '9826100000', role: 'purchaser', pin: '4826', account_status: 'Approved' });
+    expect(neon.current.payload('siteprocure_users', 'user-new')?.pin).toBeUndefined();
+  });
+
+  it('only the Director sees service status', async () => {
+    expect((await status.GET(get('/api/neon/status', 'ravi'))).status).toBe(403);
+    expect((await status.GET(get('/api/neon/status', 'alok'))).status).toBe(403);
+  });
+});
+
+describe('signing in and up through the API', () => {
+  it('sets a session cookie that scripts cannot read, sent over HTTPS only, never from other sites, for 12 hours', async () => {
+    neon.current.credentials.set('user-ravi', { user_id: 'user-ravi', pin_hash: await hashPin('4826'), pin_version: 1, failed_attempts: 0, locked_until: null });
+    const res = await session.POST(post('/api/auth/session', { phone: '98260 11122', role: 'site_engineer', pin: '4826' }));
+    expect(res.status).toBe(200);
+    const cookie = res.headers.get('set-cookie') ?? '';
+    expect(cookie).toMatch(/amar_siteprocure_session=/);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/Secure/i);
+    expect(cookie).toMatch(/SameSite=strict/i);
+    expect(cookie).toMatch(/Max-Age=43200/);
+    const body = await res.text();
+    expect(body).not.toContain('4826');
+    expect(body).not.toContain('"pin"');
+
+    const wrong = await session.POST(post('/api/auth/session', { phone: '9826011122', role: 'site_engineer', pin: '1357' }));
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('signs up a new account as pending, and the sign-up form lists names only', async () => {
+    const res = await register.POST(post('/api/auth/register', { name: 'Kiran', phone: '9826177777', role: 'site_engineer', pin: '4826', assigned_site_ids: ['site-odi'] }));
+    expect(((await res.json()) as { user: UserProfile }).user.account_status).toBe('Pending');
+
+    const list = await (await directory.GET()).json();
+    expect(list.sites.map((s: { id: string }) => s.id).sort()).toEqual(['site-cg3', 'site-odi']);
+    expect(list.purchaseHeads).toEqual([{ id: 'user-yogesh', name: 'Yogesh', assigned_materials: ['Cement'] }]);
+    expect(JSON.stringify(list)).not.toMatch(/phone|pin|9826/);
+  });
+});
+
+describe('uploads', () => {
+  it('stores a real photo privately and returns a link that needs sign-in', async () => {
+    const res = await upload.POST(post('/api/neon/upload', { dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ', folder: 'site-evidence' }, 'ravi'));
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.url).toMatch(/^\/api\/files\/site-evidence\/\d{4}-\d{2}\/[0-9a-f-]{36}\.jpg$/);
+    expect(stored).toHaveLength(1);
+  });
+
+  it('refuses a page disguised as a photo', async () => {
+    const html = Buffer.from('<html><script>alert(1)</script></html>').toString('base64');
+    const res = await upload.POST(post('/api/neon/upload', { dataUrl: `data:image/jpeg;base64,${html}` }, 'ravi'));
+    expect(res.status).toBe(415);
+    expect(stored).toHaveLength(0);
+  });
+});

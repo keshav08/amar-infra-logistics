@@ -63,13 +63,17 @@ export function RequirementLifecycleModal({
   onClose,
   requirement,
   onSelectPOForGRN,
-  onCreatePO,
+  onCreatePO: onCreatePOProp,
   onNavigateToPO,
   onOpenAudit,
-  onOpenInvoiceUpload,
+  onOpenInvoiceUpload: onOpenInvoiceUploadProp,
   onNavigateToTab,
 }: RequirementLifecycleModalProps) {
   const { currentUser } = useAuth();
+  // Raising a PO and logging an invoice are the purchase team's work; a Site Engineer follows the trail only
+  const purchaseTeam = currentUser.role !== 'site_engineer';
+  const onCreatePO = purchaseTeam ? onCreatePOProp : undefined;
+  const onOpenInvoiceUpload = purchaseTeam ? onOpenInvoiceUploadProp : undefined;
   const { openLightbox } = useLightbox();
   const { showToast } = useToast();
   const scrollContainerRef = useRef<HTMLDivElement>(null);

@@ -339,3 +339,78 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
     expect(calculateRateVariance(63000, 60000, 10)).toEqual({ variancePct: 5, isHighVariance: false });
   });
 });
+
+describe('mess items run through the in-house store', () => {
+  beforeEach(() => {
+    memoryStorage.clear();
+    dbStore.resetToDefaults();
+  });
+
+  it('treats Mess Item as an in-house store category, routed to the mess Purchase Head', async () => {
+    const { isInHouseStoreCategory, INHOUSE_STORE_CATEGORIES } = await import('@/lib/inhouse-store');
+    expect(INHOUSE_STORE_CATEGORIES).toContain('Mess Item');
+    expect(isInHouseStoreCategory('Mess Item')).toBe(true);
+    expect(isInHouseStoreCategory('Mess Items')).toBe(true);
+    expect(isInHouseStoreCategory('Cement')).toBe(false);
+    expect(dbStore.getResponsiblePurchaseHead('Mess Item')).toBe('ANAY SIR');
+  });
+
+  it('lists one mess category, under the name the mess vendors already use', () => {
+    const messCategories = new Set(dbStore.getItems().filter((i) => /mess/i.test(i.category)).map((i) => i.category));
+    expect([...messCategories]).toEqual(['Mess Item']);
+  });
+
+  it('lets the store issue an approved mess request, and restocks it with an in-house PO (no requirement, no challan)', async () => {
+    const { isInHouseStoreCategory } = await import('@/lib/inhouse-store');
+    const site = dbStore.getSites()[0];
+    const req = dbStore.createRequirement({
+      site_id: site.id,
+      site_name: site.name,
+      item_category: 'Mess Item',
+      input_mode: 'typed',
+      item_details: { item_name: 'Potatoes', quantity: 50, unit: 'Kg' },
+      priority: 'normal',
+      required_by_date: '2026-12-10',
+      requested_by_id: 'user-se-1',
+      requested_by_name: 'Mess Incharge',
+      requested_by_phone: '9826100001',
+      status: 'Submitted',
+    });
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
+    const approved = dbStore.getRequirements().find((r) => r.id === req.id)!;
+    // What the challan screen offers to issue from the In-House Central Store
+    expect(approved.status === 'Approved' && !approved.po_id && isInHouseStoreCategory(approved.item_category)).toBe(true);
+
+    const vendor = dbStore.getVendors()[0];
+    const po = dbStore.createPO({
+      requirement_id: '',
+      site_id: site.id,
+      site_name: site.name,
+      site_address: site.address,
+      site_incharge_name: site.incharge_name,
+      site_incharge_mobile: site.incharge_phone,
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items: [
+        { id: 'onion', item_name: 'Onions', category: 'Mess Item', specifications: '', unit: 'Kg', quantity: 200, rate: 30, gst_percent: 0, amount: 6000, freight_amount: 0 },
+        { id: 'potato', item_name: 'Potatoes', category: 'Mess Item', specifications: '', unit: 'Kg', quantity: 200, rate: 25, gst_percent: 0, amount: 5000, freight_amount: 0 },
+      ],
+      total_base_amount: 11000,
+      total_tax_amount: 0,
+      total_freight: 0,
+      grand_total: 11000,
+      advance_amount_paid: 0,
+      balance_payable: 11000,
+      delivery_date: '2026-12-10',
+      terms_and_conditions: 'Weekly supply',
+      status: 'Issued',
+      created_by_id: 'user-pur-1',
+      created_by_name: 'Purchaser',
+    });
+    expect(po.is_inhouse_store).toBe(true);
+    expect(po.challan_required).toBe(false);
+  });
+});

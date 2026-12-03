@@ -203,6 +203,8 @@ function AppContent() {
   const [preselectedPOForInvoice, setPreselectedPOForInvoice] = useState<string | undefined>(undefined);
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [preselectedPOForReturn, setPreselectedPOForReturn] = useState<string | undefined>(undefined);
+  // The delivery the goods came on, when the return is started from a challan or a GRN
+  const [returnSource, setReturnSource] = useState<{ challanId?: string; grnId?: string }>({});
 
   // Sub-view toggles for PO and GRN desks
   const [poSubView, setPoSubView] = useState<'list' | 'outstanding'>('list');
@@ -407,8 +409,9 @@ function AppContent() {
     setIsInvoiceModalOpen(true);
   };
 
-  const handleOpenPurchaseReturnModal = (poId?: string) => {
+  const handleOpenPurchaseReturnModal = (poId?: string, source: { challanId?: string; grnId?: string } = {}) => {
     setPreselectedPOForReturn(poId);
+    setReturnSource(source);
     setIsReturnModalOpen(true);
   };
 
@@ -688,6 +691,7 @@ function AppContent() {
                   setPreselectedPOForGRN(po);
                   setIsCreatingChallan(true);
                 }}
+                onReturnGoods={(poId, challanId) => handleOpenPurchaseReturnModal(poId, { challanId })}
               />
             )}
           </div>
@@ -771,7 +775,11 @@ function AppContent() {
                 }}
               />
             ) : (
-              <GRNList onOpenAudit={handleOpenAudit} selectedSiteId={selectedSiteId} />
+              <GRNList
+                onOpenAudit={handleOpenAudit}
+                selectedSiteId={selectedSiteId}
+                onReturnGoods={(poId, grnId) => handleOpenPurchaseReturnModal(poId, { grnId })}
+              />
             )}
           </div>
         )}
@@ -918,6 +926,8 @@ function AppContent() {
             setPreselectedPOForReturn(undefined);
           }}
           preselectedPOId={preselectedPOForReturn}
+          preselectedChallanId={returnSource.challanId}
+          preselectedGrnId={returnSource.grnId}
         />
       )}
 

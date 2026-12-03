@@ -4,6 +4,8 @@ export const INHOUSE_STORE_CATEGORIES = [
   'Crusher Machinery/Plant & Machinery Parts',
   'Site Maintenance Items',
   'Shuttering Plates',
+  // The site mess: groceries and consumables (potatoes, onions, rice, gas) issued from the store, restocked by PO
+  'Mess Item',
 ] as const;
 
 const INHOUSE_KEYWORDS = [
@@ -13,6 +15,7 @@ const INHOUSE_KEYWORDS = [
   'machinery parts',
   'site maintenance',
   'shuttering',
+  'mess',
 ];
 
 export function isInHouseStoreCategory(category?: string | null): boolean {

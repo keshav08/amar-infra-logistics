@@ -5,16 +5,14 @@ import { checkFunctionsHealth } from '@/lib/neon-functions';
 import { checkAIGatewayHealth } from '@/lib/neon-ai-gateway';
 import { checkNeonAuthHealth } from '@/lib/neon-auth';
 import { checkRealtimeHealth } from '@/lib/neon-realtime';
+import { requireUser } from '@/lib/server/request-auth';
 
-export async function GET() {
-  const [
-    postgres,
-    storage,
-    functions,
-    aiGateway,
-    auth,
-    realtime,
-  ] = await Promise.all([
+/** Service health for the Director's status panel: up or down and latency only, no endpoints or error text. */
+export async function GET(request: Request) {
+  const signedIn = await requireUser(request, ['director']);
+  if (signedIn instanceof NextResponse) return signedIn;
+
+  const [postgres, storage, functions, aiGateway, auth, realtime] = await Promise.all([
     checkPostgresHealth(),
     checkStorageHealth(),
     checkFunctionsHealth('hello'),
@@ -23,31 +21,24 @@ export async function GET() {
     checkRealtimeHealth(),
   ]);
 
-  const allServices = {
-    postgres,
-    storage,
-    functions,
-    aiGateway,
-    auth,
-    realtime,
+  const summarize = (s: { status?: string; latencyMs?: number }) => ({ status: s.status, latencyMs: s.latencyMs });
+  const services = {
+    postgres: summarize(postgres),
+    storage: summarize(storage),
+    functions: summarize(functions),
+    aiGateway: summarize(aiGateway),
+    auth: summarize(auth),
+    realtime: summarize(realtime),
   };
-
-  const healthyCount = Object.values(allServices).filter(
-    (s: { status?: string }) => s.status === 'healthy'
-  ).length;
+  const healthyCount = Object.values(services).filter((s) => s.status === 'healthy').length;
 
   return NextResponse.json({
-    project: {
-      id: 'green-mud-90061821',
-      branch: process.env.NEON_BRANCH || 'production',
-      branchId: process.env.NEON_BRANCH_ID,
-    },
     servicesSummary: {
       total: 6,
       healthy: healthyCount,
-      allOperational: healthyCount >= 5, // AI Gateway warning if prepaid credits needed
+      allOperational: healthyCount >= 5, // AI Gateway warns when prepaid credits are needed
     },
-    services: allServices,
+    services,
     timestamp: new Date().toISOString(),
   });
 }

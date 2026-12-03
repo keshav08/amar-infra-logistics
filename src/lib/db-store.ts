@@ -30,11 +30,6 @@ import {
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import {
-  isDirectNeonConfigured,
-  fetchEntitiesDirectFromNeon,
-  upsertEntitiesDirectToNeon,
-} from './neon-browser-fallback';
-import {
   INITIAL_SITES,
   INITIAL_ITEMS,
   INITIAL_VENDORS,
@@ -55,20 +50,23 @@ import {
 } from './seed-data';
 import { offlineSyncManager } from './offline-sync';
 import {
-  allocateAdvance,
   allocateCredit,
-  computeGrnValue,
+  applyDebitNote,
+  availableReturnCredit,
   computeThreeWayMatch,
   findPOLine,
   invoiceSettlement,
   outstandingAmountOf,
   poDeliveryMatrix,
+  poNetPosition,
   poReceiptStatus,
   type DeliveryMatrixLine,
+  type PONetPosition,
 } from './finance';
 import { missingRequiredGrnPhotos } from './grn-rules';
 import { isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { todayDateKey } from './utils';
+import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
@@ -115,6 +113,16 @@ const STORAGE_KEYS = {
   USERS: 'siteprocure_users',
   NOTIFICATIONS: 'siteprocure_app_notifications',
 };
+
+/**
+ * Sample records and the demo accounts are loaded only outside production builds (development and tests).
+ * A production device starts empty and downloads what its signed-in user may see.
+ */
+const SAMPLE_DATA = process.env.NODE_ENV !== 'production';
+const sample = <T,>(records: T[]): T[] => (SAMPLE_DATA ? records : []);
+
+/** The account whose data this device holds; another account signing in starts from an empty store. */
+const DEVICE_OWNER_KEY = 'siteprocure_device_owner';
 
 /** Newest notifications kept on a device; older ones stay in Neon but are not loaded. */
 const MAX_NOTIFICATIONS = 150;
@@ -163,11 +171,9 @@ class DatabaseStore {
   private lastHydratedAt: string | null = null;
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
-  /**
-   * False once /api/neon/sync answers with something other than the API's JSON. The static Firebase site has no
-   * API: its catch-all rewrite answers every path, POST included, with the app page and a 200.
-   */
-  private syncApiAvailable = true;
+  /** Saves go to the server one request at a time, in the order they were made (a receipt before its payment). */
+  private pushQueue: Promise<unknown> = Promise.resolve();
+  private signedOutListeners: Set<() => void> = new Set();
   private cachedDeviceTag: string | null = null;
 
   constructor() {
@@ -182,23 +188,23 @@ class DatabaseStore {
         this.sites = this.load(STORAGE_KEYS.SITES, INITIAL_SITES);
         this.items = this.load(STORAGE_KEYS.ITEMS, INITIAL_ITEMS);
         this.vendors = this.load(STORAGE_KEYS.VENDORS, INITIAL_VENDORS);
-        this.requirements = this.load(STORAGE_KEYS.REQUIREMENTS, INITIAL_REQUIREMENTS);
-        this.pos = this.load(STORAGE_KEYS.POS, INITIAL_POS);
-        this.grns = this.load(STORAGE_KEYS.GRNS, INITIAL_GRNS);
-        this.payments = this.load(STORAGE_KEYS.PAYMENTS, INITIAL_PAYMENTS);
-        this.advancePayments = this.load(STORAGE_KEYS.ADVANCE, INITIAL_ADVANCE_PAYMENTS);
-        this.stockLedger = this.load(STORAGE_KEYS.STOCK, INITIAL_STOCK_LEDGER);
-        this.dieselLogs = this.load(STORAGE_KEYS.DIESEL, INITIAL_DIESEL_LOGS);
-        this.auditLogs = this.load(STORAGE_KEYS.AUDIT, INITIAL_AUDIT_LOGS);
-        this.challans = this.load(STORAGE_KEYS.CHALLANS, INITIAL_CHALLANS);
-        this.invoices = this.load(STORAGE_KEYS.INVOICES, INITIAL_INVOICES);
-        this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, INITIAL_PURCHASE_RETURNS);
-        this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, INITIAL_PO_REVISIONS);
+        this.requirements = this.load(STORAGE_KEYS.REQUIREMENTS, sample(INITIAL_REQUIREMENTS));
+        this.pos = this.load(STORAGE_KEYS.POS, sample(INITIAL_POS));
+        this.grns = this.load(STORAGE_KEYS.GRNS, sample(INITIAL_GRNS));
+        this.payments = this.load(STORAGE_KEYS.PAYMENTS, sample(INITIAL_PAYMENTS));
+        this.advancePayments = this.load(STORAGE_KEYS.ADVANCE, sample(INITIAL_ADVANCE_PAYMENTS));
+        this.stockLedger = this.load(STORAGE_KEYS.STOCK, sample(INITIAL_STOCK_LEDGER));
+        this.dieselLogs = this.load(STORAGE_KEYS.DIESEL, sample(INITIAL_DIESEL_LOGS));
+        this.auditLogs = this.load(STORAGE_KEYS.AUDIT, sample(INITIAL_AUDIT_LOGS));
+        this.challans = this.load(STORAGE_KEYS.CHALLANS, sample(INITIAL_CHALLANS));
+        this.invoices = this.load(STORAGE_KEYS.INVOICES, sample(INITIAL_INVOICES));
+        this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, sample(INITIAL_PURCHASE_RETURNS));
+        this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
         this.users = this.load(
           STORAGE_KEYS.USERS,
-          DEMO_USERS.map((u) => ({ ...u, pin: u.pin || '1234', account_status: 'Approved' as const }))
+          sample(DEMO_USERS.map((u) => ({ ...u, pin: u.pin || '1234', account_status: 'Approved' as const })))
         );
         this.migrateLegacySiteNames();
         // Ensure live Admin Karan is present and remove legacy demo accounts
@@ -206,7 +212,7 @@ class DatabaseStore {
         this.users = this.users.filter(
           (u) => liveDemoIds.has(u.id) || !u.id.startsWith('user-pm-') && !['user-engineer', 'user-purchaser', 'user-director', 'user-store', 'user-yogesh', 'user-spares', 'user-anay'].includes(u.id)
         );
-        DEMO_USERS.forEach((demo) => {
+        sample(DEMO_USERS).forEach((demo) => {
           if (!this.users.some((u) => u.id === demo.id)) {
             this.users.unshift({ ...demo, pin: demo.pin || '1234', account_status: 'Approved' });
           }
@@ -233,6 +239,8 @@ class DatabaseStore {
             this.items.push(initItem);
           } else {
             this.items[idx].responsible_person = initItem.responsible_person;
+            // A master category renamed in the code (e.g. "Mess Items" to "Mess Item") is renamed on every device
+            if (this.items[idx].id === initItem.id) this.items[idx].category = initItem.category;
           }
         });
 
@@ -367,16 +375,80 @@ class DatabaseStore {
     if (changed.length === 0) return true;
 
     const records = changed.map(({ record }) => record);
-    const saved = (await this.pushViaApi(collectionKey, records)) || (await this.pushDirectToNeon(collectionKey, records));
-    if (saved) {
-      changed.forEach(({ record, json }) => synced.set(String(record.id), json));
-    }
-    return saved;
+    const result = await this.enqueuePush(() => this.pushViaApi(collectionKey, records));
+    if (!result) return false;
+    // Saved, or refused for good (not this user's to change): either way, stop sending it. "Retry" waits on
+    // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
+    changed
+      .filter(({ record }) => !result.retry.has(String(record.id)))
+      .forEach(({ record, json }) => synced.set(String(record.id), json));
+    return result.retry.size === 0;
   }
 
-  /** Saves through the API route; true only when the API itself confirms the save. */
-  private async pushViaApi(collectionKey: string, records: Array<{ id?: string }>): Promise<boolean> {
-    if (!this.syncApiAvailable) return false;
+  private enqueuePush<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.pushQueue.then(task, task);
+    this.pushQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Prepares the store for the account that has just signed in. One account's data never stays on a device for
+   * another: when a different account (or nobody, on a device used before sign-in moved to the server) used it
+   * last, the local copy is cleared and everything is downloaded afresh, filtered for this account.
+   */
+  public beginSession(userId: string): void {
+    this.init();
+    if (typeof window === 'undefined') return;
+    if (localStorage.getItem(DEVICE_OWNER_KEY) === userId) return;
+    this.clearLocalData();
+    localStorage.setItem(DEVICE_OWNER_KEY, userId);
+  }
+
+  private clearLocalData(): void {
+    this.sites = [...INITIAL_SITES];
+    this.items = [...INITIAL_ITEMS];
+    this.vendors = [];
+    this.requirements = [];
+    this.pos = [];
+    this.grns = [];
+    this.payments = [];
+    this.advancePayments = [];
+    this.stockLedger = [];
+    this.dieselLogs = [];
+    this.auditLogs = [];
+    this.challans = [];
+    this.invoices = [];
+    this.purchaseReturns = [];
+    this.poRevisions = [];
+    this.userItemPermissions = [];
+    this.users = [];
+    this.notifications = [];
+    this.syncedJson = {};
+    this.lastHydratedAt = null;
+    Object.values(this.syncTimers).forEach(clearTimeout);
+    this.syncTimers = {};
+    for (const [key, records] of this.syncedCollections()) {
+      localStorage.setItem(key, JSON.stringify(records));
+    }
+    this.notify();
+  }
+
+  /** Called when the server says the session has ended; the app shows the sign-in screen. */
+  public onSignedOut(listener: () => void): () => void {
+    this.signedOutListeners.add(listener);
+    return () => this.signedOutListeners.delete(listener);
+  }
+
+  private signedOut() {
+    this.signedOutListeners.forEach((listener) => listener());
+  }
+
+  /** Saves through the sync API. Null when nothing was saved (offline, signed out, or a server error). */
+  private async pushViaApi(
+    collectionKey: string,
+    records: Array<{ id?: string }>
+  ): Promise<{ retry: Set<string> } | null> {
+    const retry = new Set<string>();
     try {
       const chunkSize = 100;
       for (let i = 0; i < records.length; i += chunkSize) {
@@ -386,31 +458,17 @@ class DatabaseStore {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items }),
         });
-        let body: { success?: boolean } | null = null;
-        try {
-          body = await res.json();
-        } catch {
-          // Not the API (an HTML page from a static host): stop trying it this session
-          this.syncApiAvailable = false;
-          return false;
+        if (res.status === 401) {
+          this.signedOut();
+          return null;
         }
-        if (!res.ok || body?.success !== true) return false;
+        const body = (await res.json().catch(() => null)) as { success?: boolean; retry?: Array<{ id: string }> } | null;
+        if (!res.ok || body?.success !== true) return null;
+        body.retry?.forEach((r) => retry.add(String(r.id)));
       }
-      return true;
+      return { retry };
     } catch {
-      return false;
-    }
-  }
-
-  private async pushDirectToNeon(collectionKey: string, records: Array<{ id?: string }>): Promise<boolean> {
-    if (!isDirectNeonConfigured()) return false;
-    try {
-      return await upsertEntitiesDirectToNeon(
-        collectionKey,
-        records as Array<{ id?: string; site_id?: string; [key: string]: unknown }>
-      );
-    } catch {
-      return false;
+      return null;
     }
   }
 
@@ -480,34 +538,15 @@ class DatabaseStore {
       } | null = null;
 
       const isFullDownload = !this.lastHydratedAt;
-      if (this.syncApiAvailable) {
-        try {
-          const url = this.lastHydratedAt
-            ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
-            : '/api/neon/sync';
-          const res = await apiFetch(url, { cache: 'no-store' });
-          if (res.ok) {
-            try {
-              json = await res.json();
-            } catch {
-              this.syncApiAvailable = false; // a static host's page, not the API
-            }
-          }
-        } catch {
-          // Fallback to direct Neon browser client if configured
-        }
+      const url = this.lastHydratedAt
+        ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
+        : '/api/neon/sync';
+      const res = await apiFetch(url, { cache: 'no-store' });
+      if (res.status === 401) {
+        this.signedOut();
+        return false;
       }
-
-      if (!json?.success && isDirectNeonConfigured()) {
-        const direct = await fetchEntitiesDirectFromNeon(undefined, this.lastHydratedAt || undefined);
-        if (direct) {
-          json = {
-            success: true,
-            collections: direct.collections as Record<string, Array<{ id: string }>>,
-            latestUpdatedAt: direct.latestUpdatedAt,
-          };
-        }
-      }
+      if (res.ok) json = await res.json().catch(() => null);
 
       if (!json?.success || !json.collections) return false;
 
@@ -1538,54 +1577,17 @@ class DatabaseStore {
 
     // Every lot generates its own payment task, priced against its own PO line.
     if (po) {
-      const { value: lotValue, matched: poLineFound } = computeGrnValue(po, newGRN.item_name, newGRN.qty_received);
-      const advanceApplied = allocateAdvance({
-        advanceTotal: po.advance_amount_paid,
-        alreadyApplied: this.payments
-          .filter((p) => p.po_id === po.id)
-          .reduce((sum, p) => sum + (p.advance_adjusted || 0), 0),
-        lotValue,
-      });
-      const invoice = this.takeUnbilledInvoice(po.id);
-      const match = computeThreeWayMatch({
-        poAmount: po.grand_total,
-        grnValue: lotValue,
-        billAmount: invoice?.amount,
-      });
-      if (!poLineFound) {
-        match.warnings.push(`"${newGRN.item_name}" is not a line on ${po.po_number}; delivered value could not be priced`);
-      }
-      const netPayable = lotValue - advanceApplied;
-      const vendor = this.vendors.find((v) => v.id === po.vendor_id);
-
       const payId = nextRecordNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89, this.deviceTag());
-      const newPayment: PaymentRecord = {
+      const newPayment = buildReceiptPayment({
         id: payId,
-        po_id: po.id,
-        po_number: po.po_number,
-        grn_ids: [newGRN.id],
-        site_id: newGRN.site_id,
-        site_name: newGRN.site_name,
-        vendor_id: po.vendor_id,
-        vendor_name: po.vendor_name,
-        vendor_bank_account: vendor?.account_number,
-        vendor_ifsc: vendor?.ifsc,
-        po_value: po.grand_total,
-        advance_adjusted: advanceApplied,
-        net_payable: netPayable,
-        grn_quantity_verified: newGRN.qty_received,
-        bill_number: invoice?.invoice_number ?? `INV-${newGRN.vehicle_number.replace(/[^a-zA-Z0-9]/g, '')}`,
-        bill_amount: invoice?.amount ?? 0,
-        bill_photo_url: newGRN.attachments.bill,
-        three_way_match: match,
-        status: 'Pending',
-        approval_requested_at: new Date().toISOString(),
-        amount_to_pay: netPayable,
-        amount_paid: 0,
-        is_partial: newGRN.balance_remaining > 0,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
+        po,
+        grn: newGRN,
+        paymentsOfPO: this.payments.filter((p) => p.po_id === po.id),
+        invoicesOfPO: this.invoices.filter((inv) => inv.po_id === po.id),
+        returnsOfPO: this.purchaseReturns.filter((r) => r.po_id === po.id),
+        vendor: this.vendors.find((v) => v.id === po.vendor_id),
+        now: new Date().toISOString(),
+      });
 
       this.payments = [newPayment, ...this.payments];
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
@@ -1997,6 +1999,22 @@ class DatabaseStore {
   }
 
   /**
+   * A PO's net position (ordered, delivered, returned, net, per line and in value), its returns, and the
+   * debit-note credit no bill has absorbed yet (owed back by the vendor until the next bill takes it off).
+   */
+  public getPONetPosition(poId: string): (PONetPosition & { returns: PurchaseReturn[]; creditOwedByVendor: number }) | null {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) return null;
+    const returns = this.purchaseReturns.filter((r) => r.po_id === po.id);
+    return {
+      ...poNetPosition(po, { challans: this.challans, grns: this.grns, returns }),
+      returns,
+      creditOwedByVendor: availableReturnCredit(returns, this.payments.filter((p) => p.po_id === po.id)),
+    };
+  }
+
+  /**
    * The Site Engineer's receipt of a dispatched challan: confirms the quantity that arrived for each line
    * (with the mandatory photos), records one GRN per line received, and closes the challan. Stock, PO status
    * and payment tasks follow from those GRNs.
@@ -2207,15 +2225,6 @@ class DatabaseStore {
     if (changed) this.save(STORAGE_KEYS.INVOICES, this.invoices);
   }
 
-  /** Oldest invoice on the PO that no payment task has been billed with yet (invoices are stored newest first). */
-  private takeUnbilledInvoice(poId: string): Invoice | undefined {
-    const billedNumbers = new Set(
-      this.payments.filter((p) => p.po_id === poId && p.bill_amount > 0).map((p) => p.bill_number)
-    );
-    return [...this.invoices]
-      .reverse()
-      .find((inv) => inv.po_id === poId && !billedNumbers.has(inv.invoice_number));
-  }
 
   /** Bills the oldest payment task on the PO that is still waiting for an invoice and re-runs its 3-way match. */
   private attachInvoiceToOldestUnbilledPayment(invoice: Invoice): void {
@@ -2280,12 +2289,7 @@ class DatabaseStore {
     openPayments.forEach((payment, index) => {
       const credit = allocations[index];
       if (!credit) return;
-      payment.net_payable = Math.max(0, payment.net_payable - credit);
-      payment.amount_to_pay = Math.max(0, payment.amount_to_pay - credit);
-      if (payment.balance_outstanding !== undefined) {
-        payment.balance_outstanding = Math.max(0, payment.balance_outstanding - credit);
-      }
-      payment.updated_at = new Date().toISOString();
+      Object.assign(payment, applyDebitNote(payment, credit, debitNoteNumber), { updated_at: new Date().toISOString() });
     });
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
     newReturn.credit_applied = entry.debit_note_amount - unapplied;
@@ -2294,11 +2298,13 @@ class DatabaseStore {
     this.purchaseReturns = [newReturn, ...this.purchaseReturns];
     this.save(STORAGE_KEYS.RETURNS, this.purchaseReturns);
 
-    // Reduce stock ledger
+    // Reduce stock ledger: the same item match as a receipt uses, so what came in is what goes out
     entry.lines.forEach((line) => {
-      const stock = this.stockLedger.find(
-        (s) => s.site_id === entry.site_id && s.item_name.toLowerCase().includes(line.item_name.toLowerCase())
-      );
+      const returned = line.item_name.toLowerCase();
+      const stock = this.stockLedger.find((s) => {
+        const held = s.item_name.toLowerCase();
+        return s.site_id === entry.site_id && (held.includes(returned) || returned.includes(held));
+      });
       if (stock) {
         stock.received_qty = Math.max(0, stock.received_qty - line.qty_returned);
         this.recomputeClosingStock(stock);
@@ -2536,46 +2542,6 @@ class DatabaseStore {
     return this.users;
   }
 
-  public async hydrateUsersFromNeon(): Promise<void> {
-    if (typeof window === 'undefined') return;
-    try {
-      let remoteUsers: UserProfile[] | undefined;
-      try {
-        const res = await apiFetch(`/api/neon/sync?collection=${encodeURIComponent(STORAGE_KEYS.USERS)}`, {
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const json = await res.json();
-          remoteUsers = json?.collections?.[STORAGE_KEYS.USERS] as UserProfile[] | undefined;
-        }
-      } catch {
-        // Fallback to direct Neon browser client if configured
-      }
-
-      if (!remoteUsers && isDirectNeonConfigured()) {
-        const direct = await fetchEntitiesDirectFromNeon(STORAGE_KEYS.USERS);
-        remoteUsers = direct?.collections?.[STORAGE_KEYS.USERS] as UserProfile[] | undefined;
-      }
-
-      if (!Array.isArray(remoteUsers) || remoteUsers.length === 0) return;
-
-      this.init();
-      const map = new Map<string, UserProfile>();
-      this.users.forEach((u) => map.set(u.id, u));
-      remoteUsers.forEach((ru) => {
-        const existing = map.get(ru.id);
-        if (!existing || !existing.updated_at || !ru.updated_at || ru.updated_at >= existing.updated_at) {
-          map.set(ru.id, ru);
-        }
-      });
-      this.users = Array.from(map.values());
-      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(this.users));
-      this.notify();
-    } catch {
-      // Ignore offline/network errors during login hydration
-    }
-  }
-
   public getPendingUsersForRole(reviewerRole: UserRole): UserProfile[] {
     this.init();
     const pending = this.users.filter((u) => u.account_status === 'Pending');
@@ -2588,6 +2554,11 @@ class DatabaseStore {
     return [];
   }
 
+  /**
+   * A sign-up on this device's copy of the data, by the same rules as the server's /api/auth/register: every account
+   * waits for approval, and the PIN is not kept in the record (the server holds it, hashed). The app itself signs
+   * people up through the API; this keeps local flows and tests in step with it.
+   */
   public registerUser(input: {
     name: string;
     phone: string;
@@ -2608,10 +2579,10 @@ class DatabaseStore {
       if (existing.account_status === 'Rejected') {
         existing.name = input.name.trim();
         existing.phone = input.phone.trim();
-        existing.pin = input.pin.trim();
-        existing.account_status = input.role === 'director' ? 'Approved' : 'Pending';
-        existing.approved_by_name = input.role === 'director' ? 'System Admin' : undefined;
-        existing.approved_at = input.role === 'director' ? now : undefined;
+        delete existing.pin;
+        existing.account_status = 'Pending';
+        existing.approved_by_name = undefined;
+        existing.approved_at = undefined;
         existing.assigned_site_ids = input.assigned_site_ids;
         existing.site_id = input.assigned_site_ids?.[0];
         existing.assigned_materials = input.assigned_materials;
@@ -2624,16 +2595,12 @@ class DatabaseStore {
       return existing;
     }
 
-    const isDirector = input.role === 'director';
     const newUser: UserProfile = {
       id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: input.name.trim(),
       phone: input.phone.trim(),
       role: input.role,
-      pin: input.pin.trim(),
-      account_status: isDirector ? 'Approved' : 'Pending',
-      approved_by_name: isDirector ? 'System Admin' : undefined,
-      approved_at: isDirector ? now : undefined,
+      account_status: 'Pending',
       assigned_site_ids: input.assigned_site_ids,
       site_id: input.assigned_site_ids?.[0],
       assigned_materials: input.assigned_materials,
@@ -2803,30 +2770,6 @@ class DatabaseStore {
     return user;
   }
 
-  public verifyUserLogin(phone: string, role: UserRole, pin: string): {
-    ok: boolean;
-    reason?: 'NOT_FOUND' | 'INVALID_PIN' | 'PENDING_APPROVAL' | 'REJECTED';
-    user?: UserProfile;
-  } {
-    this.init();
-    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-    const matched = this.users.find(
-      (u) => u.phone.replace(/\D/g, '').slice(-10) === cleanPhone && u.role === role
-    );
-    if (!matched) {
-      return { ok: false, reason: 'NOT_FOUND' };
-    }
-    if (matched.account_status === 'Pending') {
-      return { ok: false, reason: 'PENDING_APPROVAL', user: matched };
-    }
-    if (matched.account_status === 'Rejected') {
-      return { ok: false, reason: 'REJECTED', user: matched };
-    }
-    if ((matched.pin || '1234') !== pin.trim()) {
-      return { ok: false, reason: 'INVALID_PIN', user: matched };
-    }
-    return { ok: true, user: matched };
-  }
 }
 
 export const dbStore = new DatabaseStore();

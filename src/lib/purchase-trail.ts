@@ -1,4 +1,4 @@
-import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement } from '@/types';
+import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
 import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type RequirementStage } from './lifecycle';
 
@@ -39,6 +39,8 @@ export interface PurchaseData {
   grns: GoodsReceiptNote[];
   invoices: Invoice[];
   payments: PaymentRecord[];
+  /** Goods sent back to vendors: what was received is shown net of them. */
+  returns?: PurchaseReturn[];
 }
 
 function requirementMaterials(req: SiteRequirement): string[] {
@@ -64,7 +66,7 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   const payments = data.payments.filter((p) => ids.has(p.po_id));
   return {
     ordered: pos.filter(isCommittedPO).reduce((sum, po) => sum + po.grand_total, 0),
-    received: pos.reduce((sum, po) => sum + deliveredValueOfPO(po, data.grns), 0),
+    received: pos.reduce((sum, po) => sum + deliveredValueOfPO(po, data.grns, data.returns), 0),
     invoiced: data.invoices.filter((inv) => ids.has(inv.po_id)).reduce((sum, inv) => sum + inv.amount, 0),
     paid: payments.reduce((sum, p) => sum + paidAmountOf(p), 0),
     outstanding: payments.reduce((sum, p) => sum + outstandingAmountOf(p), 0),

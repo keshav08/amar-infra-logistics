@@ -22,7 +22,10 @@ import {
   Search,
   Pencil,
   Check,
+  KeyRound,
 } from 'lucide-react';
+import { PinDialog } from '@/components/auth/PinDialog';
+import { useToast } from '@/context/ToastContext';
 import { formatDateTime, getInitials } from '@/lib/utils';
 
 interface NavbarProps {
@@ -45,6 +48,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
 
   const [activeMenu, setActiveMenu] = useState<'period' | 'notifications' | 'profile' | null>(null);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [isChangingPin, setIsChangingPin] = useState(false);
+  const { showToast } = useToast();
   const [editName, setEditName] = useState(currentUser.name);
   const [editPhone, setEditPhone] = useState(currentUser.phone);
   const [profileError, setProfileError] = useState('');
@@ -138,6 +143,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
   };
 
   return (
+    <>
+    {isChangingPin && (
+      <PinDialog mode="change" onClose={() => setIsChangingPin(false)} onDone={(message) => showToast(message, 'success')} />
+    )}
     <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md text-slate-900 dark:text-slate-100 transition-colors">
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand */}
@@ -432,20 +441,34 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
                         {currentUser.phone}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditName(currentUser.name);
-                        setEditPhone(currentUser.phone);
-                        setProfileError('');
-                        setIsEditingProfile(true);
-                      }}
-                      aria-label="Edit profile"
-                      title="Edit Name & Contact"
-                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditName(currentUser.name);
+                          setEditPhone(currentUser.phone);
+                          setProfileError('');
+                          setIsEditingProfile(true);
+                        }}
+                        aria-label="Edit profile"
+                        title="Edit Name & Contact"
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveMenu(null);
+                          setIsChangingPin(true);
+                        }}
+                        aria-label="Change my PIN"
+                        title="Change my PIN"
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
                 {/* Mobile Quick Preferences (Language, Theme, Admin) */}
@@ -530,6 +553,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
         </div>
       </div>
     </header>
+    </>
   );
 }
 

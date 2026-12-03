@@ -403,10 +403,11 @@ export const INITIAL_ITEMS: ItemMaster[] = [
   },
   {
     id: 'item-mess',
-    category: 'Mess Items',
+    // Same name as the mess vendors in the creditors register, so requests, vendors and reports line up
+    category: 'Mess Item',
     name: 'Site Staff Mess Items & Ration Supplies',
     default_unit: 'Month',
-    description: 'Rice, wheat flour, pulses, cooking gas and site camp mess groceries',
+    description: 'Vegetables (potatoes, onions), rice, wheat flour, pulses, cooking gas and other site camp mess groceries',
     typical_rate: 45000,
     is_active: true,
     responsible_person: 'ANAY SIR',
@@ -1277,7 +1278,7 @@ export const INITIAL_USER_ITEM_PERMISSIONS: UserItemPermission[] = [
   // Praveen Shrivastav / Sandeep Choudhary: Spare Parts (T.D.)
   { id: 'uip-spares', user_id: 'user-spares', item_category: 'Spare Parts', can_view_payment: true },
   // Anay Sir: Mess Items
-  { id: 'uip-anay-mess', user_id: 'user-anay', item_category: 'Mess Items', can_view_payment: true },
+  { id: 'uip-anay-mess', user_id: 'user-anay', item_category: 'Mess Item', can_view_payment: true },
 ];
 
 

@@ -24,9 +24,9 @@ import {
   isChallanPO,
   isCommittedPO,
   labelSite,
-  outstandingAmountOf,
   paidAmountOf,
   resolveMaterialCategory,
+  totalOutstanding,
 } from '@/lib/finance';
 import {
   Building2,
@@ -154,9 +154,11 @@ export function OwnerDashboard({
   // 4. Executive KPIs (Period Responsive). Computed each render on purpose: dbStore edits
   // records in place, so memoising on its array references would show stale totals.
   const totalCommittedPOValue = posInPeriod.reduce((sum, p) => sum + p.grand_total, 0);
-  const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns), 0);
+  const allReturns = dbStore.getPurchaseReturns();
+  const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns, allReturns), 0);
   const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
-  const totalOutstandingPayables = allPayments.reduce((sum, p) => sum + outstandingAmountOf(p), 0);
+  // Same function as the Payments screen's total, so the two always agree
+  const totalOutstandingPayables = totalOutstanding(allPayments);
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {

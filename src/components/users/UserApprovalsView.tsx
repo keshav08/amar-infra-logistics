@@ -22,7 +22,9 @@ import {
   Pencil,
   Check,
   X,
+  KeyRound,
 } from 'lucide-react';
+import { PinDialog } from '@/components/auth/PinDialog';
 
 type StatusFilter = 'Pending' | 'Approved' | 'Rejected' | 'All';
 
@@ -56,6 +58,7 @@ export function UserApprovalsView() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [pinFor, setPinFor] = useState<UserProfile | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
 
@@ -158,6 +161,14 @@ export function UserApprovalsView() {
 
   return (
     <div className="space-y-4">
+      {pinFor && (
+        <PinDialog
+          mode={pinFor.id === currentUser.id ? 'change' : 'reset'}
+          target={{ id: pinFor.id, name: pinFor.name }}
+          onClose={() => setPinFor(null)}
+          onDone={(message) => showToast(message, 'success')}
+        />
+      )}
       {/* Authority Banner, Search & Filter Tabs */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -366,6 +377,17 @@ export function UserApprovalsView() {
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {isDirector && (
+                            <button
+                              type="button"
+                              onClick={() => setPinFor(u)}
+                              aria-label={isSelf ? 'Change my PIN' : `Reset PIN for ${u.name}`}
+                              title={isSelf ? 'Change my PIN' : 'Reset PIN'}
+                              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {!isSelf && status === 'Pending' && (
                             <button
                               type="button"
@@ -553,6 +575,17 @@ export function UserApprovalsView() {
                                   className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isDirector && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPinFor(u)}
+                                  aria-label={isSelf ? 'Change my PIN' : `Reset PIN for ${u.name}`}
+                                  title={isSelf ? 'Change my PIN' : 'Reset PIN'}
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                                >
+                                  <KeyRound className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {!isSelf && status === 'Pending' && (

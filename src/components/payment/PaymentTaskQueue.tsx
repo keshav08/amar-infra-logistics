@@ -15,6 +15,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
+import { outstandingAmountOf } from '@/lib/finance';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -153,7 +154,7 @@ export function PaymentTaskQueue({
   let aging61Plus = 0;
 
   ledgerPayments.forEach((p) => {
-    const balance = Math.max(0, p.net_payable - (p.amount_paid || 0));
+    const balance = outstandingAmountOf(p);
     totalOutstanding += balance;
 
     const billDate = new Date(p.created_at);
@@ -194,8 +195,7 @@ export function PaymentTaskQueue({
     // Opens Final Checklist gate first
     setChecklistPOId(pay.po_id);
     setActivePaymentForModal(pay);
-    const balance = Math.max(0, pay.net_payable - (pay.amount_paid || 0));
-    setPayAmount(balance);
+    setPayAmount(outstandingAmountOf(pay));
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -283,7 +283,7 @@ export function PaymentTaskQueue({
     const rows = filteredPayments.map((p) => {
       const tdsAmt = p.tds_amount || 0;
       const retAmt = p.retention_amount || 0;
-      const bal = Math.max(0, p.net_payable - ((p.amount_paid || 0) + tdsAmt + retAmt));
+      const bal = outstandingAmountOf(p);
       return [
         p.id,
         p.po_number,
@@ -312,7 +312,7 @@ export function PaymentTaskQueue({
 
   const handleExportBankNEFT = () => {
     const dueRows = filteredPayments.filter(
-      (p) => p.status !== 'Paid' && Math.max(0, p.net_payable - (p.amount_paid || 0)) > 0
+      (p) => outstandingAmountOf(p) > 0
     );
     if (dueRows.length === 0) return;
     const headers = [
@@ -325,7 +325,7 @@ export function PaymentTaskQueue({
       'Payment Reference',
     ];
     const lines = dueRows.map((p) => {
-      const payable = Math.max(0, p.net_payable - (p.amount_paid || 0));
+      const payable = outstandingAmountOf(p);
       return [
         payable >= 200000 ? 'RTGS' : 'NEFT',
         p.vendor_bank_account || 'NA',
@@ -611,7 +611,7 @@ export function PaymentTaskQueue({
                 {filteredPayments.map((p) => {
                   const isExpanded = expandedPaymentIds.has(p.id);
                   const isPaid = p.status === 'Paid';
-                  const balanceOS = Math.max(0, p.net_payable - (p.amount_paid || 0));
+                  const balanceOS = outstandingAmountOf(p);
 
                   return (
                     <React.Fragment key={p.id}>

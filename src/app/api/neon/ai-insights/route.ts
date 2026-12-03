@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
 import { dbStore } from '@/lib/db-store';
+import { requireUser, serverError } from '@/lib/server/request-auth';
+
+const INSIGHT_ROLES = ['director', 'purchase_head', 'purchaser'] as const;
 
 export async function GET(request: Request) {
   try {
+    const signedIn = await requireUser(request, INSIGHT_ROLES);
+    if (signedIn instanceof NextResponse) return signedIn;
     const { searchParams } = new URL(request.url);
     const siteId = searchParams.get('siteId') || 'all';
 
@@ -203,18 +208,14 @@ Generate 1 high-priority executive recommendation for the Director in 2 sentence
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      },
-      { status: 500 }
-    );
+    return serverError('neon/ai-insights GET', error);
   }
 }
 
 export async function POST(request: Request) {
   try {
+    const signedIn = await requireUser(request, INSIGHT_ROLES);
+    if (signedIn instanceof NextResponse) return signedIn;
     const body = await request.json();
     const { question, siteId } = body;
 
@@ -316,9 +317,6 @@ Payments: ${payments.filter((p) => p.status === 'Pending').length} pending direc
       model: 'Deterministic Procurement Analyzer',
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : String(error) },
-      { status: 500 }
-    );
+    return serverError('neon/ai-insights POST', error);
   }
 }

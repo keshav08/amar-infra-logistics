@@ -5,13 +5,16 @@ import { dbStore } from '@/lib/db-store';
 import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
 import { useAuth } from '@/context/AuthContext';
-import { formatDate } from '@/lib/utils';
+import { formatDate, formatINR } from '@/lib/utils';
+import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
 import type { Challan, PurchaseOrder } from '@/types';
-import { ChevronDown, ChevronRight, Plus, Search, Truck } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, RotateCcw, Search, Truck } from 'lucide-react';
 
 interface ChallanListProps {
   onNewChallan: (po: PurchaseOrder | null) => void;
+  /** Records goods from a delivered challan going back to the vendor (purchase team only). */
+  onReturnGoods?: (poId: string, challanId: string) => void;
 }
 
 function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
@@ -37,8 +40,9 @@ function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
  * Challans grouped by the PO they fulfil, like the PO list is grouped by requirement. Each PO shows its
  * delivery matrix (ordered / sent / in transit / received / still to send) and every challan raised against it.
  */
-export function ChallanList({ onNewChallan }: ChallanListProps) {
+export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
   const { currentUser } = useAuth();
+  const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -102,6 +106,8 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
         <ul className="space-y-3">
           {pos.map((po) => {
             const matrix = dbStore.getPODeliveryMatrix(po.id);
+            const net = expanded.has(po.id) ? dbStore.getPONetPosition(po.id) : null;
+            const hasReturns = Boolean(net && net.returnCount > 0);
             const poChallans = challans.filter((c) => c.po_id === po.id);
             const totalOrdered = matrix.reduce((sum, row) => sum + row.ordered, 0);
             const totalSent = matrix.reduce((sum, row) => sum + Math.min(row.sent, row.ordered), 0);
@@ -154,6 +160,8 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                             <th className="p-2.5 text-right">Sent</th>
                             <th className="p-2.5 text-right">In transit</th>
                             <th className="p-2.5 text-right">Received</th>
+                            {hasReturns && <th className="p-2.5 text-right">Returned</th>}
+                            {hasReturns && <th className="p-2.5 text-right">Net kept</th>}
                             <th className="p-2.5 text-right">Outstanding to send</th>
                           </tr>
                         </thead>
@@ -165,6 +173,14 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                               <td className="p-2.5 text-right font-mono">{row.sent}</td>
                               <td className="p-2.5 text-right font-mono text-blue-600 dark:text-blue-400">{row.inTransit}</td>
                               <td className="p-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{row.received}</td>
+                              {hasReturns && (
+                                <td className="p-2.5 text-right font-mono text-rose-600 dark:text-rose-400">
+                                  {net?.lines.find((l) => l.lineId === row.lineId)?.returned ?? 0}
+                                </td>
+                              )}
+                              {hasReturns && (
+                                <td className="p-2.5 text-right font-mono font-bold">{net?.lines.find((l) => l.lineId === row.lineId)?.net ?? 0}</td>
+                              )}
                               <td className={`p-2.5 text-right font-mono font-bold ${row.outstandingToSend > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
                                 {row.outstandingToSend}
                               </td>
@@ -200,12 +216,43 @@ export function ChallanList({ onNewChallan }: ChallanListProps) {
                                   </span>
                                 ) : null}
                               </div>
-                              <ChallanStatusBadge status={challan.status} />
+                              <div className="flex items-center gap-2">
+                                {canReturnGoods && isDeliveredChallan(challan) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onReturnGoods!(po.id, challan.id)}
+                                    className="px-2.5 py-1 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 bg-surface hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1 active:scale-95"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" /> Return to vendor
+                                  </button>
+                                )}
+                                <ChallanStatusBadge status={challan.status} />
+                              </div>
                             </li>
                           ))}
                         </ul>
                       )}
                     </div>
+
+                    {net && net.returns.length > 0 && (
+                      <div className="space-y-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Returned to vendor ({net.returns.length})</span>
+                        <ul className="space-y-2">
+                          {net.returns.map((r) => (
+                            <li key={r.id} className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="min-w-0">
+                                <span className="font-mono font-bold text-rose-600 dark:text-rose-400">{r.debit_note_number ?? r.return_number}</span>
+                                <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                                  {formatDate(r.date)} • {r.lines.map((l) => `${l.item_name} ${l.qty_returned}`).join(', ')}
+                                  {r.vendor_return_challan_number ? ` • Return challan ${r.vendor_return_challan_number}` : ''}
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-rose-600 dark:text-rose-400">-{formatINR(r.debit_note_amount)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 )}
               </li>

@@ -50,6 +50,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     grns: dbStore.getGRNs(),
     invoices: dbStore.getInvoices(),
     payments: dbStore.getPayments(),
+    returns: dbStore.getPurchaseReturns(),
   }).filter((row) => isDateInRange(row.raisedAt));
 
   const siteOptions = Array.from(new Map(allRows.map((r) => [r.siteId, r.siteName])).entries()).sort((a, b) =>

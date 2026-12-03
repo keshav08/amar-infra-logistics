@@ -227,6 +227,8 @@ export interface ThreeWayMatchResult {
   is_matched: boolean;
   variance_percentage: number;
   warnings: string[];
+  /** Debit notes for returned goods taken off this bill; the match then compares net figures. */
+  debit_note_amount?: number;
 }
 
 export interface AdvancePaymentRecord {
@@ -285,6 +287,9 @@ export interface PaymentRecord {
   tds_rate?: number;
   tds_amount?: number;
   retention_amount?: number;
+  /** Credit from purchase returns (debit notes) taken off this bill, so returned goods are never paid for. */
+  debit_note_adjusted?: number;
+  debit_note_numbers?: string[];
   invoice_number?: string;
   bill_date?: string;
   ageing_days?: number;
@@ -504,7 +509,11 @@ export interface PurchaseReturn {
   return_number: string;
   po_id: string;
   po_number: string;
+  /** The delivery the goods came on: a challan, or a GRN for POs received without one. */
   challan_id?: string;
+  grn_id?: string;
+  /** Number of the return challan the goods went back to the vendor on. */
+  vendor_return_challan_number?: string;
   vendor_id: string;
   vendor_name: string;
   site_id: string;

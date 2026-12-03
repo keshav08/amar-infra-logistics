@@ -569,7 +569,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               </div>
               <div>
                 <label className="block text-slate-300 mb-1 text-xs font-semibold">
-                  In-House Store Category (Spare Parts / Crusher &amp; Plant Parts / Site Maintenance / Shuttering Plates) *
+                  In-House Store Category (Spare Parts / Crusher &amp; Plant Parts / Site Maintenance / Shuttering Plates / Mess) *
                 </label>
                 <select
                   value={inhouseCategory}

@@ -145,7 +145,7 @@ export const CORE_MATERIAL_CONFIG: Record<string, CoreMaterialConfigEntry> = {
     unit: 'Lot',
     responsiblePerson: 'PRAVEEN SHRIVASTAV / SANDEEP CHOUDHARY',
   },
-  'Mess Items': {
+  'Mess Item': {
     label: 'Site Staff Mess Items & Camp Rations',
     icon: Package,
     color: '#16A34A',

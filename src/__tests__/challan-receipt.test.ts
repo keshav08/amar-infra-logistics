@@ -308,3 +308,101 @@ describe('invoice settlement follows the payments', () => {
     expect(dbStore.getInvoices().find((i) => i.invoice_number === 'INV-STEEL-1')?.status).toBe('Paid');
   });
 });
+
+describe('goods sent back to the vendor after delivery', () => {
+  beforeEach(() => {
+    memoryStorage.clear();
+    dbStore.resetToDefaults();
+  });
+
+  const CEMENT_BAG = 400 * 1.18; // rate + 18% GST
+
+  /** Records the return of some cement bags that came on a challan, as the Return to vendor dialog does. */
+  const returnCement = (po: PurchaseOrder, bags: number, challanId?: string) =>
+    dbStore.addPurchaseReturn(
+      {
+        return_number: `RET-TEST-${bags}`,
+        po_id: po.id,
+        po_number: po.po_number,
+        challan_id: challanId,
+        vendor_return_challan_number: 'VRC-118',
+        vendor_id: po.vendor_id,
+        vendor_name: po.vendor_name,
+        site_id: po.site_id,
+        site_name: po.site_name,
+        date: '2026-12-08',
+        reason: 'damaged',
+        status: 'Raised',
+        photos: [],
+        debit_note_amount: Math.round(bags * CEMENT_BAG),
+        lines: [{ id: 'rl-1', return_id: '', item_name: 'OPC 53 Cement', qty_returned: bags, unit: 'Bags', unit_rate: 400, total_deduction: Math.round(bags * CEMENT_BAG) }],
+        created_by_id: 'user-pur-1',
+        created_by_name: 'Purchaser',
+      },
+      'Purchaser',
+      'purchaser'
+    );
+  const outstandingOnPO = (poId: string) =>
+    dbStore.getPayments().filter((p) => p.po_id === poId).reduce((sum, p) => sum + (p.balance_outstanding ?? p.amount_to_pay), 0);
+
+  it('shows the PO as ordered, delivered, returned and net, and the bill, stock and 3-way match use the net', () => {
+    const po = createTwoLinePO();
+    dbStore.getStockLedger().push({
+      id: 'stock-test-cement', site_id: po.site_id, site_name: po.site_name, item_category: 'Cement', item_name: 'OPC 53 Cement',
+      unit: 'Bags', opening_stock: 0, received_qty: 0, issued_qty: 0, closing_stock: 0, minimum_threshold: 0, updated_at: '',
+    });
+    const challan = dispatch(po, [{ lineId: 'cement', qty: 1000 }]);
+    receiveAll(challan);
+    const stockOf = () => dbStore.getStockLedger(po.site_id).find((s) => s.id === 'stock-test-cement')!.closing_stock;
+    expect(stockOf()).toBe(1000);
+
+    const ret = returnCement(po, 100, challan.id);
+    expect(ret.challan_id).toBe(challan.id);
+    expect(ret.vendor_return_challan_number).toBe('VRC-118');
+
+    const net = dbStore.getPONetPosition(po.id)!;
+    const cement = net.lines.find((l) => l.lineId === 'cement')!;
+    expect(cement).toMatchObject({ ordered: 1000, delivered: 1000, returned: 100, net: 900 });
+    expect(net.returnedValue).toBe(47200);
+    expect(net.netValue).toBe(472000 - 47200);
+
+    // The bill for the delivery now pays only for the 900 bags kept
+    expect(outstandingOnPO(po.id)).toBe(424800);
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    expect(payment.debit_note_adjusted).toBe(47200);
+    expect(payment.debit_note_numbers).toEqual([ret.debit_note_number]);
+    expect(payment.three_way_match.grn_calculated_value).toBe(424800);
+    expect(payment.three_way_match.debit_note_amount).toBe(47200);
+
+    expect(stockOf()).toBe(900);
+  });
+
+  it('takes credit left over after the bill was paid off the next delivery’s bill, so returned goods are never paid for', () => {
+    const po = createTwoLinePO();
+    const first = dispatch(po, [{ lineId: 'cement', qty: 500 }]);
+    receiveAll(first);
+    const firstBill = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.markPaymentPaid(firstBill.id, firstBill.amount_to_pay, 'NEFT/RTGS', 'UTR-1', '', false, 'Purchaser');
+
+    const ret = returnCement(po, 100, first.id);
+    expect(ret.credit_unapplied).toBe(47200);
+    expect(dbStore.getPONetPosition(po.id)!.creditOwedByVendor).toBe(47200);
+
+    const second = dispatch(po, [{ lineId: 'cement', qty: 500 }]);
+    receiveAll(second);
+    const secondBill = dbStore.getPayments().find((p) => p.po_id === po.id && p.id !== firstBill.id)!;
+    expect(secondBill.amount_to_pay).toBe(236000 - 47200);
+    expect(secondBill.debit_note_adjusted).toBe(47200);
+    expect(dbStore.getPONetPosition(po.id)!.creditOwedByVendor).toBe(0);
+    expect(dbStore.getPONetPosition(po.id)!.lines.find((l) => l.lineId === 'cement')).toMatchObject({ delivered: 1000, returned: 100, net: 900 });
+  });
+
+  it('cannot send back goods that are still in transit or were refused at site', async () => {
+    const { returnableQty } = await import('@/lib/finance');
+    const po = createTwoLinePO();
+    dispatch(po, [{ lineId: 'cement', qty: 300 }]);
+    const args = { poId: po.id, itemName: 'OPC 53 Cement', grns: dbStore.getGRNs(), challans: dbStore.getChallans(), priorReturns: [] };
+    expect(returnableQty(args)).toBe(0);
+    expect(dbStore.getPONetPosition(po.id)!.lines.find((l) => l.lineId === 'cement')?.delivered).toBe(0);
+  });
+});

@@ -1,29 +1,18 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { UserProfile, UserRole } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { apiFetch } from '@/lib/api-client';
 import { dbStore } from '@/lib/db-store';
-import { resolveSessionUser, withStoredScope } from '@/lib/login-user';
+import { SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 
-interface LoginScopeOptions {
-  assigned_site_ids?: string[];
-  assigned_materials?: string[];
-  reports_to_head_id?: string;
-  reports_to_head_name?: string;
-}
+export type LoginResult = { ok: true } | { ok: false; code?: string; message: string };
 
 interface AuthContextType {
   currentUser: UserProfile;
-  switchRole: (role: UserRole) => void;
-  loginWithPhone: (
-    phone: string,
-    otp: string,
-    role?: UserRole,
-    name?: string,
-    scope?: LoginScopeOptions
-  ) => Promise<boolean>;
+  /** Signs in with the server, which checks the PIN; nothing is decided on this device. */
+  loginWithPhone: (phone: string, pin: string, role: UserRole) => Promise<LoginResult>;
   updateProfile: (updates: { name: string; phone: string }) => void;
   logout: () => void;
   isLoggedIn: boolean;
@@ -34,121 +23,89 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** The signed-in user as last confirmed by the server: shown at once on reload and used offline. */
 const AUTH_STORAGE_KEY = 'siteprocure_auth_user';
 
+const SIGNED_OUT_USER: UserProfile = { id: '', name: '', phone: '', role: 'site_engineer' };
+
+function cachedUser(): UserProfile | null {
+  try {
+    const stored = localStorage.getItem(AUTH_STORAGE_KEY);
+    const parsed = stored ? (JSON.parse(stored) as UserProfile) : null;
+    return parsed?.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [currentUser, setCurrentUser] = useState<UserProfile>(DEMO_USERS[0]); // Live Admin: Karan
+  const [currentUser, setCurrentUser] = useState<UserProfile>(SIGNED_OUT_USER);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      try {
-        const stored = localStorage.getItem(AUTH_STORAGE_KEY);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          const matched = DEMO_USERS.find((u) => u.id === parsed.id) || parsed;
-          setCurrentUser(matched);
-          setIsLoggedIn(true);
-        }
-      } catch {
-        // default to logged out (login landing page)
-      }
-    }, 0);
-    return () => clearTimeout(t);
-  }, []);
-
-  const switchRole = (role: UserRole) => {
-    const user = DEMO_USERS.find((u) => u.role === role) || {
-      id: `user-${role}`,
-      name: role.toUpperCase(),
-      phone: '+91 99999 88888',
-      role,
-    };
+  const signIn = useCallback((user: UserProfile) => {
+    dbStore.beginSession(user.id);
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
     setCurrentUser(user);
     setIsLoggedIn(true);
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    if (typeof window !== 'undefined') {
-      void apiFetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: user.phone, role, otp: '1234' }),
-      }).catch(() => {});
-    }
-  };
+    setIsLoginModalOpen(false);
+  }, []);
 
-  const loginWithPhone = async (
-    phone: string,
-    otp: string,
-    role?: UserRole,
-    name?: string,
-    scope?: LoginScopeOptions
-  ): Promise<boolean> => {
-    if (!otp || otp.trim().length < 4) return false;
+  const signOutLocally = useCallback(() => {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    setIsLoggedIn(false);
+    setCurrentUser(SIGNED_OUT_USER);
+    if (window.location.pathname !== '/login') window.location.replace('/login');
+  }, []);
 
-    // The stored account is authoritative for identity and scope. A form-supplied
-    // scope is only honoured when there is no stored account (first registration).
-    const storedUser = role ? resolveSessionUser(dbStore.getUsers(), phone, role) : undefined;
+  useEffect(() => {
+    // Show the last confirmed user at once, then ask the server whether the session is still valid
+    const t = setTimeout(() => {
+      const cached = cachedUser();
+      if (cached) {
+        setCurrentUser(cached);
+        setIsLoggedIn(true);
+      }
+    }, 0);
 
-    const applyScope = (base: UserProfile): UserProfile => {
-      const merged: UserProfile = {
-        ...base,
-        name: storedUser ? storedUser.name : name?.trim() || base.name,
-        account_status: 'Approved',
-      };
-      if (storedUser) return withStoredScope(merged, storedUser);
-      if (scope?.assigned_site_ids) {
-        merged.assigned_site_ids = scope.assigned_site_ids;
-        merged.site_id = scope.assigned_site_ids[0] || merged.site_id;
-      }
-      if (scope?.assigned_materials) {
-        merged.assigned_materials = scope.assigned_materials;
-      }
-      if (scope?.reports_to_head_id !== undefined) {
-        merged.reports_to_head_id = scope.reports_to_head_id;
-        merged.reports_to_head_name = scope.reports_to_head_name;
-      }
-      return merged;
+    let cancelled = false;
+    apiFetch('/api/auth/session', { cache: 'no-store' })
+      .then(async (res) => {
+        const json = (await res.json().catch(() => null)) as { authenticated?: boolean; user?: UserProfile } | null;
+        if (cancelled || !json || res.status >= 500) return; // server unreachable: carry on offline
+        if (json.authenticated && json.user) signIn(json.user);
+        else if (cachedUser()) signOutLocally();
+      })
+      .catch(() => {
+        // Offline: the cached user carries on; the server checks the session when the device is back online
+      });
+
+    const unsubscribe = dbStore.onSignedOut(signOutLocally);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      unsubscribe();
     };
+  }, [signIn, signOutLocally]);
 
+  const loginWithPhone = async (phone: string, pin: string, role: UserRole): Promise<LoginResult> => {
     try {
       const res = await apiFetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, otp, role, name }),
+        body: JSON.stringify({ phone, pin, role }),
       });
-
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.user) {
-          // The stored account's id keeps requested_by_id, notifications and scoping consistent;
-          // the server only confirms the PIN.
-          const resolvedUser = applyScope(storedUser ?? (json.user as UserProfile));
-          setCurrentUser(resolvedUser);
-          setIsLoggedIn(true);
-          setIsLoginModalOpen(false);
-          localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(resolvedUser));
-          return true;
-        }
+      const json = (await res.json().catch(() => null)) as
+        | { success?: boolean; user?: UserProfile; code?: string; error?: string }
+        | null;
+      if (res.ok && json?.success && json.user) {
+        signIn(json.user);
+        return { ok: true };
       }
+      return { ok: false, code: json?.code, message: json?.error || 'Could not sign in. Try again.' };
     } catch {
-      // Offline fallback to demo user match
+      return { ok: false, code: 'OFFLINE', message: 'No connection. Signing in needs the internet.' };
     }
-
-    const cleanDigits = phone.replace(/[^0-9]/g, '');
-    const matchedBase: UserProfile = storedUser ?? {
-      ...(DEMO_USERS.find((u) => cleanDigits && u.phone.replace(/[^0-9]/g, '').endsWith(cleanDigits.slice(-10))) ||
-        (role ? DEMO_USERS.find((u) => u.role === role) : undefined) ||
-        DEMO_USERS[0]),
-      name: name?.trim() || DEMO_USERS[0].name,
-      role: role || DEMO_USERS[0].role,
-    };
-    const fallbackUser = applyScope(matchedBase);
-    setCurrentUser(fallbackUser);
-    setIsLoggedIn(true);
-    setIsLoginModalOpen(false);
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(fallbackUser));
-    return true;
   };
 
   const updateProfile = (updates: { name: string; phone: string }) => {
@@ -156,49 +113,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const trimmedPhone = updates.phone.trim();
     if (!trimmedName || trimmedPhone.replace(/\D/g, '').length < 10) return;
 
-    const updatedUser: UserProfile = {
-      ...currentUser,
-      name: trimmedName,
-      phone: trimmedPhone,
-    };
+    const updatedUser: UserProfile = { ...currentUser, name: trimmedName, phone: trimmedPhone };
     setCurrentUser(updatedUser);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
-    }
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
     try {
-      dbStore.updateUserDetails(
-        currentUser.id,
-        { name: trimmedName, phone: trimmedPhone },
-        currentUser.id,
-        currentUser.role
-      );
+      dbStore.updateUserDetails(currentUser.id, { name: trimmedName, phone: trimmedPhone }, currentUser.id, currentUser.role);
     } catch {
-      // Ignore if user only exists in session storage
+      // The account is not on this device yet; the next download brings it
     }
   };
 
   const logout = () => {
-    setIsLoggedIn(false);
+    void apiFetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
     setIsLoginModalOpen(true);
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-      void apiFetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
-      if (window.location.pathname !== '/login') {
-        window.location.replace('/login');
-      }
-    }
+    signOutLocally();
   };
 
   return (
     <AuthContext.Provider
       value={{
         currentUser,
-        switchRole,
         loginWithPhone,
         updateProfile,
         logout,
         isLoggedIn,
-        demoUsers: DEMO_USERS,
+        demoUsers: SHOW_DEMO_LOGIN ? DEMO_USERS : [],
         isLoginModalOpen,
         setIsLoginModalOpen,
       }}

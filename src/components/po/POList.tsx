@@ -103,6 +103,8 @@ export function POList({
     (po) => po.status !== 'Pending Approval' && isDateInRange(po.created_at)
   );
   const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
+  /** Editing, invoicing and returning a PO is the purchase team's work; a Site Engineer only receives against it. */
+  const canManagePO = currentUser.role !== 'site_engineer';
 
   const filteredPOs = (poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {
     const matchStatus = poSection === 'approve' || statusFilter === 'all' || po.status === statusFilter;
@@ -328,6 +330,7 @@ export function POList({
                   const isHighlighted = highlightedPOId === po.id || newlyApprovedId === po.id;
                   const isExpanded = expandedPOIds.has(po.id);
                   const isGstinValid = validateIndianGSTIN(po.vendor_gstin);
+                  const net = isExpanded ? dbStore.getPONetPosition(po.id) : null;
 
                   return (
                     <React.Fragment key={po.id}>
@@ -375,12 +378,15 @@ export function POList({
                       {isExpanded && (
                         <tr>
                           <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+                            {/* On a phone the table scrolls sideways; keep the detail within the screen */}
+                            <div className="sticky left-0 w-[calc(100vw-4rem)] sm:w-auto">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">
                                 <span className="text-slate-400 block text-xs uppercase font-bold">Items & Lot Tracking</span>
                                 {po.items.map((it) => {
                                   const lot = getLineLotTracking(po.id, it.item_name, it.quantity);
+                                  const netLine = net?.lines.find((l) => l.lineId === it.id);
                                   return (
                                     <div key={it.id} className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                                       <div className="flex justify-between font-semibold text-slate-800 dark:text-slate-200 mb-1">
@@ -396,6 +402,16 @@ export function POList({
                                           </div>
                                         ))}
                                       </div>
+                                      {netLine && netLine.delivered > 0 && (
+                                        <div className="grid grid-cols-3 gap-1 text-xs text-center mt-1" aria-label={`Net position of ${it.item_name}`}>
+                                          {[['Delivered', netLine.delivered, 'text-emerald-600 dark:text-emerald-400'], ['Returned', netLine.returned, netLine.returned > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'], ['Net kept', netLine.net, 'text-slate-900 dark:text-slate-100']].map(([label, val, cls]) => (
+                                            <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
+                                              <span className="text-slate-400 block">{label}</span>
+                                              <span className={`font-bold ${cls}`}>{val} {it.unit}</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
                                     </div>
                                   );
                                 })}
@@ -409,8 +425,38 @@ export function POList({
                                     <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Grand Total:</span><span className="font-bold text-amber-500">{formatINR(po.grand_total)}</span></div>
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
                                     <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-800 pt-1"><span>Balance Payable:</span><span>{formatINR(po.balance_payable)}</span></div>
+                                    {net && (net.deliveredValue > 0 || net.returnCount > 0) && (
+                                      <div className="border-t border-slate-200 dark:border-slate-800 pt-1 mt-1 space-y-1">
+                                        <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Delivered value:</span><span>{formatINR(net.deliveredValue)}</span></div>
+                                        {net.returnedValue > 0 && <div className="flex justify-between text-rose-600 dark:text-rose-400"><span>Returned (debit notes):</span><span>-{formatINR(net.returnedValue)}</span></div>}
+                                        <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200"><span>Net value kept:</span><span>{formatINR(net.netValue)}</span></div>
+                                        {net.creditOwedByVendor > 0 && (
+                                          <div className="flex justify-between text-amber-700 dark:text-amber-400 font-semibold"><span>Credit owed by vendor:</span><span>{formatINR(net.creditOwedByVendor)}</span></div>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
+
+                                {net && net.returns.length > 0 && (
+                                  <div>
+                                    <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Returns to vendor ({net.returns.length})</span>
+                                    <ul className="space-y-1">
+                                      {net.returns.map((r) => (
+                                        <li key={r.id} className="p-2 rounded-xl bg-rose-500/5 border border-rose-500/20 text-xs">
+                                          <div className="flex justify-between gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                                            <span className="font-mono">{r.debit_note_number ?? r.return_number}</span>
+                                            <span className="text-rose-600 dark:text-rose-400">-{formatINR(r.debit_note_amount)}</span>
+                                          </div>
+                                          <span className="text-slate-500 dark:text-slate-400 block">
+                                            {formatDate(r.date)} • {r.lines.map((l) => `${l.item_name} ${l.qty_returned} ${l.unit}`).join(', ')}
+                                            {r.vendor_return_challan_number ? ` • Return challan ${r.vendor_return_challan_number}` : ''}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
 
                                 <div>
                                   <span className="text-slate-400 block text-xs uppercase font-bold mb-1.5">Actions</span>
@@ -427,9 +473,11 @@ export function POList({
                                         ) : (
                                           <span className="px-2.5 py-1 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/30 text-xs font-bold">Awaiting Approval</span>
                                         )}
-                                        <button onClick={() => setActiveEditPO(po)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
-                                          <Edit className="w-3.5 h-3.5" /><span>Edit</span>
-                                        </button>
+                                        {canManagePO && (
+                                          <button onClick={() => setActiveEditPO(po)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
+                                            <Edit className="w-3.5 h-3.5" /><span>Edit</span>
+                                          </button>
+                                        )}
                                       </>
                                     ) : (
                                       <>
@@ -437,14 +485,14 @@ export function POList({
                                         <button onClick={() => handleDownloadPDF(po)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
                                           <Download className="w-3.5 h-3.5" /><span>PDF</span>
                                         </button>
-                                        {onOpenInvoiceUpload && (
+                                        {canManagePO && onOpenInvoiceUpload && (
                                           <button onClick={() => onOpenInvoiceUpload!(po.id)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
                                             <FileUp className="w-3.5 h-3.5" /><span>Invoice</span>
                                           </button>
                                         )}
-                                        {onOpenPurchaseReturn && (
+                                        {canManagePO && onOpenPurchaseReturn && (
                                           <button onClick={() => onOpenPurchaseReturn!(po.id)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
-                                            <RotateCcw className="w-3.5 h-3.5" /><span>Return</span>
+                                            <RotateCcw className="w-3.5 h-3.5" /><span>Return to vendor</span>
                                           </button>
                                         )}
                                         {po.requires_director_reapproval && (currentUser.role === 'director' || currentUser.role === 'purchase_head') && (
@@ -452,7 +500,7 @@ export function POList({
                                             <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve Revision</span>
                                           </button>
                                         )}
-                                        {po.status !== 'Received' && (
+                                        {canManagePO && po.status !== 'Received' && (
                                           <button onClick={() => setActiveEditPO(po)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-teal-700 dark:text-teal-400 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
                                             <Edit className="w-3.5 h-3.5" /><span>Edit</span>
                                           </button>
@@ -467,6 +515,7 @@ export function POList({
                                   </div>
                                 </div>
                               </div>
+                            </div>
                             </div>
                           </td>
                         </tr>

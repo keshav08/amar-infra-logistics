@@ -1,4 +1,5 @@
 # Firebase App Hosting Configuration
+# Production never sets NEXT_PUBLIC_SHOW_DEMO_LOGIN or any NEXT_PUBLIC_ database URL.
 runConfig:
   cpu: 1
   memoryMiB: 1024
@@ -42,10 +43,15 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # Server only: never NEXT_PUBLIC_, so the database password stays out of the app sent to browsers
   - variable: DATABASE_URL
     secret: DATABASE_URL
     availability:
-      - BUILD
+      - RUNTIME
+  # Signs sign-in sessions. Its own random value (at least 32 characters), never reused from another secret
+  - variable: SESSION_SECRET
+    secret: SESSION_SECRET
+    availability:
       - RUNTIME
   - variable: DATABASE_URL_UNPOOLED
     secret: DATABASE_URL_UNPOOLED

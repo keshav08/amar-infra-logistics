@@ -9,6 +9,7 @@ import { playChime } from '@/lib/utils';
 import { ThemeToggleButton } from '@/components/common/ThemeToggleButton';
 import { SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
+import { apiFetch } from '@/lib/api-client';
 import {
   User,
   Phone,
@@ -89,9 +90,9 @@ export function LoginModal({ variant }: LoginModalProps) {
   const [assignedSiteIds, setAssignedSiteIds] = useState<string[]>([]);
   const [assignedMaterials, setAssignedMaterials] = useState<string[]>([]);
   const [reportsToHeadId, setReportsToHeadId] = useState<string>('');
-  const [availableSites, setAvailableSites] = useState<SiteMaster[]>([]);
+  const [availableSites, setAvailableSites] = useState<Array<Pick<SiteMaster, 'id' | 'code' | 'name'>>>([]);
   const [availableMaterials, setAvailableMaterials] = useState<string[]>(CORE_MATERIAL_CATEGORIES);
-  const [purchaseHeads, setPurchaseHeads] = useState<UserProfile[]>([]);
+  const [purchaseHeads, setPurchaseHeads] = useState<Array<Pick<UserProfile, 'id' | 'name' | 'assigned_materials'>>>([]);
   const [openScopeDropdown, setOpenScopeDropdown] = useState<'sites' | 'materials' | null>(null);
   const scopeDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -120,22 +121,23 @@ export function LoginModal({ variant }: LoginModalProps) {
   const effectiveVariant = variant ?? (isLoggedIn ? 'modal' : 'page');
 
   useEffect(() => {
-    const syncLists = () => {
-      setAvailableSites(dbStore.getSites(true));
-      const itemCats = dbStore.getItems().map((i) => i.category).filter(Boolean);
-      setAvailableMaterials(Array.from(new Set([...CORE_MATERIAL_CATEGORIES, ...itemCats])));
-      setPurchaseHeads(
-        dbStore
-          .getUsers()
-          .filter((u) => u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved')
-      );
-    };
-    const t = setTimeout(syncLists, 0);
-    const unsub = dbStore.subscribe(syncLists);
-    void dbStore.hydrateUsersFromNeon().then(syncLists);
+    // The sign-up form's lists come from the server: approved sites and Purchase Heads, names only
+    const itemCats = dbStore.getItems().map((i) => i.category).filter(Boolean);
+    const t = setTimeout(() => setAvailableMaterials(Array.from(new Set([...CORE_MATERIAL_CATEGORIES, ...itemCats]))), 0);
+    let cancelled = false;
+    apiFetch('/api/auth/directory', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json: { sites?: Array<Pick<SiteMaster, 'id' | 'code' | 'name'>>; purchaseHeads?: Array<Pick<UserProfile, 'id' | 'name' | 'assigned_materials'>> }) => {
+        if (cancelled) return;
+        if (Array.isArray(json.sites)) setAvailableSites(json.sites);
+        if (Array.isArray(json.purchaseHeads)) setPurchaseHeads(json.purchaseHeads);
+      })
+      .catch(() => {
+        // Offline: the lists stay empty and signing up waits for a connection
+      });
     return () => {
+      cancelled = true;
       clearTimeout(t);
-      unsub();
     };
   }, []);
 
@@ -265,72 +267,40 @@ export function LoginModal({ variant }: LoginModalProps) {
 
     setLoading(true);
     try {
-      await dbStore.hydrateUsersFromNeon();
-
       if (mode === 'register') {
-        const created = dbStore.registerUser({
-          name: name.trim(),
-          phone: phone.trim(),
-          role: selectedRole,
-          pin,
-          ...roleScope,
-        });
-        await dbStore.pushCollectionToNeon('siteprocure_users', dbStore.getUsers());
-
-        if (created.account_status === 'Pending') {
-          playChime('notification');
-          const approver =
-            selectedRole === 'purchaser'
-              ? 'Admin (Director) or Purchase Head'
-              : 'Director';
-          setPendingNotice(
-            `Account request submitted for ${created.name} (${ROLE_OPTIONS.find((r) => r.role === selectedRole)?.label}). Pending approval by ${approver}.`
-          );
+        const res = await apiFetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim(), phone: phone.trim(), role: selectedRole, pin, ...roleScope }),
+        }).catch(() => null);
+        const json = (await res?.json().catch(() => null)) as { success?: boolean; error?: string; user?: UserProfile } | null;
+        if (!res || !json) {
+          setError('No connection. Signing up needs the internet.');
           return;
         }
-        if (created.account_status === 'Rejected') {
-          setError('This account request was declined. Contact Director.');
+        if (!json.success) {
+          setError(json.error || 'Could not send the request. Try again.');
           return;
         }
-        if (created.pin && created.pin !== pin) {
-          setError('An approved account already exists for this number & role. Sign in with your PIN.');
-          return;
-        }
-        await loginWithPhone(created.phone, pin, created.role, created.name, roleScope);
+        playChime('notification');
+        const approver = selectedRole === 'purchaser' ? 'Admin (Director) or Purchase Head' : 'Director';
+        setPendingNotice(
+          `Account request submitted for ${json.user?.name ?? name.trim()} (${ROLE_OPTIONS.find((r) => r.role === selectedRole)?.label}). Pending approval by ${approver}. Sign in with your PIN once it is approved.`
+        );
         return;
       }
 
-      const check = dbStore.verifyUserLogin(phone, selectedRole, pin);
-      if (!check.ok) {
-        if (check.reason === 'PENDING_APPROVAL') {
-          const approver =
-            selectedRole === 'purchaser'
-              ? 'Admin (Director) or Purchase Head'
-              : 'Director';
-          setPendingNotice(
-            `Your account (${check.user?.name || name}) is awaiting approval by ${approver}.`
-          );
-          return;
-        }
-        if (check.reason === 'REJECTED') {
-          setError('This account request was declined. Contact Director.');
-          return;
-        }
-        if (check.reason === 'INVALID_PIN') {
-          setError(SHOW_DEMO_LOGIN ? 'Incorrect 4-digit PIN. (Demo accounts use PIN 1234)' : 'Incorrect 4-digit PIN.');
-          return;
-        }
-        setError('No account found for this contact number and role. Switch to "New User" to register.');
+      const result = await loginWithPhone(phone, pin, selectedRole);
+      if (result.ok) {
+        playChime('approve');
         return;
       }
-
-      // Sign-in never edits scope: the saved account decides which sites and
-      // materials this person can see.
-      playChime('approve');
-      const ok = await loginWithPhone(phone, pin, selectedRole, check.user?.name);
-      if (!ok) {
-        setError('Unable to start session. Please verify your PIN.');
+      if (result.code === 'PENDING_APPROVAL') {
+        const approver = selectedRole === 'purchaser' ? 'Admin (Director) or Purchase Head' : 'Director';
+        setPendingNotice(`Your account is awaiting approval by ${approver}.`);
+        return;
       }
+      setError(result.message);
     } finally {
       setLoading(false);
     }

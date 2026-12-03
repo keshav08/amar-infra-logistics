@@ -1,21 +1,25 @@
 import { NextResponse } from 'next/server';
 import { getNeonSql } from '@/lib/neon-postgres';
+import { buildReceiptPayment } from '@/lib/receipt-payment';
 import {
-  getSessionFromRequest,
-  isStrictAuthEnabled,
-  authorizeSyncMutation,
-} from '@/lib/server-auth';
+  C,
+  SYNCED_COLLECTIONS,
+  authorizeWrite,
+  engineerSites,
+  filterForRead,
+  recordSites,
+  storable,
+  type ReadRow,
+  type WriteItem,
+} from '@/lib/server/access-policy';
+import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
+import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
+import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 
-interface SyncRecord {
-  id: string;
-  site_id?: string;
-  site_to_id?: string;
-  status?: string;
-  approval_status?: string;
-  updated_at?: string;
-  deleted_at?: string;
-  [key: string]: unknown;
-}
+type Rec = Record<string, unknown> & { id?: unknown };
+
+/** Largest sync request: 100 records, some carrying photos taken offline. */
+const MAX_SYNC_REQUEST_BYTES = 20 * 1024 * 1024;
 
 const ENTITY_TABLE_DDL = `
 CREATE TABLE IF NOT EXISTS public.siteprocure_entities (
@@ -28,148 +32,200 @@ CREATE TABLE IF NOT EXISTS public.siteprocure_entities (
 );
 `;
 
-async function ensureSyncTable() {
+let tableReady: Promise<unknown> | null = null;
+async function db() {
   const sql = getNeonSql();
-  await sql.query(ENTITY_TABLE_DDL);
+  tableReady ??= sql.query(ENTITY_TABLE_DDL).catch((error) => {
+    tableReady = null;
+    throw error;
+  });
+  await tableReady;
   return sql;
 }
 
+/** Links saved before files moved behind sign-in pointed at the bucket directly; they now go through the file route. */
+function withFileRouteLinks<T>(value: T): T {
+  const endpoint = (process.env.AWS_ENDPOINT_URL_S3 || '').replace(/\/+$/, '');
+  if (!endpoint) return value;
+  const json = JSON.stringify(value);
+  const bucketPrefix = `${endpoint}/assets/`;
+  if (!json.includes(bucketPrefix)) return value;
+  return JSON.parse(json.split(bucketPrefix).join(FILE_ROUTE_PREFIX));
+}
+
+/** Records changed since a time (or all of them), filtered to what the signed-in user may see. */
 export async function GET(request: Request) {
   try {
-    const { present, session } = getSessionFromRequest(request);
-    if ((present && !session) || (isStrictAuthEnabled() && !session)) {
-      return NextResponse.json(
-        { success: false, error: present ? 'Invalid session cookie.' : 'Authentication required.' },
-        { status: 401 }
-      );
-    }
+    const signedIn = await requireUser(request);
+    if (signedIn instanceof NextResponse) return signedIn;
+    const { user } = signedIn;
 
     const { searchParams } = new URL(request.url);
     const collection = searchParams.get('collection');
-    const since = searchParams.get('since');
+    const sinceText = searchParams.get('since');
+    if (collection && !SYNCED_COLLECTIONS.includes(collection)) return jsonError(400, 'Unknown collection.');
+    const since = sinceText && !Number.isNaN(Date.parse(sinceText)) ? new Date(sinceText).toISOString() : null;
 
-    const sql = await ensureSyncTable();
+    const sql = await db();
+    const rows = (await sql`
+      SELECT collection, payload, updated_at
+      FROM public.siteprocure_entities
+      WHERE (${collection}::text IS NULL OR collection = ${collection})
+        AND (${since}::timestamptz IS NULL OR updated_at > ${since}::timestamptz)
+      ORDER BY updated_at DESC
+    `) as Array<{ collection: string; payload: Rec; updated_at: string | Date }>;
 
-    let rows;
-    if (collection && since) {
-      rows = await sql`
-        SELECT collection, record_id, site_id, payload, updated_at
+    // Audit entries are shown to a Site Engineer only for the records they can see, changed or not
+    let visibleEntityIds: Set<string> | undefined;
+    if (user.role === 'site_engineer') {
+      const sites = engineerSites(user);
+      const scoped = (await sql`
+        SELECT collection, record_id, payload->>'site_id' AS site_id, payload->>'site_to_id' AS site_to_id,
+               payload->>'site_from_id' AS site_from_id
         FROM public.siteprocure_entities
-        WHERE collection = ${collection} AND updated_at > ${since}::timestamptz
-        ORDER BY updated_at DESC;
-      `;
-    } else if (collection) {
-      rows = await sql`
-        SELECT collection, record_id, site_id, payload, updated_at
-        FROM public.siteprocure_entities
-        WHERE collection = ${collection}
-        ORDER BY updated_at DESC;
-      `;
-    } else if (since) {
-      rows = await sql`
-        SELECT collection, record_id, site_id, payload, updated_at
-        FROM public.siteprocure_entities
-        WHERE updated_at > ${since}::timestamptz
-        ORDER BY updated_at DESC;
-      `;
-    } else {
-      rows = await sql`
-        SELECT collection, record_id, site_id, payload, updated_at
-        FROM public.siteprocure_entities
-        ORDER BY updated_at DESC;
-      `;
+        WHERE collection = ANY(${[C.REQUIREMENTS, C.POS, C.GRNS, C.CHALLANS]})
+      `) as Array<{ collection: string; record_id: string; site_id: string | null; site_to_id: string | null; site_from_id: string | null }>;
+      visibleEntityIds = new Set(
+        scoped
+          .filter((r) => recordSites(r.collection, { id: r.record_id, site_id: r.site_id, site_to_id: r.site_to_id, site_from_id: r.site_from_id }).some((s) => sites.has(s)))
+          .map((r) => r.record_id)
+      );
     }
 
-    const collections: Record<string, unknown[]> = {};
-    let latestUpdatedAt = new Date(0).toISOString();
-
-    for (const r of rows as Array<{
-      collection: string;
-      payload: unknown;
-      updated_at: string | Date;
-    }>) {
-      if (!collections[r.collection]) {
-        collections[r.collection] = [];
-      }
-      collections[r.collection].push(r.payload);
+    const collections = withFileRouteLinks(filterForRead(user, rows as ReadRow[], visibleEntityIds));
+    const latestUpdatedAt = rows.reduce((latest, r) => {
       const iso = new Date(r.updated_at).toISOString();
-      if (iso > latestUpdatedAt) {
-        latestUpdatedAt = iso;
-      }
-    }
+      return iso > latest ? iso : latest;
+    }, new Date(0).toISOString());
 
     return NextResponse.json({
       success: true,
-      count: rows.length,
+      count: Object.values(collections).reduce((n, list) => n + list.length, 0),
       collections,
       latestUpdatedAt,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      },
-      { status: 500 }
-    );
+    return serverError('neon/sync GET', error);
   }
 }
 
+async function storedRecords(sql: Awaited<ReturnType<typeof db>>, collection: string, ids: string[]): Promise<Map<string, Rec>> {
+  if (ids.length === 0) return new Map();
+  const rows = (await sql`
+    SELECT record_id, payload FROM public.siteprocure_entities
+    WHERE collection = ${collection} AND record_id = ANY(${ids})
+  `) as Array<{ record_id: string; payload: Rec }>;
+  return new Map(rows.map((r) => [r.record_id, r.payload]));
+}
+
+async function payloadsWhere(sql: Awaited<ReturnType<typeof db>>, collection: string, field: string, value: string): Promise<Rec[]> {
+  const rows = (await sql`
+    SELECT payload FROM public.siteprocure_entities
+    WHERE collection = ${collection} AND payload->>${field} = ${value}
+  `) as Array<{ payload: Rec }>;
+  return rows.map((r) => r.payload).filter((p) => !p.deleted_at);
+}
+
+/**
+ * The payment task for a Site Engineer's receipt, rebuilt from the stored PO, its earlier payments and invoices,
+ * and the vendor, none of which the engineer can see. Null until the receipt (GRN) itself has been saved.
+ */
+async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: Rec): Promise<PaymentRecord | null> {
+  const poId = typeof sent.po_id === 'string' ? sent.po_id : '';
+  const grnId = Array.isArray(sent.grn_ids) && typeof sent.grn_ids[0] === 'string' ? sent.grn_ids[0] : '';
+  if (!poId || !grnId) return null;
+  const [po] = (await storedRecords(sql, C.POS, [poId])).values() as unknown as PurchaseOrder[];
+  const [grn] = (await storedRecords(sql, C.GRNS, [grnId])).values() as unknown as GoodsReceiptNote[];
+  if (!po || !grn || grn.po_id !== po.id) return null;
+  const [payments, invoices, returns, vendors] = await Promise.all([
+    payloadsWhere(sql, C.PAYMENTS, 'po_id', po.id),
+    payloadsWhere(sql, C.INVOICES, 'po_id', po.id),
+    payloadsWhere(sql, C.RETURNS, 'po_id', po.id),
+    storedRecords(sql, C.VENDORS, [po.vendor_id]),
+  ]);
+  const now = new Date().toISOString();
+  return buildReceiptPayment({
+    id: String(sent.id),
+    po,
+    grn,
+    paymentsOfPO: (payments as unknown as PaymentRecord[]).filter((p) => p.id !== sent.id),
+    invoicesOfPO: (invoices as unknown as Invoice[]).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))),
+    returnsOfPO: returns as unknown as PurchaseReturn[],
+    vendor: vendors.get(po.vendor_id) as unknown as VendorMaster | undefined,
+    now,
+  });
+}
+
+/**
+ * Saves the records this user may write and reports the rest:
+ *  rejected: never accepted for this user (the device stops sending them);
+ *  retry:    waiting on another record (a receipt's payment before its GRN arrives).
+ */
 export async function POST(request: Request) {
   try {
-    const { present, session } = getSessionFromRequest(request);
-    if ((present && !session) || (isStrictAuthEnabled() && !session)) {
-      return NextResponse.json(
-        { success: false, error: present ? 'Invalid session cookie.' : 'Authentication required.' },
-        { status: 401 }
-      );
+    const signedIn = await requireUser(request);
+    if (signedIn instanceof NextResponse) return signedIn;
+    const { user } = signedIn;
+
+    if (Number(request.headers.get('content-length') || '0') > MAX_SYNC_REQUEST_BYTES) {
+      return jsonError(413, 'Too much to save at once.');
+    }
+    const body = (await request.json().catch(() => null)) as {
+      items?: Array<{ collection?: unknown; record?: unknown }>;
+      collection?: unknown;
+      record?: unknown;
+    } | null;
+
+    const raw = Array.isArray(body?.items) ? body.items : body?.collection ? [{ collection: body.collection, record: body.record }] : [];
+    const items: WriteItem[] = raw
+      .filter((e) => typeof e?.collection === 'string' && e.record && typeof e.record === 'object' && typeof (e.record as Rec).id === 'string')
+      .slice(0, 200)
+      .map((e) => ({ collection: e.collection as string, record: e.record as Rec }));
+    if (items.length === 0) return jsonError(400, 'Missing collection or record with id.');
+
+    const sql = await db();
+    const existing = new Map<string, Rec>();
+    for (const collection of new Set(items.map((i) => i.collection))) {
+      const stored = await storedRecords(sql, collection, items.filter((i) => i.collection === collection).map((i) => String(i.record.id)));
+      stored.forEach((payload, id) => existing.set(`${collection}|${id}`, payload));
     }
 
-    const body = (await request.json()) as {
-      items?: Array<{ collection?: string; record?: SyncRecord }>;
-      collection?: string;
-      record?: SyncRecord;
-    };
-
-    const items: Array<{ collection: string; record: SyncRecord }> = [];
-    if (Array.isArray(body?.items)) {
-      for (const entry of body.items) {
-        if (entry?.collection && entry?.record?.id) {
-          items.push({ collection: String(entry.collection), record: entry.record });
-        }
-      }
-    } else if (body?.collection && body?.record?.id) {
-      items.push({ collection: String(body.collection), record: body.record });
-    }
-
-    if (items.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Missing collection or record with id.' },
-        { status: 400 }
-      );
-    }
-
-    const authResult = authorizeSyncMutation(session, items);
-    if (!authResult.allowed) {
-      return NextResponse.json(
-        { success: false, error: authResult.error },
-        { status: authResult.status }
-      );
-    }
-
-    const sql = await ensureSyncTable();
+    const rejected: Array<{ collection: string; id: string; reason: string }> = [];
+    const retry: Array<{ collection: string; id: string }> = [];
+    let saved = 0;
 
     for (const item of items) {
+      const id = String(item.record.id);
+      const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`));
+      if (!decision.ok) {
+        rejected.push({ collection: item.collection, id, reason: decision.reason });
+        continue;
+      }
+
+      let record = storable(item.collection, item.record);
+      if ('rebuildPayment' in decision) {
+        const rebuilt = await rebuildReceiptPayment(sql, item.record);
+        if (!rebuilt) {
+          retry.push({ collection: item.collection, id });
+          continue;
+        }
+        if (!recordSites(C.PAYMENTS, rebuilt as unknown as Rec).some((s) => engineerSites(user).has(s))) {
+          rejected.push({ collection: item.collection, id, reason: 'That record belongs to a site you are not assigned to.' });
+          continue;
+        }
+        record = rebuilt as unknown as Rec;
+      }
+
       const siteId =
-        item.record.site_id ||
-        item.record.site_to_id ||
-        (item.collection === 'siteprocure_sites' ? item.record.id : null) ||
+        (typeof record.site_id === 'string' && record.site_id) ||
+        (typeof record.site_to_id === 'string' && record.site_to_id) ||
+        (item.collection === C.SITES ? id : null) ||
         null;
 
       await sql`
         INSERT INTO public.siteprocure_entities (collection, record_id, site_id, payload, updated_at)
-        VALUES (${item.collection}, ${String(item.record.id)}, ${siteId}, ${JSON.stringify(item.record)}::jsonb, NOW())
+        VALUES (${item.collection}, ${id}, ${siteId}, ${JSON.stringify(record)}::jsonb, NOW())
         ON CONFLICT (collection, record_id)
         DO UPDATE SET
           site_id = EXCLUDED.site_id,
@@ -178,20 +234,17 @@ export async function POST(request: Request) {
         WHERE COALESCE(public.siteprocure_entities.payload->>'updated_at', '') <= COALESCE(EXCLUDED.payload->>'updated_at', '')
            OR COALESCE(EXCLUDED.payload->>'updated_at', '') = '';
       `;
+      saved++;
     }
 
     return NextResponse.json({
       success: true,
-      syncedCount: items.length,
+      syncedCount: saved,
+      rejected,
+      retry,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      },
-      { status: 500 }
-    );
+    return serverError('neon/sync POST', error);
   }
 }

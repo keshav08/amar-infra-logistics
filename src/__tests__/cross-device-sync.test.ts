@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 /*
- * Three devices (the Site Engineer's phone, the Purchase Head's iPad, the Owner's screen), each with its own
- * storage and its own copy of the store, sharing one Neon table, as on the live static Firebase site.
- * There the site has no API: Firebase answers /api/neon/sync, POST included, with the app page and a 200,
- * so every save has to reach Neon directly from the browser.
+ * Three devices (the Site Engineer's phone, the Purchase Head's iPad, the Owner's screen), each with its own storage,
+ * its own copy of the store and its own signed-in user, syncing through the real /api/neon/sync route handlers over
+ * one shared table. The server decides what each user may read and write.
  */
-const { device, neon } = vi.hoisted(() => {
-  const device = { storage: new Map<string, string>() };
+const { device, server } = vi.hoisted(() => {
+  process.env.SESSION_SECRET = 'cross-device-secret-0123456789-abcdefgh';
+  const device = { storage: new Map<string, string>(), cookie: '' };
   const storage = {
     getItem: (k: string) => device.storage.get(k) ?? null,
     setItem: (k: string, v: string) => void device.storage.set(k, String(v)),
@@ -23,92 +23,68 @@ const { device, neon } = vi.hoisted(() => {
     atob: globalThis.atob.bind(globalThis),
     btoa: globalThis.btoa.bind(globalThis),
   });
-
-  // The shared table, with the same "newer copy wins" rule as the SQL in neon-browser-fallback.ts
-  type Row = { collection: string; payload: { id: string; updated_at?: string }; updated_at: string };
-  const rows = new Map<string, Row>();
-  let dbClock = Date.parse('2026-12-03T00:00:00Z');
-  const neon = {
-    rows,
-    failing: false,
-    reset() {
-      rows.clear();
-      this.failing = false;
-    },
-    async upsert(collection: string, records: Array<{ id?: string; updated_at?: string }>) {
-      if (neon.failing) throw new Error('network');
-      for (const record of records) {
-        if (!record.id) continue;
-        const key = `${collection}|${record.id}`;
-        const stored = rows.get(key)?.payload.updated_at ?? '';
-        const incoming = record.updated_at ?? '';
-        if (!rows.has(key) || stored <= incoming || incoming === '') {
-          rows.set(key, {
-            collection,
-            payload: JSON.parse(JSON.stringify(record)),
-            updated_at: new Date(++dbClock).toISOString(),
-          });
-        }
-      }
-      return true;
-    },
-    async fetch(_collection?: string, since?: string) {
-      const collections: Record<string, unknown[]> = {};
-      let latestUpdatedAt = new Date(0).toISOString();
-      for (const row of rows.values()) {
-        if (since && row.updated_at <= since) continue;
-        (collections[row.collection] ??= []).push(JSON.parse(JSON.stringify(row.payload)));
-        if (row.updated_at > latestUpdatedAt) latestUpdatedAt = row.updated_at;
-      }
-      return { collections, latestUpdatedAt };
-    },
-    requirement(id: string) {
-      return rows.get(`siteprocure_requirements|${id}`)?.payload as { id: string; status: string } | undefined;
+  return {
+    device,
+    server: {
+      db: null as unknown as ReturnType<typeof import('./helpers/fake-neon').fakeNeon>,
+      route: null as unknown as typeof import('@/app/api/neon/sync/route'),
+      offline: false,
+      calls: 0,
     },
   };
-  return { device, neon };
 });
 
-const firebasePage = vi.hoisted(() =>
-  vi.fn(async (_url: string, _init?: RequestInit) => ({
-    ok: true,
-    status: 200,
-    json: async () => {
-      throw new SyntaxError("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON");
-    },
-  }))
-);
-vi.mock('@/lib/api-client', () => ({ apiFetch: firebasePage }));
-vi.mock('@/lib/neon-browser-fallback', () => ({
-  isDirectNeonConfigured: () => true,
-  fetchEntitiesDirectFromNeon: (collection?: string, since?: string) => neon.fetch(collection, since),
-  upsertEntitiesDirectToNeon: (collection: string, records: Array<{ id?: string }>) => neon.upsert(collection, records),
+vi.mock('@/lib/neon-postgres', () => ({ getNeonSql: () => server.db.sql }));
+vi.mock('@/lib/api-client', () => ({
+  apiFetch: async (path: string, init: RequestInit = {}) => {
+    if (server.offline) throw new TypeError('Failed to fetch');
+    server.calls++;
+    const sync = server.route;
+    const request = new Request(`https://amarinfra.co.in${path}`, {
+      ...init,
+      headers: { ...(init.headers as Record<string, string>), cookie: device.cookie },
+    });
+    if (!path.startsWith('/api/neon/sync')) return new Response('{}', { status: 404 });
+    return init.method === 'POST' ? sync.POST(request) : sync.GET(request);
+  },
 }));
 
-import type { SiteRequirement, UserProfile } from '@/types';
+import { fakeNeon } from './helpers/fake-neon';
+import * as syncRoute from '@/app/api/neon/sync/route';
+import { signSession } from '@/lib/server/session';
+import { DEMO_USERS } from '@/lib/seed-data';
+import type { SiteRequirement, UserRole } from '@/types';
 
 type Store = (typeof import('@/lib/db-store'))['dbStore'];
-type Device = { storage: Map<string, string>; store: Store };
+type Device = { storage: Map<string, string>; store: Store; cookie: string; signedOut: number };
 
-/** Opens the app on a device: a fresh copy of the store over that device's own storage. */
-async function openApp(storage = new Map<string, string>()): Promise<Device> {
+const cookieFor = (uid: string, role: UserRole, pv = 1) => `amar_siteprocure_session=${encodeURIComponent(signSession({ uid, role, pv }))}`;
+
+/** Opens the app on a device and signs in, as the app does: a fresh store over that device's storage. */
+async function openApp(uid: string, storage = new Map<string, string>()): Promise<Device> {
+  const user = DEMO_USERS.find((u) => u.id === uid)!;
   device.storage = storage;
+  device.cookie = cookieFor(uid, user.role);
   vi.resetModules();
   const { dbStore } = await import('@/lib/db-store');
-  return { storage, store: dbStore };
+  const d: Device = { storage, store: dbStore, cookie: device.cookie, signedOut: 0 };
+  dbStore.beginSession(uid);
+  dbStore.onSignedOut(() => d.signedOut++);
+  return d;
 }
 
-/** Runs an action on a device and lets its saves reach Neon (they are sent 500 ms after the change). */
+/** Runs an action on a device and lets its saves reach the server (they are sent 500 ms after the change). */
 async function on<T>(d: Device, action: (store: Store) => T | Promise<T>): Promise<T> {
   device.storage = d.storage;
+  device.cookie = d.cookie;
   const result = await action(d.store);
   await vi.advanceTimersByTimeAsync(600);
   return result;
 }
 
-function raiseSlipRequirement(store: Store, category = 'Cement'): SiteRequirement {
+function raiseSlipRequirement(store: Store, category = 'Cement', siteId = 'site-odi'): SiteRequirement {
   return store.createRequirement({
-    site_id: 'site-odi',
+    site_id: siteId,
     site_name: 'OD-01 Narbhangpur Odisha',
     item_category: category,
     categories: [category],
@@ -124,90 +100,111 @@ function raiseSlipRequirement(store: Store, category = 'Cement'): SiteRequiremen
   });
 }
 
-async function userOn(d: Device, id: string): Promise<UserProfile> {
-  return on(d, (store) => store.getUsers().find((u) => u.id === id)!);
-}
+const stored = (id: string) => server.db.payload('siteprocure_requirements', id) as { id: string; status: string } | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-03T09:00:00Z') });
-  neon.reset();
-  firebasePage.mockClear();
+  server.db = fakeNeon();
+  server.route = syncRoute;
+  server.offline = false;
+  server.calls = 0;
+  for (const u of DEMO_USERS) {
+    server.db.put('siteprocure_users', { ...u, pin: undefined, account_status: 'Approved' });
+    server.db.credentials.set(u.id, { user_id: u.id, pin_hash: 'scrypt$unused', pin_version: 1, failed_attempts: 0, locked_until: null });
+  }
+  server.db.put('siteprocure_payments', { id: 'PAY-SERVER-1', po_id: 'PO-X', site_id: 'site-odi', amount_to_pay: 9000, status: 'Pending', updated_at: '2026-12-01T00:00:00Z' });
+  server.db.put('siteprocure_vendors', { id: 'vendor-x', name: 'Vendor X', account_number: '123456789012' });
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('on the static site, where /api/neon/sync answers with the app page', () => {
+describe('devices syncing through the API', () => {
   it('requirements raised on the phone reach the Purchase Head and the Owner, with their notifications', async () => {
-    const phone = await openApp();
+    const phone = await openApp('user-engineer');
     const first = await on(phone, (s) => raiseSlipRequirement(s));
     vi.advanceTimersByTime(5000);
     const second = await on(phone, (s) => raiseSlipRequirement(s));
 
-    expect(neon.requirement(first.id)).toBeDefined();
-    expect(neon.requirement(second.id)).toBeDefined();
+    expect(stored(first.id)).toBeDefined();
+    expect(stored(second.id)).toBeDefined();
 
-    const { isRequirementVisibleToUser } = await import('@/lib/access-scope');
-    const { shouldDeliverNotification } = await import('@/lib/notification-routing');
-
-    const ipad = await openApp();
+    const ipad = await openApp('user-yogesh');
     await on(ipad, (s) => s.hydrateFromNeon());
-    const yogesh = await userOn(ipad, 'user-yogesh');
-    const visibleToHead = ipad.store
-      .getRequirements()
-      .filter((r) => isRequirementVisibleToUser(r, yogesh, ipad.store.getUsers()))
-      .map((r) => r.id);
-    expect(visibleToHead).toEqual(expect.arrayContaining([first.id, second.id]));
-    const headNotes = ipad.store
-      .getNotifications()
-      .filter((n) => n.type === 'NEW_REQUIREMENT' && shouldDeliverNotification(n, yogesh));
+    expect(ipad.store.getRequirements().map((r) => r.id)).toEqual(expect.arrayContaining([first.id, second.id]));
+    const headNotes = ipad.store.getNotifications().filter((n) => n.type === 'NEW_REQUIREMENT');
     expect(headNotes.map((n) => n.entity_id)).toEqual(expect.arrayContaining([first.id, second.id]));
 
-    const owner = await openApp();
+    const owner = await openApp('user-karan');
     await on(owner, (s) => s.hydrateFromNeon());
     expect(owner.store.getRequirements().map((r) => r.id)).toEqual(expect.arrayContaining([first.id, second.id]));
   });
 
-  it('stops asking the missing API once it has answered with a page', async () => {
-    const phone = await openApp();
-    await on(phone, (s) => raiseSlipRequirement(s));
-    await on(phone, (s) => raiseSlipRequirement(s));
-    expect(firebasePage.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toHaveLength(1);
+  it("the Site Engineer's phone receives only its own site's work, and no payments", async () => {
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    const elsewhere = await on(owner, (s) => raiseSlipRequirement(s, 'Steel', 'site-cg3'));
+    expect(stored(elsewhere.id)).toBeDefined();
+    expect(server.db.entities.size).toBeGreaterThan(0);
+    expect([...server.db.entities.values()].some((r) => r.collection === 'siteprocure_payments')).toBe(true);
+
+    const phone = await openApp('user-engineer');
+    const own = await on(phone, (s) => raiseSlipRequirement(s));
+    await on(phone, (s) => s.hydrateFromNeon());
+    const ids = phone.store.getRequirements().map((r) => r.id);
+    expect(ids).toContain(own.id);
+    expect(ids).not.toContain(elsewhere.id);
+    expect(phone.store.getRequirements().every((r) => r.site_id === 'site-odi')).toBe(true);
+    expect(phone.store.getPayments()).toEqual([]);
+    expect(phone.store.getVendors()).toEqual([]);
   });
 
-  it('uploads requirements left on the phone while saving failed, the next time the app opens there', async () => {
-    const phone = await openApp();
-    neon.failing = true;
+  it('uploads requirements left on the phone while it was offline, the next time the app opens there', async () => {
+    const phone = await openApp('user-engineer');
+    server.offline = true;
     const stranded = await on(phone, (s) => raiseSlipRequirement(s));
-    expect(neon.requirement(stranded.id)).toBeUndefined();
+    expect(stored(stranded.id)).toBeUndefined();
 
-    neon.failing = false;
-    const reopened = await openApp(phone.storage);
+    server.offline = false;
+    const reopened = await openApp('user-engineer', phone.storage);
     await on(reopened, (s) => s.hydrateFromNeon());
-    expect(neon.requirement(stranded.id)).toBeDefined();
+    expect(stored(stranded.id)).toBeDefined();
 
-    const owner = await openApp();
+    const owner = await openApp('user-karan');
     await on(owner, (s) => s.hydrateFromNeon());
     expect(owner.store.getRequirements().some((r) => r.id === stranded.id)).toBe(true);
   });
 
+  it('a phone whose session has ended asks to sign in again and keeps what was raised, sending it after', async () => {
+    const phone = await openApp('user-engineer');
+    phone.cookie = cookieFor('user-engineer', 'site_engineer', 99); // PIN changed elsewhere: this session is over
+    const kept = await on(phone, (s) => raiseSlipRequirement(s));
+    expect(phone.signedOut).toBeGreaterThan(0);
+    expect(stored(kept.id)).toBeUndefined();
+    expect(phone.store.getRequirements().some((r) => r.id === kept.id)).toBe(true);
+
+    phone.cookie = cookieFor('user-engineer', 'site_engineer'); // signed in again
+    await on(phone, (s) => s.pushCollectionToNeon('siteprocure_requirements', s.getRequirements()));
+    expect(stored(kept.id)).toBeDefined();
+  });
+
   it('an approval on the iPad is not undone by the phone saving its older copy', async () => {
-    const phone = await openApp();
+    const phone = await openApp('user-engineer');
     const req = await on(phone, (s) => raiseSlipRequirement(s));
 
-    const ipad = await openApp();
+    const ipad = await openApp('user-yogesh');
     await on(ipad, (s) => s.hydrateFromNeon());
     vi.advanceTimersByTime(60_000);
     await on(ipad, (s) => s.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
-    expect(neon.requirement(req.id)?.status).toBe('Approved');
+    expect(stored(req.id)?.status).toBe('Approved');
 
     // The phone has not synced since, and saves its whole requirement list (old copy of `req` included)
     await on(phone, async (s) => {
       raiseSlipRequirement(s);
       await s.pushCollectionToNeon('siteprocure_requirements', s.getRequirements());
     });
-    expect(neon.requirement(req.id)?.status).toBe('Approved');
+    expect(stored(req.id)?.status).toBe('Approved');
 
     // ...and the phone hears about the approval on its next sync
     await on(phone, (s) => s.hydrateFromNeon());
@@ -215,15 +212,27 @@ describe('on the static site, where /api/neon/sync answers with the app page', (
   });
 
   it('two phones raising a requirement before syncing get different numbers, and both are kept', async () => {
-    const phoneA = await openApp();
-    const phoneB = await openApp();
+    const phoneA = await openApp('user-engineer');
+    const phoneB = await openApp('user-engineer');
     const a = await on(phoneA, (s) => raiseSlipRequirement(s));
     const b = await on(phoneB, (s) => raiseSlipRequirement(s, 'Steel'));
 
     expect(a.id).not.toBe(b.id);
     expect(a.id).toMatch(/^REQ-2026-\d{3}-[A-Z0-9]{2}$/);
-    const owner = await openApp();
+    const owner = await openApp('user-karan');
     await on(owner, (s) => s.hydrateFromNeon());
     expect(owner.store.getRequirements().map((r) => r.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+  });
+
+  it('another account signing in on a device does not see the previous account’s data', async () => {
+    const shared = new Map<string, string>();
+    const owner = await openApp('user-karan', shared);
+    await on(owner, (s) => s.hydrateFromNeon());
+    await on(owner, (s) => raiseSlipRequirement(s, 'Steel', 'site-cg3'));
+    expect(owner.store.getPayments().length).toBeGreaterThan(0);
+
+    const engineer = await openApp('user-engineer', shared);
+    expect(engineer.store.getPayments()).toEqual([]);
+    expect(engineer.store.getRequirements()).toEqual([]);
   });
 });

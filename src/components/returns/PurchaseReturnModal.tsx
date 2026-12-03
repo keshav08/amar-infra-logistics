@@ -7,7 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
-import { computeReturnCredit, returnableQty } from '@/lib/finance';
+import { computeReturnCredit, findPOLine, isDeliveredChallan, returnableQty } from '@/lib/finance';
 import {
   RotateCcw,
   X,
@@ -34,19 +34,53 @@ interface ReturnLineDraft {
   max_qty: number;
 }
 
-/** One draft line per PO item, capped at what was received minus earlier returns. */
-function buildReturnLines(po: PurchaseOrder | undefined): ReturnLineDraft[] {
+/** The delivery the goods came on: `challan:<id>`, `grn:<id>`, or empty when not tied to one. */
+type ReturnSource = string;
+
+/**
+ * One draft line per PO item, capped at what was received minus earlier returns. When the goods came on a
+ * particular challan or GRN, also capped at what that delivery brought less what was already sent back from it.
+ */
+function buildReturnLines(po: PurchaseOrder | undefined, source: ReturnSource): ReturnLineDraft[] {
   if (!po) return [];
   const grns = dbStore.getGRNs();
   const challans = dbStore.getChallans();
   const priorReturns = dbStore.getPurchaseReturns();
-  return po.items.map((it) => ({
-    item_name: it.item_name,
-    unit: it.unit,
-    unit_rate: it.rate,
-    qty_returned: 0,
-    max_qty: returnableQty({ poId: po.id, itemName: it.item_name, grns, challans, priorReturns }),
-  }));
+  const [kind, sourceId] = source.split(':');
+  const sameItem = (a: string, b: string) => findPOLine(po.items, a)?.id === findPOLine(po.items, b)?.id;
+  const broughtBySource = (itemName: string): number | undefined => {
+    if (kind === 'challan') {
+      const challan = challans.find((c) => c.id === sourceId);
+      if (!challan) return undefined;
+      return challan.lines
+        .filter((l) => sameItem(l.item_name, itemName))
+        .reduce((sum, l) => sum + (l.qty_received_site ?? l.qty_sent_site), 0);
+    }
+    if (kind === 'grn') {
+      const grn = grns.find((g) => g.id === sourceId);
+      return grn ? (sameItem(grn.item_name, itemName) ? grn.qty_received : 0) : undefined;
+    }
+    return undefined;
+  };
+  const returnedFromSource = (itemName: string) =>
+    priorReturns
+      .filter((r) => (kind === 'challan' ? r.challan_id === sourceId : kind === 'grn' ? r.grn_id === sourceId : false))
+      .flatMap((r) => r.lines)
+      .filter((l) => sameItem(l.item_name, itemName))
+      .reduce((sum, l) => sum + l.qty_returned, 0);
+
+  return po.items.map((it) => {
+    const overall = returnableQty({ poId: po.id, itemName: it.item_name, grns, challans, priorReturns });
+    const brought = broughtBySource(it.item_name);
+    const fromSource = brought === undefined ? overall : Math.max(0, brought - returnedFromSource(it.item_name));
+    return {
+      item_name: it.item_name,
+      unit: it.unit,
+      unit_rate: it.rate,
+      qty_returned: 0,
+      max_qty: Math.min(overall, fromSource),
+    };
+  });
 }
 
 interface PurchaseReturnModalProps {
@@ -54,6 +88,9 @@ interface PurchaseReturnModalProps {
   onClose: () => void;
   onSuccess: () => void;
   preselectedPOId?: string;
+  /** Opened from a delivered challan or a GRN: the goods came on that delivery. */
+  preselectedChallanId?: string;
+  preselectedGrnId?: string;
 }
 
 export function PurchaseReturnModal({
@@ -61,6 +98,8 @@ export function PurchaseReturnModal({
   onClose,
   onSuccess,
   preselectedPOId,
+  preselectedChallanId,
+  preselectedGrnId,
 }: PurchaseReturnModalProps) {
   const { currentUser } = useAuth();
 
@@ -77,7 +116,12 @@ export function PurchaseReturnModal({
 
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || (allPOs[0]?.id || ''));
   const activePO = allPOs.find((p) => p.id === selectedPOId) || allPOs[0];
-  const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
+  const deliveredChallans = allChallans.filter((c) => c.po_id === activePO?.id && isDeliveredChallan(c));
+  const poGrns = dbStore.getGRNs().filter((g) => g.po_id === activePO?.id);
+  const [source, setSource] = useState<ReturnSource>(
+    preselectedChallanId ? `challan:${preselectedChallanId}` : preselectedGrnId ? `grn:${preselectedGrnId}` : ''
+  );
+  const [vendorReturnChallan, setVendorReturnChallan] = useState('');
 
   const [returnReason, setReturnReason] = useState<'damaged' | 'wrong_spec' | 'excess'>('damaged');
   const [returnDate, setReturnDate] = useState(todayDateKey());
@@ -88,15 +132,15 @@ export function PurchaseReturnModal({
   const [errorMsg, setErrorMsg] = useState('');
 
   // Selected lines for return
-  const [returnLines, setReturnLines] = useState<ReturnLineDraft[]>(() => buildReturnLines(activePO));
+  const [returnLines, setReturnLines] = useState<ReturnLineDraft[]>(() => buildReturnLines(activePO, source));
 
   React.useEffect(() => {
     if (!activePO) return;
     const t = setTimeout(() => {
-      setReturnLines(buildReturnLines(activePO));
+      setReturnLines(buildReturnLines(activePO, source));
     }, 0);
     return () => clearTimeout(t);
-  }, [activePO]);
+  }, [activePO, source]);
 
   if (!isOpen) return null;
 
@@ -162,7 +206,9 @@ export function PurchaseReturnModal({
           return_number: returnNumber,
           po_id: activePO.id,
           po_number: activePO.po_number,
-          challan_id: activeChallans[0]?.id,
+          challan_id: source.startsWith('challan:') ? source.slice(8) : undefined,
+          grn_id: source.startsWith('grn:') ? source.slice(4) : undefined,
+          vendor_return_challan_number: vendorReturnChallan.trim() || undefined,
           vendor_id: activePO.vendor_id,
           vendor_name: activePO.vendor_name,
           site_id: activePO.site_id,
@@ -208,13 +254,13 @@ export function PurchaseReturnModal({
             </div>
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
-                <span>Raise Purchase Return &amp; Debit Note</span>
+                <span>Return goods to vendor</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300 font-mono">
                   Deducts Ledger &amp; Stock
                 </span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Reduces site stock and vendor payable ledger balance automatically
+                Raises a debit note. The PO&apos;s bills, its net position and site stock are reduced automatically.
               </p>
             </div>
           </div>
@@ -254,7 +300,10 @@ export function PurchaseReturnModal({
                 </label>
                 <select
                   value={selectedPOId}
-                  onChange={(e) => setSelectedPOId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedPOId(e.target.value);
+                    setSource('');
+                  }}
                   className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                   required
                 >
@@ -291,6 +340,44 @@ export function PurchaseReturnModal({
                   onChange={(e) => setReturnDate(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                   required
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="return-source" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Goods came on
+                </label>
+                <select
+                  id="return-source"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                >
+                  <option value="">Any delivery on this PO</option>
+                  {deliveredChallans.map((c) => (
+                    <option key={c.id} value={`challan:${c.id}`}>
+                      Challan {c.challan_number} ({c.date})
+                    </option>
+                  ))}
+                  {poGrns.map((g) => (
+                    <option key={g.id} value={`grn:${g.id}`}>
+                      {g.id} ({g.item_name} {g.qty_received} {g.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="vendor-return-challan" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Vendor return challan no.
+                </label>
+                <input
+                  id="vendor-return-challan"
+                  type="text"
+                  value={vendorReturnChallan}
+                  onChange={(e) => setVendorReturnChallan(e.target.value)}
+                  placeholder="Challan the goods went back on"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                 />
               </div>
             </div>

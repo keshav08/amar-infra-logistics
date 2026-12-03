@@ -3,6 +3,8 @@ import type {
   POLineItem,
   PaymentRecord,
   PurchaseOrder,
+  PurchaseReturn,
+  PurchaseReturnLine,
   ThreeWayMatchResult,
 } from '@/types';
 import { toLocalDateKey } from './utils';
@@ -118,7 +120,13 @@ export function paidAmountOf(payment: PaymentAmounts): number {
   return 0;
 }
 
-/** Amount still owed on a payment task; Pending, Approved and Partially Paid bills are all open. */
+/**
+ * Amount still owed on a payment task; Pending, Approved and Partially Paid bills are all open.
+ *
+ * This is the one definition of "owed": the billed amount less the advance adjusted (`amount_to_pay`), less cash
+ * paid, TDS deducted and retention held (`balance_outstanding` once anything is paid). Never `net_payable`, which
+ * on older records is the whole PO value less the advance, including goods not yet billed.
+ */
 export function outstandingAmountOf(payment: PaymentAmounts): number {
   const isOpen =
     payment.status === 'Pending' || payment.status === 'Approved' || payment.status === 'Partially Paid';
@@ -127,30 +135,43 @@ export function outstandingAmountOf(payment: PaymentAmounts): number {
   return Math.max(0, balance);
 }
 
+/** Total owed to creditors across payment tasks: the Owner dashboard and the Payments screen both use this. */
+export function totalOutstanding(payments: PaymentAmounts[]): number {
+  return payments.reduce((sum, payment) => sum + outstandingAmountOf(payment), 0);
+}
+
 /**
  * Resolves the single material category an item is reported under, so one line is never counted twice.
- * Both spellings of bitumen map to one category; a name hint is used only when the item has no category.
+ * Both spellings of bitumen map to one category, as do "Mess Item" and the older "Mess Items"; a name hint is
+ * used only when the item has no category.
  */
 export function resolveMaterialCategory(item: { category?: string; item_name: string }): string {
   const category = item.category?.trim();
   if (category) {
-    return /bitumen|bitumin/i.test(category) ? 'Bitumen' : category;
+    if (/bitumen|bitumin/i.test(category)) return 'Bitumen';
+    if (/^mess items?$/i.test(category)) return 'Mess Item';
+    return category;
   }
   return /\btmt\b/i.test(item.item_name) ? 'Steel' : 'Miscellaneous';
 }
 
-/** Value of what has actually been received against a PO, from its GRNs rather than an assumed share. */
+/**
+ * Value of what has actually been received against a PO and kept, from its GRNs rather than an assumed share:
+ * goods sent back to the vendor (valued at their debit notes) are taken off.
+ */
 export function deliveredValueOfPO(
   po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'>,
-  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[]
+  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[],
+  returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[] = []
 ): number {
-  if (po.status === 'Received') return po.grand_total;
+  const returnedValue = returns.filter((r) => r.po_id === po.id).reduce((sum, r) => sum + (r.debit_note_amount || 0), 0);
+  if (po.status === 'Received') return Math.max(0, po.grand_total - returnedValue);
   if (po.status !== 'Partially Received') return 0;
 
   const receivedValue = grns
     .filter((grn) => grn.po_id === po.id)
     .reduce((sum, grn) => sum + computeGrnValue(po, grn.item_name, grn.qty_received).value, 0);
-  return Math.min(receivedValue, po.grand_total);
+  return Math.max(0, Math.min(receivedValue, po.grand_total) - returnedValue);
 }
 
 function isSameItem(a: string, b: string): boolean {
@@ -166,9 +187,26 @@ export function computeReturnCredit(po: PriceablePO, itemName: string, qtyReturn
   return Math.round(qtyReturned * poLine.rate * (1 + poLine.gst_percent / 100));
 }
 
+type DeliveryChallan = {
+  po_id: string;
+  status?: string;
+  lines: { po_line_id?: string; item_name: string; qty_sent_site: number; qty_received_site?: number }[];
+};
+
+/** A challan whose goods reached site: received (with or without a discrepancy), or a legacy one with no status. */
+export function isDeliveredChallan(challan: { status?: string }): boolean {
+  return challan.status === undefined || challan.status === 'Received' || challan.status === 'Discrepancy';
+}
+
+/** What a challan line actually delivered: the quantity confirmed at site, else the quantity sent. */
+function deliveredOnLine(line: DeliveryChallan['lines'][number]): number {
+  return line.qty_received_site ?? line.qty_sent_site;
+}
+
 /**
  * Quantity of an item that can still be sent back: what was received minus earlier returns.
- * A delivery recorded as both a GRN and a challan is counted once (the larger figure wins).
+ * A delivery recorded as both a GRN and a challan is counted once (the larger figure wins). Challans still in
+ * transit or refused at site delivered nothing, so they are not counted.
  */
 export function returnableQty({
   poId,
@@ -180,17 +218,17 @@ export function returnableQty({
   poId: string;
   itemName: string;
   grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[];
-  challans: { po_id: string; lines: { item_name: string; qty_sent_site: number }[] }[];
+  challans: DeliveryChallan[];
   priorReturns: { po_id: string; lines: { item_name: string; qty_returned: number }[] }[];
 }): number {
   const viaGrn = grns
     .filter((g) => g.po_id === poId && isSameItem(g.item_name, itemName))
     .reduce((sum, g) => sum + g.qty_received, 0);
   const viaChallan = challans
-    .filter((c) => c.po_id === poId)
+    .filter((c) => c.po_id === poId && isDeliveredChallan(c))
     .flatMap((c) => c.lines)
     .filter((l) => isSameItem(l.item_name, itemName))
-    .reduce((sum, l) => sum + l.qty_sent_site, 0);
+    .reduce((sum, l) => sum + deliveredOnLine(l), 0);
   const alreadyReturned = priorReturns
     .filter((r) => r.po_id === poId)
     .flatMap((r) => r.lines)
@@ -198,6 +236,152 @@ export function returnableQty({
     .reduce((sum, l) => sum + l.qty_returned, 0);
 
   return Math.max(0, Math.max(viaGrn, viaChallan) - alreadyReturned);
+}
+
+type ReturnRecord = Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'> & {
+  debit_note_number?: string;
+  lines: Pick<PurchaseReturnLine, 'item_name' | 'qty_returned' | 'total_deduction'>[];
+};
+
+export interface NetPositionLine {
+  lineId: string;
+  itemName: string;
+  unit: string;
+  ordered: number;
+  delivered: number;
+  returned: number;
+  /** Delivered less returned: what the company keeps and pays for. */
+  net: number;
+  orderedValue: number;
+  deliveredValue: number;
+  returnedValue: number;
+  netValue: number;
+}
+
+export interface PONetPosition {
+  lines: NetPositionLine[];
+  orderedValue: number;
+  deliveredValue: number;
+  /** Value of the debit notes raised for goods sent back. */
+  returnedValue: number;
+  netValue: number;
+  returnCount: number;
+}
+
+/**
+ * A PO's net position, per line and in total: ordered, delivered, returned to the vendor, and the net the company
+ * keeps. Delivered counts received challans and GRNs once each (the larger wins, as for returns); values carry GST
+ * and the delivered share of freight, and returns are valued at their debit notes.
+ */
+export function poNetPosition(
+  po: Pick<PurchaseOrder, 'id' | 'items' | 'grand_total'>,
+  {
+    challans,
+    grns,
+    returns,
+  }: {
+    challans: DeliveryChallan[];
+    grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[];
+    returns: ReturnRecord[];
+  }
+): PONetPosition {
+  const lineIdFor = (itemName: string, poLineId?: string) =>
+    po.items.find((it) => it.id === poLineId)?.id ?? findPOLine(po.items, itemName)?.id;
+  const sum = (entries: { lineId?: string; qty: number }[], lineId: string) =>
+    entries.filter((e) => e.lineId === lineId).reduce((total, e) => total + e.qty, 0);
+
+  const viaGrn = grns.filter((g) => g.po_id === po.id).map((g) => ({ lineId: lineIdFor(g.item_name), qty: g.qty_received }));
+  const viaChallan = challans
+    .filter((c) => c.po_id === po.id && isDeliveredChallan(c))
+    .flatMap((c) => c.lines)
+    .map((l) => ({ lineId: lineIdFor(l.item_name, l.po_line_id), qty: deliveredOnLine(l) }));
+  const poReturns = returns.filter((r) => r.po_id === po.id);
+  const returnedLines = poReturns.flatMap((r) => r.lines).map((l) => ({ lineId: lineIdFor(l.item_name), qty: l.qty_returned, value: l.total_deduction }));
+
+  const lines = po.items.map((item): NetPositionLine => {
+    const delivered = Math.max(sum(viaGrn, item.id), sum(viaChallan, item.id));
+    const returned = Math.min(delivered, sum(returnedLines, item.id));
+    const orderedValue = computeGrnValue(po, item.item_name, item.quantity).value;
+    const deliveredValue = computeGrnValue(po, item.item_name, delivered).value;
+    const returnedValue = returnedLines.filter((l) => l.lineId === item.id).reduce((total, l) => total + (l.value || 0), 0);
+    return {
+      lineId: item.id,
+      itemName: item.item_name,
+      unit: item.unit,
+      ordered: item.quantity,
+      delivered,
+      returned,
+      net: delivered - returned,
+      orderedValue,
+      deliveredValue,
+      returnedValue,
+      netValue: Math.max(0, deliveredValue - returnedValue),
+    };
+  });
+
+  const total = (key: 'orderedValue' | 'deliveredValue') => lines.reduce((t, l) => t + l[key], 0);
+  const returnedValue = poReturns.reduce((t, r) => t + (r.debit_note_amount || 0), 0);
+  const deliveredValue = total('deliveredValue');
+  return {
+    lines,
+    orderedValue: total('orderedValue'),
+    deliveredValue,
+    returnedValue,
+    netValue: Math.max(0, deliveredValue - returnedValue),
+    returnCount: poReturns.length,
+  };
+}
+
+/**
+ * Debit-note credit on a PO that no bill has absorbed yet: raised on its returns, less what its bills already had
+ * taken off. It comes off the PO's next bill, so goods sent back are never paid for; until then the vendor owes it.
+ */
+export function availableReturnCredit(
+  returnsOfPO: Pick<PurchaseReturn, 'debit_note_amount'>[],
+  paymentsOfPO: Pick<PaymentRecord, 'debit_note_adjusted'>[]
+): number {
+  const raised = returnsOfPO.reduce((t, r) => t + (r.debit_note_amount || 0), 0);
+  const absorbed = paymentsOfPO.reduce((t, p) => t + (p.debit_note_adjusted || 0), 0);
+  return Math.max(0, Math.round(raised - absorbed));
+}
+
+/**
+ * Takes a debit note's credit off a bill: what is owed falls by the credit, and the 3-way match compares net
+ * figures (delivered less returned, against the bill less the debit note).
+ */
+export function applyDebitNote<
+  P extends Pick<PaymentRecord, 'amount_to_pay' | 'net_payable' | 'three_way_match'> &
+    Partial<Pick<PaymentRecord, 'balance_outstanding' | 'debit_note_adjusted' | 'debit_note_numbers'>>,
+>(payment: P, credit: number, debitNoteNumbers?: string | string[]): P {
+  if (credit <= 0) return payment;
+  const match = payment.three_way_match;
+  const totalDebit = (match?.debit_note_amount || 0) + credit;
+  const grossDelivered = (match?.grn_calculated_value || 0) + (match?.debit_note_amount || 0);
+  const billAmount = match?.bill_amount || 0;
+  const netMatch = computeThreeWayMatch({
+    poAmount: match?.po_amount ?? 0,
+    grnValue: Math.max(0, grossDelivered - totalDebit),
+    billAmount: billAmount > 0 ? Math.max(0, billAmount - totalDebit) : 0,
+  });
+  const numbers = [...(payment.debit_note_numbers ?? [])];
+  for (const n of [debitNoteNumbers ?? []].flat()) if (n && !numbers.includes(n)) numbers.push(n);
+  return {
+    ...payment,
+    amount_to_pay: Math.max(0, payment.amount_to_pay - credit),
+    net_payable: Math.max(0, payment.net_payable - credit),
+    ...(payment.balance_outstanding !== undefined ? { balance_outstanding: Math.max(0, payment.balance_outstanding - credit) } : {}),
+    debit_note_adjusted: (payment.debit_note_adjusted || 0) + credit,
+    debit_note_numbers: numbers,
+    three_way_match: {
+      ...netMatch,
+      bill_amount: billAmount,
+      debit_note_amount: totalDebit,
+      warnings: [
+        ...netMatch.warnings,
+        `Net of ${numbers.length ? `debit note${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}` : 'debit notes'} for returned goods (₹${totalDebit.toLocaleString('en-IN')})`,
+      ],
+    },
+  };
 }
 
 /** Spreads a credit over open balances in order; whatever they cannot absorb is returned as `unapplied`. */
@@ -398,21 +582,27 @@ export function poReceiptStatus(matrix: DeliveryMatrixLine[]): 'Received' | 'Par
 }
 
 /**
- * How much of a vendor invoice has been settled. Cash paid, TDS, retention held and any advance already
- * adjusted against it all count towards the bill; payments are matched to the invoice by its number.
+ * How much of a vendor invoice has been settled. Cash paid, TDS, retention held, any advance already adjusted
+ * and debit notes for goods sent back all count towards the bill; payments are matched to the invoice by number.
  */
 export function invoiceSettlement(
   invoice: { invoice_number: string; amount: number },
-  payments: Pick<
+  payments: (Pick<
     PaymentRecord,
     'invoice_number' | 'bill_number' | 'amount_paid' | 'tds_amount' | 'retention_amount' | 'advance_adjusted'
-  >[]
+  > &
+    Partial<Pick<PaymentRecord, 'debit_note_adjusted'>>)[]
 ): { settled: number; balance: number; status: 'Payment Ready' | 'Partially Paid' | 'Paid' } {
   const settled = payments
     .filter((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number)
     .reduce(
       (sum, p) =>
-        sum + (p.amount_paid || 0) + (p.tds_amount || 0) + (p.retention_amount || 0) + (p.advance_adjusted || 0),
+        sum +
+        (p.amount_paid || 0) +
+        (p.tds_amount || 0) +
+        (p.retention_amount || 0) +
+        (p.advance_adjusted || 0) +
+        (p.debit_note_adjusted || 0),
       0
     );
   const balance = Math.max(0, invoice.amount - settled);

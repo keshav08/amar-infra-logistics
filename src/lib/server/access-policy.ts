@@ -1,0 +1,254 @@
+import type { NotificationRecord, UserProfile } from '@/types';
+import { getEffectiveSiteScope } from '@/lib/access-scope';
+import { shouldDeliverNotification } from '@/lib/notification-routing';
+import { publicUser } from './auth-store';
+import type { PublicUser } from './login';
+
+/** Every collection the app syncs. Anything else is refused. */
+export const C = {
+  SITES: 'siteprocure_sites',
+  ITEMS: 'siteprocure_items',
+  VENDORS: 'siteprocure_vendors',
+  REQUIREMENTS: 'siteprocure_requirements',
+  POS: 'siteprocure_pos',
+  GRNS: 'siteprocure_grns',
+  CHALLANS: 'siteprocure_challans',
+  INVOICES: 'siteprocure_invoices',
+  PAYMENTS: 'siteprocure_payments',
+  ADVANCE: 'siteprocure_advance',
+  STOCK: 'siteprocure_stock',
+  DIESEL: 'siteprocure_diesel',
+  AUDIT: 'siteprocure_audit',
+  RETURNS: 'siteprocure_returns',
+  REVISIONS: 'siteprocure_po_revisions',
+  USERS: 'siteprocure_users',
+  PERMISSIONS: 'siteprocure_permissions',
+  NOTIFICATIONS: 'siteprocure_app_notifications',
+} as const;
+
+export const SYNCED_COLLECTIONS: readonly string[] = Object.values(C);
+
+type Rec = Record<string, unknown> & { id?: unknown };
+
+/**
+ * The sites a Site Engineer works at. Unlike the app's own display rule, an engineer with no site assigned
+ * gets none, not all.
+ */
+export function engineerSites(user: Pick<UserProfile, 'role' | 'site_id' | 'assigned_site_ids'>): Set<string> {
+  return new Set(getEffectiveSiteScope(user as UserProfile) ?? []);
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+/** The site a record belongs to, for the collections a Site Engineer may see. Challans count for both ends. */
+export function recordSites(collection: string, record: Rec): string[] {
+  switch (collection) {
+    case C.SITES:
+      return [str(record.id)].filter(Boolean) as string[];
+    case C.CHALLANS:
+      return [str(record.site_to_id), str(record.site_from_id)].filter(Boolean) as string[];
+    default:
+      return [str(record.site_id)].filter(Boolean) as string[];
+  }
+}
+
+// What a Site Engineer may download: their own sites' work, the material list, and who to notify.
+// Never payments, advances, invoices, vendors (bank details), returns, permissions or diesel.
+const ENGINEER_SITE_COLLECTIONS = new Set<string>([C.SITES, C.REQUIREMENTS, C.POS, C.GRNS, C.CHALLANS, C.STOCK]);
+const ENGINEER_OPEN_COLLECTIONS = new Set<string>([C.ITEMS]);
+
+/** A colleague as a Site Engineer sees them: enough to route notifications, no phone number. */
+function colleagueView(user: UserProfile) {
+  return {
+    id: user.id,
+    name: user.name,
+    role: user.role,
+    account_status: user.account_status,
+    site_id: user.site_id,
+    assigned_site_ids: user.assigned_site_ids,
+    assigned_materials: user.assigned_materials,
+    reports_to_head_id: user.reports_to_head_id,
+    reports_to_head_name: user.reports_to_head_name,
+    updated_at: user.updated_at,
+  };
+}
+
+export interface ReadRow {
+  collection: string;
+  payload: Rec;
+}
+
+/**
+ * The records a user may download, by collection.
+ * @param visibleEntityIds For a Site Engineer: ids of the requirements, POs, GRNs and challans they can see, so audit
+ *   entries about them are included (the caller computes it from all records, not just the changed ones).
+ */
+export function filterForRead(
+  user: PublicUser,
+  rows: ReadRow[],
+  visibleEntityIds?: Set<string>
+): Record<string, Rec[]> {
+  const out: Record<string, Rec[]> = {};
+  const add = (collection: string, record: Rec) => (out[collection] ??= []).push(record);
+  const sites = user.role === 'site_engineer' ? engineerSites(user) : null;
+
+  for (const { collection, payload } of rows) {
+    if (!SYNCED_COLLECTIONS.includes(collection) || !payload || typeof payload !== 'object') continue;
+
+    if (collection === C.NOTIFICATIONS) {
+      if (shouldDeliverNotification(payload as unknown as NotificationRecord, user)) add(collection, payload);
+      continue;
+    }
+
+    if (collection === C.USERS) {
+      const record = payload as unknown as UserProfile;
+      if (sites) {
+        if (record.id === user.id) add(collection, publicUser(record));
+        else if ((record.account_status ?? 'Approved') === 'Approved') add(collection, colleagueView(record));
+      } else {
+        add(collection, publicUser(record));
+      }
+      continue;
+    }
+
+    if (!sites) {
+      add(collection, payload);
+      continue;
+    }
+
+    if (ENGINEER_OPEN_COLLECTIONS.has(collection)) {
+      add(collection, payload);
+    } else if (ENGINEER_SITE_COLLECTIONS.has(collection)) {
+      if (recordSites(collection, payload).some((s) => sites.has(s))) add(collection, payload);
+    } else if (collection === C.AUDIT) {
+      const entity = str(payload.entity_id);
+      if (entity && visibleEntityIds?.has(entity)) add(collection, payload);
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Writes
+
+export interface WriteItem {
+  collection: string;
+  record: Rec;
+}
+
+export type WriteDecision =
+  | { ok: true }
+  /** The engineer's receipt payment: stored only as the server rebuilds it. */
+  | { ok: true; rebuildPayment: true }
+  | { ok: false; reason: string };
+
+const DENY = (reason: string): WriteDecision => ({ ok: false, reason });
+const ALLOW: WriteDecision = { ok: true };
+
+/** Field names whose values differ between two versions of a record. */
+export function changedFields(before: Rec, after: Rec): string[] {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+}
+
+function onlyChanges(before: Rec, after: Rec, allowed: readonly string[]): boolean {
+  return changedFields(before, after).every((k) => allowed.includes(k));
+}
+
+const SELF_EDITABLE_USER_FIELDS = ['name', 'phone', 'avatar', 'updated_at'];
+const APPROVAL_FIELDS = ['account_status', 'approved_by_name', 'approved_at', 'updated_at'];
+
+function userWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (user.role === 'director') return ALLOW;
+  if (!existing) return DENY('Only the Director adds accounts; new people sign up from the login page.');
+  if (record.id === user.id && onlyChanges(existing, record, SELF_EDITABLE_USER_FIELDS)) return ALLOW;
+  if (
+    user.role === 'purchase_head' &&
+    existing.role === 'purchaser' &&
+    record.role === 'purchaser' &&
+    onlyChanges(existing, record, APPROVAL_FIELDS)
+  ) {
+    return ALLOW;
+  }
+  return DENY('You can change only your own name and phone number.');
+}
+
+function insertOnly(existing: Rec | undefined): WriteDecision {
+  return existing ? DENY('History cannot be edited.') : ALLOW;
+}
+
+function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+  const sites = engineerSites(user);
+  const inScope = (r: Rec | undefined) => !r || recordSites(item.collection, r).some((s) => sites.has(s));
+  const bothInScope = () => recordSites(item.collection, item.record).some((s) => sites.has(s)) && inScope(existing);
+  const outside = DENY('That record belongs to a site you are not assigned to.');
+
+  switch (item.collection) {
+    case C.REQUIREMENTS:
+    case C.GRNS:
+    case C.STOCK:
+      return bothInScope() ? ALLOW : outside;
+    case C.CHALLANS:
+      // Engineers receive or reject what was dispatched to their site; they do not create challans
+      if (!existing) return DENY('Dispatches are recorded by the purchase team.');
+      if (!sites.has(str(existing.site_to_id) ?? '') || existing.site_to_id !== item.record.site_to_id) return outside;
+      return ALLOW;
+    case C.POS:
+      // Receiving goods moves the PO's status; nothing else on a PO is the engineer's to change
+      if (!existing) return DENY('Purchase orders are raised by the purchase team.');
+      if (!bothInScope()) return outside;
+      return onlyChanges(existing, item.record, ['status', 'updated_at']) ? ALLOW : DENY('Only the purchase team edits a PO.');
+    case C.PAYMENTS:
+      // A receipt raises a payment task; the server rebuilds it from records the engineer cannot see
+      if (existing) return DENY('Payments are handled by the purchase team.');
+      if (!bothInScope()) return outside;
+      return { ok: true, rebuildPayment: true };
+    case C.AUDIT:
+    case C.NOTIFICATIONS:
+      return insertOnly(existing);
+    case C.USERS:
+      return userWrite(user, item.record, existing);
+    default:
+      return DENY('Your role cannot change this.');
+  }
+}
+
+function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+  switch (item.collection) {
+    case C.USERS:
+      return userWrite(user, item.record, existing);
+    case C.PERMISSIONS:
+      return DENY('Only the Director changes permissions.');
+    case C.SITES:
+      // Settling a payment adds to the site's spend; the site itself is the Director's
+      if (existing && onlyChanges(existing, item.record, ['spent_amount', 'updated_at'])) return ALLOW;
+      return DENY('Only the Director adds or edits sites.');
+    case C.AUDIT:
+    case C.NOTIFICATIONS:
+      return insertOnly(existing);
+    default:
+      return ALLOW;
+  }
+}
+
+/**
+ * Whether one record may be saved by this user.
+ * @param existing The stored copy, if any: a record's current site and fields are checked, not only the new ones.
+ */
+export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+  if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
+  if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
+  if (user.role === 'director') {
+    return item.collection === C.AUDIT ? insertOnly(existing) : ALLOW;
+  }
+  if (user.role === 'site_engineer') return engineerWrite(user, item, existing);
+  return purchaseTeamWrite(user, item, existing);
+}
+
+/** A record as it may be stored: user records never keep a PIN. */
+export function storable(collection: string, record: Rec): Rec {
+  if (collection !== C.USERS) return record;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { pin, ...rest } = record;
+  return rest;
+}

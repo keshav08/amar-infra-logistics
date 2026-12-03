@@ -51,13 +51,8 @@ import {
   generatePaymentAdvicePDF,
   generateDebitNotePDF,
 } from '@/lib/pdf-generator';
-import {
-  signSessionToken,
-  verifySessionToken,
-  signOtpChallenge,
-  verifyOtpChallenge,
-  authorizeSyncMutation,
-} from '@/lib/server-auth';
+import { authorizeWrite } from '@/lib/server/access-policy';
+import type { PublicUser } from '@/lib/server/login';
 
 describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
   beforeEach(() => {
@@ -299,25 +294,6 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     vi.stubGlobal('navigator', { onLine: false });
   });
 
-  it('signs and verifies HMAC session tokens and rejects tampered cookies', () => {
-    const token = signSessionToken({
-      userId: 'user-dir-1',
-      role: 'director',
-      name: 'Amar Agarwal',
-      issuedAt: Date.now(),
-    });
-    const verified = verifySessionToken(token);
-    expect(verified).not.toBeNull();
-    expect(verified?.userId).toBe('user-dir-1');
-    expect(verified?.role).toBe('director');
-
-    const [payload, sig] = token.split('.');
-    const tamperedSig = `${payload}.${sig.slice(0, -1)}${sig.endsWith('a') ? 'b' : 'a'}`;
-    expect(verifySessionToken(tamperedSig)).toBeNull();
-    expect(verifySessionToken('invalid-token')).toBeNull();
-    expect(verifySessionToken(undefined)).toBeNull();
-  });
-
   it('blocks payment release after >10% PO revision until Director re-approves', () => {
     const sites = dbStore.getSites();
     const vendors = dbStore.getVendors();
@@ -438,38 +414,15 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     expect(paid?.status).toBe('Paid');
   });
 
-  it('enforces RBAC role/site matrix, OTP challenge signing, TDS/retention & diesel offline sync', async () => {
-    // 1. Live OTP challenge verification
-    const otpCookie = signOtpChallenge('+91 98261 00001', '492817');
-    expect(verifyOtpChallenge(otpCookie, '9826100001', '492817')).toBe(true);
-    expect(verifyOtpChallenge(otpCookie, '9826100001', '000000')).toBe(false);
-    expect(verifyOtpChallenge(otpCookie, '9999999999', '492817')).toBe(false);
-
-    // 2. Role & site-scope RBAC matrix
-    const seAuth = authorizeSyncMutation(
-      { userId: 'u-se', role: 'site_engineer', name: 'Raju', siteId: 'site-1', issuedAt: Date.now() },
-      [{ collection: 'siteprocure_payments', record: { id: 'pay-1', site_id: 'site-1' } }]
-    );
-    expect(seAuth.allowed).toBe(false);
-    if (!seAuth.allowed) expect(seAuth.status).toBe(403);
-
-    const seCrossSite = authorizeSyncMutation(
-      { userId: 'u-se', role: 'site_engineer', name: 'Raju', siteId: 'site-1', issuedAt: Date.now() },
-      [{ collection: 'siteprocure_requirements', record: { id: 'req-x', site_id: 'site-2' } }]
-    );
-    expect(seCrossSite.allowed).toBe(false);
-
-    const purSettle = authorizeSyncMutation(
-      { userId: 'u-pur', role: 'purchaser', name: 'Yogesh', issuedAt: Date.now() },
-      [{ collection: 'siteprocure_payments', record: { id: 'pay-1', status: 'Paid' } }]
-    );
-    expect(purSettle.allowed).toBe(false);
-
-    const dirAllowed = authorizeSyncMutation(
-      { userId: 'u-dir', role: 'director', name: 'Amar', issuedAt: Date.now() },
-      [{ collection: 'siteprocure_payments', record: { id: 'pay-1', status: 'Paid' } }]
-    );
-    expect(dirAllowed.allowed).toBe(true);
+  it('enforces the role/site write rules, TDS/retention & diesel offline sync', async () => {
+    // 1. Role & site checks on what each person may save (the server applies these to every save)
+    const engineer = { id: 'u-se', name: 'Raju', phone: '9826100001', role: 'site_engineer', site_id: 'site-1', assigned_site_ids: ['site-1'] } as PublicUser;
+    const director = { id: 'u-dir', name: 'Amar', phone: '9826100002', role: 'director', site_id: 'all' } as PublicUser;
+    const pending = { id: 'pay-1', site_id: 'site-1', status: 'Pending' };
+    expect(authorizeWrite(engineer, { collection: 'siteprocure_payments', record: { ...pending, status: 'Paid' } }, pending).ok).toBe(false);
+    expect(authorizeWrite(engineer, { collection: 'siteprocure_requirements', record: { id: 'req-x', site_id: 'site-2' } }, undefined).ok).toBe(false);
+    expect(authorizeWrite(engineer, { collection: 'siteprocure_requirements', record: { id: 'req-y', site_id: 'site-1' } }, undefined).ok).toBe(true);
+    expect(authorizeWrite(director, { collection: 'siteprocure_payments', record: { ...pending, status: 'Paid' } }, pending).ok).toBe(true);
 
     // 3. TDS 194C & DLP Retention deduction accounting
     const existingPay = dbStore.getPayments().find((p) => p.status !== 'Paid');
@@ -668,17 +621,10 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'payments',
     ]);
 
-    const phSiteBlocked = authorizeSyncMutation(
-      { userId: 'user-yogesh', role: 'purchase_head', name: 'Yogesh Sir', issuedAt: Date.now() },
-      [{ collection: 'siteprocure_sites', record: { id: 'site-1' } }]
-    );
-    expect(phSiteBlocked.allowed).toBe(false);
-
-    const phPoAllowed = authorizeSyncMutation(
-      { userId: 'user-yogesh', role: 'purchase_head', name: 'Yogesh Sir', issuedAt: Date.now() },
-      [{ collection: 'siteprocure_pos', record: { id: 'PO-1', status: 'Issued' } }]
-    );
-    expect(phPoAllowed.allowed).toBe(true);
+    const head = { id: 'user-yogesh', name: 'Yogesh Sir', phone: '9826110001', role: 'purchase_head' } as PublicUser;
+    const site = { id: 'site-1', name: 'Site 1', spent_amount: 0 };
+    expect(authorizeWrite(head, { collection: 'siteprocure_sites', record: { ...site, name: 'Renamed' } }, site).ok).toBe(false);
+    expect(authorizeWrite(head, { collection: 'siteprocure_pos', record: { id: 'PO-1', status: 'Issued' } }, undefined).ok).toBe(true);
   });
 
   it('handles PO challan_required=true vs challan_required=false in 5-gate checklist', () => {

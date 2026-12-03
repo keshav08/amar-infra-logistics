@@ -107,6 +107,7 @@ import {
   outstandingAmountOf,
   resolveMaterialCategory,
   deliveredValueOfPO,
+  totalOutstanding,
 } from '@/lib/finance';
 
 describe('paidAmountOf / outstandingAmountOf', () => {
@@ -142,6 +143,46 @@ describe('paidAmountOf / outstandingAmountOf', () => {
 
   it('never reports a negative outstanding balance', () => {
     expect(outstandingAmountOf({ ...base, status: 'Partially Paid', amount_paid: 130000 })).toBe(0);
+  });
+});
+
+describe('totalOutstanding: one figure for the Owner dashboard and the Payments screen', () => {
+  // The JSPL bill the client saw: PO 47.23 L, advance 10 L, bill 23.76 L. Home showed 13.76 L, Payments 37.22 L.
+  const jsplBill = {
+    status: 'Pending' as const,
+    po_value: 4722872,
+    advance_adjusted: 1000000,
+    bill_amount: 2375800,
+    amount_to_pay: 1375800,
+    net_payable: 3722872,
+    amount_paid: 0,
+  };
+
+  it('counts what was billed less the advance, not the whole PO less the advance', () => {
+    expect(totalOutstanding([jsplBill])).toBe(1375800);
+  });
+
+  it('owes nothing on a bill settled with TDS and retention, and counts only open bills', () => {
+    const settledWithTds = {
+      status: 'Paid' as const,
+      amount_to_pay: 100000,
+      net_payable: 100000,
+      amount_paid: 93000,
+      tds_amount: 2000,
+      retention_amount: 5000,
+      balance_outstanding: 0,
+    };
+    const partWithTds = { ...settledWithTds, status: 'Partially Paid' as const, amount_paid: 49000, tds_amount: 1000, retention_amount: 0, balance_outstanding: 50000 };
+    expect(totalOutstanding([jsplBill, settledWithTds, partWithTds])).toBe(1375800 + 50000);
+  });
+
+  it('is what both screens use, and no screen works out a balance from net_payable', async () => {
+    const fs = await import('node:fs');
+    const read = (file: string) => fs.readFileSync(`${process.cwd()}/src/components/${file}`, 'utf8');
+    expect(read('dashboard/OwnerDashboard.tsx')).toMatch(/totalOutstanding\(allPayments\)/);
+    const queue = read('payment/PaymentTaskQueue.tsx');
+    expect(queue).toMatch(/outstandingAmountOf\(p\)/);
+    expect(queue).not.toMatch(/net_payable\s*-/);
   });
 });
 
@@ -520,5 +561,95 @@ describe('poSettlementSummary', () => {
       invoiceBalance: 0,
       yetToInvoice: 150000,
     });
+  });
+});
+
+import { poNetPosition, availableReturnCredit, applyDebitNote, isDeliveredChallan } from '@/lib/finance';
+
+describe('poNetPosition: ordered, delivered, returned and net', () => {
+  const po = {
+    id: 'PO-NET',
+    grand_total: 11800,
+    items: [{ id: 'pipe', item_name: 'PVC Pipe 4in', specifications: '', unit: 'Nos', quantity: 100, rate: 100, gst_percent: 18, amount: 10000, freight_amount: 0 }],
+  };
+  const challan = (status: string | undefined, qty: number, received?: number) => ({
+    po_id: 'PO-NET',
+    status,
+    lines: [{ po_line_id: 'pipe', item_name: 'PVC Pipe 4in', qty_sent_site: qty, qty_received_site: received }],
+  });
+  const ret = (qty: number) => ({
+    po_id: 'PO-NET',
+    debit_note_amount: qty * 118,
+    debit_note_number: `DN-${qty}`,
+    lines: [{ item_name: 'PVC Pipe 4in', qty_returned: qty, total_deduction: qty * 118 }],
+  });
+
+  it('nets a return off what was delivered, in quantity and in value', () => {
+    const net = poNetPosition(po, { challans: [challan('Received', 100)], grns: [], returns: [ret(15)] });
+    expect(net.lines[0]).toMatchObject({ ordered: 100, delivered: 100, returned: 15, net: 85, deliveredValue: 11800, returnedValue: 1770, netValue: 10030 });
+    expect(net).toMatchObject({ orderedValue: 11800, deliveredValue: 11800, returnedValue: 1770, netValue: 10030, returnCount: 1 });
+  });
+
+  it('counts only what reached site: confirmed quantities, not goods in transit or refused', () => {
+    const net = poNetPosition(po, {
+      challans: [challan('Discrepancy', 60, 55), challan('Dispatched', 20), challan('Rejected', 10)],
+      grns: [{ po_id: 'PO-NET', item_name: 'PVC Pipe 4in', qty_received: 55 }],
+      returns: [],
+    });
+    expect(net.lines[0]).toMatchObject({ delivered: 55, returned: 0, net: 55 });
+    expect([undefined, 'Received', 'Discrepancy'].map((s) => isDeliveredChallan({ status: s }))).toEqual([true, true, true]);
+    expect(['Dispatched', 'Rejected'].map((s) => isDeliveredChallan({ status: s }))).toEqual([false, false]);
+  });
+
+  it('ignores returns on other POs', () => {
+    const net = poNetPosition(po, { challans: [challan('Received', 100)], grns: [], returns: [{ ...ret(10), po_id: 'PO-OTHER' }] });
+    expect(net.lines[0].net).toBe(100);
+    expect(net.returnedValue).toBe(0);
+  });
+});
+
+describe('debit notes on bills', () => {
+  const bill = {
+    amount_to_pay: 11800,
+    net_payable: 11800,
+    three_way_match: { po_amount: 11800, grn_calculated_value: 11800, bill_amount: 11800, is_matched: true, variance_percentage: 0, warnings: [] },
+  };
+
+  it('takes the credit off what is owed and matches the bill less the debit note against net delivered', () => {
+    const after = applyDebitNote(bill, 1770, 'DN-15');
+    expect(after).toMatchObject({ amount_to_pay: 10030, net_payable: 10030, debit_note_adjusted: 1770, debit_note_numbers: ['DN-15'] });
+    expect(after.three_way_match).toMatchObject({ grn_calculated_value: 10030, bill_amount: 11800, debit_note_amount: 1770, is_matched: true });
+    expect(after.three_way_match.warnings.join(' ')).toContain('DN-15');
+
+    const twice = applyDebitNote(after, 1180, 'DN-10');
+    expect(twice).toMatchObject({ amount_to_pay: 8850, debit_note_adjusted: 2950, debit_note_numbers: ['DN-15', 'DN-10'] });
+    expect(twice.three_way_match).toMatchObject({ grn_calculated_value: 8850, debit_note_amount: 2950, is_matched: true });
+  });
+
+  it('carries forward only the credit no bill has absorbed yet', () => {
+    const returns = [{ debit_note_amount: 1770 }, { debit_note_amount: 1180 }];
+    expect(availableReturnCredit(returns, [])).toBe(2950);
+    expect(availableReturnCredit(returns, [{ debit_note_adjusted: 1770 }, {}])).toBe(1180);
+    expect(availableReturnCredit(returns, [{ debit_note_adjusted: 5000 }])).toBe(0);
+  });
+});
+
+describe('mess category', () => {
+  it('reports "Mess Items" and "Mess Item" as one category', () => {
+    expect(resolveMaterialCategory({ category: 'Mess Items', item_name: 'Onion' })).toBe('Mess Item');
+    expect(resolveMaterialCategory({ category: 'mess item', item_name: 'Potato' })).toBe('Mess Item');
+  });
+});
+
+describe('returns in delivered value and invoice settlement', () => {
+  it('takes goods sent back off what a PO delivered', () => {
+    const po = { id: 'PO-R', status: 'Received' as const, grand_total: 11800, items: [] };
+    expect(deliveredValueOfPO(po, [], [{ po_id: 'PO-R', debit_note_amount: 1770 }, { po_id: 'PO-OTHER', debit_note_amount: 500 }])).toBe(10030);
+  });
+
+  it('counts a debit note towards settling the vendor invoice', async () => {
+    const { invoiceSettlement } = await import('@/lib/finance');
+    const paidNet = { invoice_number: 'INV-9', bill_number: 'INV-9', amount_paid: 10030, tds_amount: 0, retention_amount: 0, advance_adjusted: 0, debit_note_adjusted: 1770 };
+    expect(invoiceSettlement({ invoice_number: 'INV-9', amount: 11800 }, [paidNet])).toMatchObject({ balance: 0, status: 'Paid' });
   });
 });

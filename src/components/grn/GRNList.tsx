@@ -20,15 +20,19 @@ import {
   ChevronRight,
   CheckCircle2,
   AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
 
 interface GRNListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
   selectedSiteId?: string;
+  /** Records goods from this receipt going back to the vendor (purchase team only). */
+  onReturnGoods?: (poId: string, grnId: string) => void;
 }
 
-export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
+export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListProps) {
   const { currentUser } = useAuth();
+  const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
   const [searchQuery, setSearchQuery] = useState('');
@@ -357,9 +361,19 @@ export function GRNList({ onOpenAudit, selectedSiteId }: GRNListProps) {
                               {/* Audit */}
                               <div>
                                 <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Actions</span>
-                                <button onClick={() => onOpenAudit('grn', grn.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
-                                  <History className="w-3.5 h-3.5" /><span>Audit Log</span>
-                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button onClick={() => onOpenAudit('grn', grn.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
+                                    <History className="w-3.5 h-3.5" /><span>Audit Log</span>
+                                  </button>
+                                  {canReturnGoods && grn.po_id && (
+                                    <button
+                                      onClick={() => onReturnGoods!(grn.po_id, grn.id)}
+                                      className="px-2.5 py-1 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 bg-slate-100 dark:bg-slate-800 hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1 active:scale-95"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" /><span>Return to vendor</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           </td>

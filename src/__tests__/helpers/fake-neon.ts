@@ -1,0 +1,118 @@
+/**
+ * A stand-in for the Neon SQL client that answers the queries the API routes make, against in-memory tables:
+ * siteprocure_entities (with the "newer copy wins" upsert) and siteprocure_credentials. It recognises each query
+ * by its text, so it checks the routes' logic, not the SQL itself.
+ */
+export interface EntityRow {
+  collection: string;
+  record_id: string;
+  site_id: string | null;
+  payload: Record<string, unknown>;
+  updated_at: Date;
+}
+
+export function fakeNeon() {
+  const entities = new Map<string, EntityRow>();
+  const credentials = new Map<string, { user_id: string; pin_hash: string; pin_version: number; failed_attempts: number; locked_until: string | null }>();
+  const throttle = new Map<string, { window_start: string; failures: number }>();
+  let clock = Date.parse('2026-12-03T09:00:00Z');
+  const tick = () => new Date((clock += 1000));
+
+  const put = (collection: string, record: Record<string, unknown>) => {
+    entities.set(`${collection}|${record.id}`, {
+      collection,
+      record_id: String(record.id),
+      site_id: (record.site_id as string) ?? null,
+      payload: structuredClone(record),
+      updated_at: tick(),
+    });
+  };
+  const rows = () => [...entities.values()];
+  const payload = (collection: string, id: string) => entities.get(`${collection}|${id}`)?.payload;
+
+  async function run(text: string, values: unknown[]): Promise<unknown[]> {
+    const q = text.replace(/\s+/g, ' ');
+    if (/^ ?(CREATE|ALTER)/i.test(q)) return [];
+    if (q.includes('FROM public.siteprocure_auth_throttle WHERE bucket')) {
+      if (/^ ?DELETE/i.test(q)) {
+        throttle.delete(String(values[0]));
+        return [];
+      }
+      const row = throttle.get(String(values[0]));
+      return row ? [row] : [];
+    }
+    if (q.includes('INSERT INTO public.siteprocure_auth_throttle')) {
+      const [bucket, at] = values as [string, string];
+      const windowSeconds = Number(values[3]);
+      const row = throttle.get(bucket);
+      if (!row || Date.parse(row.window_start) < Date.parse(at) - windowSeconds * 1000) throttle.set(bucket, { window_start: at, failures: 1 });
+      else row.failures++;
+      return [];
+    }
+
+    if (q.includes('FROM public.siteprocure_credentials WHERE user_id')) {
+      const c = credentials.get(String(values[0]));
+      return c ? [c] : [];
+    }
+    if (q.includes('INSERT INTO public.siteprocure_credentials')) {
+      const [user_id, pin_hash, pin_version, failed_attempts, locked_until] = values as [string, string, number, number, string | null];
+      credentials.set(user_id, { user_id, pin_hash, pin_version, failed_attempts, locked_until });
+      return [];
+    }
+    if (q.includes('INSERT INTO public.siteprocure_entities')) {
+      // Four parameters (collection, id, site, payload), or three when the site is a literal NULL
+      const [collection, recordId, siteId, json] = (values.length === 3 ? [values[0], values[1], null, values[2]] : values) as [string, string, string | null, string];
+      const next = JSON.parse(json) as Record<string, unknown>;
+      const key = `${collection}|${recordId}`;
+      const current = entities.get(key);
+      if (current && q.includes('DO NOTHING')) return [];
+      const older = String(current?.payload.updated_at ?? '') <= String(next.updated_at ?? '') || !next.updated_at;
+      if (!current || older) entities.set(key, { collection, record_id: recordId, site_id: siteId, payload: next, updated_at: tick() });
+      return [];
+    }
+    if (q.includes('record_id = ANY(')) {
+      const [collection, ids] = values as [string, string[]];
+      return rows().filter((r) => r.collection === collection && ids.includes(r.record_id));
+    }
+    if (q.includes('AND record_id =')) {
+      const [collection, id] = values as [string, string];
+      return rows().filter((r) => r.collection === collection && r.record_id === id);
+    }
+    if (q.includes('collection = ANY(')) {
+      const [collections] = values as [string[]];
+      return rows()
+        .filter((r) => collections.includes(r.collection))
+        .map((r) => ({
+          collection: r.collection,
+          record_id: r.record_id,
+          site_id: r.payload.site_id ?? null,
+          site_to_id: r.payload.site_to_id ?? null,
+          site_from_id: r.payload.site_from_id ?? null,
+        }));
+    }
+    if (q.includes('AND payload->>')) {
+      const [collection, field, value] = values as [string, string, string];
+      return rows().filter((r) => r.collection === collection && String(r.payload[field]) === value);
+    }
+    if (q.includes("collection IN ('siteprocure_sites', 'siteprocure_users')")) {
+      return rows().filter((r) => r.collection === 'siteprocure_sites' || r.collection === 'siteprocure_users');
+    }
+    if (q.includes('IS NULL OR collection =')) {
+      const [collection, , since] = values as [string | null, string | null, string | null];
+      return rows()
+        .filter((r) => (!collection || r.collection === collection) && (!since || r.updated_at > new Date(since)))
+        .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime());
+    }
+    if (q.includes('WHERE collection =')) {
+      return rows().filter((r) => r.collection === values[0]);
+    }
+    throw new Error(`fake-neon: unrecognised query: ${q.slice(0, 120)}`);
+  }
+
+  const sql = Object.assign(
+    (strings: TemplateStringsArray, ...values: unknown[]) => run(strings.join('$?'), values),
+    { query: (text: string, values: unknown[] = []) => run(text, values) }
+  );
+
+  return { sql, entities, credentials, put, payload };
+}
