@@ -7,6 +7,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { SiteRequirement, POLineItem } from '@/types';
 import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVariance } from '@/lib/utils';
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
+import { requirementReference } from '@/lib/requirement-reference';
+import { useLightbox } from '@/context/LightboxContext';
 import {
   FileSpreadsheet,
   Plus,
@@ -17,6 +19,9 @@ import {
   ClipboardList,
   Banknote,
   Search,
+  ImageOff,
+  Maximize2,
+  Mic,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -29,6 +34,7 @@ interface POCreateFormProps {
 export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreateFormProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
+  const { openLightbox } = useLightbox();
 
   const sites = dbStore.getSites();
   const vendors = dbStore.getVendors();
@@ -508,6 +514,20 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
           </div>
         )}
 
+        {poFlowMode === 'requirement' && activeRequirement && (
+          <RequirementPhotoPanel
+            requirement={activeRequirement}
+            onEnlarge={(url) =>
+              openLightbox({
+                url,
+                title: `Requirement photo: ${activeRequirement.id}`,
+                subtitle: `${activeRequirement.item_category} at ${activeRequirement.site_name}, from ${activeRequirement.requested_by_name}`,
+                timestamp: activeRequirement.created_at,
+              })
+            }
+          />
+        )}
+
         {/* STEP 1: PO FLOW MODE & SOURCE REQUIREMENT / IN-HOUSE STORE */}
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -595,7 +615,7 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
               {activeRequirement && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-300 border-t border-amber-500/20">
                   <span>
-                    Site: <strong className="text-white">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-300">{activeRequirement.item_category}</strong>
+                    Site: <strong className="text-slate-100">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-700 dark:text-amber-300">{activeRequirement.item_category}</strong>
                   </span>
                   <span>
                     Required by: <strong className="text-slate-200">{formatDate(activeRequirement.required_by_date)}</strong>
@@ -1046,5 +1066,69 @@ export function POCreateForm({ sourceRequirement, onSuccess, onCancel }: POCreat
         </button>
       </form>
     </div>
+  );
+}
+
+/** The Site Engineer's slip photo (or, without one, their voice note or description), so the PO matches what was asked for. */
+function RequirementPhotoPanel({
+  requirement,
+  onEnlarge,
+}: {
+  requirement: SiteRequirement;
+  onEnlarge: (url: string) => void;
+}) {
+  const reference = requirementReference(requirement);
+  if (!reference) return null;
+  const { photoUrl, voiceNote, description } = reference;
+
+  return (
+    <section
+      aria-label="Requirement photo"
+      data-requirement-id={requirement.id}
+      className="rounded-2xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4 flex flex-col sm:flex-row gap-3 sm:gap-4"
+    >
+      {photoUrl ? (
+        <button
+          type="button"
+          onClick={() => onEnlarge(photoUrl)}
+          aria-label={`Open requirement photo for ${requirement.id} full screen`}
+          className="group relative shrink-0 w-full sm:w-56 h-56 sm:h-40 rounded-xl overflow-hidden border border-slate-700 bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img key={photoUrl} src={photoUrl} alt={`Requirement slip for ${requirement.id}`} className="w-full h-full object-contain" />
+          <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-lg bg-black/70 px-2 py-1 text-xs font-semibold text-white">
+            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            Tap to enlarge
+          </span>
+        </button>
+      ) : null}
+
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <h3 className="text-sm font-bold text-slate-100">Requirement photo</h3>
+        <p className="text-xs text-slate-400">
+          {requirement.id}: {requirement.item_category} at {requirement.site_name}, raised by {requirement.requested_by_name} on{' '}
+          {formatDate(requirement.created_at)}
+        </p>
+        {!photoUrl && (
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400">
+            <ImageOff className="w-3.5 h-3.5" aria-hidden="true" />
+            No photo attached
+          </p>
+        )}
+        {voiceNote && (
+          <p className="text-xs text-slate-200 flex items-start gap-1.5">
+            <Mic className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-400" aria-hidden="true" />
+            <span>
+              <span className="font-semibold">Voice note:</span> {voiceNote}
+            </span>
+          </p>
+        )}
+        {!photoUrl && description && (
+          <p className="text-xs text-slate-200">
+            <span className="font-semibold">Asked for:</span> {description}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
