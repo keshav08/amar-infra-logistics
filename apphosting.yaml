@@ -3,7 +3,8 @@
 runConfig:
   cpu: 1
   memoryMiB: 1024
-  minInstances: 0
+  # One server kept warm, so the first visit after a quiet spell does not wait several seconds for a server to start
+  minInstances: 1
   maxInstances: 10
   concurrency: 80
 
