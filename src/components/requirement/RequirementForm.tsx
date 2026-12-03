@@ -10,6 +10,7 @@ import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { PriorityLevel, InputMode, SteelQuantities } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
+import { MATERIAL_TYPES, materialTypeFor } from '@/lib/material-types';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 
 function findMatchingPMForSite(
@@ -261,7 +262,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
   // Helper functions to manage multiple line items across categories
   const handleAddLineItem = (category: string = 'Cement') => {
     const isSteel = category === 'Steel';
-    const defaultItem = itemsMaster.find((i) => i.category === category);
+    const defaultUnit = materialTypeFor(category)?.unit ?? itemsMaster.find((i) => i.category === category)?.default_unit;
     const newId = createTempLineId();
     const newItem: FormLineItem = {
       id: newId,
@@ -278,7 +279,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         ? 'River Sand Zone II'
         : `${category} Material`,
       quantity: 0,
-      unit: isSteel ? 'MT' : defaultItem?.default_unit || 'Nos',
+      unit: isSteel ? 'MT' : defaultUnit || 'Nos',
       specs_or_description: '',
     };
     setLineItems((prev) => {
@@ -320,8 +321,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             // Retain existing quantity or 0, do not force dummy values
             updated.quantity = updated.quantity || 0;
           } else {
-            const matchedItem = itemsMaster.find((i) => i.category === updates.category);
-            updated.unit = matchedItem?.default_unit || 'Nos';
+            updated.unit =
+              materialTypeFor(updates.category)?.unit ??
+              (itemsMaster.find((i) => i.category === updates.category)?.default_unit || 'Nos');
             if (updates.category === 'Cement') updated.item_name = 'OPC 53 Grade UltraTech';
             else if (updates.category === 'Diesel') updated.item_name = 'High Speed Diesel (HSD)';
             else if (updates.category === 'Gitti') updated.item_name = 'Crushed Aggregate 20mm';
@@ -774,9 +776,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         <option value="" disabled>
           Select material…
         </option>
-        {Array.from(new Set(itemsMaster.map((im) => im.category))).map((category) => (
-          <option key={category} value={category} className="text-slate-900 dark:text-slate-100">
-            {category}
+        {MATERIAL_TYPES.map((type) => (
+          <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100">
+            {type.label}
           </option>
         ))}
       </select>
@@ -1178,8 +1180,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                   {lineItems.map((item, index) => {
                     const isSteelItem = item.category === 'Steel';
-                    const matchedItem = itemsMaster.find((im) => im.category === item.category);
-                    const lead = matchedItem?.responsible_person || 'Procurement Team';
+                    const lead = dbStore.getResponsiblePurchaseHead(item.category) || 'Procurement Team';
 
                     return (
                       <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors group">
@@ -1197,9 +1198,14 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                             onChange={(e) => handleUpdateLineItem(item.id, { category: e.target.value })}
                             className="w-full h-9 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs font-bold text-teal-600 dark:text-teal-400 focus:outline-none focus:border-teal-500 transition-colors"
                           >
-                            {itemsMaster.map((im) => (
-                              <option key={im.id} value={im.category} className="text-slate-900 dark:text-slate-100 font-medium">
-                                {im.category} ({im.default_unit})
+                            {!materialTypeFor(item.category) && (
+                              <option value={item.category} className="text-slate-900 dark:text-slate-100 font-medium">
+                                {item.category}
+                              </option>
+                            )}
+                            {MATERIAL_TYPES.map((type) => (
+                              <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100 font-medium">
+                                {type.label} ({type.unit})
                               </option>
                             ))}
                           </select>

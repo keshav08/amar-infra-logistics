@@ -29,6 +29,7 @@ import {
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
+import { materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
   INITIAL_ITEMS,
@@ -822,12 +823,17 @@ class DatabaseStore {
   public getResponsiblePurchaseHead(category?: string): string | undefined {
     this.init();
     if (!category) return undefined;
+    // The client's 16 material types decide first; a summary listing several ("Steel, Cement") goes by its first one
+    const type = materialTypeFor(category) ?? category.split(',').map((part) => materialTypeFor(part)).find(Boolean);
+    if (type) return type.head;
+    // Anything else: the item master, skipping entries that name no one (duplicates like "Mess Item" vs "Mess Items")
     const target = category.trim().toLowerCase();
     const matchedItem = this.items.find(
       (it) =>
-        it.category.toLowerCase() === target ||
-        target.includes(it.category.toLowerCase()) ||
-        it.category.toLowerCase().includes(target)
+        Boolean(it.responsible_person) &&
+        (it.category.toLowerCase() === target ||
+          target.includes(it.category.toLowerCase()) ||
+          it.category.toLowerCase().includes(target))
     );
     return matchedItem?.responsible_person;
   }

@@ -1,0 +1,65 @@
+/**
+ * The 16 material types a requirement can be raised for, and the Purchase Head each one goes to, as in the client's
+ * sheet "AMAR INFRA MATERIAL PURCHASE RESPONSIBLE PERSONS" (resources/). The item master and vendor register carry many
+ * more categories (and spelling variants); those stay for vendors and old records, but requirements use only these.
+ *
+ * `category` is the name saved on the requirement: the one the rest of the app already uses (in-house store, access
+ * scope, diesel handling). `label` is the sheet's wording, shown in the picker. `aliases` are older or variant names
+ * that mean the same material, so old records still route to the right Purchase Head.
+ */
+export interface MaterialType {
+  category: string;
+  label: string;
+  head: string;
+  unit: string;
+  aliases: readonly string[];
+}
+
+export const MATERIAL_TYPES: readonly MaterialType[] = [
+  { category: 'Mess Item', label: 'Mess Items', head: 'ANAY SIR', unit: 'Month', aliases: ['Mess Items'] },
+  { category: 'Diesel', label: 'Bio Diesel, Diesel & Petrol', head: 'ARVIND SIR', unit: 'Litres', aliases: ['Biodiesel', 'Bio Diesel', 'Diesel & Petrol', 'Petrol'] },
+  { category: 'Spare Parts', label: 'Spare Parts (T.D.)', head: 'PRAVEEN SHRIVASTAV SIR / SANDEEP CHOUDHARY SIR', unit: 'Lot', aliases: ['Spares Parts', 'Spare Parts (T.D.)'] },
+  { category: 'Bitumen', label: 'Bitumen', head: 'VIJAY SAHU SIR', unit: 'MT', aliases: ['Bitumin'] },
+  { category: 'Emulsion', label: 'Emulsion', head: 'VIJAY SAHU SIR', unit: 'MT', aliases: [] },
+  { category: 'LDO', label: 'LDO', head: 'VIJAY SAHU SIR', unit: 'Litres', aliases: [] },
+  { category: 'Cement', label: 'Cement', head: 'YOGESH SIR', unit: 'Bags', aliases: [] },
+  { category: 'Concrete', label: 'Concrete', head: 'YOGESH SIR', unit: 'Cu.M', aliases: [] },
+  { category: 'Gitti', label: 'Gitti', head: 'YOGESH SIR', unit: 'Brass', aliases: [] },
+  { category: 'Hume Pipe', label: 'Hume Pipe', head: 'YOGESH SIR', unit: 'Nos', aliases: [] },
+  { category: 'Murum', label: 'Murum', head: 'YOGESH SIR', unit: 'Brass', aliases: ['Murrum'] },
+  { category: 'Sand', label: 'Sand', head: 'YOGESH SIR', unit: 'Brass', aliases: [] },
+  { category: 'Steel', label: 'Steel', head: 'YOGESH SIR', unit: 'MT', aliases: [] },
+  { category: 'Rental Vehicle', label: 'Rental Vehicle', head: 'YOGESH SIR', unit: 'Hours', aliases: ['Rentail Vehicle', 'Vehicle & Machine Rental'] },
+  {
+    category: 'Crusher Machinery/Plant & Machinery Parts',
+    label: 'Crusher Machinery / Plant & Machinery Parts',
+    head: 'SUNDRAM SIR',
+    unit: 'Set',
+    aliases: ['Crusher Machinery', 'Crusher Spare'],
+  },
+  {
+    category: 'Site Maintenance Items',
+    label: 'Site Maintenance Items + Shuttering Plates',
+    head: 'PIYUSH SIR',
+    unit: 'Nos',
+    aliases: ['Shuttering Plates', 'Shuttering Plate', 'Site Maintenance Items + Shuttering Plates'],
+  },
+];
+
+const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+const byName = new Map<string, MaterialType>();
+for (const t of MATERIAL_TYPES) {
+  for (const name of [t.category, t.label, ...t.aliases]) byName.set(norm(name), t);
+}
+
+/** The material type a saved category means, or undefined for categories outside the 16 (vendor-only ones). */
+export function materialTypeFor(category?: string | null): MaterialType | undefined {
+  if (!category) return undefined;
+  return byName.get(norm(category));
+}
+
+/** The picker label for a saved category: the sheet's wording for the 16, the category itself otherwise. */
+export function materialTypeLabel(category: string): string {
+  return materialTypeFor(category)?.label ?? category;
+}

@@ -429,3 +429,46 @@ describe('demo site accounts', () => {
     expect(SHOW_DEMO_LOGIN).toBe(process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_SHOW_DEMO_LOGIN === 'true');
   });
 });
+
+describe('material types', () => {
+  it('requirements offer exactly the 16 materials on the client sheet, each with its Purchase Head', async () => {
+    const { MATERIAL_TYPES } = await import('@/lib/material-types');
+    expect(MATERIAL_TYPES.map((t) => [t.label, t.head])).toEqual([
+      ['Mess Items', 'ANAY SIR'],
+      ['Bio Diesel, Diesel & Petrol', 'ARVIND SIR'],
+      ['Spare Parts (T.D.)', 'PRAVEEN SHRIVASTAV SIR / SANDEEP CHOUDHARY SIR'],
+      ['Bitumen', 'VIJAY SAHU SIR'],
+      ['Emulsion', 'VIJAY SAHU SIR'],
+      ['LDO', 'VIJAY SAHU SIR'],
+      ['Cement', 'YOGESH SIR'],
+      ['Concrete', 'YOGESH SIR'],
+      ['Gitti', 'YOGESH SIR'],
+      ['Hume Pipe', 'YOGESH SIR'],
+      ['Murum', 'YOGESH SIR'],
+      ['Sand', 'YOGESH SIR'],
+      ['Steel', 'YOGESH SIR'],
+      ['Rental Vehicle', 'YOGESH SIR'],
+      ['Crusher Machinery / Plant & Machinery Parts', 'SUNDRAM SIR'],
+      ['Site Maintenance Items + Shuttering Plates', 'PIYUSH SIR'],
+    ]);
+  });
+
+  it('routes each material, and its older spellings, to the right Purchase Head even when the item master has a headless duplicate', () => {
+    // The live item master has "Mess Item" with no head ahead of "Mess Items" (Anay Sir)
+    dbStore.addItem({ name: 'Mess Item', category: 'Mess Item', default_unit: 'Unit' } as Parameters<typeof dbStore.addItem>[0]);
+    expect(dbStore.getResponsiblePurchaseHead('Mess Item')).toBe('ANAY SIR');
+    expect(dbStore.getResponsiblePurchaseHead('Mess Items')).toBe('ANAY SIR');
+    expect(dbStore.getResponsiblePurchaseHead('Murrum')).toBe('YOGESH SIR');
+    expect(dbStore.getResponsiblePurchaseHead('Shuttering Plates')).toBe('PIYUSH SIR');
+    expect(dbStore.getResponsiblePurchaseHead('Crusher Spare')).toBe('SUNDRAM SIR');
+    expect(dbStore.getResponsiblePurchaseHead('Biodiesel')).toBe('ARVIND SIR');
+    expect(dbStore.getResponsiblePurchaseHead('Steel, Cement')).toBe('YOGESH SIR');
+  });
+
+  it('keeps saving each material under the name the in-house store already uses', async () => {
+    const { MATERIAL_TYPES } = await import('@/lib/material-types');
+    const { isInHouseStoreCategory } = await import('@/lib/inhouse-store');
+    const inHouse = MATERIAL_TYPES.filter((t) => isInHouseStoreCategory(t.category)).map((t) => t.category);
+    expect(inHouse).toEqual(['Mess Item', 'Spare Parts', 'Crusher Machinery/Plant & Machinery Parts', 'Site Maintenance Items']);
+  });
+});

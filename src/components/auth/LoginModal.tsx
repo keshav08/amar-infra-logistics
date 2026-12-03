@@ -3,11 +3,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
-import { dbStore } from '@/lib/db-store';
-import { CORE_MATERIAL_CATEGORIES } from '@/lib/access-scope';
 import { playChime } from '@/lib/utils';
 import { ThemeToggleButton } from '@/components/common/ThemeToggleButton';
 import { DEMO_PIN, IS_DEMO_SITE, SHOW_DEMO_LOGIN } from '@/lib/demo-login';
+import { MATERIAL_TYPES, materialTypeLabel } from '@/lib/material-types';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import { apiFetch } from '@/lib/api-client';
 import {
@@ -91,7 +90,7 @@ export function LoginModal({ variant }: LoginModalProps) {
   const [assignedMaterials, setAssignedMaterials] = useState<string[]>([]);
   const [reportsToHeadId, setReportsToHeadId] = useState<string>('');
   const [availableSites, setAvailableSites] = useState<Array<Pick<SiteMaster, 'id' | 'code' | 'name'>>>([]);
-  const [availableMaterials, setAvailableMaterials] = useState<string[]>(CORE_MATERIAL_CATEGORIES);
+  const availableMaterials = MATERIAL_TYPES.map((t) => t.category);
   const [purchaseHeads, setPurchaseHeads] = useState<Array<Pick<UserProfile, 'id' | 'name' | 'assigned_materials'>>>([]);
   const [openScopeDropdown, setOpenScopeDropdown] = useState<'sites' | 'materials' | null>(null);
   const scopeDropdownRef = useRef<HTMLDivElement>(null);
@@ -122,8 +121,6 @@ export function LoginModal({ variant }: LoginModalProps) {
 
   useEffect(() => {
     // The sign-up form's lists come from the server: approved sites and Purchase Heads, names only
-    const itemCats = dbStore.getItems().map((i) => i.category).filter(Boolean);
-    const t = setTimeout(() => setAvailableMaterials(Array.from(new Set([...CORE_MATERIAL_CATEGORIES, ...itemCats]))), 0);
     let cancelled = false;
     apiFetch('/api/auth/directory', { cache: 'no-store' })
       .then((res) => res.json())
@@ -137,7 +134,6 @@ export function LoginModal({ variant }: LoginModalProps) {
       });
     return () => {
       cancelled = true;
-      clearTimeout(t);
     };
   }, []);
 
@@ -643,7 +639,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                         className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                       />
                       <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
-                        {cat}
+                        {materialTypeLabel(cat)}
                       </span>
                     </label>
                   );
