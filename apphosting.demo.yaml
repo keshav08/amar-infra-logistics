@@ -1,0 +1,86 @@
+# The DEMO site (backend amar-infra-demo): the same app on the Neon "demo" branch, a copy of the dummy data, with the
+# four quick-fill demo accounts on the sign-in page. Deployed by `node scripts/deploy-demo.mjs`, which uses this file
+# in place of apphosting.yaml. Every database, session and storage secret here is the demo's own (DEMO_*), so nothing
+# done on the demo site reaches the live system.
+runConfig:
+  cpu: 1
+  memoryMiB: 1024
+  minInstances: 0
+  maxInstances: 2
+  concurrency: 80
+
+env:
+  # Turns on the quick-fill demo accounts (src/lib/demo-login.ts). Never set in apphosting.yaml.
+  - variable: NEXT_PUBLIC_DEMO_SITE
+    value: "true"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: amar-infra-ltd
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: amar-infra-ltd.firebaseapp.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: amar-infra-ltd.firebasestorage.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "522379499192"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: "1:522379499192:web:8d2e73ac7cc0ba44af464d"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    secret: NEXT_PUBLIC_FIREBASE_API_KEY
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: DATABASE_URL
+    secret: DEMO_DATABASE_URL
+    availability:
+      - RUNTIME
+  - variable: DATABASE_URL_UNPOOLED
+    secret: DEMO_DATABASE_URL_UNPOOLED
+    availability:
+      - RUNTIME
+  # Its own signing key, so a demo sign-in is never valid on the live site
+  - variable: SESSION_SECRET
+    secret: DEMO_SESSION_SECRET
+    availability:
+      - RUNTIME
+  - variable: NEON_REALTIME_URL
+    secret: DEMO_NEON_REALTIME_URL
+    availability:
+      - RUNTIME
+  - variable: NEON_REALTIME_SECRET
+    secret: DEMO_NEON_REALTIME_SECRET
+    availability:
+      - RUNTIME
+  # The demo branch's own storage endpoint (Neon's storage key is shared by the project's branches)
+  - variable: AWS_ENDPOINT_URL_S3
+    secret: DEMO_AWS_ENDPOINT_URL_S3
+    availability:
+      - RUNTIME
+  - variable: AWS_ACCESS_KEY_ID
+    secret: AWS_ACCESS_KEY_ID
+    availability:
+      - RUNTIME
+  - variable: AWS_SECRET_ACCESS_KEY
+    secret: AWS_SECRET_ACCESS_KEY
+    availability:
+      - RUNTIME
+  - variable: AWS_REGION
+    secret: AWS_REGION
+    availability:
+      - RUNTIME

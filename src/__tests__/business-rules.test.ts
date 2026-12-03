@@ -414,3 +414,18 @@ describe('mess items run through the in-house store', () => {
     expect(po.challan_required).toBe(false);
   });
 });
+
+describe('demo site accounts', () => {
+  it('the demo PIN script sets up exactly the accounts the quick-fill buttons show', async () => {
+    const { DEMO_USERS } = await import('@/lib/seed-data');
+    const { DEMO_ACCOUNTS } = await import('../../scripts/set-demo-pins.mjs');
+    const strip = ({ pin: _pin, ...rest }: Record<string, unknown>) => rest;
+    expect(DEMO_ACCOUNTS).toEqual(DEMO_USERS.map((u) => strip(u as unknown as Record<string, unknown>)));
+  });
+
+  it('quick-fill stays off in a production build unless it is the demo site', async () => {
+    const { SHOW_DEMO_LOGIN, IS_DEMO_SITE } = await import('@/lib/demo-login');
+    expect(IS_DEMO_SITE).toBe(false);
+    expect(SHOW_DEMO_LOGIN).toBe(process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_SHOW_DEMO_LOGIN === 'true');
+  });
+});

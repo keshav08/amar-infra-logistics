@@ -7,7 +7,7 @@ import { dbStore } from '@/lib/db-store';
 import { CORE_MATERIAL_CATEGORIES } from '@/lib/access-scope';
 import { playChime } from '@/lib/utils';
 import { ThemeToggleButton } from '@/components/common/ThemeToggleButton';
-import { SHOW_DEMO_LOGIN } from '@/lib/demo-login';
+import { DEMO_PIN, IS_DEMO_SITE, SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import { apiFetch } from '@/lib/api-client';
 import {
@@ -82,7 +82,7 @@ export function LoginModal({ variant }: LoginModalProps) {
   const [name, setName] = useState(SHOW_DEMO_LOGIN ? 'Karan' : '');
   const [phone, setPhone] = useState(SHOW_DEMO_LOGIN ? '9876543210' : '');
   const [selectedRole, setSelectedRole] = useState<UserRole>('director');
-  const [pinDigits, setPinDigits] = useState<string[]>(SHOW_DEMO_LOGIN ? ['1', '2', '3', '4'] : ['', '', '', '']);
+  const [pinDigits, setPinDigits] = useState<string[]>(SHOW_DEMO_LOGIN ? DEMO_PIN.split('') : ['', '', '', '']);
   const [showPin, setShowPin] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -187,7 +187,7 @@ export function LoginModal({ variant }: LoginModalProps) {
     setName(u.name);
     setPhone(u.phone.replace(/\D/g, '').slice(-10));
     setSelectedRole(u.role);
-    setPinDigits(['1', '2', '3', '4']);
+    setPinDigits(DEMO_PIN.split(''));
     setAssignedSiteIds(
       u.assigned_site_ids?.length
         ? u.assigned_site_ids
@@ -768,8 +768,13 @@ export function LoginModal({ variant }: LoginModalProps) {
         <div className="pt-3 border-t border-line">
           <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
-            <span>Quick Fill Approved Account (PIN: 1234)</span>
+            <span>Quick Fill Approved Account (PIN: {DEMO_PIN})</span>
           </div>
+          {IS_DEMO_SITE && (
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
+              Demo site with dummy data. Changes here never reach the live system.
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {demoUsers.map((u) => (
               <button

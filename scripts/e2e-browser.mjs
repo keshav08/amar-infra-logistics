@@ -52,7 +52,13 @@ const chrome = spawn(CHROME_PATH, [
   '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
   `--user-data-dir=${fs.mkdtempSync(path.join(os.tmpdir(), 'siteprocure-e2e-chrome-'))}`, 'about:blank',
 ], { stdio: 'ignore' });
-let ver; for (let i = 0; i < 40 && !ver; i++) { try { ver = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json(); } catch { await sleep(250); } }
+let ver; for (let i = 0; i < 120 && !ver; i++) { try { ver = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json(); } catch { await sleep(250); } }
+if (!ver) {
+  // Leave nothing running behind, or the next run would talk to this run's server
+  chrome.kill(); app.kill(); dbServer.close();
+  console.error('Chrome did not start within 30 seconds.');
+  process.exit(1);
+}
 const ws = new WebSocket(ver.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r, { once: true }));
 let seq = 0; const pending = new Map(); const pageErrors = [];
