@@ -116,6 +116,8 @@ const AuditLogDrawer = dynamic(
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
+import { notificationTab } from '@/lib/notification-links';
+import type { AppNotification } from '@/context/RealtimeContext';
 import { getTabBadges } from '@/lib/badges';
 import { canDispatchChallan } from '@/lib/access-scope';
 import { initFirebaseBrowser } from '@/lib/firebase';
@@ -382,6 +384,19 @@ function AppContent() {
     setHighlightedPOId(poId);
   };
 
+  const handleOpenNotification = (notification: AppNotification) => {
+    const tab = notificationTab(notification, currentUser.role);
+    if (tab === 'pos' && notification.entityId) {
+      handleNavigateToPO(notification.entityId);
+      return;
+    }
+    navigateToTab(tab);
+    setIsCreatingRequirement(false);
+    setIsCreatingPO(false);
+    setIsCreatingGRN(false);
+    setIsCreatingChallan(false);
+  };
+
   const handleOpenAdvanceModal = (req?: SiteRequirement) => {
     setAdvanceModalReq(req || null);
     setIsAdvanceModalOpen(true);
@@ -426,7 +441,11 @@ function AppContent() {
   return (
     <div className="min-h-screen overflow-x-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       {/* Top Navigation */}
-      <Navbar onOpenAdmin={() => setShowAdminModal(true)} onOpenSearch={() => setIsSearchOpen(true)} />
+      <Navbar
+        onOpenAdmin={() => setShowAdminModal(true)}
+        onOpenSearch={() => setIsSearchOpen(true)}
+        onOpenNotification={handleOpenNotification}
+      />
 
       {/* Offline Alert Banner */}
       {!isOnline && (
@@ -475,6 +494,7 @@ function AppContent() {
             onNavigateTab={navigateToTab}
             onOpenRequirementPopup={openPopupForRequirement}
             onOpenPaymentPopup={openPopupForPayment}
+            onNavigateToPO={handleNavigateToPO}
           />
         )}
 

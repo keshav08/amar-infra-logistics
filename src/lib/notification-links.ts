@@ -1,0 +1,30 @@
+import type { ActiveTab } from '@/components/layout/BottomNav';
+import type { NotificationType, UserRole } from '@/types';
+
+/** The tab a notification opens when tapped: where its reader acts on it next. */
+export function notificationTab(
+  notification: { type: NotificationType; title: string },
+  role: UserRole
+): ActiveTab {
+  switch (notification.type) {
+    case 'NEW_REQUIREMENT':
+    case 'REQUIREMENT_APPROVED':
+    case 'REQUIREMENT_QUERY':
+    case 'REQUIREMENT_REJECTED':
+      return 'requirements';
+    case 'PO_SUBMITTED':
+    case 'PO_APPROVED':
+    case 'PO_ISSUED':
+      return 'pos';
+    case 'GRN_CREATED':
+      // The Site Engineer receives a dispatched challan on the GRN tab; the purchase team follows challans up
+      return role === 'site_engineer' ? 'grn' : 'challan';
+    case 'INVOICE_LOGGED':
+    case 'PAYMENT_DUE':
+    case 'PAYMENT_APPROVED':
+    case 'PAYMENT_PAID':
+      return 'payments';
+    case 'NEW_SITE_PROPOSAL':
+      return notification.title.startsWith('New Account Approval') ? 'users' : 'dashboard';
+  }
+}

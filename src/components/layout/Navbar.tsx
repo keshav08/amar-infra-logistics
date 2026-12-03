@@ -4,7 +4,7 @@ import React, { useState, useSyncExternalStore, useRef, useEffect } from 'react'
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
-import { useRealtime } from '@/context/RealtimeContext';
+import { useRealtime, type AppNotification } from '@/context/RealtimeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { apiFetch } from '@/lib/api-client';
 import { PeriodFilterControl } from '@/components/common/PeriodFilterControl';
@@ -28,9 +28,11 @@ import { formatDateTime, getInitials } from '@/lib/utils';
 interface NavbarProps {
   onOpenAdmin: () => void;
   onOpenSearch?: () => void;
+  /** Opens the screen a tapped notification is about. */
+  onOpenNotification?: (notification: AppNotification) => void;
 }
 
-export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
+export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: NavbarProps) {
   const { currentUser, logout, setIsLoginModalOpen, updateProfile } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
@@ -302,6 +304,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch }: NavbarProps) {
                         key={notif.id}
                         onClick={() => {
                           markAsRead(notif.id);
+                          if (onOpenNotification) {
+                            setActiveMenu(null);
+                            onOpenNotification(notif);
+                          }
                         }}
                         className={`p-2.5 rounded-xl transition-all cursor-pointer ${
                           notif.read ? 'bg-transparent opacity-75' : 'bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800/80 border-l-2 border-amber-500'

@@ -71,6 +71,23 @@ import { isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope'
 import { todayDateKey } from './utils';
 import { renameLegacySiteNames } from './legacy-site-names';
 
+const DEVICE_TAG_KEY = 'siteprocure_device_tag';
+
+/**
+ * Next number in a record series such as REQ-2026-028: one past the highest number this device has seen (never
+ * below `floor`), followed by this device's tag, e.g. REQ-2026-028-K7. Two devices that have not yet synced each
+ * other's records pick the same number, so the tag keeps their records from overwriting each other in Neon.
+ */
+export function nextRecordNumber(prefix: string, existingIds: string[], width: number, floor: number, deviceTag: string): string {
+  let highest = floor - 1;
+  for (const id of existingIds) {
+    if (!id?.startsWith(prefix)) continue;
+    const n = parseInt(id.slice(prefix.length), 10);
+    if (Number.isFinite(n) && n > highest) highest = n;
+  }
+  return `${prefix}${String(highest + 1).padStart(width, '0')}-${deviceTag}`;
+}
+
 function normaliseName(name: string): string {
   return name.toLowerCase().replace(/\b(sir|ji)\b/g, '').replace(/[^a-z0-9]/g, '');
 }
@@ -144,6 +161,14 @@ class DatabaseStore {
   private enableRemoteSync: boolean = false;
   private syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   private lastHydratedAt: string | null = null;
+  /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
+  private syncedJson: Record<string, Map<string, string>> = {};
+  /**
+   * False once /api/neon/sync answers with something other than the API's JSON. The static Firebase site has no
+   * API: its catch-all rewrite answers every path, POST included, with the app page and a 200.
+   */
+  private syncApiAvailable = true;
+  private cachedDeviceTag: string | null = null;
 
   constructor() {
     this.init();
@@ -334,41 +359,114 @@ class DatabaseStore {
     if (typeof window === 'undefined' || !navigator.onLine || !Array.isArray(data) || data.length === 0) {
       return false;
     }
+    const synced = (this.syncedJson[collectionKey] ??= new Map());
+    const changed = (data as Array<{ id?: string }>)
+      .filter((record) => record?.id)
+      .map((record) => ({ record, json: JSON.stringify(record) }))
+      .filter(({ record, json }) => synced.get(String(record.id)) !== json);
+    if (changed.length === 0) return true;
+
+    const records = changed.map(({ record }) => record);
+    const saved = (await this.pushViaApi(collectionKey, records)) || (await this.pushDirectToNeon(collectionKey, records));
+    if (saved) {
+      changed.forEach(({ record, json }) => synced.set(String(record.id), json));
+    }
+    return saved;
+  }
+
+  /** Saves through the API route; true only when the API itself confirms the save. */
+  private async pushViaApi(collectionKey: string, records: Array<{ id?: string }>): Promise<boolean> {
+    if (!this.syncApiAvailable) return false;
     try {
       const chunkSize = 100;
-      for (let i = 0; i < data.length; i += chunkSize) {
-        const items = data.slice(i, i + chunkSize).map((record) => ({
-          collection: collectionKey,
-          record,
-        }));
+      for (let i = 0; i < records.length; i += chunkSize) {
+        const items = records.slice(i, i + chunkSize).map((record) => ({ collection: collectionKey, record }));
         const res = await apiFetch('/api/neon/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items }),
         });
-        if (!res.ok) {
-          if (isDirectNeonConfigured()) {
-            return upsertEntitiesDirectToNeon(
-              collectionKey,
-              data as Array<{ id?: string; site_id?: string; [key: string]: unknown }>
-            );
-          }
+        let body: { success?: boolean } | null = null;
+        try {
+          body = await res.json();
+        } catch {
+          // Not the API (an HTML page from a static host): stop trying it this session
+          this.syncApiAvailable = false;
           return false;
         }
+        if (!res.ok || body?.success !== true) return false;
       }
       return true;
     } catch {
-      if (isDirectNeonConfigured()) {
-        try {
-          return await upsertEntitiesDirectToNeon(
-            collectionKey,
-            data as Array<{ id?: string; site_id?: string; [key: string]: unknown }>
-          );
-        } catch {
-          return false;
-        }
-      }
       return false;
+    }
+  }
+
+  private async pushDirectToNeon(collectionKey: string, records: Array<{ id?: string }>): Promise<boolean> {
+    if (!isDirectNeonConfigured()) return false;
+    try {
+      return await upsertEntitiesDirectToNeon(
+        collectionKey,
+        records as Array<{ id?: string; site_id?: string; [key: string]: unknown }>
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Two characters kept on this device for good, added to the record numbers it creates. */
+  private deviceTag(): string {
+    if (this.cachedDeviceTag) return this.cachedDeviceTag;
+    let tag: string | null = null;
+    try {
+      tag = localStorage.getItem(DEVICE_TAG_KEY);
+    } catch {
+      // no storage: a tag for this session only
+    }
+    if (!tag || !/^[A-Z0-9]{2}$/.test(tag)) {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I, so it reads back unambiguously
+      tag = Array.from({ length: 2 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+      try {
+        localStorage.setItem(DEVICE_TAG_KEY, tag);
+      } catch {
+        // ignore
+      }
+    }
+    this.cachedDeviceTag = tag;
+    return tag;
+  }
+
+  /** Every synced collection with its records on this device. */
+  private syncedCollections(): Array<[string, unknown[]]> {
+    return [
+      [STORAGE_KEYS.SITES, this.sites],
+      [STORAGE_KEYS.ITEMS, this.items],
+      [STORAGE_KEYS.VENDORS, this.vendors],
+      [STORAGE_KEYS.REQUIREMENTS, this.requirements],
+      [STORAGE_KEYS.POS, this.pos],
+      [STORAGE_KEYS.GRNS, this.grns],
+      [STORAGE_KEYS.CHALLANS, this.challans],
+      [STORAGE_KEYS.INVOICES, this.invoices],
+      [STORAGE_KEYS.PAYMENTS, this.payments],
+      [STORAGE_KEYS.ADVANCE, this.advancePayments],
+      [STORAGE_KEYS.STOCK, this.stockLedger],
+      [STORAGE_KEYS.DIESEL, this.dieselLogs],
+      [STORAGE_KEYS.AUDIT, this.auditLogs],
+      [STORAGE_KEYS.RETURNS, this.purchaseReturns],
+      [STORAGE_KEYS.REVISIONS, this.poRevisions],
+      [STORAGE_KEYS.USERS, this.users],
+      [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
+      [STORAGE_KEYS.NOTIFICATIONS, this.notifications],
+    ];
+  }
+
+  /**
+   * Uploads whatever this device holds that Neon does not have, or has an older copy of: records created while
+   * saving was failing, or offline. Runs after the first full download, when Neon's copy of everything is known.
+   */
+  private async uploadUnsyncedRecords(): Promise<void> {
+    for (const [key, records] of this.syncedCollections()) {
+      await this.pushCollectionToNeon(key, records);
     }
   }
 
@@ -381,16 +479,23 @@ class DatabaseStore {
         latestUpdatedAt?: string;
       } | null = null;
 
-      try {
-        const url = this.lastHydratedAt
-          ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
-          : '/api/neon/sync';
-        const res = await apiFetch(url, { cache: 'no-store' });
-        if (res.ok) {
-          json = await res.json();
+      const isFullDownload = !this.lastHydratedAt;
+      if (this.syncApiAvailable) {
+        try {
+          const url = this.lastHydratedAt
+            ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
+            : '/api/neon/sync';
+          const res = await apiFetch(url, { cache: 'no-store' });
+          if (res.ok) {
+            try {
+              json = await res.json();
+            } catch {
+              this.syncApiAvailable = false; // a static host's page, not the API
+            }
+          }
+        } catch {
+          // Fallback to direct Neon browser client if configured
         }
-      } catch {
-        // Fallback to direct Neon browser client if configured
       }
 
       if (!json?.success && isDirectNeonConfigured()) {
@@ -411,7 +516,15 @@ class DatabaseStore {
       }
 
       const collections = json.collections as Record<string, Array<{ id: string }>>;
-      if (Object.keys(collections).length === 0) return true;
+      // Neon's copy of each downloaded record: a local record equal to it has nothing to upload
+      for (const [key, remoteRecords] of Object.entries(collections)) {
+        const synced = (this.syncedJson[key] ??= new Map());
+        remoteRecords.forEach((record) => record?.id && synced.set(String(record.id), JSON.stringify(record)));
+      }
+      if (Object.keys(collections).length === 0) {
+        if (isFullDownload) await this.uploadUnsyncedRecords();
+        return true;
+      }
 
       const mergeById = <T extends { id: string; updated_at?: string; deleted_at?: string }>(
         local: T[],
@@ -515,6 +628,7 @@ class DatabaseStore {
       }
 
       this.notify();
+      if (isFullDownload && this.enableRemoteSync) await this.uploadUnsyncedRecords();
       return true;
     } catch {
       return false;
@@ -608,6 +722,22 @@ class DatabaseStore {
     return this.notifications;
   }
 
+  /**
+   * Who a notice for a material's Purchase Head is addressed to: that head by name when they have an approved
+   * account, otherwise every Purchase Head, so a notice for a head who is not using the app yet still reaches
+   * someone who can act on it.
+   */
+  private headTargetNames(headName: string | undefined): string[] | undefined {
+    if (!headName) return undefined;
+    const key = normaliseName(headName);
+    const hasAccount = this.users.some((u) => {
+      if (u.role !== 'purchase_head' || (u.account_status || 'Approved') !== 'Approved') return false;
+      const name = normaliseName(u.name);
+      return Boolean(key && name && (name.includes(key) || key.includes(name)));
+    });
+    return hasAccount ? [headName] : undefined;
+  }
+
   /** Ids of the approved Purchase Associates working under a head; undefined when none are assigned (notify all). */
   private associateIdsFor(headName: string | undefined): string[] | undefined {
     if (!headName) return undefined;
@@ -646,7 +776,7 @@ class DatabaseStore {
     note: { type: NotificationType; title: string; message: string; data: unknown },
     headName: string | undefined
   ): void {
-    this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: headName ? [headName] : undefined });
+    this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
     this.broadcastNotification({ ...note, targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) });
   }
 
@@ -862,9 +992,7 @@ class DatabaseStore {
     reqData: Omit<SiteRequirement, 'id' | 'created_at' | 'updated_at'>,
     actorRole: UserRole = 'site_engineer'
   ): SiteRequirement {
-    const count = this.requirements.length + 1;
-    const padded = String(count).padStart(3, '0');
-    const id = `REQ-2026-${padded}`;
+    const id = nextRecordNumber('REQ-2026-', this.requirements.map((r) => r.id), 3, this.requirements.length + 1, this.deviceTag());
 
     const now = new Date().toISOString();
     const resolvedStatus: RequirementStatus =
@@ -913,7 +1041,7 @@ class DatabaseStore {
             : `${newReq.requested_by_name} raised request at ${newReq.site_name} (Ready for PO)`,
         data: newReq,
         targetRoles: ['purchase_head'],
-        targetNames: respectiveHead ? [respectiveHead] : undefined,
+        targetNames: this.headTargetNames(respectiveHead),
       });
       if (newReq.status === 'Approved') {
         // Raised already approved: the associates who raise the PO need to know straight away.
@@ -1013,7 +1141,7 @@ class DatabaseStore {
         }. Ready for PO creation.`,
         data: req,
         targetRoles: ['purchaser'],
-        targetUserIds: this.associateIdsFor(actorName),
+        targetUserIds: this.associateIdsFor(this.getResponsiblePurchaseHead(req.item_category) ?? actorName),
       });
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
@@ -1059,7 +1187,7 @@ class DatabaseStore {
   }
 
   public createAdvancePayment(data: Omit<AdvancePaymentRecord, 'id' | 'created_at'>): AdvancePaymentRecord {
-    const id = `ADV-2026-${String(this.advancePayments.length + 1).padStart(3, '0')}`;
+    const id = nextRecordNumber('ADV-2026-', this.advancePayments.map((a) => a.id), 3, this.advancePayments.length + 1, this.deviceTag());
     const newAdv: AdvancePaymentRecord = {
       id,
       ...data,
@@ -1130,8 +1258,7 @@ class DatabaseStore {
       }
     }
 
-    const count = this.pos.length + 42;
-    const poNumber = `PO-2026-${String(count).padStart(4, '0')}`;
+    const poNumber = nextRecordNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42, this.deviceTag());
     const id = poNumber;
 
     const newPO: PurchaseOrder = {
@@ -1152,6 +1279,7 @@ class DatabaseStore {
       const req = this.requirements.find((r) => r.id === newPO.requirement_id);
       if (req) {
         req.po_id = id;
+        req.updated_at = newPO.created_at;
         this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
       }
 
@@ -1214,10 +1342,23 @@ class DatabaseStore {
         message,
         data: newPO,
         targetRoles: ['purchase_head'],
-        targetNames: headName ? [headName] : undefined,
+        targetNames: this.headTargetNames(headName),
       });
     } else {
       this.notifyPOIssued(newPO);
+      if (creatorRole !== 'purchase_head') {
+        // The Purchase Head approved the requirement; tell them their associate has ordered it.
+        this.broadcastNotification({
+          type: 'PO_ISSUED',
+          title: `PO issued: ${poNumber}`,
+          message: `${creatorName} issued ${poNumber} to ${newPO.vendor_name} (${amount}) for ${newPO.site_name}${
+            newPO.requirement_id ? `, against ${newPO.requirement_id}` : ''
+          }.`,
+          data: newPO,
+          targetRoles: ['purchase_head'],
+          targetNames: this.headTargetNames(this.purchaseHeadForPO(newPO)),
+        });
+      }
     }
 
     this.notify();
@@ -1363,8 +1504,7 @@ class DatabaseStore {
     actorName: string = 'Ramesh Mohanty',
     actorRole: UserRole = 'site_engineer'
   ): GoodsReceiptNote {
-    const count = this.grns.length + 105;
-    const id = `GRN-2026-${String(count).padStart(4, '0')}`;
+    const id = nextRecordNumber('GRN-2026-', this.grns.map((g) => g.id), 4, this.grns.length + 105, this.deviceTag());
 
     const newGRN: GoodsReceiptNote = {
       id,
@@ -1418,8 +1558,7 @@ class DatabaseStore {
       const netPayable = lotValue - advanceApplied;
       const vendor = this.vendors.find((v) => v.id === po.vendor_id);
 
-      const payCount = this.payments.length + 89;
-      const payId = `PAY-2026-${String(payCount).padStart(4, '0')}`;
+      const payId = nextRecordNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89, this.deviceTag());
       const newPayment: PaymentRecord = {
         id: payId,
         po_id: po.id,
@@ -1592,9 +1731,25 @@ class DatabaseStore {
       actor_role: 'purchaser',
       comment: `Disbursed ₹${amount.toLocaleString('en-IN')} via ${mode} (UTR: ${utr}). Remaining: ₹${payment.balance_outstanding.toLocaleString('en-IN')}`,
     });
+    this.notifyPaymentPaid(payment, amount, paidBy);
 
     this.notify();
     return payment;
+  }
+
+  /** Tells the Director and the purchase team for the material that money has gone to the vendor. */
+  private notifyPaymentPaid(payment: PaymentRecord, amount: number, paidBy: string): void {
+    const po = this.pos.find((p) => p.id === payment.po_id);
+    const note = {
+      type: 'PAYMENT_PAID' as const,
+      title: `${payment.status === 'Partially Paid' ? 'Part payment' : 'Payment'} made: ${payment.po_number}`,
+      message: `${paidBy} paid ₹${amount.toLocaleString('en-IN')} to ${payment.vendor_name}${
+        payment.utr_number ? ` (UTR ${payment.utr_number})` : ''
+      }.`,
+      data: payment,
+    };
+    this.broadcastNotification({ ...note, targetRoles: ['director'] });
+    this.notifyPurchaseTeam(note, po ? this.purchaseHeadForPO(po) : undefined);
   }
 
   public recordPaymentDone(
@@ -1641,6 +1796,7 @@ class DatabaseStore {
       actor_role: 'purchaser',
       comment: `Payment of ₹${details.amountPaid.toLocaleString('en-IN')} completed via ${details.mode} (UTR: ${details.utr})`,
     });
+    this.notifyPaymentPaid(payment, details.amountPaid, details.paidBy);
 
     this.notify();
     return payment;
@@ -1818,7 +1974,7 @@ class DatabaseStore {
       message,
       data: challan,
       targetRoles: ['purchase_head'],
-      targetNames: headName ? [headName] : undefined,
+      targetNames: this.headTargetNames(headName),
     });
     this.broadcastNotification({
       type: 'GRN_CREATED',
@@ -1968,7 +2124,7 @@ class DatabaseStore {
       message: receivedMessage,
       data: challan,
       targetRoles: ['purchase_head'],
-      targetNames: headName ? [headName] : undefined,
+      targetNames: this.headTargetNames(headName),
     });
     this.broadcastNotification({
       type: 'GRN_CREATED',
@@ -2020,6 +2176,15 @@ class DatabaseStore {
       actor_name: actorName,
       actor_role: actorRole,
       comment: `Vendor Invoice ${entry.invoice_number} uploaded for ₹${entry.amount.toLocaleString('en-IN')}`,
+    });
+
+    // The Director approves payments, and the bill is what the payment is checked against.
+    this.broadcastNotification({
+      type: 'INVOICE_LOGGED',
+      title: `Invoice logged: ${newInvoice.invoice_number}`,
+      message: `${newInvoice.vendor_name} billed ₹${newInvoice.amount.toLocaleString('en-IN')} on ${newInvoice.po_number} (${newInvoice.site_name}), logged by ${actorName}.`,
+      data: newInvoice,
+      targetRoles: ['director'],
     });
 
     this.notify();
@@ -2493,7 +2658,7 @@ class DatabaseStore {
         this.broadcastNotification({
           ...accountNote,
           targetRoles: ['purchase_head'],
-          targetNames: newUser.reports_to_head_name ? [newUser.reports_to_head_name] : undefined,
+          targetNames: this.headTargetNames(newUser.reports_to_head_name),
         });
       }
     }

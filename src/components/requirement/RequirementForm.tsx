@@ -159,6 +159,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Most sites send a photo of the handwritten slip, so that is where the form opens.
   const [inputMode, setInputMode] = useState<InputMode>('photo');
+  // Site Engineers raise a requirement with the material type and a photo of the slip, nothing typed: typing
+  // mistakes on site sent requirements to the wrong Purchase Head. Other roles keep the Indent Sheet.
+  const photoOnly = currentUser.role === 'site_engineer';
   // Decides which Purchase Head the requirement goes to, including slip-photo and voice requirements that have no typed lines.
   const [materialType, setMaterialType] = useState<string>('');
 
@@ -561,13 +564,18 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     setErrorMsg('');
 
     const hasPhoto = Boolean(mediaUrl);
-    const populatedItems = lineItems.filter(
-      (it) => it.item_name.trim().length > 0 && it.quantity > 0
-    );
+    const populatedItems = photoOnly
+      ? []
+      : lineItems.filter((it) => it.item_name.trim().length > 0 && it.quantity > 0);
     const effectiveItems = hasPhoto ? populatedItems : lineItems;
 
     if (!materialType) {
       setErrorMsg('Please select the material type.');
+      return;
+    }
+
+    if (photoOnly && !hasPhoto) {
+      setErrorMsg('Please attach a photo of the requirement slip.');
       return;
     }
 
@@ -689,7 +697,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         unit: it.unit,
         specs_or_description: it.specs_or_description,
       })),
-      input_mode: inputMode,
+      input_mode: photoOnly ? 'photo' : inputMode,
       steel_details: aggregatedSteel,
       item_details: primaryNonSteel
         ? {
@@ -1061,7 +1069,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
           </div>
         )}
 
-        {/* WORKSPACE MODE TABS (Slip Photo / Indent Sheet / Voice Note) */}
+        {/* WORKSPACE MODE TABS (Slip Photo / Indent Sheet / Voice Note); Site Engineers only attach the slip */}
+        {!photoOnly && (
         <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
           <button
             type="button"
@@ -1102,9 +1111,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             <span>Voice Note {voiceTranscript ? '✓' : ''}</span>
           </button>
         </div>
+        )}
 
         {/* WORKSPACE VIEW: TABULAR INDENT SHEET */}
-        {inputMode === 'typed' && (
+        {!photoOnly && inputMode === 'typed' && (
         <div className="space-y-3 pt-1">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
             <div className="flex items-center gap-2">
@@ -1361,16 +1371,18 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         )}
 
         {/* WORKSPACE VIEW: PHOTO SLIP CAPTURE & UPLOAD */}
-        {inputMode === 'photo' && (
+        {(photoOnly || inputMode === 'photo') && (
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3 animate-in fade-in duration-200">
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                   <Camera className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                  <span>Physical Site Slip / Handwritten Indent Photo</span>
+                  <span>Physical Site Slip / Handwritten Indent Photo{photoOnly ? ' *' : ''}</span>
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {t('photo_hint')} Table entry is optional when a slip photo is uploaded.
+                  {photoOnly
+                    ? 'Photograph the requirement slip. The material type above decides which Purchase Head receives it.'
+                    : `${t('photo_hint')} Table entry is optional when a slip photo is uploaded.`}
                 </p>
               </div>
               {mediaUrl && (
@@ -1423,7 +1435,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         )}
 
         {/* WORKSPACE VIEW: VOICE RECORDING NOTE */}
-        {inputMode === 'voice' && (
+        {!photoOnly && inputMode === 'voice' && (
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3 animate-in fade-in duration-200">
             <div className="flex items-center justify-between">
               <div>
@@ -1502,7 +1514,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <>
                 <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
                 <span>
-                  {mediaUrl && !lineItems.some((it) => it.quantity > 0)
+                  {photoOnly
+                    ? 'Submit Requirement →'
+                    : mediaUrl && !lineItems.some((it) => it.quantity > 0)
                     ? 'Submit Requirement with Slip Photo →'
                     : `Submit Requisition Package (${lineItems.length} ${lineItems.length === 1 ? 'Line' : 'Lines'}) →`}
                 </span>

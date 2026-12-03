@@ -571,9 +571,12 @@ export type NotificationType =
   | 'REQUIREMENT_REJECTED'
   | 'PO_SUBMITTED'
   | 'PO_APPROVED'
+  | 'PO_ISSUED'
   | 'GRN_CREATED'
+  | 'INVOICE_LOGGED'
   | 'PAYMENT_DUE'
   | 'PAYMENT_APPROVED'
+  | 'PAYMENT_PAID'
   | 'NEW_SITE_PROPOSAL';
 
 /**

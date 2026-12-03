@@ -40,6 +40,7 @@ import {
   ShieldCheck,
   Download,
   AlertTriangle,
+  ListChecks,
 } from 'lucide-react';
 
 const OwnerAnalyticsCharts = dynamic(
@@ -48,6 +49,10 @@ const OwnerAnalyticsCharts = dynamic(
 );
 const OwnerCreditorsTab = dynamic(
   () => import('./OwnerCreditorsTab').then((m) => m.OwnerCreditorsTab),
+  { ssr: false }
+);
+const OwnerPurchasesTab = dynamic(
+  () => import('./OwnerPurchasesTab').then((m) => m.OwnerPurchasesTab),
   { ssr: false }
 );
 const PendingApprovalsWidget = dynamic(
@@ -62,6 +67,8 @@ interface OwnerDashboardProps {
   onNavigateTab: (tab: ActiveTab) => void;
   onOpenRequirementPopup: (req: SiteRequirement) => void;
   onOpenPaymentPopup: (pay: PaymentRecord) => void;
+  /** Opens a PO on the POs tab (for purchases raised without a requirement). */
+  onNavigateToPO?: (poId: string) => void;
 }
 
 export function OwnerDashboard({
@@ -71,6 +78,7 @@ export function OwnerDashboard({
   onNavigateTab,
   onOpenRequirementPopup: _onOpenRequirementPopup,
   onOpenPaymentPopup: _onOpenPaymentPopup,
+  onNavigateToPO,
 }: OwnerDashboardProps) {
   const { t } = useLanguage();
   const { theme } = useTheme();
@@ -83,8 +91,8 @@ export function OwnerDashboard({
     return dbStore.subscribe(() => setTick((v) => v + 1));
   }, []);
 
-  // Three primary reorganized tabs: 'sites' | 'materials' | 'creditors'
-  const [activeTab, setActiveTab] = useState<'sites' | 'materials' | 'creditors'>('sites');
+  // Primary tabs: site-wise, material-wise, every purchase with its trail, and creditors
+  const [activeTab, setActiveTab] = useState<'sites' | 'materials' | 'purchases' | 'creditors'>('sites');
 
   // Fast Search, Sorting & View Controls for Sites and Materials
   const [siteSearchQuery, setSiteSearchQuery] = useState<string>('');
@@ -513,7 +521,7 @@ export function OwnerDashboard({
       <div
         role="tablist"
         aria-label="Executive dashboard sections"
-        className="flex items-center gap-2 border-b border-line pb-1"
+        className="flex items-center gap-2 border-b border-line pb-1 overflow-x-auto scrollbar-none"
       >
         <button
           type="button"
@@ -556,6 +564,27 @@ export function OwnerDashboard({
           <Package className="w-4 h-4" />
           <span>{t('tab_material_wise')}</span>
           {activeTab === 'materials' && (
+            <motion.div
+              layoutId="dashboardTabIndicator"
+              className="absolute bottom-0 left-0 right-0 h-0.5 bg-teal-600 dark:bg-teal-400"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'purchases'}
+          onClick={() => setActiveTab('purchases')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 relative whitespace-nowrap ${
+            activeTab === 'purchases'
+              ? 'text-teal-700 dark:text-teal-300 bg-teal-500/10'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <ListChecks className="w-4 h-4" />
+          <span>All purchases</span>
+          {activeTab === 'purchases' && (
             <motion.div
               layoutId="dashboardTabIndicator"
               className="absolute bottom-0 left-0 right-0 h-0.5 bg-teal-600 dark:bg-teal-400"
@@ -1581,6 +1610,15 @@ export function OwnerDashboard({
             </motion.div>
           )}
         </div>
+      )}
+
+      {activeTab === 'purchases' && (
+        <OwnerPurchasesTab
+          isDateInRange={isDateInRange}
+          presetLabel={presetLabel}
+          onNavigateTab={onNavigateTab}
+          onNavigateToPO={onNavigateToPO}
+        />
       )}
 
       {/* ======================================================== */}
