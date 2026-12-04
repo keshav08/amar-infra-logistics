@@ -22,6 +22,7 @@ import {
   HardHat,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { requirementQuantityText } from '@/lib/requirement-quantity';
 
 interface DirectorApprovalPopupProps {
   item: SiteRequirement | PaymentRecord | null;
@@ -324,7 +325,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-slate-400">{t('quantity')}:</span>
                       <span className="font-bold text-amber-400 text-sm">
-                        {req.item_details?.quantity} {req.item_details?.unit}
+                        {requirementQuantityText(req)}
                       </span>
                     </div>
                     {req.item_details?.description && (

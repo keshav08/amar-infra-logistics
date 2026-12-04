@@ -17,6 +17,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import confetti from 'canvas-confetti';
+import { requirementQuantityText } from '@/lib/requirement-quantity';
 import {
   X,
   CheckCircle2,
@@ -228,8 +229,8 @@ export function RequirementLifecycleModal({
     },
     {
       id: 2,
-      title: 'Director Desk',
-      subtitle: 'Executive Sign-Off',
+      title: 'Approval',
+      subtitle: 'Purchase Head Sign-Off',
       icon: ShieldCheck,
       status: isApproved ? 'complete' : isRejected ? 'failed' : 'current',
       badge: isApproved ? 'Approved' : isRejected ? 'Rejected' : 'Pending Review',
@@ -423,7 +424,7 @@ export function RequirementLifecycleModal({
     setHighlightedStage(stageId);
     setTimeout(() => setHighlightedStage(null), 3500);
 
-    // If Director Desk is clicked, open the Director Executive Desk panel!
+    // Clicking the approval stage opens the approval panel
     if (stageId === 2 && openDesk) {
       setShowDirectorModal(true);
     }
@@ -669,7 +670,7 @@ export function RequirementLifecycleModal({
                     <div className="flex justify-between text-xs">
                       <span>{activeReq.item_details?.item_name || activeReq.item_category}</span>
                       <span className="font-bold text-teal-600">
-                        {activeReq.item_details?.quantity} {activeReq.item_details?.unit}
+                        {requirementQuantityText(activeReq)}
                       </span>
                     </div>
                   )}
@@ -780,7 +781,7 @@ export function RequirementLifecycleModal({
                 </div>
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
-                    <span>Stage 2: Director Governance &amp; Decision</span>
+                    <span>Stage 2: Approval &amp; Decision</span>
                     <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[2] ? 'Collapse' : 'Inspect Decision'})
                     </span>
@@ -798,7 +799,7 @@ export function RequirementLifecycleModal({
                   className="px-2.5 py-1 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs active:scale-95"
                 >
                   <Crown className="w-3.5 h-3.5 text-amber-500" />
-                  <span>{isApproved ? 'View Sanction Memorandum' : 'Open Director Desk'}</span>
+                  <span>{isApproved ? 'View Sanction Memorandum' : 'Open Approval'}</span>
                 </button>
 
                 <span
@@ -1767,7 +1768,7 @@ export function RequirementLifecycleModal({
                       ? 'Executive Material Sanction Memorandum'
                       : isRejected
                       ? 'Requisition Rejection Notice'
-                      : 'Director Executive Governance Desk'}
+                      : 'Requirement Approval'}
                   </h3>
                 </div>
               </div>
@@ -1827,7 +1828,7 @@ export function RequirementLifecycleModal({
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
                         <span className="text-xs text-slate-400 uppercase font-bold block">Sanctioned By</span>
                         <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                          {activeReq.reviewed_by || 'Director CBR'}
+                          {activeReq.reviewed_by || '—'}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
@@ -1895,7 +1896,7 @@ export function RequirementLifecycleModal({
                               <tr>
                                 <td className="p-2">{activeReq.item_details?.item_name || activeReq.item_category}</td>
                                 <td className="p-2 text-right font-mono font-bold text-teal-600">
-                                  {activeReq.item_details?.quantity} {activeReq.item_details?.unit}
+                                  {requirementQuantityText(activeReq)}
                                 </td>
                               </tr>
                             )}

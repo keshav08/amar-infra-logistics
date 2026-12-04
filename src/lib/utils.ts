@@ -71,6 +71,12 @@ export function todayDateKey(): string {
   return toLocalDateKey(new Date().toISOString());
 }
 
+/** The calendar day (YYYY-MM-DD) `days` from today, in local time. */
+export function dateKeyDaysFromToday(days: number, now: Date = new Date()): string {
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  return toLocalDateKey(date.toISOString());
+}
+
 // Date formatter
 export function formatDate(dateString?: string): string {
   if (!dateString) return '-';

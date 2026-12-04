@@ -323,7 +323,7 @@ export function generatePaymentAdvicePDF(
 
   doc.text(`Bank UTR / Ref No: ${payment.utr_number || 'Pending Entry'}`, pageWidth / 2 + 10, y + 16);
   doc.text(`Prepared By: ${payment.paid_by || 'Store Accounts'}`, pageWidth / 2 + 10, y + 22);
-  doc.text(`Director Approval: ${payment.approved_by || 'Director CBR'}`, pageWidth / 2 + 10, y + 28);
+  doc.text(`Director Approval: ${payment.approved_by || 'Awaiting approval'}`, pageWidth / 2 + 10, y + 28);
 
   y += 56;
 

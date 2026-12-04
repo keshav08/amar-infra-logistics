@@ -16,6 +16,7 @@ import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
+import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
 
 type Rec = Record<string, unknown> & { id?: unknown };
 
@@ -94,6 +95,18 @@ export async function GET(request: Request) {
     }
 
     const collections = withFileRouteLinks(filterForRead(user, rows as ReadRow[], visibleEntityIds));
+
+    // A Site Engineer's phone sees only its own sites' records; the highest numbers used anywhere keep the numbers it
+    // gives new records (a receipt's payment, say) from repeating ones already used at other sites
+    let numbering: Record<string, number> | undefined;
+    if (user.role === 'site_engineer') {
+      const numbered = (await sql`
+        SELECT collection, record_id, payload->>'po_number' AS po_number
+        FROM public.siteprocure_entities
+        WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
+      `) as Array<{ record_id: string; po_number?: string | null }>;
+      numbering = highestRecordNumbers(numbered.flatMap((r) => [r.record_id, r.po_number]));
+    }
     const latestUpdatedAt = rows.reduce((latest, r) => {
       const iso = new Date(r.updated_at).toISOString();
       return iso > latest ? iso : latest;
@@ -104,6 +117,7 @@ export async function GET(request: Request) {
       count: Object.values(collections).reduce((n, list) => n + list.length, 0),
       collections,
       latestUpdatedAt,
+      ...(numbering ? { numbering } : {}),
       timestamp: new Date().toISOString(),
     });
   } catch (error) {

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { requirementQuantityText } from '@/lib/requirement-quantity';
 
 interface PendingApprovalsWidgetProps {
   onOpenRequirement: (req: SiteRequirement) => void;
@@ -234,11 +235,7 @@ export function PendingApprovalsWidget({
                 <span>By: {req.requested_by_name}</span>
                 <span>•</span>
                 <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                  {req.items && req.items.length > 1
-                    ? `${req.items.length} Materials Package (${req.items.map((i) => i.category).slice(0, 3).join(', ')}${req.items.length > 3 ? '...' : ''})`
-                    : req.steel_details
-                    ? `${req.steel_details.total_ton} Tons`
-                    : `${req.item_details?.quantity} ${req.item_details?.unit}`}
+                  {requirementQuantityText(req)}
                 </span>
               </div>
             </div>

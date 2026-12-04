@@ -108,6 +108,7 @@ export function fakeNeon() {
           site_id: r.payload.site_id ?? null,
           site_to_id: r.payload.site_to_id ?? null,
           site_from_id: r.payload.site_from_id ?? null,
+          po_number: r.payload.po_number ?? null,
         }));
     }
     if (q.includes('AND payload->>')) {

@@ -5,7 +5,7 @@ import { dbStore } from '@/lib/db-store';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { compressAndWatermarkImage, playChime } from '@/lib/utils';
+import { compressAndWatermarkImage, dateKeyDaysFromToday, playChime, todayDateKey } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { PriorityLevel, InputMode, SteelQuantities } from '@/types';
@@ -498,7 +498,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Priority & Date
   const [priority, setPriority] = useState<PriorityLevel>('urgent');
-  const [requiredByDate, setRequiredByDate] = useState<string>('2026-11-26');
+  // A week ahead by default: a fixed date would go stale, and the site can bring it forward for urgent material
+  const [requiredByDate, setRequiredByDate] = useState<string>(() => dateKeyDaysFromToday(7));
 
   // State
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -578,6 +579,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
     if (photoOnly && !hasPhoto) {
       setErrorMsg('Please attach a photo of the requirement slip.');
+      return;
+    }
+
+    if (!requiredByDate || requiredByDate < todayDateKey()) {
+      setErrorMsg('Pick a required-by date of today or later.');
       return;
     }
 
@@ -1061,6 +1067,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <input
                   type="date"
                   value={requiredByDate}
+                  min={todayDateKey()}
                   onChange={(e) => setRequiredByDate(e.target.value)}
                   className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
                   required

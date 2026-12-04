@@ -69,8 +69,11 @@ import { isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope'
 import { todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
+import { mergeHighestNumbers } from './record-numbers';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
+/** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
+const RECORD_NUMBERS_KEY = 'siteprocure_record_numbers';
 
 /**
  * Next number in a record series such as REQ-2026-028: one past the highest number this device has seen (never
@@ -177,6 +180,7 @@ class DatabaseStore {
   private pushQueue: Promise<unknown> = Promise.resolve();
   private signedOutListeners: Set<() => void> = new Set();
   private cachedDeviceTag: string | null = null;
+  private knownHighestNumbers: Record<string, number> | null = null;
 
   constructor() {
     this.init();
@@ -475,6 +479,35 @@ class DatabaseStore {
     }
   }
 
+  /** Highest record numbers the server has reported (it sends them to Site Engineers, who hold only their sites). */
+  private highestNumbers(): Record<string, number> {
+    if (this.knownHighestNumbers) return this.knownHighestNumbers;
+    let stored: Record<string, number> = {};
+    try {
+      stored = mergeHighestNumbers({}, JSON.parse(localStorage.getItem(RECORD_NUMBERS_KEY) || '{}'));
+    } catch {
+      // nothing stored, or no storage
+    }
+    this.knownHighestNumbers = stored;
+    return stored;
+  }
+
+  private rememberHighestNumbers(numbering: Record<string, number> | undefined) {
+    if (!numbering) return;
+    this.knownHighestNumbers = mergeHighestNumbers(this.highestNumbers(), numbering);
+    try {
+      localStorage.setItem(RECORD_NUMBERS_KEY, JSON.stringify(this.knownHighestNumbers));
+    } catch {
+      // ignore
+    }
+  }
+
+  /** The next record number: after every one on this device, and every one the server reported using. */
+  private nextNumber(prefix: string, existingIds: string[], width: number, floor: number): string {
+    const reported = this.highestNumbers()[prefix] ?? 0;
+    return nextRecordNumber(prefix, existingIds, width, Math.max(floor, reported + 1), this.deviceTag());
+  }
+
   /** Two characters kept on this device for good, added to the record numbers it creates. */
   private deviceTag(): string {
     if (this.cachedDeviceTag) return this.cachedDeviceTag;
@@ -543,6 +576,7 @@ class DatabaseStore {
         success?: boolean;
         collections?: Record<string, Array<{ id: string }>>;
         latestUpdatedAt?: string;
+        numbering?: Record<string, number>;
       } | null = null;
 
       const isFullDownload = !this.lastHydratedAt;
@@ -561,6 +595,7 @@ class DatabaseStore {
       if (json.latestUpdatedAt) {
         this.lastHydratedAt = json.latestUpdatedAt;
       }
+      this.rememberHighestNumbers(json.numbering);
 
       const collections = json.collections as Record<string, Array<{ id: string }>>;
       // Neon's copy of each downloaded record: a local record equal to it has nothing to upload
@@ -1048,7 +1083,7 @@ class DatabaseStore {
     reqData: Omit<SiteRequirement, 'id' | 'created_at' | 'updated_at'>,
     actorRole: UserRole = 'site_engineer'
   ): SiteRequirement {
-    const id = nextRecordNumber('REQ-2026-', this.requirements.map((r) => r.id), 3, this.requirements.length + 1, this.deviceTag());
+    const id = this.nextNumber('REQ-2026-', this.requirements.map((r) => r.id), 3, this.requirements.length + 1);
 
     const now = new Date().toISOString();
     const resolvedStatus: RequirementStatus =
@@ -1243,7 +1278,7 @@ class DatabaseStore {
   }
 
   public createAdvancePayment(data: Omit<AdvancePaymentRecord, 'id' | 'created_at'>): AdvancePaymentRecord {
-    const id = nextRecordNumber('ADV-2026-', this.advancePayments.map((a) => a.id), 3, this.advancePayments.length + 1, this.deviceTag());
+    const id = this.nextNumber('ADV-2026-', this.advancePayments.map((a) => a.id), 3, this.advancePayments.length + 1);
     const newAdv: AdvancePaymentRecord = {
       id,
       ...data,
@@ -1314,7 +1349,7 @@ class DatabaseStore {
       }
     }
 
-    const poNumber = nextRecordNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42, this.deviceTag());
+    const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
     const id = poNumber;
 
     const newPO: PurchaseOrder = {
@@ -1577,7 +1612,7 @@ class DatabaseStore {
     actorName: string = 'Ramesh Mohanty',
     actorRole: UserRole = 'site_engineer'
   ): GoodsReceiptNote {
-    const id = nextRecordNumber('GRN-2026-', this.grns.map((g) => g.id), 4, this.grns.length + 105, this.deviceTag());
+    const id = this.nextNumber('GRN-2026-', this.grns.map((g) => g.id), 4, this.grns.length + 105);
 
     const newGRN: GoodsReceiptNote = {
       id,
@@ -1611,7 +1646,7 @@ class DatabaseStore {
 
     // Every lot generates its own payment task, priced against its own PO line.
     if (po) {
-      const payId = nextRecordNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89, this.deviceTag());
+      const payId = this.nextNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89);
       const newPayment = buildReceiptPayment({
         id: payId,
         po,

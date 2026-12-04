@@ -724,8 +724,14 @@ export function PaymentTaskQueue({
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                               <div>
                                 <span className="text-slate-400 block text-xs uppercase font-bold">Disbursal Details</span>
-                                <span className="font-semibold block">{formatDate(p.payment_date || p.updated_at)}</span>
-                                <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
+                                {p.payment_date ? (
+                                  <>
+                                    <span className="font-semibold block">{formatDate(p.payment_date)}</span>
+                                    <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
+                                  </>
+                                ) : (
+                                  <span className="font-semibold block text-slate-500 dark:text-slate-400">Not paid yet</span>
+                                )}
                               </div>
 
                               <div>
@@ -733,15 +739,29 @@ export function PaymentTaskQueue({
                                 <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
                                   {p.utr_number || 'Awaiting Disbursal'}
                                 </span>
-                                <span className="text-slate-500 block">Disbursed by: {p.paid_by || 'Store Accounts'}</span>
+                                {p.paid_by && <span className="text-slate-500 block">Disbursed by: {p.paid_by}</span>}
                               </div>
 
                               <div>
                                 <span className="text-slate-400 block text-xs uppercase font-bold">Director Sanction</span>
-                                <span className="font-semibold block">{p.approved_by || 'Director CBR'}</span>
-                                <span className="text-xs text-emerald-500 flex items-center gap-1 mt-0.5">
-                                  <CheckCircle2 className="w-3 h-3" /> 5-Checklist Validated
-                                </span>
+                                {p.approved_by ? (
+                                  <span className="font-semibold block">{p.approved_by}</span>
+                                ) : (
+                                  <span className="font-semibold block text-amber-600 dark:text-amber-400">Awaiting approval</span>
+                                )}
+                                {(() => {
+                                  const checklist = dbStore.getFinalChecklistStatus(p.po_id);
+                                  return checklist.is_all_passed ? (
+                                    <span className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      {checklist.is_director_override ? 'Checklist overridden by Director' : '5-point checklist passed'}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1 mt-0.5">
+                                      <AlertTriangle className="w-3 h-3" /> Checklist not yet passed
+                                    </span>
+                                  );
+                                })()}
                               </div>
 
                               <div className="flex flex-col justify-center items-start sm:items-end gap-1.5">

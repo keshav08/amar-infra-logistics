@@ -224,6 +224,32 @@ describe('devices syncing through the API', () => {
     expect(owner.store.getRequirements().map((r) => r.id)).toEqual(expect.arrayContaining([a.id, b.id]));
   });
 
+  it('a phone that holds only its own site still numbers new records after those used at other sites', async () => {
+    const elsewhere = { site_id: 'site-cg3', site_name: 'CG-03 (P1) Hatma Kondagaon', updated_at: '2026-12-02T00:00:00Z' };
+    server.db.put('siteprocure_requirements', { ...elsewhere, id: 'REQ-2026-057-ZZ', status: 'Submitted' });
+    server.db.put('siteprocure_payments', { ...elsewhere, id: 'PAY-2026-0141-ZZ', po_id: 'PO-Y', amount_to_pay: 1, status: 'Pending' });
+    server.db.put('siteprocure_pos', { ...elsewhere, id: 'po-y', po_number: 'PO-2026-0230-ZZ', status: 'Issued' });
+
+    const phone = await openApp('user-engineer');
+    await on(phone, (s) => s.hydrateFromNeon());
+    // The other site's records stay off the phone; only the numbers used come down
+    expect(phone.store.getRequirements().some((r) => r.id === 'REQ-2026-057-ZZ')).toBe(false);
+    expect(phone.store.getPayments()).toEqual([]);
+    expect(JSON.parse(phone.storage.get('siteprocure_record_numbers') ?? '{}')).toMatchObject({
+      'REQ-2026-': 57,
+      'PAY-2026-': 141,
+      'PO-2026-': 230,
+    });
+
+    const req = await on(phone, (s) => raiseSlipRequirement(s));
+    expect(req.id).toMatch(/^REQ-2026-058-[A-Z0-9]{2}$/);
+
+    // The purchase team holds every record, so the server does not send them the numbers
+    const owner = await openApp('user-karan');
+    const res = await server.route.GET(new Request('https://amarinfra.co.in/api/neon/sync', { headers: { cookie: owner.cookie } }));
+    expect((await res.json()).numbering).toBeUndefined();
+  });
+
   it('another account signing in on a device does not see the previous account’s data', async () => {
     const shared = new Map<string, string>();
     const owner = await openApp('user-karan', shared);
