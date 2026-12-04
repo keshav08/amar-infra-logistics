@@ -775,7 +775,7 @@ export function PaymentTaskQueue({
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
                           <span className="font-semibold block max-md:inline">{p.bill_number}</span>
-                          <span className="hidden max-md:inline" aria-hidden="true"> · </span>
+                          <span className="hidden max-md:inline" aria-hidden="true"> • </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400">{p.po_number}</span>
                         </td>
 

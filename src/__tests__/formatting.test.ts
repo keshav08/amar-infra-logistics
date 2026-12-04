@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 // Pin the zone before any Date is created: the app is used in IST, where UTC and local dates differ at night.
 process.env.TZ = 'Asia/Kolkata';
 
-import { formatINR, toLocalDateKey, todayDateKey } from '@/lib/utils';
+import { formatINR, formatRelativeTime, toLocalDateKey, todayDateKey } from '@/lib/utils';
 
 describe('formatINR compact edge cases', () => {
   it('puts the minus sign before the rupee symbol for negative compact values', () => {
@@ -62,5 +62,26 @@ describe('todayDateKey', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 1, 1, 0)); // 01-Dec 01:00 IST = 30-Nov 19:30 UTC
     expect(todayDateKey()).toBe('2026-12-01');
+  });
+});
+
+describe('formatRelativeTime', () => {
+  const now = new Date(2026, 11, 4, 10, 0); // 04-Dec 10:00 IST
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+
+  it('says how long ago, in a few words', () => {
+    expect(formatRelativeTime(ago(0), now)).toBe('Just now');
+    expect(formatRelativeTime(ago(5), now)).toBe('5 min ago');
+    expect(formatRelativeTime(ago(180), now)).toBe('3 h ago');
+  });
+
+  it('says Yesterday for the day before, even when under 24 hours ago', () => {
+    expect(formatRelativeTime(ago(11 * 60), now)).toBe('Yesterday'); // 03-Dec 23:00
+    expect(formatRelativeTime(ago(30 * 60), now)).toBe('Yesterday'); // 03-Dec 04:00
+  });
+
+  it('falls back to the date for anything older', () => {
+    expect(formatRelativeTime(new Date(2026, 11, 1, 9, 0).toISOString(), now)).toBe('01 Dec 2026');
+    expect(formatRelativeTime(undefined, now)).toBe('-');
   });
 });

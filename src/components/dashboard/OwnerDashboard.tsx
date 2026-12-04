@@ -533,13 +533,13 @@ export function OwnerDashboard({
             setActiveTab('sites');
             setSelectedSiteDrilldown(null);
           }}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 relative ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap transition-all duration-200 relative ${
             activeTab === 'sites'
               ? 'text-teal-700 dark:text-teal-300 bg-teal-500/10'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <Building2 className="w-4 h-4" />
+          <Building2 className="w-4 h-4 max-sm:hidden" aria-hidden="true" />
           <span>{t('tab_site_wise')}</span>
           {activeTab === 'sites' && (
             <motion.div
@@ -557,13 +557,13 @@ export function OwnerDashboard({
             setActiveTab('materials');
             setSelectedMaterialDrilldown(null);
           }}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 relative ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap transition-all duration-200 relative ${
             activeTab === 'materials'
               ? 'text-teal-700 dark:text-teal-300 bg-teal-500/10'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <Package className="w-4 h-4" />
+          <Package className="w-4 h-4 max-sm:hidden" aria-hidden="true" />
           <span>{t('tab_material_wise')}</span>
           {activeTab === 'materials' && (
             <motion.div
@@ -578,14 +578,15 @@ export function OwnerDashboard({
           role="tab"
           aria-selected={activeTab === 'purchases'}
           onClick={() => setActiveTab('purchases')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 relative whitespace-nowrap ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap transition-all duration-200 relative ${
             activeTab === 'purchases'
               ? 'text-teal-700 dark:text-teal-300 bg-teal-500/10'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <ListChecks className="w-4 h-4" />
-          <span>All purchases</span>
+          <ListChecks className="w-4 h-4 max-sm:hidden" aria-hidden="true" />
+          <span className="sm:hidden">All</span>
+          <span className="hidden sm:inline">All purchases</span>
           {activeTab === 'purchases' && (
             <motion.div
               layoutId="dashboardTabIndicator"
@@ -599,13 +600,13 @@ export function OwnerDashboard({
           role="tab"
           aria-selected={activeTab === 'creditors'}
           onClick={() => setActiveTab('creditors')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 relative ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap transition-all duration-200 relative ${
             activeTab === 'creditors'
               ? 'text-teal-700 dark:text-teal-300 bg-teal-500/10'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <CreditCard className="w-4 h-4" />
+          <CreditCard className="w-4 h-4 max-sm:hidden" aria-hidden="true" />
           <span>{t('tab_creditors_wise')}</span>
           {activeTab === 'creditors' && (
             <motion.div

@@ -265,7 +265,7 @@ export function POList({
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
             type="text"
-            placeholder="Search PO Number, Vendor, Site..."
+            placeholder="Search PO, vendor or site"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-500"
@@ -276,7 +276,7 @@ export function POList({
           {onOpenOutstandingView && (
             <button
               onClick={onOpenOutstandingView}
-              className="px-3 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all min-h-[38px] active:scale-95"
+              className="max-sm:hidden px-3 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all min-h-[38px] active:scale-95"
             >
               <Truck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>Outstanding Deliveries</span>
@@ -314,8 +314,8 @@ export function POList({
       ) : (
         <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
+            <table className="w-full text-xs text-left max-md:block">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
                   <th className="p-3 font-bold">Date</th>
                   <th className="p-3 font-bold">PO Number</th>
@@ -327,7 +327,7 @@ export function POList({
                   <th className="p-3 font-bold text-center">Status / Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
                 {filteredPOs.map((po) => {
                   const isHighlighted = highlightedPOId === po.id || newlyApprovedId === po.id;
                   const isExpanded = expandedPOIds.has(po.id);
@@ -339,49 +339,52 @@ export function POList({
                       <tr
                         id={`po-card-${po.id}`}
                         onClick={() => togglePO(po.id)}
-                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'po_stage'_'vendor_balance'_'items_date'] ${
                           isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''
                         } ${isHighlighted ? 'ring-2 ring-inset ring-teal-500/50' : ''}`}
                       >
-                        <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:date] max-md:justify-self-end text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                            {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0 max-md:hidden" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 max-md:hidden" />}
                             <span>{formatDate(po.created_at)}</span>
                           </div>
                         </td>
-                        <td className="p-3">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:po] max-md:min-w-0 max-md:truncate">
                           <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{po.po_number}</span>
-                          <span className="block text-xs text-teal-600 dark:text-teal-400 font-mono">Rev.{po.revision_number || 0}</span>
-                          {po.requirement_id && <span className="text-xs text-slate-400 font-mono">←{po.requirement_id}</span>}
+                          <span className={`block text-xs text-teal-600 dark:text-teal-400 font-mono ${po.revision_number ? 'max-md:inline max-md:ml-1.5' : 'max-md:hidden'}`}>Rev.{po.revision_number || 0}</span>
+                          {po.requirement_id && <span className="text-xs text-slate-400 font-mono max-md:hidden">←{po.requirement_id}</span>}
                         </td>
-                        <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[160px]">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:vendor] max-md:min-w-0 font-semibold text-slate-900 dark:text-slate-100 max-w-[160px] max-md:max-w-none">
                           <span className="truncate block">{po.vendor_name}</span>
-                          <span className={`text-xs font-mono px-1 py-0.5 rounded border ${isGstinValid ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
+                          <span className={`text-xs font-mono px-1 py-0.5 rounded border max-md:hidden ${isGstinValid ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
                             {isGstinValid ? 'GST ✓' : 'GST?'}
                           </span>
                         </td>
-                        <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[130px] truncate">{po.site_name}</td>
-                        <td className="p-3 text-slate-700 dark:text-slate-300 max-w-[160px]">
-                          <span className="truncate block">{po.items.map(i => i.item_name).join(', ')}</span>
-                          <span className="text-xs text-slate-400">Delivery: {formatDate(po.delivery_date)}</span>
+                        <td className="p-3 max-md:hidden text-slate-600 dark:text-slate-400 max-w-[130px] truncate">{po.site_name}</td>
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:items] max-md:min-w-0 text-slate-700 dark:text-slate-300 max-w-[160px] max-md:max-w-none max-md:text-slate-500 max-md:dark:text-slate-400">
+                          <span className="truncate block">
+                            <span className="md:hidden">{po.site_name}{' • '}</span>
+                            {po.items.map(i => i.item_name).join(', ')}
+                          </span>
+                          <span className="text-xs text-slate-400 max-md:hidden">Delivery: {formatDate(po.delivery_date)}</span>
                         </td>
-                        <td className="p-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
                           {formatINR(po.grand_total)}
                         </td>
-                        <td className="p-3 text-right font-mono font-bold text-amber-500 whitespace-nowrap">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-bold text-amber-500 whitespace-nowrap max-md:text-sm">
                           {formatINR(poBalancePayable(po, allPayments))}
+                          <span className="md:hidden text-xs font-sans font-semibold text-slate-500 dark:text-slate-400"> to pay</span>
                         </td>
-                        <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:stage] max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
                           <StageBadge stage={poStage(po, lifecycleRecords)} />
                         </td>
                       </tr>
 
                       {/* Expandable detail row */}
                       {isExpanded && (
-                        <tr>
-                          <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
-                            {/* On a phone the table scrolls sideways; keep the detail within the screen */}
-                            <div className="sticky left-0 w-[calc(100vw-4rem)] sm:w-auto">
+                        <tr className="max-md:block">
+                          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+                            <div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">

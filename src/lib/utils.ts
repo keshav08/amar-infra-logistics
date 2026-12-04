@@ -93,6 +93,30 @@ export function formatDate(dateString?: string): string {
   }
 }
 
+/**
+ * How long ago something happened, in a few words: "Just now", "5 min ago", "3 h ago",
+ * "Yesterday", then the date ("02 Dec 2026"). Used where a full date and time is too long.
+ */
+export function formatRelativeTime(dateString?: string, now: Date = new Date()): string {
+  if (!dateString) return '-';
+  const date = new Date(dateString);
+  if (isNaN(date.getTime())) return dateString;
+  const minutes = Math.floor((now.getTime() - date.getTime()) / 60_000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24 && date.getDate() === now.getDate()) return `${hours} h ago`;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate()
+  ) {
+    return 'Yesterday';
+  }
+  return formatDate(dateString);
+}
+
 export function formatDateTime(dateString?: string): string {
   if (!dateString) return '-';
   try {

@@ -213,13 +213,13 @@ export function FinalChecklistModal({
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: idx * 0.08 }}
-              className={`p-3 rounded-xl border flex items-center justify-between transition-colors ${
+              className={`p-3 rounded-xl border transition-colors ${
                 item.passed
                   ? 'border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-500/10'
                   : 'border-rose-500/30 bg-rose-500/5 dark:bg-rose-500/10'
               }`}
             >
-              <div className="flex items-start gap-2.5 min-w-0 pr-2">
+              <div className="flex items-start gap-2.5 min-w-0">
                 <div className="mt-0.5 shrink-0">
                   {item.passed ? (
                     <motion.div
@@ -235,7 +235,7 @@ export function FinalChecklistModal({
                 </div>
                 <div className="min-w-0">
                   <h4
-                    className={`font-bold text-xs truncate ${
+                    className={`font-bold text-xs leading-snug ${
                       item.passed ? 'text-emerald-900 dark:text-emerald-300' : 'text-rose-900 dark:text-rose-300'
                     }`}
                   >
@@ -244,11 +244,11 @@ export function FinalChecklistModal({
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
                     {item.description}
                   </p>
+                  <p className="mt-0.5 text-xs font-mono font-semibold text-slate-600 dark:text-slate-300 break-words">
+                    {item.refId}
+                  </p>
                 </div>
               </div>
-              <span className="text-xs font-mono font-bold text-slate-400 shrink-0">
-                {item.refId}
-              </span>
             </motion.div>
           ))}
         </div>

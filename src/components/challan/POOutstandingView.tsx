@@ -208,8 +208,8 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
+            <table className="w-full text-xs text-left max-md:block">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
                   <th className="p-3 font-bold">PO Ref</th>
                   <th className="p-3 font-bold">Party Name</th>
@@ -222,43 +222,48 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                   <th className="p-3 font-bold text-center">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
                 {filteredRows.map((r, idx) => {
                   const isReminderSent = reminderSentMap[r.poId];
                   return (
                     <tr
                       key={idx}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'item_pending'_'party_action'_'po_action']"
                       onClick={() => {
                         if (onSelectPO) onSelectPO(r.poId);
                       }}
                     >
-                      <td className="p-3 font-mono font-bold text-teal-600 dark:text-teal-400">
+                      <td className="p-3 max-md:p-0 max-md:[grid-area:po] max-md:min-w-0 max-md:truncate font-mono font-bold text-teal-600 dark:text-teal-400">
                         {r.poNumber}
+                        <span className="md:hidden font-sans font-normal text-slate-500 dark:text-slate-400">
+                          {' '}• sent {r.cumulativeSentQty} of {r.requiredQty} {r.unit}
+                        </span>
                       </td>
-                      <td className="p-3 font-semibold text-slate-900 dark:text-slate-100">
+                      <td className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0 max-md:truncate font-semibold text-slate-900 dark:text-slate-100 max-md:font-normal max-md:text-slate-600 max-md:dark:text-slate-300">
                         {r.vendorName}
+                        <span className="md:hidden"> • {r.siteName}</span>
                       </td>
-                      <td className="p-3 text-slate-600 dark:text-slate-300">
+                      <td className="p-3 max-md:hidden text-slate-600 dark:text-slate-300">
                         {r.siteName}
                       </td>
-                      <td className="p-3 font-medium">
+                      <td className="p-3 max-md:p-0 max-md:[grid-area:item] max-md:min-w-0 max-md:truncate font-medium max-md:font-bold max-md:text-sm max-md:text-slate-900 max-md:dark:text-slate-100">
                         {r.itemName}
                       </td>
-                      <td className="p-3 text-right font-mono text-slate-600 dark:text-slate-300">
+                      <td className="p-3 max-md:hidden text-right font-mono text-slate-600 dark:text-slate-300">
                         {r.requiredQty} {r.unit}
                       </td>
-                      <td className="p-3 text-right font-mono font-bold text-blue-500">
+                      <td className="p-3 max-md:hidden text-right font-mono font-bold text-blue-500">
                         {r.cumulativeSentQty} {r.unit}
                       </td>
-                      <td className="p-3 text-right font-mono font-black text-amber-500">
+                      <td className="p-3 max-md:p-0 max-md:[grid-area:pending] text-right font-mono font-black text-amber-500 whitespace-nowrap">
                         {r.outstandingQty} {r.unit}
+                        <span className="md:hidden font-sans font-semibold text-xs text-slate-500 dark:text-slate-400"> pending</span>
                       </td>
-                      <td className="p-3 text-right font-mono text-teal-500">
+                      <td className="p-3 max-md:hidden text-right font-mono text-teal-500">
                         {r.stockQty} {r.unit}
                       </td>
                       <td
-                        className="p-3 text-center"
+                        className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button

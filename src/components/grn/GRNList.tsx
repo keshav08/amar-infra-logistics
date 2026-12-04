@@ -6,7 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { isGRNVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatDateTime, playChime } from '@/lib/utils';
+import { formatDate, formatDateTime, playChime } from '@/lib/utils';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import {
@@ -162,7 +162,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
             type="text"
-            placeholder="Search GRN, Vehicle Number, PO Number..."
+            placeholder="Search GRN, vehicle or PO"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-500"
@@ -178,8 +178,8 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
       ) : (
         <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
+            <table className="w-full text-xs text-left max-md:block">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
                   <th className="p-3 font-bold">Date &amp; GRN / Lot</th>
                   <th className="p-3 font-bold">Requirement</th>
@@ -190,7 +190,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                   <th className="p-3 font-bold text-center">Validate Items Received</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
                 {filteredGRNs.map((grn) => {
                   const hasAttachments = Object.values(grn.attachments).some(Boolean);
                   const isExpanded = expandedGRNIds.has(grn.id);
@@ -223,19 +223,21 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                     <React.Fragment key={grn.id}>
                       <tr
                         onClick={() => toggleGRN(grn.id)}
-                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''}`}
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'item_qty'_'item_action'_'ref_action'] ${isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''}`}
                       >
-                        <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
-                            <div>
-                              <span className="font-mono font-bold text-amber-600 dark:text-amber-400 block">{grn.id}</span>
+                            {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0 max-md:hidden" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 max-md:hidden" />}
+                            <div className="min-w-0 max-md:truncate">
+                              <span className="font-mono font-bold text-amber-600 dark:text-amber-400 block max-md:inline">{grn.id}</span>
+                              <span className="hidden max-md:inline" aria-hidden="true"> • </span>
                               <span className="text-xs text-purple-600 dark:text-purple-400 font-bold">Lot #{grn.lot_number}</span>
-                              <span className="text-xs text-slate-400 block">{formatDateTime(grn.created_at)}</span>
+                              <span className="md:hidden"> • <span className="font-mono">{grn.po_number}</span></span>
+                              <span className="text-xs text-slate-400 block max-md:hidden">{formatDateTime(grn.created_at)}</span>
                             </div>
                           </div>
                         </td>
-                        <td className="p-3 whitespace-nowrap">
+                        <td className="p-3 max-md:hidden whitespace-nowrap">
                           {reqId ? (
                             <>
                               <span className="font-mono font-bold text-amber-600 dark:text-amber-400 block">{reqId}</span>
@@ -247,13 +249,13 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                             <span className="text-slate-400 italic text-xs">Unlinked</span>
                           )}
                         </td>
-                        <td className="p-3 whitespace-nowrap">
+                        <td className="p-3 max-md:hidden whitespace-nowrap">
                           <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">{grn.po_number}</span>
                           <span className="text-xs text-slate-500 dark:text-slate-400">
                             PO: {grn.qty_ordered} {grn.unit} • {linkedPO?.status || 'Issued'}
                           </span>
                         </td>
-                        <td className="p-3 whitespace-nowrap">
+                        <td className="p-3 max-md:hidden whitespace-nowrap">
                           {linkedChallans.length > 0 ? (
                             <>
                               <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 block">
@@ -271,11 +273,14 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                             </>
                           )}
                         </td>
-                        <td className="p-3 max-w-[160px]">
-                          <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate">{grn.item_name}</span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{grn.site_name}</span>
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:item] max-md:min-w-0 max-w-[160px] max-md:max-w-none">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate max-md:text-sm">{grn.item_name}</span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
+                            {grn.site_name}
+                            <span className="md:hidden"> • {formatDate(grn.created_at)}</span>
+                          </span>
                         </td>
-                        <td className="p-3 text-right whitespace-nowrap">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:qty] text-right whitespace-nowrap">
                           <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 block">
                             {grn.qty_received} {grn.unit}
                           </span>
@@ -283,7 +288,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                             {grn.discrepancy_flag}
                           </span>
                         </td>
-                        <td className="p-3 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           {validationStatus === 'Validated' ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                               <CheckCircle2 className="w-3 h-3" />
@@ -325,9 +330,23 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
 
                       {/* Expandable detail row */}
                       {isExpanded && (
-                        <tr>
-                          <td colSpan={7} className="p-4 bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+                        <tr className="max-md:block">
+                          <td colSpan={7} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+                              {/* On a phone the requirement and challan columns are hidden; show them here */}
+                              <dl className="md:hidden col-span-full grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-slate-600 dark:text-slate-300">
+                                <dt className="text-slate-400">Requirement</dt>
+                                <dd className="truncate"><span className="font-mono">{reqId ?? 'Not linked'}</span>{reqId ? ` • ${reqQtyText}` : ''}</dd>
+                                <dt className="text-slate-400">Challan</dt>
+                                <dd className="truncate">
+                                  {linkedChallans.length > 0
+                                    ? `${linkedChallans[0].challan_number}${linkedChallans.length > 1 ? ` (+${linkedChallans.length - 1})` : ''}`
+                                    : 'Direct GRN'}
+                                  {grn.vehicle_number ? ` • ${grn.vehicle_number}` : ''}
+                                </dd>
+                                <dt className="text-slate-400">Received on</dt>
+                                <dd>{formatDateTime(grn.created_at)}</dd>
+                              </dl>
                               {/* Quantities */}
                               <div>
                                 <span className="text-slate-400 block text-xs font-bold mb-1">Quantities</span>

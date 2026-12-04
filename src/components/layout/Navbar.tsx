@@ -23,19 +23,24 @@ import {
   Pencil,
   Check,
   KeyRound,
+  UserCheck,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
 import { useToast } from '@/context/ToastContext';
-import { formatDateTime, getInitials } from '@/lib/utils';
+import { formatDateTime, formatRelativeTime, getInitials } from '@/lib/utils';
 
 interface NavbarProps {
   onOpenAdmin: () => void;
   onOpenSearch?: () => void;
   /** Opens the screen a tapped notification is about. */
   onOpenNotification?: (notification: AppNotification) => void;
+  /** Given when the phone's bottom bar has no room for Users: the account menu links to it instead. */
+  onOpenUsers?: () => void;
+  /** Sign-ups waiting for this user, shown beside that link. */
+  pendingUsersCount?: number;
 }
 
-export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: NavbarProps) {
+export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUsers, pendingUsersCount = 0 }: NavbarProps) {
   const { currentUser, logout, setIsLoginModalOpen, updateProfile } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
@@ -243,8 +248,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
             >
               <Bell className="w-4 h-4" />
               {mounted && unreadCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full leading-none bg-rose-500 text-white text-xs font-bold flex items-center justify-center animate-bounce shadow-md">
-                  {unreadCount}
+                <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full leading-none bg-rose-500 text-white text-xs font-bold flex items-center justify-center shadow-md">
+                  {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
             </button>
@@ -252,32 +257,35 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
             {/* Notification Flyout Menu */}
             {showNotifications && (
               <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-3.5 sm:p-4 z-50 text-slate-900 dark:text-slate-100">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm">{t('notification_center')}</span>
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-sm truncate">{t('notification_center')}</span>
                     {unreadCount > 0 && (
-                      <span className="text-xs bg-rose-500/20 text-rose-500 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/30">
+                      <span className="shrink-0 whitespace-nowrap text-xs bg-rose-500/15 text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded-full">
                         {unreadCount} new
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
+                    {/* On a phone the alerts switch is an icon, so the header stays on one line */}
                     <button
                       type="button"
                       onClick={handleEnablePush}
-                      className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 border transition-colors ${
+                      aria-label={pushEnabled ? 'Alerts on' : t('enable_alerts')}
+                      title={pushEnabled ? 'Alerts on' : t('enable_alerts')}
+                      className={`px-2 py-1 min-h-[30px] rounded-lg text-xs font-bold flex items-center gap-1 border transition-colors ${
                         pushEnabled
                           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
                           : 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
                       }`}
                     >
-                      <BellRing className="w-3 h-3" />
-                      <span>{pushEnabled ? 'Alerts On' : t('enable_alerts')}</span>
+                      <BellRing className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                      <span className="hidden sm:inline">{pushEnabled ? 'Alerts on' : t('enable_alerts')}</span>
                     </button>
                     {unreadCount > 0 && (
                       <button
                         onClick={markAllAsRead}
-                        className="text-xs text-amber-600 dark:text-amber-400 hover:underline"
+                        className="whitespace-nowrap text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline"
                       >
                         Mark all read
                       </button>
@@ -318,19 +326,21 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
                           notif.read ? 'bg-transparent opacity-75' : 'bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800/80 border-l-2 border-amber-500'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {notif.type === 'NEW_SITE_PROPOSAL' && (
-                              <span className="text-xs font-black px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
-                                SITE APPROVAL
-                              </span>
-                            )}
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{notif.title}</p>
-                          </div>
-                          <span className="text-xs text-slate-500 whitespace-nowrap">
-                            {formatDateTime(notif.timestamp)}
-                          </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {notif.type === 'NEW_SITE_PROPOSAL' && (
+                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
+                              Site approval
+                            </span>
+                          )}
+                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{notif.title}</p>
                         </div>
+                        <time
+                          dateTime={notif.timestamp}
+                          title={formatDateTime(notif.timestamp)}
+                          className="block text-xs text-slate-500 dark:text-slate-400 mt-0.5"
+                        >
+                          {formatRelativeTime(notif.timestamp)}
+                        </time>
                         <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">{notif.message}</p>
                       </div>
                     ))
@@ -347,7 +357,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
               onClick={() => setActiveMenu((prev) => (prev === 'profile' ? null : 'profile'))}
               aria-label={mounted ? `Account (${currentUser.name})` : 'Account'}
               aria-expanded={showRoleDropdown}
-              className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all min-h-[38px] sm:min-h-[40px] active:scale-95 ${
+              className={`relative flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all min-h-[38px] sm:min-h-[40px] active:scale-95 ${
                 mounted ? getRoleBadgeColor(currentUser.role) : getRoleBadgeColor('director')
               }`}
             >
@@ -357,6 +367,10 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
                 <span className="text-xs opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
               </div>
               <span className="sm:hidden font-black text-xs">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
+              {/* Phone: sign-ups are waiting behind the Users link in this menu */}
+              {mounted && onOpenUsers && pendingUsersCount > 0 && (
+                <span aria-hidden="true" className="sm:hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-950" />
+              )}
             </button>
 
             {/* Profile Popover */}
@@ -466,6 +480,28 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
                       </button>
                     </div>
                   </div>
+                )}
+                {/* Phone: Users lives here when the bottom bar is full */}
+                {onOpenUsers && (
+                  <button
+                    type="button"
+                    data-nav-tab="users"
+                    onClick={() => {
+                      setActiveMenu(null);
+                      onOpenUsers();
+                    }}
+                    className="sm:hidden w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                      {t('nav_users')}
+                    </span>
+                    {pendingUsersCount > 0 && (
+                      <span className="min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-xs font-bold leading-none flex items-center justify-center">
+                        {pendingUsersCount > 9 ? '9+' : pendingUsersCount}
+                      </span>
+                    )}
+                  </button>
                 )}
                 {/* Mobile Quick Preferences (Language, Theme, Admin) */}
                 <div className="flex sm:hidden items-center gap-1.5 pb-2 border-b border-slate-200 dark:border-slate-800">

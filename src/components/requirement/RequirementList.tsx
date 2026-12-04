@@ -10,6 +10,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { formatDate } from '@/lib/utils';
+import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { RequirementLifecycleModal } from './RequirementLifecycleModal';
 import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
 import { useToast } from '@/context/ToastContext';
@@ -40,12 +41,6 @@ interface RequirementListProps {
   /** A requirement to open as soon as the list shows (from a notification or the dashboard); cleared via onFocusHandled. */
   focusRequirementId?: string | null;
   onFocusHandled?: () => void;
-}
-
-function requirementQuantityLabel(req: SiteRequirement): string {
-  if (req.items && req.items.length > 1) return `${req.items.length} items`;
-  if (req.steel_details) return `${req.steel_details.total_ton} MT`;
-  return `${req.item_details?.quantity ?? '—'} ${req.item_details?.unit ?? ''}`;
 }
 
 export function RequirementList({
@@ -357,7 +352,7 @@ export function RequirementList({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {filteredRequirements.map((req) => {
                   const isExpanded = expandedReqIds.has(req.id);
-                  const qty = requirementQuantityLabel(req);
+                  const qty = requirementQuantityText(req);
 
                   return (
                     <React.Fragment key={req.id}>
@@ -373,7 +368,7 @@ export function RequirementList({
                         </td>
                         <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">
                           {req.id}
-                          {req.priority === 'urgent' && <span className="ml-1 text-xs font-bold text-rose-500">URGENT</span>}
+                          {req.priority === 'urgent' && <span className="ml-1 text-xs font-bold text-rose-500">Urgent</span>}
                         </td>
                         <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
                           {req.item_category}
@@ -408,7 +403,7 @@ export function RequirementList({
         <ul className="md:hidden space-y-2.5" aria-label="Material requirements">
           {filteredRequirements.map((req) => {
             const isExpanded = expandedReqIds.has(req.id);
-            const qty = requirementQuantityLabel(req);
+            const qty = requirementQuantityText(req);
             return (
               <li
                 key={req.id}
@@ -418,22 +413,23 @@ export function RequirementList({
                   type="button"
                   onClick={() => toggleReq(req.id)}
                   aria-expanded={isExpanded}
-                  className="w-full text-left p-3.5 space-y-2 active:bg-slate-50 dark:active:bg-slate-800/40"
+                  className="w-full text-left p-3.5 space-y-1 active:bg-slate-50 dark:active:bg-slate-800/40"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-mono font-bold text-xs text-amber-600 dark:text-amber-400">
-                      {req.id}
-                      {req.priority === 'urgent' && <span className="ml-1.5 text-xs font-bold text-rose-500">URGENT</span>}
-                    </span>
+                    <p className="min-w-0 truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {req.item_category}
+                      {req.priority === 'urgent' && <span className="ml-1.5 text-xs font-bold text-rose-600 dark:text-rose-400">Urgent</span>}
+                    </p>
                     <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
                   </div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{req.item_category}</p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500" />{req.site_name}</span>
-                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{qty}</span>
-                    <span>{req.requested_by_name}</span>
-                    <span>{req.created_at ? formatDate(req.created_at) : '—'}</span>
-                  </div>
+                  <p className="flex items-center gap-1 min-w-0 text-xs text-slate-600 dark:text-slate-300">
+                    <MapPin className="w-3 h-3 text-amber-500 shrink-0" />
+                    <span className="truncate">{req.site_name}</span>
+                    <span className="shrink-0 max-w-[55%] truncate font-semibold text-amber-700 dark:text-amber-400">• {qty}</span>
+                  </p>
+                  <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono">{req.id}</span> • {req.requested_by_name} • {req.created_at ? formatDate(req.created_at) : '—'}
+                  </p>
                 </button>
                 {isExpanded && (
                   <div className="p-3.5 border-t border-line bg-slate-50/60 dark:bg-elevated/70">

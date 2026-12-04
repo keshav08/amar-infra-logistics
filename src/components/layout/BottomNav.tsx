@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { UserRole } from '@/types';
@@ -13,6 +13,8 @@ import {
   FileUp,
   CreditCard,
   UserCheck,
+  Package,
+  ReceiptIndianRupee,
 } from 'lucide-react';
 
 export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'invoice' | 'payments' | 'users';
@@ -25,6 +27,59 @@ export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
   purchase_head: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments', 'users'],
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
 };
+
+/** The most buttons the phone bar shows; more do not fit at 390 px without cutting labels. */
+export const PHONE_NAV_MAX = 5;
+
+/** Tabs that share one button on the phone bar, with a switch at the top of the page between them. */
+export const PHONE_NAV_GROUPS = [
+  { id: 'orders', tabs: ['pos', 'challan'] as ActiveTab[] },
+  { id: 'bills', tabs: ['invoice', 'payments'] as ActiveTab[] },
+] as const;
+
+export type PhoneNavGroupId = (typeof PHONE_NAV_GROUPS)[number]['id'];
+
+/** One button on the phone bar: a single tab, or a group of tabs. */
+export interface PhoneNavEntry {
+  key: ActiveTab | PhoneNavGroupId;
+  /** The visible tabs behind this button, in the Owner sequence. */
+  tabs: ActiveTab[];
+}
+
+/**
+ * The phone bar for a set of allowed tabs: grouped tabs share one button (a group with only one
+ * allowed tab keeps that tab's own button), and if that is still more than PHONE_NAV_MAX buttons,
+ * Users moves to the account menu. Access stays decided by ROLE_VISIBLE_TABS alone.
+ */
+export function phoneNavEntries(allowedTabs: ActiveTab[]): { entries: PhoneNavEntry[]; inAccountMenu: ActiveTab[] } {
+  const entries: PhoneNavEntry[] = [];
+  for (const tab of allowedTabs) {
+    const group = PHONE_NAV_GROUPS.find((g) => g.tabs.includes(tab));
+    if (!group) {
+      entries.push({ key: tab, tabs: [tab] });
+      continue;
+    }
+    if (entries.some((e) => e.key === group.id || e.tabs.some((t) => group.tabs.includes(t)))) continue;
+    const members = group.tabs.filter((t) => allowedTabs.includes(t));
+    entries.push(members.length > 1 ? { key: group.id, tabs: members } : { key: tab, tabs: [tab] });
+  }
+  const inAccountMenu: ActiveTab[] = [];
+  if (entries.length > PHONE_NAV_MAX && entries.some((e) => e.key === 'users')) {
+    inAccountMenu.push('users');
+    entries.splice(entries.findIndex((e) => e.key === 'users'), 1);
+  }
+  return { entries, inAccountMenu };
+}
+
+/** The phone group a tab belongs to, if its group has more than one tab for this user. */
+export function phoneGroupOf(tab: ActiveTab, allowedTabs: ActiveTab[]): PhoneNavEntry | undefined {
+  return phoneNavEntries(allowedTabs).entries.find((e) => e.tabs.length > 1 && e.tabs.includes(tab));
+}
+
+/** A counter that stays small: 12 shows as 9+. */
+export function badgeText(count: number): string {
+  return count > 9 ? '9+' : String(count);
+}
 
 interface BottomNavProps {
   activeTab: ActiveTab;
@@ -75,17 +130,96 @@ export function BottomNav({
   const effectiveRole = mounted ? currentUser.role : 'director';
   const allowedTabs = ROLE_VISIBLE_TABS[effectiveRole] || ROLE_VISIBLE_TABS.director;
   const navItems = masterNavItems.filter((item) => allowedTabs.includes(item.id));
+  const itemFor = (tab: ActiveTab) => masterNavItems.find((item) => item.id === tab)!;
+
+  // Phone bar: at most five buttons, grouped tabs share one
+  const groupLook: Record<PhoneNavGroupId, { label: string; icon: typeof Package }> = {
+    orders: { label: t('nav_short_orders'), icon: Package },
+    bills: { label: t('nav_short_bills'), icon: ReceiptIndianRupee },
+  };
+  const phoneItems = phoneNavEntries(allowedTabs).entries.map((entry) => {
+    if (entry.tabs.length === 1) {
+      const item = itemFor(entry.tabs[0]);
+      return { ...item, key: entry.key, tabs: entry.tabs, label: item.label };
+    }
+    const look = groupLook[entry.key as PhoneNavGroupId];
+    const members = entry.tabs.map(itemFor);
+    return {
+      key: entry.key,
+      tabs: entry.tabs,
+      id: entry.tabs[0],
+      label: `${look.label}: ${members.map((m) => m.label).join(', ')}`,
+      shortLabel: look.label,
+      icon: look.icon,
+      badge: members.reduce((sum, m) => sum + (m.badge ?? 0), 0),
+      subLabels: members.map((m) => m.shortLabel),
+    };
+  });
+
+  // A group button reopens the sub-tab last used in that group
+  const lastInGroup = useRef<Partial<Record<string, ActiveTab>>>({});
+  useEffect(() => {
+    const group = PHONE_NAV_GROUPS.find((g) => g.tabs.includes(activeTab));
+    if (group) lastInGroup.current[group.id] = activeTab;
+  }, [activeTab]);
+
+  const renderBadge = (count: number | undefined) =>
+    mounted && count !== undefined && count > 0 ? (
+      <span className="absolute -top-2 -right-3 min-w-5 h-5 px-1 rounded-full leading-none bg-rose-500 text-white text-xs font-bold flex items-center justify-center">
+        {badgeText(count)}
+      </span>
+    ) : null;
+
+  const buttonClass = (isActive: boolean) =>
+    `relative flex flex-col items-center justify-center flex-1 h-full py-1 transition-colors group min-h-[44px] active:scale-95 touch-manipulation ${
+      isActive ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+    }`;
+
+  const renderInner = (Icon: typeof Package, isActive: boolean, badge: number | undefined, shortLabel: string) => (
+    <>
+      {isActive && <span className="absolute top-0 w-8 sm:w-10 h-0.5 rounded-full bg-teal-600 dark:bg-teal-400" />}
+      <div className="relative">
+        <Icon aria-hidden="true" className={`w-5 h-5 ${isActive ? 'stroke-[2.5]' : ''}`} />
+        {renderBadge(badge)}
+      </div>
+      <span className={`text-xs mt-1 truncate max-w-full ${isActive ? 'font-bold' : 'font-medium'}`}>{shortLabel}</span>
+    </>
+  );
 
   return (
     <nav
       aria-label="Primary navigation"
       className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-slate-200 dark:border-slate-800 backdrop-blur-lg pb-safe select-none shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
     >
-      <div className="max-w-7xl mx-auto px-1 sm:px-2 flex items-center justify-between sm:justify-around h-16 overflow-x-auto no-scrollbar snap-x">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
+      {/* Phone: at most five buttons */}
+      <div className="flex sm:hidden items-center justify-between h-16 px-1">
+        {phoneItems.map((item) => {
+          const isActive = item.tabs.includes(activeTab);
+          const groupId = item.tabs.length > 1 ? (item.key as PhoneNavGroupId) : null;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                if (isActive) return;
+                const remembered = groupId ? lastInGroup.current[groupId] : undefined;
+                onTabChange(remembered && item.tabs.includes(remembered) ? remembered : item.tabs[0]);
+              }}
+              aria-current={isActive ? 'page' : undefined}
+              aria-label={item.label}
+              data-subtabs={'subLabels' in item ? item.subLabels?.join('|') : undefined}
+              className={`${buttonClass(isActive)} min-w-0`}
+            >
+              {renderInner(item.icon, isActive, item.badge, item.shortLabel)}
+            </button>
+          );
+        })}
+      </div>
 
+      {/* Wider screens: every tab has its own button */}
+      <div className="hidden sm:flex max-w-7xl mx-auto px-2 items-center justify-around h-16">
+        {navItems.map((item) => {
+          const isActive = activeTab === item.id;
           return (
             <button
               key={item.id}
@@ -93,36 +227,9 @@ export function BottomNav({
               onClick={() => onTabChange(item.id)}
               aria-current={isActive ? 'page' : undefined}
               aria-label={item.label}
-              className={`relative flex flex-col items-center justify-center flex-1 min-w-[54px] sm:min-w-[64px] h-full py-1 snap-start transition-all group min-h-[44px] active:scale-95 touch-manipulation ${
-                isActive ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
+              className={`${buttonClass(isActive)} min-w-[64px]`}
             >
-              {/* Active Tab Indicator */}
-              {isActive && (
-                <span className="absolute top-0 w-8 sm:w-10 h-0.5 rounded-full bg-teal-600 dark:bg-teal-400" />
-              )}
-
-              <div className="relative">
-                <Icon
-                  aria-hidden="true"
-                  className={`w-5 h-5 transition-transform duration-200 ${
-                    isActive ? 'scale-110 stroke-[2.5]' : 'group-hover:scale-105'
-                  }`}
-                />
-                {mounted && item.badge !== undefined && item.badge > 0 && (
-                  <span className="absolute -top-2 -right-3 min-w-5 h-5 px-1 rounded-full leading-none bg-rose-500 text-white text-xs font-black flex items-center justify-center shadow-md animate-pulse">
-                    {item.badge}
-                  </span>
-                )}
-              </div>
-
-              <span
-                className={`text-xs mt-1 font-medium tracking-tighter truncate max-w-full ${
-                  isActive ? 'font-bold text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {item.shortLabel}
-              </span>
+              {renderInner(item.icon, isActive, item.badge, item.shortLabel)}
             </button>
           );
         })}
@@ -131,3 +238,68 @@ export function BottomNav({
   );
 }
 
+/**
+ * On a phone, the switch at the top of a page whose tab shares a bottom-bar button with another
+ * (POs and Challans, Invoices and Payments). Shows nothing on wider screens or for a single tab.
+ */
+export function PhoneSectionSwitch({
+  activeTab,
+  onTabChange,
+  badges,
+}: {
+  activeTab: ActiveTab;
+  onTabChange: (tab: ActiveTab) => void;
+  badges: Partial<Record<ActiveTab, number>>;
+}) {
+  const { t } = useLanguage();
+  const { currentUser } = useAuth();
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+  if (!mounted) return null;
+  const allowedTabs = ROLE_VISIBLE_TABS[currentUser.role] || [];
+  const group = phoneGroupOf(activeTab, allowedTabs);
+  if (!group) return null;
+  const labels: Partial<Record<ActiveTab, string>> = {
+    pos: t('nav_short_pos'),
+    challan: t('nav_short_challan'),
+    invoice: t('nav_short_invoice'),
+    payments: t('nav_short_payments'),
+  };
+  return (
+    <div
+      role="tablist"
+      aria-label="Section"
+      className="sm:hidden mb-3 flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-line"
+    >
+      {group.tabs.map((tab) => {
+        const isActive = tab === activeTab;
+        const count = badges[tab] ?? 0;
+        return (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            data-section-tab={tab}
+            onClick={() => !isActive && onTabChange(tab)}
+            className={`flex-1 min-h-[36px] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+              isActive
+                ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-sm'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <span>{labels[tab] ?? tab}</span>
+            {count > 0 && (
+              <span className="min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-xs font-bold leading-none flex items-center justify-center">
+                {badgeText(count)}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

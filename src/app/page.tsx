@@ -11,7 +11,7 @@ import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
 import { Navbar } from '@/components/layout/Navbar';
-import { BottomNav, ActiveTab } from '@/components/layout/BottomNav';
+import { BottomNav, ActiveTab, PhoneSectionSwitch, ROLE_VISIBLE_TABS, phoneNavEntries } from '@/components/layout/BottomNav';
 import {
   resolveTabForRole,
   getDefaultTabForRole,
@@ -481,6 +481,16 @@ function AppContent() {
   const pendingReceiptsCount = tabBadges.grn;
   const pendingUsersCount = dbStore.getPendingUsersForRole(currentUser.role).length;
 
+  // Tapping a tab (bottom bar, section switch or account menu) leaves any half-made form
+  const handleNavTabChange = (tab: ActiveTab) => {
+    navigateToTab(tab);
+    setIsCreatingRequirement(false);
+    setIsCreatingPO(false);
+    setIsCreatingGRN(false);
+  };
+  // On a phone the bar holds five buttons; the Director's Users tab moves to the account menu
+  const usersInAccountMenu = phoneNavEntries(ROLE_VISIBLE_TABS[currentUser.role] ?? []).inAccountMenu.includes('users');
+
   if (!mounted || !isLoggedIn) {
     return (
       <div className="min-h-screen bg-slate-950">
@@ -496,6 +506,8 @@ function AppContent() {
         onOpenAdmin={() => setShowAdminModal(true)}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenNotification={handleOpenNotification}
+        onOpenUsers={usersInAccountMenu ? () => handleNavTabChange('users') : undefined}
+        pendingUsersCount={pendingUsersCount}
       />
 
       {/* Offline Alert Banner */}
@@ -536,6 +548,12 @@ function AppContent() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-36 sm:pb-44">
+        {/* Phone only: switch between tabs that share a bottom-bar button */}
+        <PhoneSectionSwitch
+          activeTab={activeTab}
+          onTabChange={handleNavTabChange}
+          badges={{ pos: tabBadges.pos, challan: pendingChallansCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
+        />
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
         {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director') && (
           <OwnerDashboard
@@ -649,7 +667,8 @@ function AppContent() {
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  Purchase Orders Register
+                  <span className="sm:hidden">All POs</span>
+                  <span className="hidden sm:inline">Purchase Orders Register</span>
                 </button>
                 <button
                   onClick={() => setPoSubView('outstanding')}
@@ -659,7 +678,8 @@ function AppContent() {
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  PO Outstanding Deliveries Desk
+                  <span className="sm:hidden">Still to deliver</span>
+                  <span className="hidden sm:inline">PO Outstanding Deliveries Desk</span>
                 </button>
               </div>
             )}
@@ -798,7 +818,8 @@ function AppContent() {
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  Challan / GRN Deliveries Log
+                  <span className="sm:hidden">Received</span>
+                  <span className="hidden sm:inline">Challan / GRN Deliveries Log</span>
                 </button>
                 <button
                   onClick={() => setGrnSubView('outstanding')}
@@ -808,7 +829,8 @@ function AppContent() {
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  Pending Deliveries to Send
+                  <span className="sm:hidden">Still to send</span>
+                  <span className="hidden sm:inline">Pending Deliveries to Send</span>
                 </button>
               </div>
             )}
@@ -905,14 +927,14 @@ function AppContent() {
 
       {/* Floating Action Button (FAB) on Mobile */}
       {!isCreatingRequirement && !isCreatingPO && !isCreatingGRN && (
-        <div className="fixed bottom-20 right-4 sm:hidden z-30">
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 sm:hidden z-30">
           {activeTab === 'requirements' && (
             <button
               onClick={() => setIsCreatingRequirement(true)}
-              className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
+              className="flex items-center gap-2 pl-3.5 pr-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
             >
               <Plus className="w-5 h-5 stroke-[2.5]" />
-              <span>{t('new_requirement')}</span>
+              <span>{t('fab_new_requirement')}</span>
             </button>
           )}
 
@@ -922,10 +944,10 @@ function AppContent() {
                 setSourceRequirementForPO(null);
                 setIsCreatingPO(true);
               }}
-              className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
+              className="flex items-center gap-2 pl-3.5 pr-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
             >
               <Plus className="w-5 h-5 stroke-[2.5]" />
-              <span>{t('create_po')}</span>
+              <span>{t('fab_new_po')}</span>
             </button>
           )}
 
@@ -935,10 +957,10 @@ function AppContent() {
                 setPreselectedPOForGRN(null);
                 setIsCreatingGRN(true);
               }}
-              className="flex items-center gap-2 px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
+              className="flex items-center gap-2 pl-3.5 pr-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
             >
               <Plus className="w-5 h-5 stroke-[2.5]" />
-              <span>Record Challan Delivery</span>
+              <span>{t('fab_new_grn')}</span>
             </button>
           )}
         </div>
@@ -1033,12 +1055,7 @@ function AppContent() {
       {/* Mobile Bottom Thumb Navigation */}
       <BottomNav
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          navigateToTab(tab);
-          setIsCreatingRequirement(false);
-          setIsCreatingPO(false);
-          setIsCreatingGRN(false);
-        }}
+        onTabChange={handleNavTabChange}
         pendingRequirementsCount={pendingReqsCount}
         pendingPOsCount={tabBadges.pos}
         pendingPaymentsCount={pendingPaysCount}

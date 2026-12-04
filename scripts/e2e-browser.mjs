@@ -74,6 +74,28 @@ ws.addEventListener('message', (ev) => {
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
 
+/**
+ * Opens a tab the way a person would on a phone: its own bottom-bar button, or the group button
+ * (Orders, Bills) and then the switch at the top of the page, or the account menu (the Director's Users).
+ */
+const tabScript = (short) => `(async () => {
+  const want = ${JSON.stringify(short)};
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent);
+  const bar = visible('nav[aria-label="Primary navigation"] button');
+  const direct = bar.find((b) => b.textContent.includes(want));
+  if (direct) { direct.click(); return 'bar'; }
+  const group = bar.find((b) => (b.dataset.subtabs || '').split('|').includes(want));
+  if (group) {
+    group.click(); await wait(600);
+    const sub = visible('[data-section-tab]').find((b) => b.textContent.includes(want));
+    sub?.click(); return sub ? 'group' : false;
+  }
+  document.querySelector('button[aria-label^="Account"]')?.click(); await wait(400);
+  const item = visible('[data-nav-tab]').find((b) => b.textContent.includes(want));
+  item?.click(); return item ? 'menu' : false;
+})()`;
+
 async function phone(label) {
   const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true });
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -110,7 +132,7 @@ async function phone(label) {
     cookies: async () => (await s('Network.getCookies', { urls: [BASE] })).cookies,
     api: (p, init = {}) => ev(`fetch(${JSON.stringify(p)}, ${JSON.stringify(init)}).then(async r => ({ status: r.status, body: await r.text() }))`),
     store: (key) => ev(`JSON.parse(localStorage.getItem(${JSON.stringify(key)}) || '[]')`),
-    tab: async (short) => { await ev(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes(${JSON.stringify(short)})); b?.click(); return !!b; })()`); await sleep(1500); },
+    tab: async (short) => { await ev(tabScript(short)); await sleep(1500); },
     logout: async () => { await d.clickSel('button[aria-label^="Account"]'); await sleep(400); await d.click('Logout'); await sleep(1500); },
   };
   return d;
@@ -252,7 +274,7 @@ try {
   await head.signIn('9826110001', 'Purchase Head', fake.PINS['user-yogesh']);
   await sleep(2500);
   await head.tab('POs');
-  const formOpened = await head.click('Issue Purchase Order');
+  const formOpened = await head.click('New PO'); // the phone's add button
   await sleep(1500);
   await head.shot('8-head-create-po');
   const reqOptions = (await head.ev(`[...document.querySelectorAll('select option')].map(o => o.textContent.trim())`)).filter((o) => o.startsWith('REQ-'));

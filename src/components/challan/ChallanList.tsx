@@ -80,7 +80,7 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
             type="text"
-            placeholder="Search PO number, vendor, site..."
+            placeholder="Search PO, vendor or site"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full h-10 pl-9 pr-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:border-teal-500"
@@ -117,8 +117,9 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
 
             return (
               <li key={po.id} className="rounded-2xl border border-line bg-surface shadow-xs overflow-hidden">
-                <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <button type="button" onClick={() => toggle(po.id)} className="flex items-center gap-2 text-left min-w-0" aria-expanded={isOpen}>
+                {/* Phone: PO and stage on top, the sent bar and New challan below. Wider screens: one row. */}
+                <div className="p-3.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-3">
+                  <button type="button" onClick={() => toggle(po.id)} className="max-sm:order-1 flex items-center gap-2 text-left min-w-0" aria-expanded={isOpen}>
                     {isOpen ? <ChevronDown className="w-4 h-4 text-teal-500 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
                     <div className="min-w-0">
                       <span className="font-mono font-bold text-teal-600 dark:text-teal-400 text-sm block">{po.po_number}</span>
@@ -127,8 +128,8 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
                       </span>
                     </div>
                   </button>
-                  <div className="flex items-center gap-3">
-                    <div className="w-32">
+                  <div className="contents sm:flex sm:items-center sm:gap-3">
+                    <div className="max-sm:order-3 w-full sm:w-32">
                       <div className="flex justify-between text-xs font-bold text-slate-500 mb-0.5">
                         <span>Sent</span>
                         <span>{percentSent}%</span>
@@ -137,12 +138,14 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
                         <div className="h-full bg-teal-600 dark:bg-teal-400" style={{ width: `${Math.min(100, percentSent)}%` }} />
                       </div>
                     </div>
-                    <StageBadge stage={poStage(po, records)} />
+                    <span className="max-sm:order-2 justify-self-end">
+                      <StageBadge stage={poStage(po, records)} />
+                    </span>
                     <button
                       type="button"
                       disabled={nothingLeft}
                       onClick={() => onNewChallan(po)}
-                      className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1 active:scale-95"
+                      className="max-sm:order-4 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1 active:scale-95"
                     >
                       <Plus className="w-3.5 h-3.5" /> New challan
                     </button>
