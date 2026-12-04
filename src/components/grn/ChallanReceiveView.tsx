@@ -74,7 +74,7 @@ function ReceiptPhotoSlots({ photos, showErrors }: { photos: ReturnType<typeof u
   const missingKeys = showErrors ? missingRequiredGrnPhotos(photos.attachments) : [];
   return (
     <div className="space-y-2">
-      <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+      <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
         {t('attachments')} <span className="text-amber-500">*</span>
       </span>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
@@ -230,15 +230,15 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.item_name}</p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Ordered</dt>
+                  <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
                   <dd className="font-mono text-xs font-semibold">{matrixLine ? `${matrixLine.ordered} ${matrixLine.unit}` : '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Received so far</dt>
+                  <dt className="text-xs text-slate-500 dark:text-slate-400">Received so far</dt>
                   <dd className="font-mono text-xs font-semibold">{matrixLine ? matrixLine.received : '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">On this challan</dt>
+                  <dt className="text-xs text-slate-500 dark:text-slate-400">On this challan</dt>
                   <dd className="font-mono text-xs font-bold">{line.qty_sent_site}</dd>
                 </div>
               </dl>
@@ -422,15 +422,15 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.itemName}</p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Ordered</dt>
+                  <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
                   <dd className="font-mono text-xs font-semibold">{line.ordered} {line.unit}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Received so far</dt>
+                  <dt className="text-xs text-slate-500 dark:text-slate-400">Received so far</dt>
                   <dd className="font-mono text-xs font-semibold">{line.received}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">Still to come</dt>
+                  <dt className="text-xs text-slate-500 dark:text-slate-400">Still to come</dt>
                   <dd className="font-mono text-xs font-bold">{line.toReceive}</dd>
                 </div>
               </dl>
@@ -475,7 +475,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
           value={vehicle}
           onChange={(e) => setVehicle(e.target.value.toUpperCase())}
           placeholder="CG-04-JB-8821"
-          className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono uppercase"
+          className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
         />
       </div>
 

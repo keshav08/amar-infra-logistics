@@ -154,7 +154,7 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
                     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
                       <table className="w-full text-left text-xs">
                         <thead>
-                          <tr className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-elevated/60">
+                          <tr className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-elevated/60">
                             <th className="p-2.5">Item</th>
                             <th className="p-2.5 text-right">Ordered</th>
                             <th className="p-2.5 text-right">Sent</th>
@@ -191,7 +191,7 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
                     </div>
 
                     <div className="space-y-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      <span className="text-xs font-bold text-slate-500">
                         Challans ({poChallans.length})
                       </span>
                       {poChallans.length === 0 ? (
@@ -236,7 +236,7 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
 
                     {net && net.returns.length > 0 && (
                       <div className="space-y-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Returned to vendor ({net.returns.length})</span>
+                        <span className="text-xs font-bold text-slate-500">Returned to vendor ({net.returns.length})</span>
                         <ul className="space-y-2">
                           {net.returns.map((r) => (
                             <li key={r.id} className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">

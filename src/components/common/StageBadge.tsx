@@ -25,7 +25,7 @@ export function getLifecycleRecords(): LifecycleRecords {
 export function StageBadge({ stage }: { stage: RequirementStage }) {
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold uppercase tracking-wide whitespace-nowrap ${TONE_CLASSES[stageTone(stage)]}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold whitespace-nowrap ${TONE_CLASSES[stageTone(stage)]}`}
     >
       {stage}
     </span>

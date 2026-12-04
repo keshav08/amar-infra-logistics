@@ -385,7 +385,7 @@ export function PurchaseReturnModal({
 
           {/* Lines Table */}
           <div className="space-y-2">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+            <span className="text-xs font-bold text-slate-500 block">
               Specify Return Quantities Per Line
             </span>
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
@@ -427,7 +427,7 @@ export function PurchaseReturnModal({
           {/* Photo Evidence */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-xs font-bold text-slate-500 block">
                 Evidence / Damage Photos
               </span>
               <label className="cursor-pointer px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm">

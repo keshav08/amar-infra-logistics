@@ -425,7 +425,7 @@ export function OwnerCreditorsTab({
                               <tr className="bg-slate-50/70 dark:bg-elevated/70">
                                 <td colSpan={8} className="p-4">
                                   <div className="space-y-2">
-                                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
                                       Invoice Ledger Breakdown for {row.partyName}
                                     </div>
                                     <div className="overflow-x-auto">

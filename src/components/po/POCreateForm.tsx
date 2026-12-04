@@ -561,7 +561,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         {/* STEP 1: PO FLOW MODE & SOURCE REQUIREMENT / IN-HOUSE STORE */}
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-extrabold text-amber-400 text-xs flex items-center gap-1.5 uppercase tracking-wide">
+            <span className="font-extrabold text-amber-400 text-xs flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-amber-400" />
               <span>1. Procurement Flow *</span>
             </span>
@@ -1075,7 +1075,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full py-3.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm uppercase tracking-wider shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 min-h-[48px] active:scale-95"
+          className="w-full py-3.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 min-h-[48px] active:scale-95"
         >
           {isSubmitting ? (
             <>

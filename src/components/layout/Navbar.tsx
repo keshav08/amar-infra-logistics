@@ -157,7 +157,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
             />
           </div>
           <div className="min-w-0 hidden md:block">
-            <span className="inline-block text-xs uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
+            <span className="inline-block text-xs font-bold px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
               SiteProcure
             </span>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-tight font-medium truncate mt-0.5">
@@ -321,7 +321,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {notif.type === 'NEW_SITE_PROPOSAL' && (
-                              <span className="text-xs font-black uppercase px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
+                              <span className="text-xs font-black px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
                                 SITE APPROVAL
                               </span>
                             )}

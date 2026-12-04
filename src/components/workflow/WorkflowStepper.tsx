@@ -35,7 +35,7 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
   const progressPercent = (currentIndex / (STEPS.length - 1)) * 100;
 
   return (
-    <div className={`w-full py-3 px-2 sm:px-4 bg-slate-50/80 dark:bg-surface/70 rounded-xl border border-slate-200/80 dark:border-line/80 ${compact ? 'py-2' : 'py-3'}`}>
+    <div className={`hidden sm:block w-full py-3 px-2 sm:px-4 bg-slate-50/80 dark:bg-surface/70 rounded-xl border border-slate-200/80 dark:border-line/80 ${compact ? 'py-2' : 'py-3'}`}>
       <div className="relative flex items-center justify-between max-w-4xl mx-auto">
         {/* Background Track */}
         <div className="absolute top-1/2 left-0 right-0 h-1 -translate-y-1/2 bg-slate-200 dark:bg-line z-0 mx-4" />

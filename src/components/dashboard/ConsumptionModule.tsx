@@ -368,7 +368,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-500 text-xs uppercase font-bold tracking-wider">
+                <tr className="border-b border-slate-800 text-slate-500 text-xs font-bold">
                   <th className="py-2.5 px-3">Site Location</th>
                   <th className="py-2.5 px-3">Item Category</th>
                   <th className="py-2.5 px-3 text-right">Opening</th>
@@ -486,7 +486,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-500 text-xs uppercase font-bold tracking-wider">
+                <tr className="border-b border-slate-800 text-slate-500 text-xs font-bold">
                   <th className="py-2.5 px-3">Date & Slip</th>
                   <th className="py-2.5 px-3">Equipment</th>
                   <th className="py-2.5 px-3">Site</th>

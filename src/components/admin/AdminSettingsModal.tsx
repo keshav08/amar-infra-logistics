@@ -206,7 +206,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
         <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
             <div>
-              <span className="font-extrabold text-slate-900 dark:text-slate-100 text-xs flex items-center gap-1.5 uppercase tracking-wide">
+              <span className="font-extrabold text-slate-900 dark:text-slate-100 text-xs flex items-center gap-1.5">
                 <Building className="w-4 h-4 text-amber-500" />
                 <span>Construction Sites Lifecycle</span>
               </span>
@@ -404,7 +404,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300 block">
                       {formatINR(s.allocated_budget)}
                     </span>
-                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold uppercase">
+                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">
                       ✓ Approved & Active
                     </span>
                   </div>
@@ -437,7 +437,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     placeholder="e.g. JGD, BLS, BMG"
                     value={siteCode}
                     onChange={(e) => setSiteCode(e.target.value.toUpperCase())}
-                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 font-mono text-slate-900 dark:text-slate-100 font-bold uppercase focus:border-amber-500"
+                    className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 font-mono text-slate-900 dark:text-slate-100 font-bold focus:border-amber-500"
                   />
                 </div>
                 <div>

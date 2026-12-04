@@ -883,7 +883,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     <h4 className="font-black text-xs text-amber-700 dark:text-amber-300">
                       Adding New Construction Site & Requisition
                     </h4>
-                    <span className="text-xs font-black uppercase px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
+                    <span className="text-xs font-black px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
                       Non-Blocking Flow
                     </span>
                   </div>
@@ -927,7 +927,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     maxLength={5}
                     value={newSiteCode}
                     onChange={(e) => setNewSiteCode(e.target.value.toUpperCase())}
-                    className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 text-xs font-mono font-bold uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 placeholder-slate-400"
+                    className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 placeholder-slate-400"
                     required={isNewSiteMode}
                   />
                 </div>
@@ -1026,7 +1026,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <HardHat className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                   <span>Project Manager *</span>
                 </label>
-                <span className="text-xs font-bold uppercase text-teal-600 dark:text-teal-400 bg-teal-500/10 px-1.5 py-0.2 rounded">
+                <span className="text-xs font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-1.5 py-0.2 rounded">
                   Required
                 </span>
               </div>
@@ -1138,7 +1138,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
             {/* Quick 1-Click Package Templates */}
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+              <span className="text-xs font-bold text-slate-400">
                 Templates:
               </span>
               <button
@@ -1173,7 +1173,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs min-w-[820px]">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-300 font-bold uppercase tracking-wider text-xs">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-300 font-bold text-xs">
                     <th className="py-3 px-3 text-center w-10">#</th>
                     <th className="py-3 px-3 min-w-[190px]">Material Category *</th>
                     <th className="py-3 px-3 min-w-[210px]">Item Description / Grade *</th>
@@ -1494,7 +1494,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-300 flex items-start gap-2">
                 <Volume2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                  <span className="text-xs font-bold text-slate-400 block">
                     Recorded Audio Transcript:
                   </span>
                   <span className="italic font-medium">&quot;{voiceTranscript}&quot;</span>
@@ -1516,7 +1516,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
           <button
             type="submit"
             disabled={isSubmitting || isCompressing}
-            className="w-full sm:w-auto px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white font-black text-xs uppercase tracking-wider shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2 min-h-[44px]"
+            className="w-full sm:w-auto px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white font-black text-xs shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2 min-h-[44px]"
           >
             {isSubmitting ? (
               <>
@@ -1627,7 +1627,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     value={propSiteCode}
                     onChange={(e) => setPropSiteCode(e.target.value.toUpperCase())}
                     maxLength={5}
-                    className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 font-bold placeholder-slate-400"
+                    className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 font-bold placeholder-slate-400"
                     required
                   />
                 </div>

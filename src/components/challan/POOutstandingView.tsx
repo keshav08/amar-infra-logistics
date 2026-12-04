@@ -136,7 +136,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
         {/* 4 Filter Dropdowns: Site, Party, Item, Search */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 text-xs">
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Filter by Site</label>
+            <label className="block text-xs font-bold text-slate-400 mb-1">Filter by Site</label>
             <select
               value={selectedSiteId}
               onChange={(e) => setSelectedSiteId(e.target.value)}
@@ -152,7 +152,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Filter by Party</label>
+            <label className="block text-xs font-bold text-slate-400 mb-1">Filter by Party</label>
             <select
               value={selectedParty}
               onChange={(e) => setSelectedParty(e.target.value)}
@@ -168,7 +168,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Filter by Item</label>
+            <label className="block text-xs font-bold text-slate-400 mb-1">Filter by Item</label>
             <select
               value={selectedItem}
               onChange={(e) => setSelectedItem(e.target.value)}
@@ -184,7 +184,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Search Keyword</label>
+            <label className="block text-xs font-bold text-slate-400 mb-1">Search Keyword</label>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
               <input

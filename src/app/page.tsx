@@ -557,7 +557,7 @@ function AppContent() {
                 <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                   {t('nav_requirements')}
                 </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                   Site Engineer Requisitions & Approvals
                 </p>
               </div>
@@ -610,7 +610,7 @@ function AppContent() {
                 <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                   {t('nav_pos')}
                 </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                   Authorised Purchase Orders • Multi-item Carts & PDF Generation
                 </p>
               </div>
@@ -702,9 +702,10 @@ function AppContent() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
               <div>
                 <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
-                  {t('nav_challan')} — Purchase Order Delivery
+                  {t('nav_challan')}
+                  <span className="hidden sm:inline"> — Purchase Order Delivery</span>
                 </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                   Raise challans against issued POs and track what is sent, in transit and received. The Site Engineer receives each challan at site.
                 </p>
               </div>
@@ -755,7 +756,7 @@ function AppContent() {
                 <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                   {t('nav_grn')}
                 </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                   Site Delivery Verification • Vehicle & Lot Tracking
                 </p>
               </div>
@@ -841,7 +842,7 @@ function AppContent() {
               <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                 {t('nav_invoice')}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                 Upload Vendor Tax Invoice against PO / GRN &amp; Move to Payment-Ready
               </p>
             </div>
@@ -865,9 +866,10 @@ function AppContent() {
           <div className="space-y-4">
             <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
               <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
-                {t('nav_payments')} & 3-Way Match Verification
+                {t('nav_payments')}
+                <span className="hidden sm:inline"> &amp; 3-Way Match Verification</span>
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                 Purchase Order vs Delivered GRN vs Vendor Challan Bill
               </p>
             </div>
@@ -891,7 +893,7 @@ function AppContent() {
               <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
                 {t('nav_users')} &amp; Access Approvals
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                 Review and approve pending team profile registrations for your authority scope
               </p>
             </div>

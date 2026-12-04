@@ -155,7 +155,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {/* Editable Line Items */}
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
               PO Line Items & Rates
             </label>
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
@@ -238,7 +238,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
 
           {/* Diff View Preview */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+            <span className="text-xs font-bold text-slate-500 block">
               Financial Diff &amp; Threshold Check
             </span>
             <div className="flex items-center justify-between text-xs">

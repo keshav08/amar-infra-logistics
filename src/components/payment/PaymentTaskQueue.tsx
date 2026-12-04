@@ -31,6 +31,8 @@ import {
   Download,
   Banknote,
   FileSpreadsheet,
+  MoreHorizontal,
+  SlidersHorizontal,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -65,6 +67,10 @@ export function PaymentTaskQueue({
   const [selectedOwner, setSelectedOwner] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+
+  // Phones: the filters and the export menu stay folded away until asked for
+  const [showFilters, setShowFilters] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   // Expanded Row IDs
   const [expandedPaymentIds, setExpandedPaymentIds] = useState<Set<string>>(new Set());
@@ -158,6 +164,10 @@ export function PaymentTaskQueue({
   const totalOutstanding = creditors.total;
   const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
   const filtersActive = ledgerPayments.length !== allPayments.length;
+  const activeFilterCount =
+    (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
+    Number(selectedOwner !== 'all') +
+    Number(statusFilter !== 'all');
   const filteredOutstanding = filtersActive ? creditorsPosition(ledgerPayments).total : totalOutstanding;
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
@@ -416,79 +426,84 @@ export function PaymentTaskQueue({
       {/* Workflow Stepper */}
       <WorkflowStepper currentStep="payment" />
 
-      {/* Aging Buckets Summary Header Strip */}
+      {/* What is owed: one tile on a phone (with the ageing in a line), four on wider screens */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-            Total Balance O/S
-          </span>
-          <span className="text-lg sm:text-xl font-black text-teal-600 dark:text-teal-400" data-testid="creditors-total" data-value={totalOutstanding}>
+        <div className="col-span-2 sm:col-span-1 p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">Owed to creditors</span>
+          <span className="text-xl font-black text-teal-600 dark:text-teal-400" data-testid="creditors-total" data-value={totalOutstanding}>
             {formatINR(totalOutstanding)}
           </span>
           <span className="text-xs text-slate-500 block mt-0.5" data-testid="creditors-total-note">
             {filtersActive ? `${formatINR(filteredOutstanding)} matches your filters` : 'All dates, all creditors'}
           </span>
+          <p className="sm:hidden mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold" data-testid="creditors-ageing-line">
+            {totalOutstanding <= 0 ? (
+              <span className="text-slate-500">Nothing owed</span>
+            ) : aging31To60 <= 0 && aging61Plus <= 0 ? (
+              <span className="text-emerald-700 dark:text-emerald-400">All within 30 days</span>
+            ) : (
+              <>
+                {aging31To60 > 0 && <span className="text-amber-700 dark:text-amber-400">{formatINR(aging31To60)} at 31–60 days</span>}
+                {aging61Plus > 0 && <span className="text-rose-700 dark:text-rose-400">{formatINR(aging61Plus)} over 60 days</span>}
+              </>
+            )}
+          </p>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
-          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
-            0-30 Days Aging
-          </span>
-          <span className="text-lg sm:text-xl font-bold text-emerald-700 dark:text-emerald-300">
-            {formatINR(aging0To30)}
-          </span>
-          <span className="text-xs text-slate-500 block mt-0.5">Current Cycle</span>
+        <div className="hidden sm:block p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
+          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block">0–30 days</span>
+          <span className="text-xl font-bold text-emerald-700 dark:text-emerald-300">{formatINR(aging0To30)}</span>
+          <span className="text-xs text-slate-500 block mt-0.5">Current cycle</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
-          <span className="text-xs font-bold text-amber-500 uppercase tracking-wider block">
-            31-60 Days Aging
-          </span>
-          <span className="text-lg sm:text-xl font-bold text-amber-600 dark:text-amber-400">
-            {formatINR(aging31To60)}
-          </span>
-          <span className="text-xs text-slate-500 block mt-0.5">Follow-up Due</span>
+        <div className="hidden sm:block p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
+          <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 block">31–60 days</span>
+          <span className="text-xl font-bold text-amber-600 dark:text-amber-400">{formatINR(aging31To60)}</span>
+          <span className="text-xs text-slate-500 block mt-0.5">Follow up</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
-          <span className="text-xs font-bold text-rose-500 uppercase tracking-wider block">
-            61+ Days Overdue
-          </span>
-          <span className="text-lg sm:text-xl font-bold text-rose-600 dark:text-rose-400">
-            {formatINR(aging61Plus)}
-          </span>
-          <span className="text-xs text-slate-500 block mt-0.5">Critical Attention</span>
+        <div className="hidden sm:block p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
+          <span className="text-xs font-semibold text-rose-700 dark:text-rose-400 block">Over 60 days</span>
+          <span className="text-xl font-bold text-rose-600 dark:text-rose-400">{formatINR(aging61Plus)}</span>
+          <span className="text-xs text-slate-500 block mt-0.5">Needs attention</span>
         </div>
       </div>
 
-      {/* Tabs and Filter Control Strip */}
+      {/* Ledger view, exports and filters. A phone shows the search, a Filters button and a "More" menu;
+          the filters and exports open from those. */}
       <div className="bg-surface border border-line rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line pb-3">
-          {/* Two Tabs: Material Wise vs Party Wise */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-elevated border border-line w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:border-b sm:border-line sm:pb-3">
+          {/* Two ledgers: by vendor or by material */}
+          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-elevated border border-line w-full sm:w-auto" role="group" aria-label="Ledger view">
             <button
+              type="button"
               onClick={() => setActiveTab('party')}
+              aria-pressed={activeTab === 'party'}
               className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
                 activeTab === 'party'
                   ? 'bg-teal-600 text-white shadow'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Party Wise Ledger
+              <span className="sm:hidden">By vendor</span>
+              <span className="hidden sm:inline">Party Wise Ledger</span>
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab('material')}
+              aria-pressed={activeTab === 'material'}
               className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
                 activeTab === 'material'
                   ? 'bg-teal-600 text-white shadow'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Material Wise Ledger
+              <span className="sm:hidden">By material</span>
+              <span className="hidden sm:inline">Material Wise Ledger</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="hidden sm:flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleExportLedgerCSV}
@@ -521,6 +536,7 @@ export function PaymentTaskQueue({
             </span>
             {onOpenInvoiceUpload && (
               <button
+                type="button"
                 onClick={() => onOpenInvoiceUpload()}
                 className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all active:scale-95"
               >
@@ -531,17 +547,96 @@ export function PaymentTaskQueue({
           </div>
         </div>
 
-        {/* Filter Row: Party / Material Dropdowns + Owner + Search */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+        {/* Phones: search, then Filters and More */}
+        <div className="flex items-center gap-2 sm:hidden">
+          <label className="relative flex-1 min-w-0">
+            <span className="sr-only">Search payments</span>
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search vendor or PO"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full h-10 pl-8 pr-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
+            aria-controls="payment-filters"
+            className={`h-10 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 ${
+              showFilters || activeFilterCount > 0
+                ? 'border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300'
+                : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+            <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+          </button>
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowMoreMenu((v) => !v)}
+              aria-expanded={showMoreMenu}
+              aria-haspopup="menu"
+              aria-label="More: exports and invoice upload"
+              className="h-10 w-10 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center"
+            >
+              <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+            </button>
+            {showMoreMenu && (
+              <>
+                <button type="button" aria-hidden="true" tabIndex={-1} className="fixed inset-0 z-30 cursor-default" onClick={() => setShowMoreMenu(false)} />
+                <div role="menu" className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-line bg-surface shadow-xl p-1 text-xs font-semibold">
+                  {onOpenInvoiceUpload && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        onOpenInvoiceUpload();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
+                    >
+                      <Upload className="w-4 h-4 text-teal-600" aria-hidden="true" /> Upload vendor invoice
+                    </button>
+                  )}
+                  {[
+                    { label: 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
+                    { label: 'Bank NEFT file', icon: Banknote, run: handleExportBankNEFT },
+                    { label: 'Tally vouchers (XML)', icon: FileSpreadsheet, run: handleExportTallyXML },
+                  ].map(({ label, icon: Icon, run }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        run();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
+                    >
+                      <Icon className="w-4 h-4 text-slate-500" aria-hidden="true" /> {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* The filters: always shown on wider screens, opened with "Filters" on a phone */}
+        <div id="payment-filters" className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs`}>
           {activeTab === 'party' ? (
             <div>
-              <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Party Dropdown</label>
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Vendor</label>
               <select
                 value={selectedParty}
                 onChange={(e) => setSelectedParty(e.target.value)}
-                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+                className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
               >
-                <option value="all">All Vendors / Parties</option>
+                <option value="all">All vendors</option>
                 {distinctParties.map((p) => (
                   <option key={p} value={p}>
                     {p}
@@ -551,13 +646,13 @@ export function PaymentTaskQueue({
             </div>
           ) : (
             <div>
-              <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Item Dropdown (Permission Protected)</label>
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Material</label>
               <select
                 value={selectedItem}
                 onChange={(e) => setSelectedItem(e.target.value)}
-                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+                className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
               >
-                <option value="all">All Authorized Materials</option>
+                <option value="all">All your materials</option>
                 {distinctItems.map((it) => (
                   <option key={it} value={it}>
                     {it}
@@ -568,13 +663,13 @@ export function PaymentTaskQueue({
           )}
 
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Creditor Owner</label>
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Creditor owner</label>
             <select
               value={selectedOwner}
               onChange={(e) => setSelectedOwner(e.target.value)}
-              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+              className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
-              <option value="all">All Creditor Owners</option>
+              <option value="all">All owners</option>
               {distinctOwners.map((owner) => (
                 <option key={owner} value={owner}>
                   {owner}
@@ -584,21 +679,21 @@ export function PaymentTaskQueue({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Status Filter</label>
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Status</label>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+              className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
-              <option value="all">All Statuses</option>
-              <option value="Pending">Pending Approval</option>
-              <option value="Approved">Approved (Ready to Pay)</option>
+              <option value="all">All statuses</option>
+              <option value="Pending">Pending approval</option>
+              <option value="Approved">Approved (ready to pay)</option>
               <option value="Paid">Paid</option>
             </select>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Search Keyword</label>
+          <div className="hidden sm:block">
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Search</label>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
               <input
@@ -626,8 +721,9 @@ export function PaymentTaskQueue({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
+            {/* On a phone each row lays out as a two-line card: vendor and amount, then PO and the action */}
+            <table className="w-full text-xs text-left max-md:block">
+              <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
                   <th className="p-3 font-bold">Date</th>
                   <th className="p-3 font-bold">Party Name</th>
@@ -639,7 +735,7 @@ export function PaymentTaskQueue({
                   <th className="p-3 font-bold text-center">Status / Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
                 {filteredPayments.map((p) => {
                   const isExpanded = expandedPaymentIds.has(p.id);
                   const isPaid = p.status === 'Paid';
@@ -651,11 +747,11 @@ export function PaymentTaskQueue({
                         id={`payment-row-${p.id}`}
                         onClick={() => toggleExpandRow(p.id)}
                         aria-current={highlightedPaymentId === p.id ? 'true' : undefined}
-                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors scroll-mt-24 ${
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors scroll-mt-24 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'party_balance'_'ref_action'_'date_action'] ${
                           isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''
                         } ${highlightedPaymentId === p.id ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''}`}
                       >
-                        <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:date] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             {isExpanded ? (
                               <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" />
@@ -666,9 +762,9 @@ export function PaymentTaskQueue({
                           </div>
                         </td>
 
-                        <td className="p-3 font-bold text-slate-900 dark:text-slate-100">
-                          {p.vendor_name}
-                          <span className="block text-xs text-slate-400 font-normal">
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0 font-bold text-slate-900 dark:text-slate-100">
+                          <span className="block max-md:truncate">{p.vendor_name}</span>
+                          <span className="block text-xs text-slate-500 dark:text-slate-400 font-normal max-md:truncate">
                             {p.site_name}
                             {(() => {
                               const owner = getVendorMeta(p)?.assigned_owner;
@@ -677,30 +773,41 @@ export function PaymentTaskQueue({
                           </span>
                         </td>
 
-                        <td className="p-3 font-mono">
-                          <span className="font-semibold block">{p.bill_number}</span>
-                          <span className="text-xs text-slate-400">{p.po_number}</span>
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
+                          <span className="font-semibold block max-md:inline">{p.bill_number}</span>
+                          <span className="hidden max-md:inline" aria-hidden="true"> · </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">{p.po_number}</span>
                         </td>
 
-                        <td className="p-3">
+                        <td className="p-3 max-md:hidden">
                           <span className="px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                             Credit
                           </span>
                         </td>
 
-                        <td className="p-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">
+                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-slate-800 dark:text-slate-200">
                           {formatINR(p.bill_amount)}
                         </td>
 
-                        <td className="p-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
                           {formatINR(p.amount_paid || 0)}
                         </td>
 
-                        <td className="p-3 text-right font-mono font-black text-amber-500">
-                          {formatINR(balanceOS)}
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-600 dark:text-amber-400 max-md:text-sm whitespace-nowrap">
+                          {isPaid ? (
+                            <>
+                              <span className="md:hidden text-emerald-700 dark:text-emerald-400">{formatINR(p.amount_paid || 0)}</span>
+                              <span className="max-md:hidden">{formatINR(balanceOS)}</span>
+                            </>
+                          ) : (
+                            formatINR(balanceOS)
+                          )}
+                          <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">
+                            {isPaid ? 'paid' : 'to pay'}
+                          </span>
                         </td>
 
-                        <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
                           {isPaid ? (
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                               Paid &amp; Closed
@@ -719,11 +826,11 @@ export function PaymentTaskQueue({
 
                       {/* Expandable Row Details */}
                       {isExpanded && (
-                        <tr>
-                          <td colSpan={8} className="p-4 bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                        <tr className="max-md:block">
+                          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                               <div>
-                                <span className="text-slate-400 block text-xs uppercase font-bold">Disbursal Details</span>
+                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
                                 {p.payment_date ? (
                                   <>
                                     <span className="font-semibold block">{formatDate(p.payment_date)}</span>
@@ -735,15 +842,15 @@ export function PaymentTaskQueue({
                               </div>
 
                               <div>
-                                <span className="text-slate-400 block text-xs uppercase font-bold">Banking Reference / UTR</span>
+                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
                                 <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
-                                  {p.utr_number || 'Awaiting Disbursal'}
+                                  {p.utr_number || '—'}
                                 </span>
                                 {p.paid_by && <span className="text-slate-500 block">Disbursed by: {p.paid_by}</span>}
                               </div>
 
                               <div>
-                                <span className="text-slate-400 block text-xs uppercase font-bold">Director Sanction</span>
+                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Director approval</span>
                                 {p.approved_by ? (
                                   <span className="font-semibold block">{p.approved_by}</span>
                                 ) : (
@@ -764,7 +871,7 @@ export function PaymentTaskQueue({
                                 })()}
                               </div>
 
-                              <div className="flex flex-col justify-center items-start sm:items-end gap-1.5">
+                              <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
                                 <button
                                   onClick={() => handleDownloadPaymentAdvice(p)}
                                   className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95"

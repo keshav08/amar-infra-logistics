@@ -170,7 +170,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
           <div className="bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 px-4 py-2.5 flex items-center justify-between text-slate-950 font-bold">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-slate-950 animate-ping" />
-              <span className="text-xs uppercase tracking-wider font-extrabold">
+              <span className="text-xs font-extrabold">
                 {isRequirement ? 'Live Requirement Approval' : 'Payment Approval Due'}
               </span>
             </div>
@@ -212,7 +212,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
                 {isRequirement && req && (
                   <span
-                    className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
                       req.priority === 'urgent'
                         ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 animate-pulse'
                         : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
@@ -339,7 +339,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 {/* Voice Note Transcript if voice input */}
                 {req.voice_transcript && (
                   <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
-                    <span className="font-bold block text-xs uppercase text-amber-400">
+                    <span className="font-bold block text-xs text-amber-400">
                       Voice Recording Transcript:
                     </span>
                     {req.voice_transcript}

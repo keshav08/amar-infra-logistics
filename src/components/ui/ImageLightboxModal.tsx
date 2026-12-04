@@ -220,7 +220,7 @@ export function ImageLightboxModal() {
             <h3 className="text-xs sm:text-sm font-bold text-white truncate flex items-center gap-2">
               <span>{currentImage.title || 'Site Document & Evidence'}</span>
               {filterMode !== 'normal' && (
-                <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 uppercase">
+                <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40">
                   {filterMode.replace('_', ' ')}
                 </span>
               )}

@@ -171,7 +171,7 @@ export function AiProcurementInsightsStrip({
             <div className="flex items-center gap-2">
               <span className="text-xs sm:text-sm font-extrabold tracking-wide text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>Executive AI Copilot</span>
-                <span className="text-xs uppercase font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
+                <span className="text-xs font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40">
                   Neon AI Gateway
                 </span>
               </span>

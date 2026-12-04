@@ -227,7 +227,7 @@ export function POList({
           aria-label="Approved requirements awaiting PO"
           className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3.5 space-y-2"
         >
-          <h2 className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
+          <h2 className="text-xs font-black text-amber-700 dark:text-amber-300">
             Approved Requirements — PO Pending ({requirementsAwaitingPO.length})
           </h2>
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -385,7 +385,7 @@ export function POList({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">
-                                <span className="text-slate-400 block text-xs uppercase font-bold">Items & Lot Tracking</span>
+                                <span className="text-slate-400 block text-xs font-bold">Items & Lot Tracking</span>
                                 {po.items.map((it) => {
                                   const lot = getLineLotTracking(po.id, it.item_name, it.quantity);
                                   const netLine = net?.lines.find((l) => l.lineId === it.id);
@@ -422,7 +422,7 @@ export function POList({
                               {/* Financial + Actions */}
                               <div className="space-y-3">
                                 <div>
-                                  <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Financials</span>
+                                  <span className="text-slate-400 block text-xs font-bold mb-1">Financials</span>
                                   <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
                                     <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Grand Total:</span><span className="font-bold text-amber-500">{formatINR(po.grand_total)}</span></div>
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
@@ -442,7 +442,7 @@ export function POList({
 
                                 {net && net.returns.length > 0 && (
                                   <div>
-                                    <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Returns to vendor ({net.returns.length})</span>
+                                    <span className="text-slate-400 block text-xs font-bold mb-1">Returns to vendor ({net.returns.length})</span>
                                     <ul className="space-y-1">
                                       {net.returns.map((r) => (
                                         <li key={r.id} className="p-2 rounded-xl bg-rose-500/5 border border-rose-500/20 text-xs">
@@ -461,7 +461,7 @@ export function POList({
                                 )}
 
                                 <div>
-                                  <span className="text-slate-400 block text-xs uppercase font-bold mb-1.5">Actions</span>
+                                  <span className="text-slate-400 block text-xs font-bold mb-1.5">Actions</span>
                                   <div className="flex flex-wrap gap-2">
                                     <button onClick={() => onOpenAudit('po', po.id)} className="text-xs text-slate-500 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
                                       <History className="w-3.5 h-3.5" /><span>Audit</span>

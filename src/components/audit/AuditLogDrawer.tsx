@@ -78,7 +78,7 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
                 <span className="absolute -left-[5px] top-1 w-2 h-2 rounded-full bg-amber-500 shadow-sm" />
 
                 <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span className="font-mono font-bold text-amber-400 uppercase">
+                  <span className="font-mono font-bold text-amber-400">
                     {log.action}
                   </span>
                   <span>{formatDateTime(log.created_at)}</span>

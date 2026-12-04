@@ -745,7 +745,7 @@ export function LoginModal({ variant }: LoginModalProps) {
       <button
         type="submit"
         disabled={loading}
-        className="w-full h-11 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-teal-950/20 transition-all active:scale-[0.99] cursor-pointer"
+        className="w-full h-11 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-teal-950/20 transition-all active:scale-[0.99] cursor-pointer"
       >
         {loading ? (
           <Loader2 className="w-4 h-4 animate-spin" />
@@ -762,7 +762,7 @@ export function LoginModal({ variant }: LoginModalProps) {
       {/* Quick Fill Approved Accounts */}
       {SHOW_DEMO_LOGIN && demoUsers.length > 0 && (
         <div className="pt-3 border-t border-line">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
+          <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
             <span>Quick Fill Approved Account (PIN: {DEMO_PIN})</span>
           </div>
@@ -783,7 +783,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                   <span className="font-bold text-xs text-slate-900 dark:text-slate-100 block truncate">
                     {u.name}
                   </span>
-                  <span className="text-xs text-teal-600 dark:text-teal-400 uppercase font-mono">
+                  <span className="text-xs text-teal-600 dark:text-teal-400 font-mono capitalize">
                     {u.role.replace('_', ' ')}
                   </span>
                 </div>
@@ -861,7 +861,7 @@ export function LoginModal({ variant }: LoginModalProps) {
             <img src="/amar-logo.png" alt="Amar Infra" className="h-7 w-auto object-contain" />
           </div>
           <div className="flex items-center gap-2.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+            <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
               SiteProcure Portal
             </span>
             <ThemeToggleButton />

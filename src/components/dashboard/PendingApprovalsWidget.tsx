@@ -115,7 +115,7 @@ export function PendingApprovalsWidget({
       <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
         <div className="flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-          <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+          <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100">
             {t('pending_approvals')} ({totalPending})
           </h3>
         </div>
@@ -138,7 +138,7 @@ export function PendingApprovalsWidget({
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">
                   New Construction Site Proposal
                 </span>
-                <span className="text-xs font-black uppercase bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">
+                <span className="text-xs font-black bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">
                   Admin Sign-off Required
                 </span>
               </div>
@@ -224,7 +224,7 @@ export function PendingApprovalsWidget({
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-200 text-xs">{req.item_category}</span>
                 {req.priority === 'urgent' && (
-                  <span className="text-xs font-bold uppercase bg-rose-500/15 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded border border-rose-500/30">
+                  <span className="text-xs font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded border border-rose-500/30">
                     Urgent
                   </span>
                 )}
@@ -305,7 +305,7 @@ export function PendingApprovalsWidget({
           >
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30">
+                <span className="px-2 py-0.5 rounded text-xs font-bold capitalize bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30">
                   New User • {u.role.replace('_', ' ')}
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">{u.name}</span>

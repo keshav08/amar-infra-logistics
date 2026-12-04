@@ -279,7 +279,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                           <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 block">
                             {grn.qty_received} {grn.unit}
                           </span>
-                          <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded-full text-xs font-bold uppercase border ${discrepancyClass}`}>
+                          <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded-full text-xs font-bold capitalize border ${discrepancyClass}`}>
                             {grn.discrepancy_flag}
                           </span>
                         </td>
@@ -330,7 +330,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
                               {/* Quantities */}
                               <div>
-                                <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Quantities</span>
+                                <span className="text-slate-400 block text-xs font-bold mb-1">Quantities</span>
                                 <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
                                   <div className="flex justify-between"><span className="text-slate-500">Received (This Lot):</span><span className="font-bold text-emerald-600 dark:text-emerald-400">{grn.qty_received} {grn.unit}</span></div>
                                   <div className="flex justify-between text-xs text-slate-500"><span>Cumulative:</span><span>{grn.cumulative_received_so_far} / {grn.qty_ordered} {grn.unit}</span></div>
@@ -347,7 +347,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
 
                               {/* Photos */}
                               <div>
-                                <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Attachments</span>
+                                <span className="text-slate-400 block text-xs font-bold mb-1">Attachments</span>
                                 {hasAttachments ? (
                                   <button onClick={() => setViewingAttachments(grn)} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold flex items-center gap-1.5 transition-all active:scale-95">
                                     <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
@@ -360,7 +360,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
 
                               {/* Audit */}
                               <div>
-                                <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Actions</span>
+                                <span className="text-slate-400 block text-xs font-bold mb-1">Actions</span>
                                 <div className="flex flex-wrap items-center gap-2">
                                   <button onClick={() => onOpenAudit('grn', grn.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
                                     <History className="w-3.5 h-3.5" /><span>Audit Log</span>

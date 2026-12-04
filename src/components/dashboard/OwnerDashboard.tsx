@@ -783,7 +783,7 @@ export function OwnerDashboard({
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold text-slate-500 dark:text-slate-400">
                           <th className="p-3.5">Site</th>
                           <th className="p-3.5">Incharge</th>
                           <th className="p-3.5">POs</th>
@@ -1272,7 +1272,7 @@ export function OwnerDashboard({
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold text-slate-500 dark:text-slate-400">
                             <th className="p-3.5">Material</th>
                             <th className="p-3.5">Lead</th>
                             <th className="p-3.5">Total Quantity</th>
@@ -1435,7 +1435,7 @@ export function OwnerDashboard({
                         {/* Split by Site preview */}
                         {mat.siteSplit.length > 0 && (
                           <div className="space-y-1 pt-1">
-                            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                            <span className="text-xs font-bold text-slate-400">
                               Site Split Preview
                             </span>
                             <div className="flex items-center gap-1.5 flex-wrap">

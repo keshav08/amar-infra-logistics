@@ -603,19 +603,19 @@ export function RequirementLifecycleModal({
             {/* Metric Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span className="text-xs text-slate-400 font-semibold uppercase block">Requested By</span>
+                <span className="text-xs text-slate-400 font-semibold block">Requested By</span>
                 <span className="font-bold text-slate-900 dark:text-slate-100">{activeReq.requested_by_name}</span>
                 <span className="text-xs text-slate-500 block font-mono">{activeReq.requested_by_phone}</span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span className="text-xs text-slate-400 font-semibold uppercase block">Required By Date</span>
+                <span className="text-xs text-slate-400 font-semibold block">Required By Date</span>
                 <span className="font-bold text-amber-600 dark:text-amber-400">
                   {formatDate(activeReq.required_by_date)}
                 </span>
                 <span className="text-xs text-slate-500 block capitalize">Priority: {activeReq.priority}</span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                <span className="text-xs text-slate-400 font-semibold uppercase block">Category & Mode</span>
+                <span className="text-xs text-slate-400 font-semibold block">Category & Mode</span>
                 <span className="font-bold text-slate-900 dark:text-slate-100">{activeReq.item_category}</span>
                 <span className="text-xs text-teal-600 dark:text-teal-400 block font-semibold capitalize">
                   Input: {activeReq.input_mode}
@@ -628,7 +628,7 @@ export function RequirementLifecycleModal({
               <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 animate-in fade-in duration-150">
                 {/* Indented items specification */}
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                  <span className="text-xs font-bold text-slate-400 block">
                     Indented Items Specification
                   </span>
                   {activeReq.items && activeReq.items.length > 0 ? (
@@ -900,7 +900,7 @@ export function RequirementLifecycleModal({
                     {/* Quick Inline Director Form */}
                     <div className="pt-2 border-t border-amber-500/20 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
-                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 block mb-1">
                           Director who confirmed *
                         </label>
                         <DirectorSelect
@@ -910,7 +910,7 @@ export function RequirementLifecycleModal({
                         />
                       </div>
                       <div>
-                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 block mb-1">
                           Sanction Remarks
                         </label>
                         <input
@@ -1048,19 +1048,19 @@ export function RequirementLifecycleModal({
                 {/* 3 Metric Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span className="text-xs text-slate-400 uppercase font-semibold block">Supplier / Vendor</span>
+                    <span className="text-xs text-slate-400 font-semibold block">Supplier / Vendor</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">{linkedPO.vendor_name}</span>
                     <span className="text-xs text-slate-500 block">GSTIN: {linkedPO.vendor_gstin || '22AAACJ1234D1Z5'}</span>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span className="text-xs text-slate-400 uppercase font-semibold block">Grand Total (incl. GST)</span>
+                    <span className="text-xs text-slate-400 font-semibold block">Grand Total (incl. GST)</span>
                     <span className="font-black text-amber-600 dark:text-amber-400 text-sm">
                       {formatINR(linkedPO.grand_total)}
                     </span>
                     <span className="text-xs text-slate-500 block">Status: {linkedPO.status}</span>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span className="text-xs text-slate-400 uppercase font-semibold block">Expected Delivery</span>
+                    <span className="text-xs text-slate-400 font-semibold block">Expected Delivery</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">{formatDate(linkedPO.delivery_date)}</span>
                     <span className="text-xs text-slate-500 block">Site: {linkedPO.site_name}</span>
                   </div>
@@ -1071,12 +1071,12 @@ export function RequirementLifecycleModal({
                   <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 animate-in fade-in duration-150">
                     {/* Itemized Bill of Materials */}
                     <div className="space-y-1.5">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                      <span className="text-xs font-bold text-slate-400 block">
                         Itemized Commercial Bill of Materials
                       </span>
                       <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                         <table className="w-full text-xs text-left">
-                          <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 text-xs uppercase font-bold">
+                          <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 text-xs font-bold">
                             <tr>
                               <th className="p-2">Material / Grade</th>
                               <th className="p-2 text-right">Quantity</th>
@@ -1136,13 +1136,13 @@ export function RequirementLifecycleModal({
                     {/* Commercial Terms & Dispatch Destination */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 uppercase font-semibold block">Commercial Terms</span>
+                        <span className="text-xs text-slate-400 font-semibold block">Commercial Terms</span>
                         <p className="text-slate-700 dark:text-slate-300 italic mt-0.5">
                           {linkedPO.terms_and_conditions || 'Payment within 30 days of weighbridge gate receipt.'}
                         </p>
                       </div>
                       <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 uppercase font-semibold block">Site Delivery Contact</span>
+                        <span className="text-xs text-slate-400 font-semibold block">Site Delivery Contact</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200 block">{linkedPO.site_incharge_name}</span>
                         <span className="font-mono text-slate-500 text-xs block">{linkedPO.site_incharge_mobile}</span>
                       </div>
@@ -1806,10 +1806,10 @@ export function RequirementLifecycleModal({
                   <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-slate-50 to-teal-500/10 dark:from-[#11293e] dark:via-elevated dark:to-[#0f2d3d] border-2 border-emerald-500/40 shadow-inner space-y-4">
                     {/* Official Letterhead */}
                     <div className="text-center pb-3 border-b border-emerald-500/30">
-                      <span className="font-mono text-xs tracking-widest text-slate-400 uppercase block">
+                      <span className="font-mono text-xs text-slate-400 block">
                         Official Directorate Sanction Record
                       </span>
-                      <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 uppercase tracking-wide mt-0.5">
+                      <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 mt-0.5">
                         Amar Infrastructure &amp; Logistics Pvt. Ltd.
                       </h4>
                       <p className="text-xs text-teal-600 dark:text-teal-400 font-semibold">
@@ -1820,25 +1820,25 @@ export function RequirementLifecycleModal({
                     {/* Sanction Metadata Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 uppercase font-bold block">Sanction No</span>
+                        <span className="text-xs text-slate-400 font-bold block">Sanction No</span>
                         <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                           SANCTION-{activeReq.id.replace('REQ-', '')}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 uppercase font-bold block">Sanctioned By</span>
+                        <span className="text-xs text-slate-400 font-bold block">Sanctioned By</span>
                         <span className="font-bold text-emerald-600 dark:text-emerald-400">
                           {activeReq.reviewed_by || '—'}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 uppercase font-bold block">Sanction Date</span>
+                        <span className="text-xs text-slate-400 font-bold block">Sanction Date</span>
                         <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
                           {formatDateTime(activeReq.reviewed_at || activeReq.created_at)}
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 uppercase font-bold block">Project Site</span>
+                        <span className="text-xs text-slate-400 font-bold block">Project Site</span>
                         <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
                           {activeReq.site_name}
                         </span>
@@ -1847,12 +1847,12 @@ export function RequirementLifecycleModal({
 
                     {/* Authorized Items Specification Table */}
                     <div className="space-y-1.5">
-                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+                      <span className="text-xs font-bold text-slate-500 block">
                         Sanctioned Bill of Materials
                       </span>
                       <div className="bg-white/80 dark:bg-slate-900/80 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
                         <table className="w-full text-left">
-                          <thead className="bg-slate-100 dark:bg-slate-800 text-slate-500 text-xs uppercase font-bold">
+                          <thead className="bg-slate-100 dark:bg-slate-800 text-slate-500 text-xs font-bold">
                             <tr>
                               <th className="p-2">Description / Grade</th>
                               <th className="p-2 text-right">Sanctioned Quantity</th>
@@ -1908,7 +1908,7 @@ export function RequirementLifecycleModal({
                     {/* Official Stamp & Remarks */}
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-emerald-500/30">
                       <div className="space-y-0.5 text-center sm:text-left">
-                        <span className="text-xs text-slate-400 font-bold uppercase block">Executive Remarks</span>
+                        <span className="text-xs text-slate-400 font-bold block">Executive Remarks</span>
                         <p className="italic text-slate-700 dark:text-slate-300 font-medium">
                           &quot;{activeReq.approval_comment || 'Sanctioned for site progress.'}&quot;
                         </p>
@@ -1916,7 +1916,7 @@ export function RequirementLifecycleModal({
 
                       {/* Digital Seal */}
                       <div className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border-2 border-emerald-500 text-emerald-600 dark:text-emerald-400 font-black text-center rotate-[-2deg] shadow-sm select-none shrink-0">
-                        <span className="text-xs tracking-wider block uppercase">★ AMAR INFRASTRUCTURE ★</span>
+                        <span className="text-xs block">★ AMAR INFRASTRUCTURE ★</span>
                         <span className="text-xs tracking-wide block">EXECUTIVE SANCTION SEAL</span>
                         <span className="text-xs font-mono block opacity-80">VERIFIED BY DIRECTOR DESK</span>
                       </div>
@@ -1995,7 +1995,7 @@ export function RequirementLifecycleModal({
                   </p>
                   {activeReq.approval_comment && (
                     <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-rose-500/20">
-                      <span className="text-xs text-slate-400 font-bold uppercase block mb-0.5">
+                      <span className="text-xs text-slate-400 font-bold block mb-0.5">
                         Director Rejection Reason
                       </span>
                       <p className="italic text-slate-800 dark:text-slate-200">
@@ -2102,7 +2102,7 @@ export function RequirementLifecycleModal({
 
                     <div className="space-y-2">
                       <div>
-                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 block mb-1">
                           Director who confirmed *
                         </label>
                         <DirectorSelect
@@ -2114,7 +2114,7 @@ export function RequirementLifecycleModal({
                       </div>
 
                       <div>
-                        <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
+                        <label className="text-xs font-bold text-slate-500 block mb-1">
                           Director Remarks / Sanction Conditions
                         </label>
                         <input
@@ -2148,7 +2148,7 @@ export function RequirementLifecycleModal({
                       {/* Conditional Rejection Box */}
                       {showRejectForm && (
                         <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 space-y-2 animate-in fade-in">
-                          <label className="text-xs font-bold text-rose-700 dark:text-rose-400 uppercase block">
+                          <label className="text-xs font-bold text-rose-700 dark:text-rose-400 block">
                             Mandatory Reason for Rejection *
                           </label>
                           <textarea

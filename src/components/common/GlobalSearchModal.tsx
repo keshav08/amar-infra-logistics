@@ -160,7 +160,7 @@ export function GlobalSearchModal({
             <>
               {results.matchedPOs.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold text-slate-400 flex items-center gap-1.5">
                     <FileSpreadsheet className="w-3.5 h-3.5 text-teal-500" />
                     <span>Purchase Orders</span>
                   </div>
@@ -190,7 +190,7 @@ export function GlobalSearchModal({
 
               {results.matchedReqs.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold text-slate-400 flex items-center gap-1.5">
                     <ClipboardList className="w-3.5 h-3.5 text-amber-500" />
                     <span>Site Requirements</span>
                   </div>
@@ -220,7 +220,7 @@ export function GlobalSearchModal({
 
               {results.matchedChallans.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold text-slate-400 flex items-center gap-1.5">
                     <Truck className="w-3.5 h-3.5 text-blue-500" />
                     <span>Delivery Challans &amp; Vehicles</span>
                   </div>
@@ -250,7 +250,7 @@ export function GlobalSearchModal({
 
               {results.matchedPayments.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold text-slate-400 flex items-center gap-1.5">
                     <CreditCard className="w-3.5 h-3.5 text-emerald-500" />
                     <span>Payments &amp; Invoices</span>
                   </div>
@@ -280,7 +280,7 @@ export function GlobalSearchModal({
 
               {results.matchedSites.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-2 text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-bold text-slate-400 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-purple-500" />
                     <span>Project Sites</span>
                   </div>

@@ -125,7 +125,7 @@ export function OwnerAnalyticsCharts({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <BarChart3 className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+          <h2 className="text-sm font-bold text-slate-700 dark:text-slate-300">
             Executive Analytics &amp; Spend Trends ({presetLabel})
           </h2>
         </div>

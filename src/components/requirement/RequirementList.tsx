@@ -137,7 +137,7 @@ export function RequirementList({
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
           {/* Lifecycle */}
           <div>
-            <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Lifecycle Stage</span>
+            <span className="text-slate-400 block text-xs font-bold mb-1">Lifecycle Stage</span>
             <button type="button" onClick={() => setLifecycleReq(req)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-400 border border-teal-500/30 font-bold transition-all active:scale-95">
               <GitBranch className="w-3.5 h-3.5" /><span>View Lifecycle</span>
             </button>
@@ -145,7 +145,7 @@ export function RequirementList({
 
           {/* Meta */}
           <div>
-            <span className="text-slate-400 block text-xs uppercase font-bold mb-1">Required By</span>
+            <span className="text-slate-400 block text-xs font-bold mb-1">Required By</span>
             <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
             {req.approval_comment && (
               <p className="text-slate-500 italic mt-1 line-clamp-2">&quot;{req.approval_comment}&quot;</p>
@@ -161,7 +161,7 @@ export function RequirementList({
               <>
                 {approvingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
-                    <label className="text-xs font-bold uppercase text-slate-500" htmlFor={`director-${layout}-${req.id}`}>
+                    <label className="text-xs font-bold text-slate-500" htmlFor={`director-${layout}-${req.id}`}>
                       Confirmed with
                     </label>
                     <DirectorSelect

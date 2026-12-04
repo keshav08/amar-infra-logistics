@@ -106,7 +106,7 @@ export function PeriodFilterControl({
             transition={{ duration: 0.15 }}
             className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 rounded-xl bg-surface border border-line shadow-xl p-3 z-50 text-slate-800 dark:text-slate-100"
           >
-            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-500 dark:text-slate-400">
               <span>Select Active Period</span>
               <span className="text-xs lowercase font-normal">url synced</span>
             </div>

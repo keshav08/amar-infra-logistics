@@ -318,7 +318,7 @@ export function InvoiceUploadPanel({
             className="lg:col-span-7 space-y-3.5 text-xs scroll-mt-24"
           >
             <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-3">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-xs font-bold text-slate-500 block">
                 1. Bill Details &amp; PO Reference
               </span>
 
@@ -418,7 +418,7 @@ export function InvoiceUploadPanel({
             {/* Multi-File Upload Section */}
             <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+                <span className="text-xs font-bold text-slate-500 block">
                   2. Invoice Attachments (Multi-file Scan/PDF)
                 </span>
                 <label className="cursor-pointer px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm">
@@ -492,7 +492,7 @@ export function InvoiceUploadPanel({
 
           {/* Right Column: Bundled Side-by-Side View (PO + Challan / Kata proofs) */}
           <div className="lg:col-span-5 space-y-3 text-xs border-t lg:border-t-0 lg:border-l border-line pt-4 lg:pt-0 lg:pl-5">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-teal-500" aria-hidden="true" />
               <span>Bundled Procurement Documents</span>
             </span>
@@ -544,7 +544,7 @@ export function InvoiceUploadPanel({
 
             {/* Challans & Kata Delivery Bundle */}
             <div className="space-y-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+              <span className="text-xs font-bold text-slate-500 flex items-center gap-1">
                 <Truck className="w-3.5 h-3.5 text-teal-500" aria-hidden="true" />
                 <span>Challans Delivered ({activeChallans.length})</span>
               </span>
