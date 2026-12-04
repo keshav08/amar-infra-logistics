@@ -1,5 +1,8 @@
 import type { Challan, PaymentRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import {
+  canCreatePO,
+  canCreatePOForCategory,
+  canCreatePOForRequirement,
   isChallanVisibleToUser,
   isPOVisibleToUser,
   isPaymentVisibleToUser,
@@ -9,6 +12,7 @@ import { isChallanPO, poDeliveryMatrix } from './finance';
 
 export interface TabBadges {
   requirements: number;
+  pos: number;
   challan: number;
   grn: number;
   payments: number;
@@ -56,8 +60,23 @@ export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
     (p) => (p.status === 'Pending' || p.status === 'Approved') && isPaymentVisibleToUser(p, user, data.users, data.pos)
   ).length;
 
+  // POs tab: approved requirements this user can order (the tab's "PO pending" list), and POs waiting for their approval
+  const toOrder = canCreatePO(user.role)
+    ? visibleRequirements.filter((req) => req.status === 'Approved' && !req.po_id && canCreatePOForRequirement(req, user)).length
+    : 0;
+  const toApprove =
+    user.role === 'director' || user.role === 'purchase_head'
+      ? data.pos.filter(
+          (po) =>
+            po.status === 'Pending Approval' &&
+            isPOVisibleToUser(po, user, data.users) &&
+            (user.role === 'director' || po.items.some((item) => canCreatePOForCategory(item.category || item.item_name, user)))
+        ).length
+      : 0;
+
   return {
     requirements: visibleRequirements.filter(wantsRequirement).length,
+    pos: toOrder + toApprove,
     challan,
     grn,
     payments,

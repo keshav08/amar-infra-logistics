@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePOForRequirement, isRequirementVisibleToUser } from '@/lib/access-scope';
@@ -37,6 +37,9 @@ interface RequirementListProps {
   onOpenInvoiceUpload?: (poId?: string) => void;
   onNavigateToTab?: (tab: string) => void;
   selectedSiteId?: string;
+  /** A requirement to open as soon as the list shows (from a notification or the dashboard); cleared via onFocusHandled. */
+  focusRequirementId?: string | null;
+  onFocusHandled?: () => void;
 }
 
 function requirementQuantityLabel(req: SiteRequirement): string {
@@ -54,6 +57,8 @@ export function RequirementList({
   onOpenInvoiceUpload,
   onNavigateToTab,
   selectedSiteId,
+  focusRequirementId,
+  onFocusHandled,
 }: RequirementListProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
@@ -102,6 +107,16 @@ export function RequirementList({
   const [activeStatusFilter, setActiveStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [lifecycleReq, setLifecycleReq] = useState<SiteRequirement | null>(null);
+
+  useEffect(() => {
+    if (!focusRequirementId) return;
+    const t = setTimeout(() => {
+      const req = dbStore.getRequirements().find((r) => r.id === focusRequirementId);
+      if (req) setLifecycleReq(req);
+      onFocusHandled?.();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [focusRequirementId, onFocusHandled]);
   const [expandedReqIds, setExpandedReqIds] = useState<Set<string>>(new Set());
   const toggleReq = (id: string) => setExpandedReqIds((prev) => {
     const s = new Set(prev); if (s.has(id)) s.delete(id); else s.add(id); return s;

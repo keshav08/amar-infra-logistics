@@ -28,6 +28,8 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
+import { arrivalsFor } from '@/lib/notification-alerts';
+import { notificationTab } from '@/lib/notification-links';
 import type { NotificationRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import { REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
 
@@ -298,5 +300,96 @@ describe('every notification', () => {
       .getNotifications()
       .filter((n) => !n.targetRoles?.length && !n.targetUserIds?.length && !n.targetNames?.length);
     expect(unaddressed.map((n) => n.title)).toEqual([]);
+  });
+});
+
+describe('on screen: three phones (site engineer, Purchase Head, Director)', () => {
+  /** Each phone remembers what it has already shown, as the app does, and reports what pops up after each step. */
+  function phones() {
+    const people = { engineer: cast.engA, head: cast.yogesh, director: cast.director };
+    const seen: Record<string, Set<string> | null> = { engineer: null, head: null, director: null };
+    const look = () => {
+      const out: Record<string, { alerts: string[]; tabs: string[]; paymentPopup: string | null }> = {};
+      for (const [key, user] of Object.entries(people)) {
+        const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, user));
+        const r = arrivalsFor(seen[key], mine, user.role, (id) => dbStore.getPayments().some((p) => p.id === id));
+        seen[key] = r.seen;
+        out[key] = {
+          alerts: r.alerts.map((n) => n.title),
+          tabs: r.alerts.map((n) => notificationTab(n, user.role)),
+          paymentPopup: r.paymentPopup?.title ?? null,
+        };
+      }
+      return out;
+    };
+    look(); // first look after sign-in: nothing pops up
+    return look;
+  }
+
+  it('a new requirement pops up on the Purchase Head\'s screen and opens the Requests tab', () => {
+    const look = phones();
+    raiseRequirement('Steel');
+    const now = look();
+    expect(now.head.alerts).toEqual(['New Requirement: Steel']);
+    expect(now.head.tabs).toEqual(['requirements']);
+    expect(now.engineer.alerts).toEqual([]);
+    expect(now.director.alerts).toEqual([]);
+  });
+
+  it('approving it pops up for the engineer who asked, on the Requests tab', () => {
+    const look = phones();
+    const req = raiseRequirement('Steel');
+    look();
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
+    const now = look();
+    expect(now.engineer.alerts).toHaveLength(1);
+    expect(now.engineer.tabs).toEqual(['requirements']);
+    expect(now.head.alerts).toEqual([]);
+  });
+
+  it('an issued PO pops up for the site\'s engineer and opens the POs tab', () => {
+    const look = phones();
+    raisePO('Issued');
+    const now = look();
+    const poAlert = now.engineer.alerts.findIndex((title) => title.startsWith('PO issued for'));
+    expect(poAlert).toBeGreaterThanOrEqual(0);
+    expect(now.engineer.tabs[poAlert]).toBe('pos');
+  });
+
+  it('a PO waiting for approval pops up for the Director and the Purchase Head, on the POs tab', () => {
+    const look = phones();
+    raisePO('Pending Approval');
+    const now = look();
+    for (const who of ['director', 'head'] as const) {
+      const i = now[who].alerts.findIndex((title) => title.startsWith('PO waiting for approval'));
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(now[who].tabs[i]).toBe('pos');
+    }
+  });
+
+  it('Payment Due opens the Director\'s approval pop-up and is not shown twice as an alert', () => {
+    const look = phones();
+    const challan = dispatch(raisePO('Issued'));
+    look();
+    receive(challan.id);
+    const now = look();
+    expect(now.director.paymentPopup).toMatch(/^Payment Due/);
+    expect(now.director.alerts.some((title) => title.startsWith('Payment Due'))).toBe(false);
+    expect(now.head.paymentPopup).toBeNull();
+    expect(now.head.alerts.some((title) => title.startsWith('Payment Due'))).toBe(true);
+  });
+
+  it('nothing pops up for notifications that were already there when the phone signed in', () => {
+    raiseRequirement('Steel');
+    const look = phones();
+    expect(look().head.alerts).toEqual([]);
+  });
+
+  it('older notifications brought in by a first download wait on the bell instead of popping up', () => {
+    raiseRequirement('Steel');
+    const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, cast.yogesh));
+    const later = new Date(Date.now() + 60 * 60_000).toISOString();
+    expect(arrivalsFor(new Set(), mine, 'purchase_head', () => false, later).alerts).toEqual([]);
+    expect(arrivalsFor(new Set(), mine, 'purchase_head', () => false).alerts).toHaveLength(mine.length);
   });
 });

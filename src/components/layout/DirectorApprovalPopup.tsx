@@ -156,7 +156,8 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
+      {/* Above the on-screen alerts (z-90), so none covers its buttons; below the photo viewer it opens (z-100) */}
+      <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
         <motion.div
           initial={{ y: 80, opacity: 0, scale: 0.95 }}
           animate={{ y: 0, opacity: 1, scale: 1 }}

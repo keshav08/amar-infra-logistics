@@ -30,6 +30,7 @@ interface BottomNavProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
   pendingRequirementsCount?: number;
+  pendingPOsCount?: number;
   pendingPaymentsCount?: number;
   pendingChallansCount?: number;
   pendingReceiptsCount?: number;
@@ -40,6 +41,7 @@ export function BottomNav({
   activeTab,
   onTabChange,
   pendingRequirementsCount = 0,
+  pendingPOsCount = 0,
   pendingPaymentsCount = 0,
   pendingChallansCount = 0,
   pendingReceiptsCount = 0,
@@ -57,7 +59,7 @@ export function BottomNav({
   const masterNavItems = [
     { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), shortLabel: t('nav_short_dashboard'), icon: LayoutDashboard },
     { id: 'requirements' as ActiveTab, label: t('nav_requirements'), shortLabel: t('nav_short_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
-    { id: 'pos' as ActiveTab, label: t('nav_pos'), shortLabel: t('nav_short_pos'), icon: FileSpreadsheet },
+    { id: 'pos' as ActiveTab, label: t('nav_pos'), shortLabel: t('nav_short_pos'), icon: FileSpreadsheet, badge: pendingPOsCount },
     { id: 'challan' as ActiveTab, label: t('nav_challan'), shortLabel: t('nav_short_challan'), icon: FilePlus2, badge: pendingChallansCount },
     { id: 'grn' as ActiveTab, label: t('nav_grn'), shortLabel: t('nav_short_grn'), icon: Truck, badge: pendingReceiptsCount },
     { id: 'invoice' as ActiveTab, label: t('nav_invoice'), shortLabel: t('nav_short_invoice'), icon: FileUp },

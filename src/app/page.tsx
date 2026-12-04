@@ -139,11 +139,12 @@ function AppContent() {
     activePopupItem,
     popupType,
     dismissPopup,
-    openPopupForRequirement,
     openPopupForPayment,
     offlineQueueCount,
     isSyncing,
     syncNow,
+    markAsRead,
+    onNotificationArrival,
   } = useRealtime();
 
   // Navigation state (URL-synced via ?tab=...)
@@ -186,6 +187,9 @@ function AppContent() {
   }, [currentUser.role]);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
   const [highlightedPOId, setHighlightedPOId] = useState<string | null>(null);
+  // A requirement for the Requests tab to open (from a notification or the dashboard's pending list)
+  const [focusRequirementId, setFocusRequirementId] = useState<string | null>(null);
+  const clearFocusRequirement = useCallback(() => setFocusRequirementId(null), []);
 
   // Sub-views (create mode toggles)
   const [isCreatingRequirement, setIsCreatingRequirement] = useState(false);
@@ -398,7 +402,41 @@ function AppContent() {
     setIsCreatingPO(false);
     setIsCreatingGRN(false);
     setIsCreatingChallan(false);
+    if (tab === 'requirements' && notification.entityId?.startsWith('REQ-')) setFocusRequirementId(notification.entityId);
   };
+
+  /** Opens a requirement on the Requests tab, where it is approved, queried or ordered. */
+  const handleOpenRequirement = (req: SiteRequirement) => {
+    navigateToTab('requirements');
+    setIsCreatingRequirement(false);
+    setFocusRequirementId(req.id);
+  };
+
+  // A notification that arrives while the app is open is shown on screen, not only counted on the bell
+  const openNotificationRef = useRef(handleOpenNotification);
+  const markAsReadRef = useRef(markAsRead);
+  useEffect(() => {
+    openNotificationRef.current = handleOpenNotification;
+    markAsReadRef.current = markAsRead;
+  });
+  useEffect(
+    () =>
+      onNotificationArrival((fresh) => {
+        const latest = fresh[fresh.length - 1];
+        const more = fresh.length > 1 ? ` (+${fresh.length - 1} more)` : '';
+        showToast(`${latest.title}${more}`, 'info', {
+          durationMs: 8000,
+          action: {
+            label: 'View',
+            onClick: () => {
+              markAsReadRef.current(latest.id);
+              openNotificationRef.current(latest);
+            },
+          },
+        });
+      }),
+    [onNotificationArrival, showToast]
+  );
 
   const handleOpenAdvanceModal = (req?: SiteRequirement) => {
     setAdvanceModalReq(req || null);
@@ -496,7 +534,7 @@ function AppContent() {
             onSelectSite={setSelectedSiteId}
             onOpenAddSite={() => setShowAdminModal(true)}
             onNavigateTab={navigateToTab}
-            onOpenRequirementPopup={openPopupForRequirement}
+            onOpenRequirementPopup={handleOpenRequirement}
             onOpenPaymentPopup={openPopupForPayment}
             onNavigateToPO={handleNavigateToPO}
           />
@@ -548,6 +586,8 @@ function AppContent() {
                 onOpenInvoiceUpload={handleOpenInvoiceModal}
                 onNavigateToTab={(tab) => navigateToTab(tab as ActiveTab)}
                 selectedSiteId={selectedSiteId}
+                focusRequirementId={focusRequirementId}
+                onFocusHandled={clearFocusRequirement}
               />
             )}
           </div>
@@ -985,6 +1025,7 @@ function AppContent() {
           setIsCreatingGRN(false);
         }}
         pendingRequirementsCount={pendingReqsCount}
+        pendingPOsCount={tabBadges.pos}
         pendingPaymentsCount={pendingPaysCount}
         pendingChallansCount={pendingChallansCount}
         pendingReceiptsCount={pendingReceiptsCount}

@@ -7,7 +7,8 @@ import { playChime } from '@/lib/utils';
 import { startChangeSignal } from '@/lib/realtime-signal';
 import { useAuth } from '@/context/AuthContext';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
-import { SiteRequirement, PaymentRecord, UserRole, NotificationType } from '@/types';
+import { arrivalsFor } from '@/lib/notification-alerts';
+import { SiteRequirement, PaymentRecord, UserRole, NotificationType, NotificationRecord } from '@/types';
 
 export interface AppNotification {
   id: string;
@@ -35,9 +36,27 @@ interface RealtimeContextType {
   offlineQueueCount: number;
   isSyncing: boolean;
   syncNow: () => Promise<void>;
+  /** Called with notifications that have just arrived for the signed-in user, to show them on screen. */
+  onNotificationArrival: (listener: (fresh: AppNotification[]) => void) => () => void;
 }
 
 const RealtimeContext = createContext<RealtimeContextType | undefined>(undefined);
+
+/** A stored notification as the screen shows it (unread until the reader opens it). */
+function toAppNotification(n: NotificationRecord): AppNotification {
+  return {
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    message: n.message,
+    entityId: n.entity_id,
+    timestamp: n.created_at,
+    read: false,
+    targetRoles: n.targetRoles,
+    targetUserIds: n.targetUserIds,
+    targetNames: n.targetNames,
+  };
+}
 
 /** Which notifications a user has opened is kept per user on this device. */
 const readStorageKey = (userId: string) => `siteprocure_notif_read:${userId}`;
@@ -61,6 +80,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   // Notifications already shown to the signed-in user; anything new beyond these gets the chime.
   const seenIdsRef = useRef<Set<string> | null>(null);
+  const arrivalListenersRef = useRef(new Set<(fresh: AppNotification[]) => void>());
 
   // False on the server and the first client render, so the bell matches the server-rendered HTML.
   const [hydrated, setHydrated] = useState(false);
@@ -81,21 +101,30 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   }, [currentUser.id]);
 
   useEffect(() => {
+    // Only what is sent from now on pops up (with a margin for clocks that differ a little between phones)
+    const announceSince = new Date(Date.now() - 2 * 60_000).toISOString();
     const announceNew = () => {
       const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser));
-      const seen = seenIdsRef.current;
-      seenIdsRef.current = new Set(mine.map((n) => n.id));
-      if (!seen) return; // first look for this user: the list is shown, but nothing is announced
-      const fresh = mine.filter((n) => !seen.has(n.id));
-      if (fresh.length === 0) return;
+      const { seen, paymentPopup, alerts } = arrivalsFor(
+        seenIdsRef.current,
+        mine,
+        currentUser.role,
+        (id) => dbStore.getPayments().some((p) => p.id === id),
+        announceSince
+      );
+      const firstLook = seenIdsRef.current === null;
+      seenIdsRef.current = seen;
+      if (firstLook || (!paymentPopup && alerts.length === 0)) return;
       playChime('notification');
-      // The payment pop-up approves a payment, so it is only ever opened for the Director.
-      const paymentDue =
-        currentUser.role === 'director' ? fresh.find((n) => n.type === 'PAYMENT_DUE' && n.entity_id) : undefined;
-      const payment = paymentDue && dbStore.getPayments().find((p) => p.id === paymentDue.entity_id);
+      const payment = paymentPopup && dbStore.getPayments().find((p) => p.id === paymentPopup.entity_id);
       if (payment) {
         setActivePopupItem(payment);
         setPopupType('payment');
+      }
+      // Everything else is shown as an alert on screen; the payment above has its own pop-up
+      if (alerts.length > 0) {
+        const toShow = alerts.map(toAppNotification);
+        arrivalListenersRef.current.forEach((listener) => listener(toShow));
       }
     };
     announceNew();
@@ -187,17 +216,17 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     setPopupType('payment');
   };
 
+  const onNotificationArrival = useCallback((listener: (fresh: AppNotification[]) => void) => {
+    const listeners = arrivalListenersRef.current;
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+
   const visibleNotifications: AppNotification[] = visibleRecords.map((n) => ({
-    id: n.id,
-    type: n.type,
-    title: n.title,
-    message: n.message,
-    entityId: n.entity_id,
-    timestamp: n.created_at,
+    ...toAppNotification(n),
     read: readIds.has(n.id),
-    targetRoles: n.targetRoles,
-    targetUserIds: n.targetUserIds,
-    targetNames: n.targetNames,
   }));
   const unreadCount = visibleNotifications.filter((n) => !n.read).length;
 
@@ -216,6 +245,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         offlineQueueCount,
         isSyncing,
         syncNow,
+        onNotificationArrival,
       }}
     >
       {children}

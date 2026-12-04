@@ -5,14 +5,27 @@ import { CheckCircle2, AlertTriangle, Info, X, ShieldAlert } from 'lucide-react'
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastItem {
   id: string;
   message: string;
   type: ToastType;
+  action?: ToastAction;
+}
+
+export interface ToastOptions {
+  /** A button on the toast, e.g. "View" to open what it is about. */
+  action?: ToastAction;
+  /** How long it stays, in ms (default 4.2 s). */
+  durationMs?: number;
 }
 
 interface ToastContextType {
-  showToast: (message: string, type?: ToastType) => void;
+  showToast: (message: string, type?: ToastType, options?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastContextType>({
@@ -31,10 +44,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (message: string, type: ToastType = 'success') => {
+    (message: string, type: ToastType = 'success', options: ToastOptions = {}) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
-      setTimeout(() => dismiss(id), 4200);
+      setToasts((prev) => [...prev.slice(-3), { id, message, type, action: options.action }]);
+      setTimeout(() => dismiss(id), options.durationMs ?? 4200);
     },
     [dismiss]
   );
@@ -71,7 +84,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-20 sm:bottom-auto sm:top-20 right-3 left-3 sm:left-auto z-[90] flex flex-col gap-2 sm:w-96 pointer-events-none"
+          // Top of the screen on phones too: at the bottom they covered the buttons of the approval pop-up (a bottom sheet)
+          className="fixed top-[72px] sm:top-20 right-3 left-3 sm:left-auto z-[90] flex flex-col gap-2 sm:w-96 pointer-events-none"
         >
           {toasts.map((item) => (
             <div
@@ -82,6 +96,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             >
               {iconFor(item.type)}
               <span className="flex-1 font-semibold leading-snug">{item.message}</span>
+              {item.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    item.action?.onClick();
+                    dismiss(item.id);
+                  }}
+                  className="shrink-0 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold"
+                >
+                  {item.action.label}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => dismiss(item.id)}

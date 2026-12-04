@@ -72,4 +72,30 @@ describe('getTabBadges', () => {
     expect(getTabBadges(user('purchaser'), { ...empty, payments }).payments).toBe(1);
     expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), { ...empty, payments }).payments).toBe(0);
   });
+
+  it('counts on the POs tab the approved requirements waiting for a PO, for whoever raises POs', () => {
+    const ordered = { ...approvedReq, id: 'R6', po_id: 'PO-1' };
+    const data = { ...empty, requirements: [steelReq, approvedReq, ordered] as never[] };
+    expect(getTabBadges(user('purchaser'), data).pos).toBe(1);
+    expect(getTabBadges(user('director'), data).pos).toBe(1);
+    expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), data).pos).toBe(0);
+  });
+
+  it('counts on the POs tab only a Purchase Head\'s own materials', () => {
+    const bitumenApproved = { ...approvedReq, id: 'R7', item_category: 'Bitumen', categories: ['Bitumen'] };
+    const data = { ...empty, requirements: [approvedReq, bitumenApproved] as never[] };
+    expect(getTabBadges(user('purchase_head', { name: 'Vijay Sahu Sir', assigned_materials: ['Bitumen'] }), data).pos).toBe(1);
+  });
+
+  it('adds POs waiting for approval for the Director and the Purchase Head of the material', () => {
+    const steelLine = [{ id: 'l', item_name: 'Steel', category: 'Steel', quantity: 10, unit: 'MT' }];
+    const pos = [
+      { id: 'po1', status: 'Pending Approval', site_id: 'site-a', items: steelLine },
+      { id: 'po2', status: 'Issued', site_id: 'site-a', items: steelLine },
+    ] as never[];
+    expect(getTabBadges(user('director'), { ...empty, pos }).pos).toBe(1);
+    expect(getTabBadges(user('purchase_head', { name: 'Yogesh Sir', assigned_materials: ['Steel'] }), { ...empty, pos }).pos).toBe(1);
+    expect(getTabBadges(user('purchase_head', { name: 'Vijay Sahu Sir', assigned_materials: ['Bitumen'] }), { ...empty, pos }).pos).toBe(0);
+    expect(getTabBadges(user('purchaser'), { ...empty, pos }).pos).toBe(0);
+  });
 });
