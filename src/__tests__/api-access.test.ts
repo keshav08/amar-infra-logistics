@@ -8,6 +8,10 @@ const { neon, stored } = vi.hoisted(() => {
 // Route handlers run here without Next's request scope, which connection() needs
 vi.mock('next/server', async (load) => ({ ...(await load<typeof import('next/server')>()), connection: async () => {} }));
 vi.mock('@/lib/neon-postgres', () => ({ getNeonSql: () => neon.current.sql }));
+vi.mock('@/lib/server/push-sender', () => ({
+  PUSH_SUBSCRIPTIONS_DDL: '',
+  sendPushForNotifications: vi.fn(async () => ({ sent: 0, failed: 0, removed: 0 })),
+}));
 vi.mock('@/lib/neon-storage', () => ({
   uploadToNeonStorage: async (key: string) => {
     stored.push(key);
@@ -23,6 +27,7 @@ import { signSession } from '@/lib/server/session';
 import { hashPin } from '@/lib/server/pin';
 import { buildReceiptPayment } from '@/lib/receipt-payment';
 import * as sync from '@/app/api/neon/sync/route';
+import { sendPushForNotifications } from '@/lib/server/push-sender';
 import * as session from '@/app/api/auth/session/route';
 import * as register from '@/app/api/auth/register/route';
 import * as directory from '@/app/api/auth/directory/route';
@@ -325,5 +330,25 @@ describe('live updates', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('push alerts from saved notifications', () => {
+  const newNote = { id: 'N-NEW', type: 'NEW_REQUIREMENT', title: 'New Requirement: Cement', message: 'REQ for OD-01', targetRoles: ['purchase_head'], targetNames: ['Yogesh'], created_at: t, updated_at: t };
+
+  it('sends a push for a notification saved for the first time, naming who caused it', async () => {
+    vi.mocked(sendPushForNotifications).mockClear();
+    const res = await sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_app_notifications', record: newNote }] }, 'ravi'));
+    expect(res.status).toBe(200);
+    expect(sendPushForNotifications).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendPushForNotifications).mock.calls[0][0].map((n) => n.id)).toEqual(['N-NEW']);
+    expect(vi.mocked(sendPushForNotifications).mock.calls[0][1]).toBe('user-ravi');
+  });
+
+  it('sends nothing when the same notification is sent again, or when other records are saved', async () => {
+    vi.mocked(sendPushForNotifications).mockClear();
+    await sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_app_notifications', record: { ...newNote, id: 'N-1' } }] }, 'ravi'));
+    await sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_vendors', record: { ...vendor, updated_at: '2026-12-02T00:00:00.000Z' } }] }, 'alok'));
+    expect(sendPushForNotifications).not.toHaveBeenCalled();
   });
 });

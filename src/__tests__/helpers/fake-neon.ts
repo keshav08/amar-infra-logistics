@@ -1,6 +1,6 @@
 /**
  * A stand-in for the Neon SQL client that answers the queries the API routes make, against in-memory tables:
- * siteprocure_entities (with the "newer copy wins" upsert) and siteprocure_credentials. It recognises each query
+ * siteprocure_entities (with the "newer copy wins" upsert), siteprocure_credentials and siteprocure_push_subscriptions. It recognises each query
  * by its text, so it checks the routes' logic, not the SQL itself.
  */
 export interface EntityRow {
@@ -15,6 +15,7 @@ export function fakeNeon() {
   const entities = new Map<string, EntityRow>();
   const credentials = new Map<string, { user_id: string; pin_hash: string; pin_version: number; failed_attempts: number; locked_until: string | null }>();
   const throttle = new Map<string, { window_start: string; failures: number }>();
+  const pushSubscriptions = new Map<string, { endpoint: string; user_id: string; role: string; subscription: unknown }>();
   let clock = Date.parse('2026-12-03T09:00:00Z');
   const tick = () => new Date((clock += 1000));
 
@@ -50,6 +51,25 @@ export function fakeNeon() {
       return [];
     }
 
+    if (q.includes('public.siteprocure_push_subscriptions')) {
+      const subs = [...pushSubscriptions.values()];
+      if (q.includes('INSERT INTO')) {
+        const [endpoint, user_id, role, json] = values as [string, string, string, string];
+        pushSubscriptions.set(endpoint, { endpoint, user_id, role, subscription: JSON.parse(json) });
+        return [];
+      }
+      if (/^ ?DELETE/i.test(q)) {
+        const [endpoints, userId] = values as [string | string[], string | undefined];
+        for (const s of subs) {
+          const match = Array.isArray(endpoints) ? endpoints.includes(s.endpoint) : s.endpoint === endpoints;
+          if (match && (userId === undefined || s.user_id === userId)) pushSubscriptions.delete(s.endpoint);
+        }
+        return [];
+      }
+      if (q.includes('count(*)')) return [{ total: subs.length }];
+      if (q.includes('user_id = ANY(')) return subs.filter((s) => (values[0] as string[]).includes(s.user_id));
+      return subs;
+    }
     if (q.includes('FROM public.siteprocure_credentials WHERE user_id')) {
       const c = credentials.get(String(values[0]));
       return c ? [c] : [];
@@ -114,5 +134,5 @@ export function fakeNeon() {
     { query: (text: string, values: unknown[] = []) => run(text, values) }
   );
 
-  return { sql, entities, credentials, put, payload };
+  return { sql, entities, credentials, pushSubscriptions, put, payload };
 }

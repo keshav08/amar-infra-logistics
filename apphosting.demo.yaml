@@ -84,3 +84,17 @@ env:
     secret: AWS_REGION
     availability:
       - RUNTIME
+  # Phone alerts (web push). The public key is meant to be public: phones use it to check that alerts come from this site. The demo has its own pair, so it can never send alerts to live phones.
+  - variable: NEXT_PUBLIC_VAPID_PUBLIC_KEY
+    value: BHjF7mnSipFoKiVSSFbC2Tuc0yYcHKP4UnWe018_bEHOXSnpn5qgS7_lMkDUj9AtzkDQlXsdAmG8Q9fAUDd_ISs
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: VAPID_SUBJECT
+    value: https://siteprocure-demo--amar-infra-ltd.asia-southeast1.hosted.app
+    availability:
+      - RUNTIME
+  - variable: VAPID_PRIVATE_KEY
+    secret: DEMO_VAPID_PRIVATE_KEY
+    availability:
+      - RUNTIME

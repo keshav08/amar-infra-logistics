@@ -230,6 +230,15 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   }));
   const unreadCount = visibleNotifications.filter((n) => !n.read).length;
 
+  // The unread count on the browser tab ("(2) Amar Infra …") and on the installed app's icon, where the phone supports it
+  useEffect(() => {
+    const base = document.title.replace(/^\(\d+\+?\)\s*/, '');
+    document.title = unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${base}` : base;
+    const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    if (unreadCount > 0) void nav.setAppBadge?.(unreadCount).catch(() => undefined);
+    else void nav.clearAppBadge?.().catch(() => undefined);
+  }, [unreadCount]);
+
   return (
     <RealtimeContext.Provider
       value={{

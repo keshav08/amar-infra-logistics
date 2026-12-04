@@ -6,6 +6,7 @@ import { DEMO_USERS } from '@/lib/seed-data';
 import { apiFetch } from '@/lib/api-client';
 import { dbStore } from '@/lib/db-store';
 import { SHOW_DEMO_LOGIN } from '@/lib/demo-login';
+import { turnPushOffHere } from '@/lib/push-client';
 
 export type LoginResult = { ok: true } | { ok: false; code?: string; message: string };
 
@@ -153,6 +154,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Wait for the server to clear the session cookie before leaving the page: going to /login straight away
     // cancelled the request, the cookie survived, and the sign-in page signed the person straight back in.
     localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+    // This phone stops getting the person's alerts, so the next person to sign in on it does not see them
+    await turnPushOffHere();
     if (await endServerSession()) localStorage.removeItem(LOGOUT_PENDING_KEY);
     setIsLoginModalOpen(true);
     signOutLocally();

@@ -14,7 +14,8 @@ import {
 } from '@/lib/server/access-policy';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
-import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
+import { sendPushForNotifications } from '@/lib/server/push-sender';
+import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 
 type Rec = Record<string, unknown> & { id?: unknown };
 
@@ -194,6 +195,7 @@ export async function POST(request: Request) {
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
+    const newNotifications: NotificationRecord[] = [];
 
     for (const item of items) {
       const id = String(item.record.id);
@@ -235,7 +237,13 @@ export async function POST(request: Request) {
            OR COALESCE(EXCLUDED.payload->>'updated_at', '') = '';
       `;
       saved++;
+      if (item.collection === C.NOTIFICATIONS && !existing.has(`${item.collection}|${id}`)) {
+        newNotifications.push(record as unknown as NotificationRecord);
+      }
     }
+
+    // Phones get an alert even with the app closed; a failed push never fails the save
+    if (newNotifications.length > 0) await sendPushForNotifications(newNotifications, user.id);
 
     return NextResponse.json({
       success: true,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amar-siteprocure-v4';
+const CACHE_NAME = 'amar-siteprocure-v5';
 const PRECACHE_URLS = ['/', '/manifest.json', '/favicon.ico', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -61,6 +61,7 @@ self.addEventListener('push', (event) => {
     body: payload.body || 'New requisition, PO revision, or payment approval requires attention.',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
+    tag: payload.tag,
     data: { url: payload.url || '/' },
   };
   event.waitUntil(self.registration.showNotification(title, options));
@@ -71,10 +72,14 @@ self.addEventListener('notificationclick', (event) => {
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      // An open app window goes to the screen the alert is about; otherwise open one there
+      const url = new URL(targetUrl, self.location.origin).href;
       for (const client of clients) {
-        if ('focus' in client) return client.focus();
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          return client.focus().then((c) => (c && 'navigate' in c ? c.navigate(url) : c));
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      if (self.clients.openWindow) return self.clients.openWindow(url);
     })
   );
 });

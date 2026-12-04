@@ -1,20 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getNeonSql } from '@/lib/neon-postgres';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
-
-const PUSH_SUB_DDL = `
-CREATE TABLE IF NOT EXISTS public.siteprocure_push_subscriptions (
-  endpoint TEXT PRIMARY KEY,
-  user_id TEXT,
-  role TEXT,
-  subscription JSONB NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
-);
-`;
+import { PUSH_SUBSCRIPTIONS_DDL } from '@/lib/server/push-sender';
 
 async function ensurePushTable() {
   const sql = getNeonSql();
-  await sql.query(PUSH_SUB_DDL);
+  await sql.query(PUSH_SUBSCRIPTIONS_DDL);
   return sql;
 }
 
@@ -28,7 +19,7 @@ export async function GET(request: Request) {
     const rows = await sql`SELECT count(*)::int AS total FROM public.siteprocure_push_subscriptions;`;
     return NextResponse.json({
       success: true,
-      vapidConfigured: Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
+      vapidConfigured: Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
       subscriptionCount: Number((rows[0] as { total?: number })?.total || 0),
     });
   } catch (error) {
@@ -74,8 +65,12 @@ export async function POST(request: Request) {
     }
 
     const endpoint = body.subscription?.endpoint;
+    const keys = body.subscription?.keys as { p256dh?: unknown; auth?: unknown } | undefined;
     if (typeof endpoint !== 'string' || !/^https:\/\//.test(endpoint) || endpoint.length > 1000) {
       return jsonError(400, 'Valid push subscription endpoint is required.');
+    }
+    if (typeof keys?.p256dh !== 'string' || typeof keys?.auth !== 'string' || keys.p256dh.length > 200 || keys.auth.length > 100) {
+      return jsonError(400, 'The push subscription has no encryption keys.');
     }
 
     await sql`
@@ -91,5 +86,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, stored: true });
   } catch (error) {
     return serverError('notifications/push POST', error);
+  }
+}
+
+/** unsubscribe: forgets this device for the signed-in user (on logout, or when alerts are turned off). */
+export async function DELETE(request: Request) {
+  try {
+    const signedIn = await requireUser(request);
+    if (signedIn instanceof NextResponse) return signedIn;
+    const body = (await request.json().catch(() => ({}))) as { endpoint?: unknown };
+    if (typeof body.endpoint !== 'string' || body.endpoint.length > 1000) return jsonError(400, 'Which device?');
+    const sql = await ensurePushTable();
+    // Only the account that registered the device can remove it
+    await sql`DELETE FROM public.siteprocure_push_subscriptions WHERE endpoint = ${body.endpoint} AND user_id = ${signedIn.user.id}`;
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return serverError('notifications/push DELETE', error);
   }
 }

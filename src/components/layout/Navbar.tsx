@@ -6,7 +6,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useRealtime, type AppNotification } from '@/context/RealtimeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
-import { apiFetch } from '@/lib/api-client';
+import { isPushOn, turnPushOn } from '@/lib/push-client';
 import { PeriodFilterControl } from '@/components/common/PeriodFilterControl';
 import { UserRole } from '@/types';
 import {
@@ -84,35 +84,26 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
     priority: 12,
   });
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
+  const [pushMessage, setPushMessage] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    void isPushOn().then((on) => {
+      if (!cancelled) setPushEnabled(on);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.id]);
 
   const handleEnablePush = async () => {
-    try {
-      if (typeof window === 'undefined' || !('Notification' in window)) return;
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') return;
-
-      let subscriptionPayload: Record<string, unknown> = {
-        endpoint: `browser://${currentUser.id}-${Date.now()}`,
-      };
-      if ('serviceWorker' in navigator && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
-        const reg = await navigator.serviceWorker.ready;
-        const existing = await reg.pushManager.getSubscription();
-        const sub =
-          existing ||
-          (await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
-          }));
-        subscriptionPayload = sub.toJSON() as Record<string, unknown>;
-      }
-      await apiFetch('/api/notifications/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'subscribe', subscription: subscriptionPayload }),
-      });
+    setPushMessage('');
+    const result = await turnPushOn();
+    if (result.ok) {
       setPushEnabled(true);
-    } catch {
-      // Ignore permission rejection or unsupported browser push manager
+      setPushMessage('Alerts are on for this phone. You will be told even when the app is closed.');
+    } else {
+      setPushMessage(result.message);
     }
   };
 
@@ -301,6 +292,11 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification }: Navbar
                     </button>
                   </div>
                 </div>
+                {pushMessage && (
+                  <p role="status" className="mt-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 rounded-lg px-2.5 py-2">
+                    {pushMessage}
+                  </p>
+                )}
 
                 <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60 mt-2 space-y-1">
                   {notifications.length === 0 ? (
