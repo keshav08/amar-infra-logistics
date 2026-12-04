@@ -44,6 +44,8 @@ db.put('siteprocure_requirements', { ...requirement('REQ-2026-003', sites[0], 'S
 db.put('siteprocure_requirements', { ...requirement('REQ-2026-004', sites[0], 'Diesel'), status: 'Approved' });
 db.put('siteprocure_vendors', { id: 'vendor-1', name: 'Test Vendor', account_number: '123456789012', ifsc: 'TEST0000001', updated_at: at });
 db.put('siteprocure_payments', { id: 'PAY-1', po_id: 'PO-1', site_id: 'site-odi', vendor_id: 'vendor-1', amount_to_pay: 90000, status: 'Pending', updated_at: at });
+// Another site's payment, numbered higher than any the engineer's phone can see: their next payment must follow it
+db.put('siteprocure_payments', { id: 'PAY-2026-0150-ZZ', po_id: 'PO-2', site_id: 'site-cg3', vendor_id: 'vendor-1', amount_to_pay: 1000, status: 'Pending', updated_at: at });
 
 const TYPES = { payload: 3802, subscription: 3802, updated_at: 1184, window_start: 1184, locked_until: 1184, pin_version: 23, failed_attempts: 23, failures: 23 };
 // Array parameters arrive as Postgres array literals ({"a","b"}); JSON parameters also start with "{", so tell them apart

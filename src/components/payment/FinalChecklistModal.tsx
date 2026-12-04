@@ -48,6 +48,7 @@ export function FinalChecklistModal({
 
   const status = dbStore.getFinalChecklistStatus(poId);
   const po = dbStore.getPOs().find((p) => p.id === poId);
+  const requirement = po?.requirement_id ? dbStore.getRequirements().find((r) => r.id === po.requirement_id) : undefined;
 
   const checklistItems = [
     {
@@ -59,10 +60,10 @@ export function FinalChecklistModal({
     },
     {
       id: 'approval',
-      title: '2. Commercial & Director Approval Done',
-      description: 'Director sign-off granted by authorised director',
+      title: '2. Requirement Approved',
+      description: 'Approved by the Purchase Head, or by a Director',
       passed: status.has_approval,
-      refId: 'Approved by Director',
+      refId: requirement?.reviewed_by ? `Approved by ${requirement.reviewed_by}` : status.has_approval ? 'Approved' : 'Not approved',
     },
     {
       id: 'po',

@@ -311,6 +311,7 @@ try {
   check('the receipt reaches the database: GRN without a challan, PO Received, payment task raised',
     grns.length === 1 && !grns[0].payload.challan_id && poAfter?.status === 'Received' && pay?.payload.status === 'Pending',
     `${grns.map((g) => g.payload.id)} | PO ${poAfter?.status} | ${pay?.payload.id} ${pay?.payload.status} | ${await site.alert()}`);
+  check('the payment raised on the engineer\'s phone is numbered after another site\'s it cannot see', /^PAY-2026-0151-/.test(pay?.payload.id ?? ''), pay?.payload.id);
 
   // The Purchase Head opens the app: the bell has "Upload invoice", which opens the upload for that PO
   await head.go('/');
@@ -394,6 +395,8 @@ try {
   await sleep(1200);
   const gate = await head.ev(`(() => { const shown = (t) => [...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes(t)); return { checklist: shown('Final Pre-Payment Checklist'), form: shown('Release Vendor Disbursal') }; })()`);
   check('Release Pay shows the checklist alone; the payment form waits for it', gate.checklist && !gate.form, JSON.stringify(gate));
+  const checklistText = await head.ev(`[...document.querySelectorAll('.fixed')].map((m) => m.innerText).find((t) => t.includes('Final Pre-Payment Checklist')) ?? ''`);
+  check('the checklist names the requirement approval, not a "Director Approval"', checklistText.includes('2. Requirement Approved') && !/Commercial & Director|Approved by Director/.test(checklistText), checklistText.match(/2\. [^\n]*/)?.[0]);
   await head.click('Proceed to Payment Release');
   await sleep(800);
   const payFormOpened = await head.ev(`[...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes('Release Vendor Disbursal'))`);
