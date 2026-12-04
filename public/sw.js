@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amar-siteprocure-v5';
+const CACHE_NAME = 'amar-siteprocure-v6';
 const PRECACHE_URLS = ['/', '/manifest.json', '/favicon.ico', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

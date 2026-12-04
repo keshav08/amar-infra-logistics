@@ -391,8 +391,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         setIsSubmitting(false);
         if (onSuccess) onSuccess();
       }, 450);
-    } catch {
-      setErrorMsg('Failed to submit Purchase Order for approval.');
+    } catch (err) {
+      console.error('Create PO failed', err);
+      setErrorMsg(err instanceof Error && err.message ? err.message : 'Failed to submit Purchase Order for approval.');
       setIsSubmitting(false);
     }
   };

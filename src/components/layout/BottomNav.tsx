@@ -34,6 +34,8 @@ interface BottomNavProps {
   pendingPaymentsCount?: number;
   pendingChallansCount?: number;
   pendingReceiptsCount?: number;
+  /** Received lots waiting for the vendor's invoice. */
+  pendingInvoicesCount?: number;
   pendingUsersCount?: number;
 }
 
@@ -45,6 +47,7 @@ export function BottomNav({
   pendingPaymentsCount = 0,
   pendingChallansCount = 0,
   pendingReceiptsCount = 0,
+  pendingInvoicesCount = 0,
   pendingUsersCount = 0,
 }: BottomNavProps) {
   const { t } = useLanguage();
@@ -62,7 +65,7 @@ export function BottomNav({
     { id: 'pos' as ActiveTab, label: t('nav_pos'), shortLabel: t('nav_short_pos'), icon: FileSpreadsheet, badge: pendingPOsCount },
     { id: 'challan' as ActiveTab, label: t('nav_challan'), shortLabel: t('nav_short_challan'), icon: FilePlus2, badge: pendingChallansCount },
     { id: 'grn' as ActiveTab, label: t('nav_grn'), shortLabel: t('nav_short_grn'), icon: Truck, badge: pendingReceiptsCount },
-    { id: 'invoice' as ActiveTab, label: t('nav_invoice'), shortLabel: t('nav_short_invoice'), icon: FileUp },
+    { id: 'invoice' as ActiveTab, label: t('nav_invoice'), shortLabel: t('nav_short_invoice'), icon: FileUp, badge: pendingInvoicesCount },
     { id: 'payments' as ActiveTab, label: t('nav_payments'), shortLabel: t('nav_short_payments'), icon: CreditCard, badge: pendingPaymentsCount },
     { id: 'users' as ActiveTab, label: t('nav_users'), shortLabel: t('nav_short_users'), icon: UserCheck, badge: pendingUsersCount },
   ];

@@ -140,6 +140,47 @@ export function totalOutstanding(payments: PaymentAmounts[]): number {
   return payments.reduce((sum, payment) => sum + outstandingAmountOf(payment), 0);
 }
 
+type CreditorPayment = PaymentAmounts & Partial<Pick<PaymentRecord, 'bill_date' | 'created_at'>>;
+
+/**
+ * What the company owes its creditors, in total and by the age of each bill. The Owner dashboard and the Payments
+ * screen both show this, from the same payment tasks, so their figures agree after every step: a receipt at site
+ * adds its value, an invoice re-prices nothing, and every payment takes off what it settled.
+ */
+export function creditorsPosition(
+  payments: CreditorPayment[],
+  now: Date = new Date()
+): { total: number; buckets: Record<AgeingBucket, number>; oldestDays: number } {
+  const items = payments.map((p) => ({ date: p.bill_date || p.created_at || '', balance: outstandingAmountOf(p) }));
+  return {
+    total: items.reduce((sum, item) => sum + item.balance, 0),
+    buckets: bucketOutstanding(items, now),
+    oldestDays: oldestOpenAgeingDays(items, now),
+  };
+}
+
+type SettlingPayment = PaymentAmounts &
+  Pick<PaymentRecord, 'po_id'> &
+  Partial<Pick<PaymentRecord, 'tds_amount' | 'retention_amount' | 'debit_note_adjusted'>>;
+
+/**
+ * What is still to be paid on a PO: its value, less the advance, less everything its payments have settled (cash,
+ * TDS, retention held and debit notes for goods sent back). The PO's stored balance_payable is only the figure at
+ * the time it was raised, so screens use this instead.
+ */
+export function poBalancePayable(
+  po: Pick<PurchaseOrder, 'id' | 'grand_total' | 'advance_amount_paid'>,
+  payments: SettlingPayment[]
+): number {
+  const settled = payments
+    .filter((p) => p.po_id === po.id)
+    .reduce(
+      (sum, p) => sum + paidAmountOf(p) + (p.tds_amount || 0) + (p.retention_amount || 0) + (p.debit_note_adjusted || 0),
+      0
+    );
+  return Math.max(0, Math.round(po.grand_total - (po.advance_amount_paid || 0) - settled));
+}
+
 /**
  * Resolves the single material category an item is reported under, so one line is never counted twice.
  * Both spellings of bitumen map to one category, as do "Mess Item" and the older "Mess Items"; a name hint is

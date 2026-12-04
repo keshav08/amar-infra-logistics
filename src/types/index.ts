@@ -581,8 +581,15 @@ export type NotificationType =
   | 'PO_SUBMITTED'
   | 'PO_APPROVED'
   | 'PO_ISSUED'
+  /** A PO with no challan was issued: the site receives the material straight against the PO. */
+  | 'RECEIVE_AT_SITE'
   | 'GRN_CREATED'
+  /** Goods were received at site: the purchase team uploads the vendor's invoice for that PO. */
+  | 'INVOICE_DUE'
+  /** The vendor's invoice was logged: the Director approves the payment it belongs to, if not approved yet. */
   | 'INVOICE_LOGGED'
+  /** The vendor's invoice was logged: the purchase team, who release payments, can pay it once approved. */
+  | 'PAYMENT_READY'
   | 'PAYMENT_DUE'
   | 'PAYMENT_APPROVED'
   | 'PAYMENT_PAID'

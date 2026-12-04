@@ -179,9 +179,10 @@ describe('totalOutstanding: one figure for the Owner dashboard and the Payments 
   it('is what both screens use, and no screen works out a balance from net_payable', async () => {
     const fs = await import('node:fs');
     const read = (file: string) => fs.readFileSync(`${process.cwd()}/src/components/${file}`, 'utf8');
-    expect(read('dashboard/OwnerDashboard.tsx')).toMatch(/totalOutstanding\(allPayments\)/);
+    expect(read('dashboard/OwnerDashboard.tsx')).toMatch(/creditorsPosition\(allPayments\)\.total/);
+    expect(read('dashboard/OwnerCreditorsTab.tsx')).toMatch(/creditorsPosition\(allPayments\)\.buckets/);
     const queue = read('payment/PaymentTaskQueue.tsx');
-    expect(queue).toMatch(/outstandingAmountOf\(p\)/);
+    expect(queue).toMatch(/creditorsPosition\(allPayments\)/);
     expect(queue).not.toMatch(/net_payable\s*-/);
   });
 });

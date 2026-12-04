@@ -190,6 +190,9 @@ function AppContent() {
   // A requirement for the Requests tab to open (from a notification or the dashboard's pending list)
   const [focusRequirementId, setFocusRequirementId] = useState<string | null>(null);
   const clearFocusRequirement = useCallback(() => setFocusRequirementId(null), []);
+  // A payment notification opens its payment task on the Payments tab
+  const [focusPaymentId, setFocusPaymentId] = useState<string | null>(null);
+  const clearFocusPayment = useCallback(() => setFocusPaymentId(null), []);
 
   // Sub-views (create mode toggles)
   const [isCreatingRequirement, setIsCreatingRequirement] = useState(false);
@@ -403,6 +406,9 @@ function AppContent() {
     setIsCreatingGRN(false);
     setIsCreatingChallan(false);
     if (tab === 'requirements' && notification.entityId?.startsWith('REQ-')) setFocusRequirementId(notification.entityId);
+    // "Upload invoice": open the upload with that PO already chosen
+    if (tab === 'invoice' && notification.entityId) setPreselectedPOForInvoice(notification.entityId);
+    if (tab === 'payments' && notification.entityId?.startsWith('PAY-')) setFocusPaymentId(notification.entityId);
   };
 
   /** Opens a requirement on the Requests tab, where it is approved, queried or ordered. */
@@ -425,7 +431,7 @@ function AppContent() {
         const latest = fresh[fresh.length - 1];
         const more = fresh.length > 1 ? ` (+${fresh.length - 1} more)` : '';
         showToast(`${latest.title}${more}`, 'info', {
-          durationMs: 8000,
+          durationMs: 6000,
           action: {
             label: 'View',
             onClick: () => {
@@ -465,6 +471,9 @@ function AppContent() {
     challans: dbStore.getChallans(),
     payments: dbStore.getPayments(),
     users: dbStore.getUsers(),
+    grns: dbStore.getGRNs(),
+    invoices: dbStore.getInvoices(),
+    returns: dbStore.getPurchaseReturns(),
   });
   const pendingReqsCount = tabBadges.requirements;
   const pendingPaysCount = tabBadges.payments;
@@ -838,6 +847,8 @@ function AppContent() {
             </div>
 
             <InvoiceUploadPanel
+              // A notification for another PO starts a fresh form with that PO chosen
+              key={preselectedPOForInvoice ?? 'any'}
               mode="tab"
               selectedSiteId={selectedSiteId}
               preselectedPOId={preselectedPOForInvoice}
@@ -867,6 +878,8 @@ function AppContent() {
               onOpenAdvanceModal={handleOpenAdvanceModal}
               onCreatePO={handleOpenCreatePO}
               onOpenInvoiceUpload={handleOpenInvoiceModal}
+              focusPaymentId={focusPaymentId}
+              onFocusHandled={clearFocusPayment}
             />
           </div>
         )}
@@ -1029,6 +1042,7 @@ function AppContent() {
         pendingPaymentsCount={pendingPaysCount}
         pendingChallansCount={pendingChallansCount}
         pendingReceiptsCount={pendingReceiptsCount}
+        pendingInvoicesCount={tabBadges.invoice}
         pendingUsersCount={pendingUsersCount}
       />
     </div>

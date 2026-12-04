@@ -16,10 +16,15 @@ export function notificationTab(
     case 'PO_APPROVED':
     case 'PO_ISSUED':
       return 'pos';
+    case 'RECEIVE_AT_SITE':
+      return role === 'site_engineer' || role === 'director' ? 'grn' : 'pos';
+    case 'INVOICE_DUE':
+      return 'invoice';
     case 'GRN_CREATED':
       // The Site Engineer receives a dispatched challan on the GRN tab; the purchase team follows challans up
       return role === 'site_engineer' ? 'grn' : 'challan';
     case 'INVOICE_LOGGED':
+    case 'PAYMENT_READY':
     case 'PAYMENT_DUE':
     case 'PAYMENT_APPROVED':
     case 'PAYMENT_PAID':

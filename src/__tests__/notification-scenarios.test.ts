@@ -31,6 +31,10 @@ import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { arrivalsFor } from '@/lib/notification-alerts';
 import { notificationTab } from '@/lib/notification-links';
 import type { NotificationRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
+import { getTabBadges } from '@/lib/badges';
+import { invoiceQueueFor } from '@/lib/invoice-queue';
+import { creditorsPosition, poBalancePayable } from '@/lib/finance';
+import { isPaymentVisibleToUser } from '@/lib/access-scope';
 import { REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
 
 /*
@@ -104,7 +108,7 @@ function approvedRequirement(): SiteRequirement {
   return req;
 }
 
-function raisePO(status: 'Issued' | 'Pending Approval'): PurchaseOrder {
+function raisePO(status: 'Issued' | 'Pending Approval', challanRequired = true): PurchaseOrder {
   const req = approvedRequirement();
   const vendor = dbStore.getVendors()[0];
   return dbStore.createPO(
@@ -130,7 +134,7 @@ function raisePO(status: 'Issued' | 'Pending Approval'): PurchaseOrder {
       delivery_date: '2026-12-10',
       terms_and_conditions: '30 days net',
       status,
-      challan_required: true,
+      challan_required: challanRequired,
       created_by_id: cast.assocYogesh.id,
       created_by_name: cast.assocYogesh.name,
     },
@@ -246,11 +250,11 @@ describe('challan and GRN notifications', () => {
     expect(r.to).toEqual(['assocYogesh', 'yogesh']);
   });
 
-  it('receiving a challan (the GRN) tells the purchase team, and raises Payment Due for the Director too', () => {
+  it('receiving a challan (the GRN) asks the purchase team for the invoice, and raises Payment Due for the Director', () => {
     const challan = dispatch(raisePO('Issued'));
     const r = sent(() => receive(challan.id));
-    expect(r.toFor('Challan received')).toEqual(['assocYogesh', 'yogesh']);
-    expect(r.toFor('Payment Due')).toEqual(['assocYogesh', 'director', 'yogesh']);
+    expect(r.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.toFor('Payment Due')).toEqual(['director']);
     expect(r.to).not.toContain('engA');
   });
 });
@@ -376,7 +380,24 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
     expect(now.director.paymentPopup).toMatch(/^Payment Due/);
     expect(now.director.alerts.some((title) => title.startsWith('Payment Due'))).toBe(false);
     expect(now.head.paymentPopup).toBeNull();
-    expect(now.head.alerts.some((title) => title.startsWith('Payment Due'))).toBe(true);
+    const ask = now.head.alerts.findIndex((title) => title.startsWith('Upload invoice'));
+    expect(ask).toBeGreaterThanOrEqual(0);
+    expect(now.head.tabs[ask]).toBe('invoice');
+  });
+
+  it('a Payment Due that arrives before its payment waits for it, then opens the Director\'s pop-up', () => {
+    const challan = dispatch(raisePO('Issued'));
+    receive(challan.id);
+    const due = dbStore.getNotifications().find((n) => n.type === 'PAYMENT_DUE' && shouldDeliverNotification(n, cast.director))!;
+    const others = dbStore.getNotifications().filter((n) => n.id !== due.id && shouldDeliverNotification(n, cast.director));
+    // The engineer's phone sent the notice; the server's copy of the payment has not reached the Director yet
+    const early = arrivalsFor(new Set(others.map((n) => n.id)), [...others, due], 'director', () => false);
+    expect(early.paymentPopup).toBeNull();
+    expect(early.alerts).toEqual([]);
+    expect(early.waitingForPayment.map((n) => n.id)).toEqual([due.id]);
+    // Once it is there, the pop-up opens
+    const later = arrivalsFor(new Set(others.map((n) => n.id)), [...others, due], 'director', () => true);
+    expect(later.paymentPopup?.id).toBe(due.id);
   });
 
   it('nothing pops up for notifications that were already there when the phone signed in', () => {
@@ -391,5 +412,267 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
     const later = new Date(Date.now() + 60 * 60_000).toISOString();
     expect(arrivalsFor(new Set(), mine, 'purchase_head', () => false, later).alerts).toEqual([]);
     expect(arrivalsFor(new Set(), mine, 'purchase_head', () => false).alerts).toHaveLength(mine.length);
+  });
+});
+
+/** Receives material for a PO that has no challan, as the Site Engineer of its site. */
+const receiveDirect = (po: PurchaseOrder, qty: number, by: UserProfile = cast.engA) =>
+  dbStore.receivePODirect(po.id, {
+    lines: [{ line_id: 'steel', qty_received: qty }],
+    attachments: REQUIRED_PHOTOS,
+    receivedById: by.id,
+    receivedByName: by.name,
+  });
+
+function invoice(po: PurchaseOrder, number: string, amount: number) {
+  return dbStore.addInvoice(
+    {
+      invoice_number: number,
+      po_id: po.id,
+      po_number: po.po_number,
+      site_id: po.site_id,
+      site_name: po.site_name,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      date: '2026-12-06',
+      amount,
+      status: 'Payment Ready',
+      files: [],
+      uploaded_by_id: cast.assocYogesh.id,
+      uploaded_by_name: cast.assocYogesh.name,
+    },
+    cast.assocYogesh.name,
+    'purchaser'
+  );
+}
+
+describe('the whole chain, one transition at a time: who is told, and where tapping it goes', () => {
+  /** Who receives the notices of one step, and the tab each of them opens for that person. */
+  function step(action: () => void) {
+    const r = sent(action);
+    const tabs = (who: string) =>
+      [...new Set(r.notes.filter((n) => shouldDeliverNotification(n, cast[who])).map((n) => notificationTab(n, cast[who].role)))];
+    return { ...r, tabs };
+  }
+
+  it('1. requirement raised → the Purchase Head for the material, on Requests', () => {
+    const s = step(() => raiseRequirement('Steel'));
+    expect(s.to).toEqual(['yogesh']);
+    expect(s.tabs('yogesh')).toEqual(['requirements']);
+  });
+
+  it('2. requirement approved → the engineer who asked, and the head\'s associates who raise the PO', () => {
+    const req = raiseRequirement('Steel');
+    const s = step(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(s.to).toEqual(['assocYogesh', 'engA']);
+    expect(s.tabs('assocYogesh')).toEqual(['requirements']);
+  });
+
+  it('3a. PO issued, challan required → the site\'s engineer, told to wait for the challan, on POs', () => {
+    const s = step(() => raisePO('Issued', true));
+    expect(s.toFor('PO issued for')).toEqual(['engA']);
+    expect(s.toFor('Receive at site')).toEqual([]);
+    expect(notificationTab(s.notes.find((n) => n.title.startsWith('PO issued for'))!, 'site_engineer')).toBe('pos');
+  });
+
+  it('3b. PO issued, no challan → the site\'s engineer is told to receive it, and tapping opens the GRN tab', () => {
+    const s = step(() => raisePO('Issued', false));
+    expect(s.toFor('Receive at site')).toEqual(['engA']);
+    expect(s.toFor('PO issued for')).toEqual([]);
+    expect(notificationTab(s.notes.find((n) => n.title.startsWith('Receive at site'))!, 'site_engineer')).toBe('grn');
+    expect(s.notes.find((n) => n.title.startsWith('Receive at site'))!.message).toMatch(/receive it on the GRN tab/);
+  });
+
+  it('3b. a PO with no challan approved by the Director also tells the site to receive it', () => {
+    const po = raisePO('Pending Approval', false);
+    const s = step(() => dbStore.approvePO(po.id, 'Karan', 'director'));
+    expect(s.toFor('Receive at site')).toEqual(['engA']);
+    expect(s.toFor('PO approved')).toEqual(['assocYogesh']);
+  });
+
+  it('3. a PO for a vendor with no rate history still sends its notices (it used to crash after saving the PO)', () => {
+    const vendor = dbStore.getVendors()[0] as { last_rates?: unknown };
+    delete vendor.last_rates;
+    const s = step(() => raisePO('Issued', false));
+    expect(s.toFor('Receive at site')).toEqual(['engA']);
+    expect(dbStore.getVendors()[0].last_rates).toHaveLength(1);
+  });
+
+  it('4. challan dispatched → the destination site\'s engineer, on GRN', () => {
+    const po = raisePO('Issued');
+    const s = step(() => dispatch(po));
+    expect(s.to).toEqual(['engA']);
+    expect(s.tabs('engA')).toEqual(['grn']);
+  });
+
+  it('5a. challan received → "Upload invoice" for the purchase team (opens Invoice with that PO), Payment Due for the Director', () => {
+    const po = raisePO('Issued');
+    const challan = dispatch(po);
+    const s = step(() => receive(challan.id));
+    expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.tabs('yogesh')).toEqual(['invoice']);
+    expect(s.notes.find((n) => n.title.startsWith('Upload invoice'))!.entity_id).toBe(po.id);
+    expect(s.toFor('Payment Due')).toEqual(['director']);
+    expect(s.tabs('director')).toEqual(['payments']);
+    expect(s.to).not.toContain('engA');
+  });
+
+  it('5b. no-challan PO received at site → the same: invoice for the purchase team, Payment Due for the Director', () => {
+    const po = raisePO('Issued', false);
+    const s = step(() => receiveDirect(po, 10));
+    expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.tabs('assocYogesh')).toEqual(['invoice']);
+    expect(s.toFor('Payment Due')).toEqual(['director']);
+  });
+
+  it('6. invoice logged → the purchase team (ready to pay) and the Director (approve it), both opening that payment', () => {
+    const po = raisePO('Issued');
+    receive(dispatch(po).id);
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    const s = step(() => invoice(po, 'JSPL/1', 708000));
+    expect(s.toFor('Ready to pay')).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.toFor('Approve payment')).toEqual(['director']);
+    expect(s.to).not.toContain('engA');
+    for (const who of ['director', 'yogesh', 'assocYogesh']) expect(s.tabs(who)).toEqual(['payments']);
+    // Tapping opens the payment task itself, not just the tab
+    expect(new Set(s.notes.map((n) => n.entity_id))).toEqual(new Set([payment.id]));
+  });
+
+  it('6. an invoice for a payment the Director already approved asks the purchase team to pay, and not the Director again', () => {
+    const po = raisePO('Issued');
+    receive(dispatch(po).id);
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(payment.id, 'Karan', 'director');
+    const s = step(() => invoice(po, 'JSPL/9', 708000));
+    expect(s.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.notes[0].message).toMatch(/approved: release it/);
+  });
+
+  it('7. payment approved → the purchase team; 8. payment made → the Director and the purchase team', () => {
+    const po = raisePO('Issued');
+    receive(dispatch(po).id);
+    invoice(po, 'JSPL/2', 708000);
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    expect(step(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['assocYogesh', 'yogesh']);
+    const paid = step(() => dbStore.markPaymentPaid(payment.id, payment.amount_to_pay, 'NEFT/RTGS', 'UTR123', '', false, 'Alok'));
+    expect(paid.to).toEqual(['assocYogesh', 'director', 'yogesh']);
+    expect(paid.tabs('director')).toEqual(['payments']);
+  });
+});
+
+describe('receiving a PO that has no challan', () => {
+  it('records the GRN against the PO, moves the PO to Received and raises the payment task', () => {
+    const po = raisePO('Issued', false);
+    expect(dbStore.getPOsAwaitingDirectReceipt().map((p) => p.id)).toContain(po.id);
+    const [grn] = receiveDirect(po, 10);
+    expect(grn.po_id).toBe(po.id);
+    expect(grn.challan_id).toBeUndefined();
+    expect(grn.discrepancy_flag).toBe('exact');
+    expect(dbStore.getPOs().find((p) => p.id === po.id)!.status).toBe('Received');
+    expect(dbStore.getPayments().filter((p) => p.po_id === po.id)).toHaveLength(1);
+    expect(dbStore.getPOsAwaitingDirectReceipt().map((p) => p.id)).not.toContain(po.id);
+  });
+
+  it('takes a part delivery and keeps the rest outstanding for the next one', () => {
+    const po = raisePO('Issued', false);
+    const [first] = receiveDirect(po, 4);
+    expect(first.discrepancy_flag).toBe('short');
+    expect(dbStore.getPOs().find((p) => p.id === po.id)!.status).toBe('Partially Received');
+    expect(dbStore.getDirectReceiptLines(po.id)[0].toReceive).toBe(6);
+    expect(dbStore.getPOsAwaitingDirectReceipt().map((p) => p.id)).toContain(po.id);
+    const [second] = receiveDirect(po, 6);
+    expect(second.lot_number).toBe(2);
+    expect(dbStore.getPOs().find((p) => p.id === po.id)!.status).toBe('Received');
+  });
+
+  it('is refused for a PO that has a challan, for an engineer of another site, without photos, or with nothing received', () => {
+    const withChallan = raisePO('Issued', true);
+    expect(() => receiveDirect(withChallan, 10)).toThrow(/has a challan/);
+    const po = raisePO('Issued', false);
+    expect(() => receiveDirect(po, 10, cast.engB)).toThrow(/not assigned to this site/);
+    expect(() => receiveDirect(po, 0)).toThrow(/quantity that arrived/);
+    expect(() =>
+      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'steel', qty_received: 10 }], attachments: {}, receivedById: cast.engA.id, receivedByName: cast.engA.name })
+    ).toThrow(/required photos/);
+    expect(() => receiveDirect(po, 10, cast.assocYogesh)).toThrow(/Only the Site Engineer/);
+  });
+
+  it('puts the PO on the site engineer\'s GRN badge, and the receipt on the purchase team\'s Invoice badge until billed', () => {
+    const badges = (user: UserProfile) =>
+      getTabBadges(user, {
+        requirements: dbStore.getRequirements(),
+        pos: dbStore.getPOs(),
+        challans: dbStore.getChallans(),
+        payments: dbStore.getPayments(),
+        users: dbStore.getUsers(),
+        grns: dbStore.getGRNs(),
+        invoices: dbStore.getInvoices(),
+        returns: dbStore.getPurchaseReturns(),
+      });
+    const po = raisePO('Issued', false);
+    expect(badges(cast.engA).grn).toBe(1);
+    expect(badges(cast.engB).grn).toBe(0);
+    receiveDirect(po, 10);
+    expect(badges(cast.engA).grn).toBe(0);
+    expect(badges(cast.yogesh).invoice).toBe(1);
+    expect(badges(cast.assocYogesh).invoice).toBe(1);
+    expect(badges(cast.engA).invoice).toBe(0);
+    const queue = () =>
+      invoiceQueueFor(cast.yogesh, dbStore.getUsers(), dbStore.getPOs(), {
+        grns: dbStore.getGRNs(),
+        invoices: dbStore.getInvoices(),
+        returns: dbStore.getPurchaseReturns(),
+      });
+    expect(queue().map((r) => r.po.id)).toEqual([po.id]);
+    expect(queue()[0]).toMatchObject({ poValue: 708000, receivedValue: 708000, invoicedSoFar: 0, balanceToInvoice: 708000, material: '10 MT TMT Steel Fe550D' });
+    expect(invoiceQueueFor(cast.engA, dbStore.getUsers(), dbStore.getPOs(), { grns: dbStore.getGRNs(), invoices: [], returns: [] })).toEqual([]);
+    invoice(po, 'JSPL/3', 708000);
+    expect(badges(cast.yogesh).invoice).toBe(0);
+  });
+});
+
+describe('what is owed to creditors, after every step from requirement to payment', () => {
+  /** The figure each screen shows: the owner dashboard over every payment, the Payments screen over those the Director can see. */
+  const dashboardFigure = () => creditorsPosition(dbStore.getPayments()).total;
+  const paymentsScreenFigure = () =>
+    creditorsPosition(
+      dbStore.getPayments('all').filter((p) => isPaymentVisibleToUser(p, cast.director, dbStore.getUsers(), dbStore.getPOs()))
+    ).total;
+
+  it('rises by what is received, does not move on the invoice, and falls by every payment, the same on both screens', () => {
+    const start = dashboardFigure();
+    const both = () => {
+      expect(paymentsScreenFigure()).toBe(dashboardFigure());
+      return dashboardFigure() - start;
+    };
+
+    const po = raisePO('Issued', false); // requirement raised and approved inside
+    expect(both()).toBe(0);
+    expect(poBalancePayable(po, dbStore.getPayments())).toBe(708000);
+
+    receiveDirect(po, 4); // part delivery: 4 of 10 MT
+    expect(both()).toBe(283200); // 4 × 60,000 × 1.18
+
+    invoice(po, 'JSPL/C1', 283200);
+    expect(both()).toBe(283200);
+
+    const lot1 = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(lot1.id, 'Karan', 'director');
+    expect(both()).toBe(283200);
+
+    dbStore.markPaymentPaid(lot1.id, 100000, 'NEFT/RTGS', 'UTR-C1', '', true, 'Alok');
+    expect(both()).toBe(183200);
+    expect(poBalancePayable(po, dbStore.getPayments())).toBe(608000);
+
+    dbStore.markPaymentPaid(lot1.id, 183200, 'NEFT/RTGS', 'UTR-C2', '', false, 'Alok');
+    expect(both()).toBe(0);
+
+    receiveDirect(po, 6); // the rest
+    expect(both()).toBe(424800);
+    invoice(po, 'JSPL/C2', 424800);
+    const lot2 = dbStore.getPayments().find((p) => p.po_id === po.id && p.id !== lot1.id)!;
+    dbStore.markPaymentPaid(lot2.id, lot2.amount_to_pay, 'NEFT/RTGS', 'UTR-C3', '', false, 'Alok');
+    expect(both()).toBe(0);
+    expect(poBalancePayable(po, dbStore.getPayments())).toBe(0);
   });
 });

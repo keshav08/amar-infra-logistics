@@ -225,7 +225,11 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
         <div className="p-5 sm:px-7 flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm text-fg-muted">Owed to creditors</p>
-            <p className={`text-2xl font-extrabold tabular-nums ${owedToCreditors > 0 ? 'text-lane-fg' : 'text-fg'}`}>
+            <p
+              data-testid="creditors-total"
+              data-value={owedToCreditors}
+              className={`text-2xl font-extrabold tabular-nums ${owedToCreditors > 0 ? 'text-lane-fg' : 'text-fg'}`}
+            >
               {formatINR(owedToCreditors, true)}
             </p>
           </div>

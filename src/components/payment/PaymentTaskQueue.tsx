@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { isPaymentVisibleToUser } from '@/lib/access-scope';
@@ -15,7 +15,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
-import { outstandingAmountOf } from '@/lib/finance';
+import { creditorsPosition, outstandingAmountOf } from '@/lib/finance';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -40,11 +40,16 @@ interface PaymentTaskQueueProps {
   onOpenAdvanceModal?: (req?: SiteRequirement) => void;
   onCreatePO?: (req?: SiteRequirement) => void;
   onOpenInvoiceUpload?: (poId?: string) => void;
+  /** A payment task to open, from a notification: its row is expanded, scrolled to and highlighted. */
+  focusPaymentId?: string | null;
+  onFocusHandled?: () => void;
 }
 
 export function PaymentTaskQueue({
   selectedSiteId,
   onOpenInvoiceUpload,
+  focusPaymentId,
+  onFocusHandled,
 }: PaymentTaskQueueProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
@@ -146,28 +151,13 @@ export function PaymentTaskQueue({
   // Rows shown in the ledger table also respect the global period
   const filteredPayments = ledgerPayments.filter((p) => isDateInRange(p.created_at));
 
-  // Calculate Aging Buckets (0-30, 31-60, 61+ days)
-  const now = new Date();
-  let totalOutstanding = 0;
-  let aging0To30 = 0;
-  let aging31To60 = 0;
-  let aging61Plus = 0;
-
-  ledgerPayments.forEach((p) => {
-    const balance = outstandingAmountOf(p);
-    totalOutstanding += balance;
-
-    const billDate = new Date(p.created_at);
-    const diffDays = Math.max(0, Math.floor((now.getTime() - billDate.getTime()) / (1000 * 60 * 60 * 24)));
-
-    if (diffDays <= 30) {
-      aging0To30 += balance;
-    } else if (diffDays <= 60) {
-      aging31To60 += balance;
-    } else {
-      aging61Plus += balance;
-    }
-  });
+  // What is owed to creditors: the same function, over the same payments, as the Owner dashboard's figure, so the
+  // two agree after every receipt, invoice and payment. The ledger filters below narrow the list, not this total.
+  const creditors = creditorsPosition(allPayments);
+  const totalOutstanding = creditors.total;
+  const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
+  const filtersActive = ledgerPayments.length !== allPayments.length;
+  const filteredOutstanding = filtersActive ? creditorsPosition(ledgerPayments).total : totalOutstanding;
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = Array.from(new Set(allPayments.map((p) => p.vendor_name)));
@@ -181,6 +171,31 @@ export function PaymentTaskQueue({
   const distinctItems = Array.from(
     new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))
   );
+
+  // Opened from a notification: clear the filters that could hide the task, then open and show its row
+  const [highlightedPaymentId, setHighlightedPaymentId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusPaymentId) return;
+    let frame = 0;
+    const t = setTimeout(() => {
+      setStatusFilter('all');
+      setSelectedParty('all');
+      setSelectedItem('all');
+      setSelectedOwner('all');
+      setSearchQuery('');
+      setExpandedPaymentIds(new Set([focusPaymentId]));
+      setHighlightedPaymentId(focusPaymentId);
+      // Scroll once the row has rendered, then let the parent clear the request (clearing it first would cancel this)
+      frame = requestAnimationFrame(() => {
+        document.getElementById(`payment-row-${focusPaymentId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onFocusHandled?.();
+      });
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      cancelAnimationFrame(frame);
+    };
+  }, [focusPaymentId, onFocusHandled]);
 
   const toggleExpandRow = (id: string) => {
     setExpandedPaymentIds((prev) => {
@@ -392,10 +407,12 @@ export function PaymentTaskQueue({
           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
             Total Balance O/S
           </span>
-          <span className="text-lg sm:text-xl font-black text-teal-600 dark:text-teal-400">
+          <span className="text-lg sm:text-xl font-black text-teal-600 dark:text-teal-400" data-testid="creditors-total" data-value={totalOutstanding}>
             {formatINR(totalOutstanding)}
           </span>
-          <span className="text-xs text-slate-500 block mt-0.5">All dates, all creditors</span>
+          <span className="text-xs text-slate-500 block mt-0.5" data-testid="creditors-total-note">
+            {filtersActive ? `${formatINR(filteredOutstanding)} matches your filters` : 'All dates, all creditors'}
+          </span>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-surface border border-line shadow-sm">
@@ -616,10 +633,12 @@ export function PaymentTaskQueue({
                   return (
                     <React.Fragment key={p.id}>
                       <tr
+                        id={`payment-row-${p.id}`}
                         onClick={() => toggleExpandRow(p.id)}
-                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${
+                        aria-current={highlightedPaymentId === p.id ? 'true' : undefined}
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors scroll-mt-24 ${
                           isExpanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''
-                        }`}
+                        } ${highlightedPaymentId === p.id ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''}`}
                       >
                         <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">

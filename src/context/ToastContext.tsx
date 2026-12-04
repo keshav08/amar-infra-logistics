@@ -46,7 +46,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const showToast = useCallback(
     (message: string, type: ToastType = 'success', options: ToastOptions = {}) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, type, action: options.action }]);
+      // Two at most, so a burst of alerts never covers the screen
+      setToasts((prev) => [...prev.slice(-1), { id, message, type, action: options.action }]);
       setTimeout(() => dismiss(id), options.durationMs ?? 4200);
     },
     [dismiss]
@@ -84,18 +85,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          // Top of the screen on phones too: at the bottom they covered the buttons of the approval pop-up (a bottom sheet)
-          className="fixed top-[72px] sm:top-20 right-3 left-3 sm:left-auto z-[90] flex flex-col gap-2 sm:w-96 pointer-events-none"
+          // Phones: over the app bar, not over the page below it (which it hid for seconds at a time). Never at the
+          // bottom, where it covered the buttons of the approval pop-up (a bottom sheet).
+          className="fixed top-[max(env(safe-area-inset-top),6px)] sm:top-20 right-2 left-2 sm:left-auto sm:right-3 z-[90] flex flex-col gap-1.5 sm:w-96 pointer-events-none"
         >
           {toasts.map((item) => (
             <div
               key={item.id}
-              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl bg-surface border ${borderFor(
+              className={`pointer-events-auto flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-surface border ${borderFor(
                 item.type
               )} shadow-2xl text-xs text-slate-900 dark:text-slate-100 animate-in fade-in slide-in-from-bottom-2 duration-150`}
             >
               {iconFor(item.type)}
-              <span className="flex-1 font-semibold leading-snug">{item.message}</span>
+              <span className="flex-1 font-semibold leading-snug line-clamp-2">{item.message}</span>
               {item.action && (
                 <button
                   type="button"

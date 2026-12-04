@@ -26,7 +26,7 @@ import {
   labelSite,
   paidAmountOf,
   resolveMaterialCategory,
-  totalOutstanding,
+  creditorsPosition,
 } from '@/lib/finance';
 import {
   Building2,
@@ -157,8 +157,8 @@ export function OwnerDashboard({
   const allReturns = dbStore.getPurchaseReturns();
   const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns, allReturns), 0);
   const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
-  // Same function as the Payments screen's total, so the two always agree
-  const totalOutstandingPayables = totalOutstanding(allPayments);
+  // Same function, over the same payments, as the Payments screen's total, so the two always agree
+  const totalOutstandingPayables = creditorsPosition(allPayments).total;
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {

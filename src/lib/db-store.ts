@@ -1359,7 +1359,7 @@ class DatabaseStore {
               unit: item.unit,
               date: todayDateKey(),
             },
-            ...vendor.last_rates.slice(0, 4),
+            ...(vendor.last_rates ?? []).slice(0, 4),
           ];
         });
         this.save(STORAGE_KEYS.VENDORS, this.vendors);
@@ -1468,21 +1468,38 @@ class DatabaseStore {
     return po;
   }
 
-  /** Tells the Site Engineers of the PO's site that material has been ordered for them. */
+  /**
+   * Tells the Site Engineers of the PO's site that material has been ordered for them. With a challan they are told
+   * again when it is dispatched; without one, this is their cue to receive the material on the GRN tab when it arrives.
+   */
   private notifyPOIssued(po: PurchaseOrder): void {
     if (po.is_inhouse_store) return;
+    const items = po.items.map((it) => it.item_name).join(', ');
+    const noChallan = po.challan_required === false;
     this.broadcastNotification({
-      type: 'PO_APPROVED',
-      title: `PO issued for ${po.site_name}: ${po.po_number}`,
-      message: `${po.items.map((it) => it.item_name).join(', ')} ordered from ${po.vendor_name}. ${
-        po.challan_required === false
-          ? 'This PO has no challan, so there is nothing to receive in the app.'
-          : 'You will be notified when the challan is dispatched, to receive it on the GRN tab.'
-      }`,
+      type: noChallan ? 'RECEIVE_AT_SITE' : 'PO_APPROVED',
+      title: noChallan ? `Receive at site: ${po.po_number}` : `PO issued for ${po.site_name}: ${po.po_number}`,
+      message: noChallan
+        ? `${items} ordered from ${po.vendor_name} for ${po.site_name}. No challan for this PO: when the material arrives, receive it on the GRN tab.`
+        : `${items} ordered from ${po.vendor_name}. You will be notified when the challan is dispatched, to receive it on the GRN tab.`,
       data: po,
       targetRoles: ['site_engineer'],
       targetUserIds: this.siteEngineerIdsFor(po.site_id),
     });
+  }
+
+  /** Goods have arrived at site: the purchase team for the material uploads the vendor's invoice for the PO. */
+  private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined): void {
+    if (!po) return;
+    this.notifyPurchaseTeam(
+      {
+        type: 'INVOICE_DUE',
+        title: `Upload invoice: ${po.po_number}`,
+        message: `${received} Upload ${po.vendor_name}'s invoice to move it to payment.`,
+        data: po,
+      },
+      headName
+    );
   }
 
   public updatePOStatus(id: string, status: POStatus, comment?: string): PurchaseOrder | undefined {
@@ -1609,15 +1626,17 @@ class DatabaseStore {
       this.payments = [newPayment, ...this.payments];
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
 
-      // "Payment Due": the Director approves the release; the purchase team for the material follows it up.
-      const dueNote = {
-        type: 'PAYMENT_DUE' as const,
+      // "Payment Due": the Director approves the release. The purchase team is told once per receipt to upload
+      // the invoice (see notifyInvoiceDue), which is what they act on next.
+      this.broadcastNotification({
+        type: 'PAYMENT_DUE',
         title: `Payment Due: ${po.po_number}`,
-        message: `${newGRN.qty_received} ${newGRN.unit} received via ${newGRN.vehicle_number}. Payment 3-way match task generated.`,
+        message: `${newGRN.qty_received} ${newGRN.unit} received${
+          newGRN.challan_id ? ` via ${newGRN.vehicle_number}` : ' at site'
+        }. Payment 3-way match task generated.`,
         data: newPayment,
-      };
-      this.broadcastNotification({ ...dueNote, targetRoles: ['director'] });
-      this.notifyPurchaseTeam(dueNote, this.purchaseHeadForPO(po));
+        targetRoles: ['director'],
+      });
     }
 
     this.logAudit({
@@ -1939,13 +1958,18 @@ class DatabaseStore {
 
   /** Only the Site Engineer of the destination site (or the Director) may receive or reject a challan. */
   private assertCanReceiveAtSite(challan: Challan, userId: string): void {
+    this.assertCanReceiveAt(challan.site_to_id, challan.site_to_name, userId);
+  }
+
+  /** Only the Site Engineer of the site (or the Director) receives material there. */
+  private assertCanReceiveAt(siteId: string, siteName: string, userId: string): void {
     const user = this.users.find((u) => u.id === userId);
     if (!user || user.role === 'director') return;
     if (user.role !== 'site_engineer') {
-      throw new Error('Only the Site Engineer of the destination site can receive a challan.');
+      throw new Error('Only the Site Engineer of the destination site can receive material.');
     }
-    if (!isSiteVisibleToUser(challan.site_to_id, user)) {
-      throw new Error(`You are not assigned to this site (${challan.site_to_name}), so you cannot receive this challan.`);
+    if (!isSiteVisibleToUser(siteId, user)) {
+      throw new Error(`You are not assigned to this site (${siteName}), so you cannot receive material for it.`);
     }
   }
 
@@ -2150,28 +2174,153 @@ class DatabaseStore {
     const headName = this.getResponsiblePurchaseHead(
       linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
     );
-    const receivedMessage = `${challan.lines.length} line(s) received at ${challan.site_to_name}${
-      hasDiscrepancy ? ' with a quantity discrepancy' : ''
-    }. Invoices can now be logged.`;
-    this.broadcastNotification({
-      type: 'GRN_CREATED',
-      title: `Challan received: ${challan.challan_number}`,
-      message: receivedMessage,
-      data: challan,
-      targetRoles: ['purchase_head'],
-      targetNames: this.headTargetNames(headName),
-    });
-    this.broadcastNotification({
-      type: 'GRN_CREATED',
-      title: `Challan received: ${challan.challan_number}`,
-      message: receivedMessage,
-      data: challan,
-      targetRoles: ['purchaser'],
-      targetUserIds: this.associateIdsFor(headName),
-    });
+    if (grns.length > 0) {
+      this.notifyInvoiceDue(
+        po,
+        `Challan ${challan.challan_number} received at ${challan.site_to_name}${
+          hasDiscrepancy ? ' with a quantity discrepancy' : ''
+        } by ${input.receivedByName}.`,
+        headName
+      );
+    }
 
     this.notify();
     return { challan, grns };
+  }
+
+  /**
+   * What is still to arrive on each line of a PO that has no challan: the Site Engineer receives such a PO
+   * straight against it, lot by lot, until every line has arrived.
+   */
+  public getDirectReceiptLines(poId: string): { lineId: string; itemName: string; unit: string; ordered: number; received: number; toReceive: number }[] {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) return [];
+    return poDeliveryMatrix(po, this.challans, this.grns).map((row) => ({
+      lineId: row.lineId,
+      itemName: row.itemName,
+      unit: row.unit,
+      ordered: row.ordered,
+      received: row.received,
+      toReceive: Math.max(0, row.ordered - row.received),
+    }));
+  }
+
+  /** POs with no challan that are waiting for material at site: issued, and not everything has arrived yet. */
+  public getPOsAwaitingDirectReceipt(): PurchaseOrder[] {
+    this.init();
+    return this.pos.filter(
+      (po) =>
+        po.challan_required === false &&
+        !po.is_inhouse_store &&
+        (po.status === 'Issued' || po.status === 'Partially Received') &&
+        this.getDirectReceiptLines(po.id).some((line) => line.toReceive > 0)
+    );
+  }
+
+  /**
+   * The Site Engineer's receipt of material for a PO that has no challan: the same checks and photos as a challan
+   * receipt, one GRN per line received. A part delivery leaves the rest to be received later on the same PO.
+   */
+  public receivePODirect(
+    poId: string,
+    input: {
+      lines: { line_id: string; qty_received: number }[];
+      attachments: GRNAttachments;
+      attachment_timestamps?: AttachmentTimestamps;
+      remarks?: string;
+      vehicleNumber?: string;
+      receivedById: string;
+      receivedByName: string;
+      actorRole?: UserRole;
+    }
+  ): GoodsReceiptNote[] {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    if (po.challan_required !== false) throw new Error('This PO has a challan: receive the challan when it is dispatched.');
+    if (po.status !== 'Issued' && po.status !== 'Partially Received') {
+      throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
+    }
+    this.assertCanReceiveAt(po.site_id, po.site_name, input.receivedById);
+
+    const missingPhotos = missingRequiredGrnPhotos(input.attachments);
+    if (missingPhotos.length > 0) {
+      throw new Error(`Upload the required photos before receiving: ${missingPhotos.join(', ')}.`);
+    }
+
+    const lines = this.getDirectReceiptLines(po.id);
+    const entered = new Map<string, number>();
+    for (const line of input.lines) {
+      if (!Number.isFinite(line.qty_received) || line.qty_received < 0) {
+        throw new Error('Enter the received quantity (zero or more) for every line.');
+      }
+      entered.set(line.line_id, line.qty_received);
+    }
+    if (![...entered.values()].some((qty) => qty > 0)) throw new Error('Enter the quantity that arrived.');
+
+    const actorRole = input.actorRole ?? 'site_engineer';
+    const now = new Date().toISOString();
+    const vehicle = input.vehicleNumber?.trim().toUpperCase() || 'Not recorded';
+    const grns: GoodsReceiptNote[] = [];
+    for (const line of lines) {
+      const qtyReceived = entered.get(line.lineId) ?? 0;
+      if (qtyReceived <= 0) continue;
+      const difference = qtyReceived - line.toReceive;
+      const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
+      const lotNumber = this.grns.filter((g) => g.po_id === po.id && g.item_name === line.itemName).length + 1;
+      grns.push(
+        this.createGRN(
+          {
+            po_id: po.id,
+            po_number: po.po_number,
+            requirement_id: po.requirement_id,
+            site_id: po.site_id,
+            site_name: po.site_name,
+            item_name: line.itemName,
+            unit: line.unit,
+            lot_number: lotNumber,
+            vehicle_number: vehicle,
+            qty_ordered: line.ordered,
+            qty_received: qtyReceived,
+            cumulative_received_so_far: line.received + qtyReceived,
+            balance_remaining: line.ordered - (line.received + qtyReceived),
+            discrepancy_flag: flag,
+            discrepancy_notes:
+              flag === 'exact'
+                ? 'Received in full at site (PO without challan).'
+                : flag === 'short'
+                  ? `Part delivery: ${line.toReceive - qtyReceived} ${line.unit} still to come.`
+                  : `Excess: ${difference} ${line.unit} more than was outstanding.`,
+            attachments: input.attachments,
+            attachment_timestamps: input.attachment_timestamps ?? {},
+            remarks: input.remarks,
+            received_by_name: input.receivedByName,
+            received_by_id: input.receivedById,
+            site_validation_status: 'Validated',
+            validated_by_name: input.receivedByName,
+            validated_at: now,
+          },
+          input.receivedByName,
+          actorRole
+        )
+      );
+    }
+
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: po.id,
+      action: 'DIRECT_RECEIPT',
+      actor_id: input.receivedById,
+      actor_name: input.receivedByName,
+      actor_role: actorRole,
+      comment: `Material for ${po.po_number} received at ${po.site_name} without a challan (${grns.length} line(s)).`,
+    });
+
+    this.notifyInvoiceDue(po, `${grns.map((g) => `${g.qty_received} ${g.unit} ${g.item_name}`).join(', ')} received at ${po.site_name} by ${input.receivedByName}.`, this.purchaseHeadForPO(po));
+
+    this.notify();
+    return grns;
   }
 
   // --- Invoices ---
@@ -2201,7 +2350,7 @@ class DatabaseStore {
 
     this.invoices = [newInvoice, ...this.invoices];
     this.save(STORAGE_KEYS.INVOICES, this.invoices);
-    this.attachInvoiceToOldestUnbilledPayment(newInvoice);
+    const billedPayment = this.attachInvoiceToOldestUnbilledPayment(newInvoice);
 
     this.logAudit({
       entity_type: 'payment',
@@ -2213,17 +2362,42 @@ class DatabaseStore {
       comment: `Vendor Invoice ${entry.invoice_number} uploaded for ₹${entry.amount.toLocaleString('en-IN')}`,
     });
 
-    // The Director approves payments, and the bill is what the payment is checked against.
-    this.broadcastNotification({
-      type: 'INVOICE_LOGGED',
-      title: `Invoice logged: ${newInvoice.invoice_number}`,
-      message: `${newInvoice.vendor_name} billed ₹${newInvoice.amount.toLocaleString('en-IN')} on ${newInvoice.po_number} (${newInvoice.site_name}), logged by ${actorName}.`,
-      data: newInvoice,
-      targetRoles: ['director'],
-    });
+    this.notifyPaymentStage(newInvoice, billedPayment, actorName);
 
     this.notify();
     return newInvoice;
+  }
+
+  /**
+   * The invoice moves its receipt to payment. The purchase team, who release payments, are told it is ready to pay;
+   * the Director is asked to approve it while it is still waiting for approval. Both notices carry the payment
+   * task, so tapping one opens that payment on the Payments tab.
+   */
+  private notifyPaymentStage(invoice: Invoice, payment: PaymentRecord | undefined, actorName: string): void {
+    const billed = `₹${invoice.amount.toLocaleString('en-IN')}`;
+    const subject = payment ?? invoice;
+    const needsApproval = !payment || payment.status === 'Pending';
+    if (needsApproval) {
+      this.broadcastNotification({
+        type: 'INVOICE_LOGGED',
+        title: `Approve payment: ${invoice.po_number}`,
+        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. Check it against the GRN and approve the payment.`,
+        data: subject,
+        targetRoles: ['director'],
+      });
+    }
+    const po = this.pos.find((p) => p.id === invoice.po_id);
+    this.notifyPurchaseTeam(
+      {
+        type: 'PAYMENT_READY',
+        title: `Ready to pay: ${invoice.po_number}`,
+        message: `Invoice ${invoice.invoice_number} from ${invoice.vendor_name} (${billed}) is logged against ${invoice.po_number}. ${
+          needsApproval ? 'Release the payment once the Director approves it.' : 'The payment is approved: release it.'
+        }`,
+        data: subject,
+      },
+      po ? this.purchaseHeadForPO(po) : undefined
+    );
   }
 
   /** Re-derives Payment Ready / Partially Paid / Paid for every invoice of a PO from its payments. */
@@ -2244,11 +2418,11 @@ class DatabaseStore {
 
 
   /** Bills the oldest payment task on the PO that is still waiting for an invoice and re-runs its 3-way match. */
-  private attachInvoiceToOldestUnbilledPayment(invoice: Invoice): void {
+  private attachInvoiceToOldestUnbilledPayment(invoice: Invoice): PaymentRecord | undefined {
     const payment = [...this.payments]
       .reverse()
       .find((p) => p.po_id === invoice.po_id && !(p.bill_amount > 0));
-    if (!payment) return;
+    if (!payment) return undefined;
 
     payment.bill_number = invoice.invoice_number;
     payment.invoice_number = invoice.invoice_number;
@@ -2261,6 +2435,7 @@ class DatabaseStore {
     payment.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
     this.syncInvoiceSettlement(invoice.po_id);
+    return payment;
   }
 
   public updateInvoiceStatus(id: string, status: Invoice['status']) {

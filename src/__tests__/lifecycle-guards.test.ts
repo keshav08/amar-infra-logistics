@@ -179,7 +179,7 @@ describe('challan alerts reach only the people concerned', () => {
     expect(shouldDeliverNotification(alert, elsewhere)).toBe(false);
   });
 
-  it('tells the responsible Purchase Head and associate when a challan has been received', () => {
+  it('asks the responsible Purchase Head and associate for the invoice when a challan has been received', () => {
     const po = createTwoLinePO();
     const head = addApprovedUser({ name: 'Yogesh Sir', phone: '9000000001', role: 'purchase_head', pin: '1111', assigned_materials: ['Steel'] });
     const otherHead = addApprovedUser({ name: 'Vijay Sahu Sir', phone: '9000000002', role: 'purchase_head', pin: '1111', assigned_materials: ['Bitumen'] });
@@ -191,7 +191,7 @@ describe('challan alerts reach only the people concerned', () => {
     dbStore.receiveChallan(challan.id, { lines: [{ line_id: challan.lines[0].id, qty_received: 5 }], attachments: REQUIRED_PHOTOS, receivedById: engineer.id, receivedByName: engineer.name });
     stop();
 
-    const alerts = received.filter((n) => n.title.startsWith('Challan received'));
+    const alerts = received.filter((n) => n.title.startsWith('Upload invoice'));
     expect(alerts.some((n) => shouldDeliverNotification(n, head))).toBe(true);
     expect(alerts.some((n) => shouldDeliverNotification(n, associate))).toBe(true);
     expect(alerts.some((n) => shouldDeliverNotification(n, otherHead))).toBe(false);

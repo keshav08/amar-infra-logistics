@@ -7,7 +7,9 @@ import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
-import { invoiceSettlement, poSettlementSummary } from '@/lib/finance';
+import { invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
+import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import {
@@ -64,8 +66,14 @@ export function InvoiceUploadPanel({
   const allInvoices = dbStore.getInvoices(selectedSiteId);
   const allPayments = dbStore.getPayments();
 
-  const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || (allPOs[0]?.id || ''));
-  const activePO = allPOs.find((p) => p.id === selectedPOId) || allPOs[0];
+  // The POs ready for an invoice, to pick from; a notification or the Payments screen can name one up front
+  const queue = invoiceQueueFor(currentUser, dbStore.getUsers(), allPOs, {
+    grns: dbStore.getGRNs(),
+    invoices: dbStore.getInvoices(),
+    returns: dbStore.getPurchaseReturns(),
+  });
+  const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
+  const activePO = allPOs.find((p) => p.id === selectedPOId);
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
   // An invoice can be tied to one of the challans that has been received at site
   const receivedChallans = activeChallans.filter((c) => c.status !== 'Dispatched' && c.status !== 'Rejected');
@@ -75,7 +83,10 @@ export function InvoiceUploadPanel({
   // Form Fields
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(() => todayDateKey());
-  const [invoiceAmount, setInvoiceAmount] = useState<number>(activePO ? activePO.balance_payable : 0);
+  // The bill normally covers what has been received and not invoiced yet
+  const [invoiceAmount, setInvoiceAmount] = useState<number>(
+    () => queue.find((r) => r.po.id === preselectedPOId)?.balanceToInvoice ?? 0
+  );
   const [uploadedFiles, setUploadedFiles] = useState<{ name: string; url: string; size: number }[]>([]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -120,6 +131,17 @@ export function InvoiceUploadPanel({
     }
   };
 
+  const handleSelectPO = (row: InvoiceQueueRow) => {
+    setSelectedPOId(row.po.id);
+    setInvoiceChallanId('');
+    setInvoiceAmount(row.balanceToInvoice);
+    setErrorMsg('');
+    setSuccessBanner('');
+    requestAnimationFrame(() =>
+      document.getElementById(isModal ? 'invoice-form-modal' : 'invoice-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    );
+  };
+
   const handleRemoveFile = (index: number) => {
     setUploadedFiles((prev) => prev.filter((_, i) => i !== index));
   };
@@ -130,7 +152,7 @@ export function InvoiceUploadPanel({
     setSuccessBanner('');
 
     if (!activePO) {
-      setErrorMsg('Please select a Purchase Order whose goods have been received at site. Invoices are logged after the GRN.');
+      setErrorMsg('Choose the PO this invoice is for from the list above. POs are listed once their goods are received at site.');
       return;
     }
 
@@ -196,6 +218,8 @@ export function InvoiceUploadPanel({
       setInvoiceNumber('');
       setInvoiceChallanId('');
       setUploadedFiles([]);
+      setSelectedPOId('');
+      setInvoiceAmount(0);
       setSuccessBanner(`Invoice ${invoiceNumber.trim()} uploaded and moved to Payment-Ready.`);
       onSuccess?.();
       if (isModal) {
@@ -209,6 +233,7 @@ export function InvoiceUploadPanel({
 
   const panelContent = (
     <div
+      id={isModal ? undefined : 'invoice-upload'}
       className={
         isModal
           ? 'w-full max-w-5xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8'
@@ -282,10 +307,16 @@ export function InvoiceUploadPanel({
           </div>
         )}
 
+        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} />
+
         {/* 2-Column Layout: Left = Upload Form, Right = Bundled PO & Challan Documents */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Fields */}
-          <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-3.5 text-xs">
+          <form
+            id={isModal ? 'invoice-form-modal' : 'invoice-form'}
+            onSubmit={handleSubmit}
+            className="lg:col-span-7 space-y-3.5 text-xs scroll-mt-24"
+          >
             <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-3">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
                 1. Bill Details &amp; PO Reference
@@ -293,27 +324,21 @@ export function InvoiceUploadPanel({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Target PO Reference *
-                  </label>
-                  <select
-                    value={selectedPOId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedPOId(nextId);
-                      const nextPO = allPOs.find((p) => p.id === nextId);
-                      setInvoiceChallanId('');
-                      if (nextPO) setInvoiceAmount(nextPO.balance_payable);
-                    }}
-                    className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-                    required
+                  <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1" id={`invoice-po-label${isModal ? '-modal' : ''}`}>
+                    PO *
+                  </span>
+                  <output
+                    aria-labelledby={`invoice-po-label${isModal ? '-modal' : ''}`}
+                    data-testid="invoice-po"
+                    data-po-id={activePO?.id ?? ''}
+                    className={`w-full min-h-10 px-3 py-2 rounded-xl border font-bold flex items-center ${
+                      activePO
+                        ? 'border-teal-500/50 bg-teal-500/10 text-teal-800 dark:text-teal-200 font-mono'
+                        : 'border-dashed border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-medium'
+                    }`}
                   >
-                    {allPOs.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.po_number} ({p.vendor_name})
-                      </option>
-                    ))}
-                  </select>
+                    {activePO ? activePO.po_number : 'Choose a PO from the list above'}
+                  </output>
                 </div>
 
                 <div>
@@ -499,7 +524,7 @@ export function InvoiceUploadPanel({
                   </div>
                   <div className="flex justify-between font-bold border-t border-slate-200 dark:border-slate-800 pt-1 text-slate-900 dark:text-slate-100 tabular-nums">
                     <span>Net Balance Payable:</span>
-                    <span className="text-teal-600 dark:text-teal-400">{formatINR(activePO.balance_payable)}</span>
+                    <span className="text-teal-600 dark:text-teal-400">{formatINR(poBalancePayable(activePO, allPayments))}</span>
                   </div>
                 </div>
                 {settlementSummary && (
@@ -597,6 +622,7 @@ export function InvoiceUploadPanel({
                   <tr className="border-b border-line text-slate-500 dark:text-slate-400">
                     <th className="py-2 pr-3 font-bold">Invoice #</th>
                     <th className="py-2 px-3 font-bold">PO #</th>
+                    <th className="py-2 px-3 font-bold">GRN</th>
                     <th className="py-2 px-3 font-bold">Vendor</th>
                     <th className="py-2 px-3 font-bold">Site</th>
                     <th className="py-2 px-3 font-bold">Date</th>
@@ -617,6 +643,13 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">
                         {inv.po_number}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
+                        {/* The receipts this bill was matched to (see attachInvoiceToOldestUnbilledPayment) */}
+                        {allPayments
+                          .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+                          .flatMap((p) => p.grn_ids ?? [])
+                          .join(', ') || '—'}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                         {inv.vendor_name}

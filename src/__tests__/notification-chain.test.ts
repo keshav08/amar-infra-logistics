@@ -151,7 +151,8 @@ describe('one purchase, requirement to payment', () => {
         'purchaser'
       )
     );
-    expect(invoice.to).toEqual(['karan']);
+    // The Director approves the payment; the purchase team release it once approved
+    expect(invoice.to).toEqual(['alok', 'karan', 'yogesh']);
 
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(sent(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['alok', 'yogesh']);

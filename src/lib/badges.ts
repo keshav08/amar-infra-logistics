@@ -1,4 +1,4 @@
-import type { Challan, PaymentRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
+import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement, UserProfile } from '@/types';
 import {
   canCreatePO,
   canCreatePOForCategory,
@@ -9,12 +9,14 @@ import {
   isRequirementVisibleToUser,
 } from './access-scope';
 import { isChallanPO, poDeliveryMatrix } from './finance';
+import { invoiceQueueFor } from './invoice-queue';
 
 export interface TabBadges {
   requirements: number;
   pos: number;
   challan: number;
   grn: number;
+  invoice: number;
   payments: number;
 }
 
@@ -24,6 +26,11 @@ interface BadgeData {
   challans: Challan[];
   payments: PaymentRecord[];
   users: UserProfile[];
+  /** Receipts so far: what is still to arrive on a PO without a challan. */
+  grns?: Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'>[];
+  /** Invoices logged and goods sent back: what is left to invoice on a received PO. */
+  invoices?: Pick<Invoice, 'po_id' | 'amount'>[];
+  returns?: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
 }
 
 /**
@@ -50,11 +57,29 @@ export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
         .filter((po) => poDeliveryMatrix(po, data.challans, []).some((row) => row.outstandingToSend > 0)).length
     : 0;
 
-  // GRN tab: challans dispatched to this user's sites that are waiting to be received
+  // GRN tab: challans dispatched to this user's sites, and POs without a challan whose material is still to arrive
   const canReceive = user.role === 'site_engineer' || user.role === 'director';
   const grn = canReceive
-    ? data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user)).length
+    ? data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user)).length +
+      data.pos.filter(
+        (po) =>
+          po.challan_required === false &&
+          !po.is_inhouse_store &&
+          (po.status === 'Issued' || po.status === 'Partially Received') &&
+          isPOVisibleToUser(po, user, data.users) &&
+          poDeliveryMatrix(po, data.challans, data.grns ?? []).some((row) => row.received < row.ordered)
+      ).length
     : 0;
+
+  // Invoice tab: received POs still waiting for the vendor's invoice, for the purchase team who log invoices
+  const invoice =
+    user.role === 'purchase_head' || user.role === 'purchaser'
+      ? invoiceQueueFor(user, data.users, data.pos, {
+          grns: data.grns ?? [],
+          invoices: data.invoices ?? [],
+          returns: data.returns ?? [],
+        }).length
+      : 0;
 
   const payments = data.payments.filter(
     (p) => (p.status === 'Pending' || p.status === 'Approved') && isPaymentVisibleToUser(p, user, data.users, data.pos)
@@ -79,6 +104,7 @@ export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
     pos: toOrder + toApprove,
     challan,
     grn,
+    invoice,
     payments,
   };
 }

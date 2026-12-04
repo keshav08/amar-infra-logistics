@@ -67,6 +67,7 @@ const send = (method, params = {}, sessionId) => new Promise((res, rej) => { con
 ws.addEventListener('message', (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error' && /failed/i.test(String(m.params.args?.[0]?.value))) pageErrors.push('console: ' + m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 600));
   if (m.method === 'Runtime.exceptionThrown') pageErrors.push(m.params.exceptionDetails?.exception?.description?.split('\n')[0]);
 });
 
@@ -266,12 +267,142 @@ try {
     await head.s('Input.insertText', { text: value });
   }
   const blocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.name || e.id || e.placeholder || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
+  // Material that comes straight to site: no challan, so the site receives it against the PO (step 6)
+  await head.click('No, Not Required');
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
   await sleep(3000);
   await head.shot('9-head-po-issued');
   const headPO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-003');
   check('the Purchase Head issues the PO and it reaches the database as Issued',
     headPO?.payload.status === 'Issued' && headPO?.payload.created_by_id === 'user-yogesh', JSON.stringify(headPO?.payload ?? null).slice(0, 160) + ' | ' + (await head.alert()) + ' | blocking: ' + blocking);
+  check('it is marked as having no challan', headPO?.payload.challan_required === false);
+
+  // ---- 6. No challan: the site receives it against the PO, and the purchase team is asked for the invoice ----
+  const poId = headPO?.payload.id;
+  const poNumber = headPO?.payload.po_number;
+  const site = await phone('engineer-site');
+  await site.go('/login');
+  await site.signIn('9826100099', 'Site Engineer', '5820'); // changed in step 1
+  await sleep(3000);
+  const receiveNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'RECEIVE_AT_SITE' && r.payload.entity_id === poId);
+  check('the site engineer is told to receive it at site', receiveNote?.payload.targetRoles?.includes('site_engineer'), receiveNote?.payload.title ?? `notices in the database: ${[...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications').map((r) => r.payload.type).join(', ')}`);
+  const grnBadge = await site.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes('GRN'))?.textContent.trim()`);
+  check('the GRN tab shows it waiting', /GRN\D*1|1\D*GRN/.test(grnBadge ?? ''), grnBadge);
+  await site.tab('GRN');
+  const listed = await site.ev(`document.querySelector('section[aria-label="POs to receive at site"]')?.innerText.includes(${JSON.stringify(poNumber)}) ?? false`);
+  check('the GRN tab lists the PO under "POs to receive at site"', listed);
+  await site.click('Receive material');
+  await sleep(1000);
+  const photo = path.join(OUT, 'site-photo.png');
+  fs.writeFileSync(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAQklEQVR42u3PMQ0AAAgDoPWPpB0ZQ3wIFBLqOgqICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAh8XwUrAAEEFTZ+AAAAAElFTkSuQmCC', 'base64'));
+  await site.s('DOM.enable');
+  for (let i = 0; i < 3; i++) {
+    const { root } = await site.s('DOM.getDocument', { depth: -1 });
+    const { nodeId } = await site.s('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][accept="image/*"]' });
+    if (nodeId) await site.s('DOM.setFileInputFiles', { nodeId, files: [photo] });
+    for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.ev('document.body.innerText'))) break; }
+  }
+  await site.click('Mark as received');
+  await sleep(3500);
+  await site.shot('10-site-received-direct');
+  const grns = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === poId);
+  const poAfter = fake.db.payload('siteprocure_pos', poId);
+  const pay = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_payments' && r.payload.po_id === poId);
+  check('the receipt reaches the database: GRN without a challan, PO Received, payment task raised',
+    grns.length === 1 && !grns[0].payload.challan_id && poAfter?.status === 'Received' && pay?.payload.status === 'Pending',
+    `${grns.map((g) => g.payload.id)} | PO ${poAfter?.status} | ${pay?.payload.id} ${pay?.payload.status} | ${await site.alert()}`);
+
+  // The Purchase Head opens the app: the bell has "Upload invoice", which opens the upload for that PO
+  await head.go('/');
+  await sleep(2500);
+  await head.clickSel('button[aria-label^="Notifications"]');
+  await sleep(600);
+  const tapped = await head.ev(`(() => { const el = [...document.querySelectorAll('button, [role=button], li, div')].reverse().find(e => e.offsetParent && e.textContent.trim().startsWith('Upload invoice: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
+  await sleep(2000);
+  await head.shot('11-head-invoice-tab');
+  const chosen = await head.ev(`document.querySelector('[data-testid="invoice-po"]')?.dataset.poId ?? ''`);
+  const highlighted = await head.ev(`[...document.querySelectorAll('[data-invoice-po=${JSON.stringify(poId)}][aria-pressed="true"]')].some((e) => e.offsetParent)`);
+  const queueText = await head.ev(`document.querySelector('section[aria-labelledby="invoice-queue-heading"]')?.innerText ?? ''`);
+  check('the Purchase Head\'s "Upload invoice" opens the invoice upload with that PO chosen and highlighted in the list', tapped && chosen === poId && highlighted, `${tapped} ${chosen} ${highlighted}`);
+  check('the list of POs waiting for an invoice shows it with what arrived', queueText.includes(poNumber) && /MT/.test(queueText), queueText.replace(/\s+/g, ' ').slice(0, 200));
+
+  // The same list on a desktop screen is a table; the chosen PO is highlighted there too
+  await head.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(800);
+  await head.ev(`document.querySelector('section[aria-labelledby="invoice-queue-heading"]')?.scrollIntoView({ block: 'start' }); true`);
+  await sleep(500);
+  await head.shot('11b-head-invoice-tab-desktop');
+  const deskRow = await head.ev(`(() => { const tr = [...document.querySelectorAll('tr[data-invoice-po=${JSON.stringify(poId)}]')].find((e) => e.offsetParent); return tr ? { cells: tr.cells.length, picked: tr.querySelector('button[aria-pressed="true"]') !== null } : null; })()`);
+  check('on a desktop screen the list is a table with every column, the chosen PO highlighted', deskRow?.cells === 9 && deskRow?.picked, JSON.stringify(deskRow));
+  await head.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(800);
+
+  // ---- 7. The invoice moves it to payment; what is owed to creditors agrees on both screens at each step ----
+  /** The Director's two figures: the owner dashboard's "owed to creditors" and the Payments screen's balance. */
+  const creditors = async () => {
+    await owner.go('/');
+    await sleep(2500);
+    const dashboard = Number(await owner.ev(`[...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN`));
+    await owner.tab('Payments');
+    await sleep(1000);
+    const payments = Number(await owner.ev(`[...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN`));
+    return { dashboard, payments };
+  };
+  const payId = pay?.payload.id;
+  const lotValue = pay?.payload.amount_to_pay ?? 0;
+  const afterGrn = await creditors();
+  check('after the receipt, the owner dashboard and the Payments screen show the same amount owed, including this lot',
+    afterGrn.dashboard === afterGrn.payments && afterGrn.dashboard >= lotValue && lotValue > 0, JSON.stringify({ ...afterGrn, lotValue }));
+
+  const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
+  await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
+  const invoiceScan = path.join(OUT, 'invoice-scan.png');
+  fs.copyFileSync(photo, invoiceScan);
+  {
+    const { root } = await head.s('DOM.getDocument', { depth: -1 });
+    const { nodeId } = await head.s('DOM.querySelector', { nodeId: root.nodeId, selector: '#invoice-form input[type=file]' });
+    if (nodeId) await head.s('DOM.setFileInputFiles', { nodeId, files: [invoiceScan] });
+  }
+  for (let t = 0; t < 25; t++) { await sleep(400); if (await head.ev(`document.querySelector('#invoice-form')?.innerText.includes('invoice-scan') ?? false`)) break; }
+  await head.ev(`document.getElementById('invoice-form').requestSubmit(); true`);
+  await sleep(3500);
+  await head.shot('12-head-invoice-uploaded');
+  const inv = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_invoices' && r.payload.po_id === poId);
+  const billed = fake.db.payload('siteprocure_payments', payId);
+  check('the invoice is filled in with what is left to invoice, and bills the payment task',
+    Boolean(inv) && amountField === lotValue && billed?.bill_amount === lotValue, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotValue} | bill ${billed?.bill_amount} | ${await head.alert()}`);
+  const notesFor = (type) => [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === type && r.payload.entity_id === payId).map((r) => r.payload);
+  const ready = notesFor('PAYMENT_READY');
+  const approve = notesFor('INVOICE_LOGGED');
+  check('the purchase team is told it is ready to pay, and the Director to approve it, both pointing at that payment',
+    ready.some((n) => n.targetRoles?.includes('purchase_head')) && ready.some((n) => n.targetRoles?.includes('purchaser')) && approve.some((n) => n.targetRoles?.includes('director')),
+    JSON.stringify({ ready: ready.map((n) => n.targetRoles), approve: approve.map((n) => n.targetRoles) }));
+  const afterInvoice = await creditors();
+  check('the invoice does not change what is owed, on either screen', afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard === afterGrn.dashboard, JSON.stringify(afterInvoice));
+
+  // The head taps "Ready to pay": the Payments tab opens on that payment, and they release it
+  await head.go('/');
+  await sleep(2500);
+  await head.clickSel('button[aria-label^="Notifications"]');
+  await sleep(600);
+  const readyTapped = await head.ev(`(() => { const el = [...document.querySelectorAll('button, [role=button], li, div')].reverse().find(e => e.offsetParent && e.textContent.trim().startsWith('Ready to pay: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
+  await sleep(2000);
+  const focused = await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.getAttribute('aria-current') === 'true'`);
+  await head.shot('13-head-payment-focused');
+  check('"Ready to pay" opens the Payments tab on that payment', readyTapped && focused, `${readyTapped} ${focused}`);
+  await head.ev(`[...document.getElementById(${JSON.stringify('payment-row-' + payId)}).querySelectorAll('button')].find((b) => b.textContent.includes('Release Pay'))?.click(); true`);
+  await sleep(1200);
+  await head.click('Proceed to Payment Release');
+  await sleep(800);
+  await head.type('input[placeholder^="e.g. HDFC"]', 'HDFCR52026120400001');
+  await head.click('Confirm Disbursal');
+  await sleep(3500);
+  await head.shot('14-head-paid');
+  const paidPay = fake.db.payload('siteprocure_payments', payId);
+  check('the payment is recorded as paid', paidPay?.status === 'Paid' && paidPay?.amount_paid === lotValue, `${paidPay?.status} ${paidPay?.amount_paid} | ${await head.alert()}`);
+  const afterPayment = await creditors();
+  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && afterGrn.dashboard - afterPayment.dashboard === lotValue,
+    JSON.stringify({ before: afterGrn.dashboard, after: afterPayment, lotValue }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

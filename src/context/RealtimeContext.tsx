@@ -61,6 +61,9 @@ function toAppNotification(n: NotificationRecord): AppNotification {
 /** Which notifications a user has opened is kept per user on this device. */
 const readStorageKey = (userId: string) => `siteprocure_notif_read:${userId}`;
 
+/** How long a Director's Payment Due waits for its payment to reach the phone before it is shown as a plain alert. */
+const PAYMENT_WAIT_MS = 45_000;
+
 function loadReadIds(userId: string): Set<string> {
   try {
     const stored = localStorage.getItem(readStorageKey(userId));
@@ -103,18 +106,38 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Only what is sent from now on pops up (with a margin for clocks that differ a little between phones)
     const announceSince = new Date(Date.now() - 2 * 60_000).toISOString();
+    // Payment Dues waiting for their payment to reach this phone, and since when
+    const waiting = new Map<string, { note: NotificationRecord; since: number }>();
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     const announceNew = () => {
       const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser));
-      const { seen, paymentPopup, alerts } = arrivalsFor(
-        seenIdsRef.current,
-        mine,
-        currentUser.role,
-        (id) => dbStore.getPayments().some((p) => p.id === id),
-        announceSince
-      );
+      const paymentExists = (id: string) => dbStore.getPayments().some((p) => p.id === id);
+      const arrivals = arrivalsFor(seenIdsRef.current, mine, currentUser.role, paymentExists, announceSince);
       const firstLook = seenIdsRef.current === null;
-      seenIdsRef.current = seen;
-      if (firstLook || (!paymentPopup && alerts.length === 0)) return;
+      seenIdsRef.current = arrivals.seen;
+      if (firstLook) return;
+
+      let paymentPopup = arrivals.paymentPopup;
+      const alerts = [...arrivals.alerts];
+      for (const note of arrivals.waitingForPayment) {
+        waiting.set(note.id, { note, since: Date.now() });
+        // Give the payment time to arrive; if it never does, the notice is shown as an ordinary alert
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          announceNew();
+        }, PAYMENT_WAIT_MS + 500);
+        timers.add(timer);
+      }
+      for (const [id, { note, since }] of waiting) {
+        if (!paymentPopup && paymentExists(note.entity_id!)) {
+          paymentPopup = note;
+          waiting.delete(id);
+        } else if (Date.now() - since >= PAYMENT_WAIT_MS) {
+          alerts.push(note);
+          waiting.delete(id);
+        }
+      }
+      if (!paymentPopup && alerts.length === 0) return;
       playChime('notification');
       const payment = paymentPopup && dbStore.getPayments().find((p) => p.id === paymentPopup.entity_id);
       if (payment) {
@@ -128,10 +151,14 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     announceNew();
-    return dbStore.subscribe(() => {
+    const unsubscribe = dbStore.subscribe(() => {
       setStoreTick((v) => v + 1);
       announceNew();
     });
+    return () => {
+      unsubscribe();
+      timers.forEach(clearTimeout);
+    };
   }, [currentUser]);
 
   useEffect(() => {

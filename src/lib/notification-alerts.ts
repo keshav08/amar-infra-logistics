@@ -7,6 +7,11 @@ export interface Arrivals {
   paymentPopup: NotificationRecord | null;
   /** New notifications to show on screen as alerts (the pop-up's one excluded). */
   alerts: NotificationRecord[];
+  /**
+   * Payment Dues for the Director whose payment is not on this phone yet. A receipt recorded by a Site Engineer
+   * sends the notice before the server's copy of the payment arrives, so the pop-up waits for it.
+   */
+  waitingForPayment: NotificationRecord[];
 }
 
 /**
@@ -23,12 +28,16 @@ export function arrivalsFor(
   announceSince?: string
 ): Arrivals {
   const now = new Set(mine.map((n) => n.id));
-  if (!seen) return { seen: now, paymentPopup: null, alerts: [] };
+  if (!seen) return { seen: now, paymentPopup: null, alerts: [], waitingForPayment: [] };
   const fresh = mine.filter((n) => !seen.has(n.id) && (!announceSince || n.created_at >= announceSince));
   // The payment pop-up approves a payment, so it is only ever opened for the Director
-  const paymentPopup =
-    role === 'director'
-      ? (fresh.find((n) => n.type === 'PAYMENT_DUE' && n.entity_id && paymentExists(n.entity_id)) ?? null)
-      : null;
-  return { seen: now, paymentPopup, alerts: fresh.filter((n) => n !== paymentPopup) };
+  const dues = role === 'director' ? fresh.filter((n) => n.type === 'PAYMENT_DUE' && n.entity_id) : [];
+  const paymentPopup = dues.find((n) => paymentExists(n.entity_id!)) ?? null;
+  const waitingForPayment = paymentPopup ? [] : dues.filter((n) => !paymentExists(n.entity_id!));
+  return {
+    seen: now,
+    paymentPopup,
+    alerts: fresh.filter((n) => n !== paymentPopup && !waitingForPayment.includes(n)),
+    waitingForPayment,
+  };
 }

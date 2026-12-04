@@ -5,6 +5,7 @@ import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from 
 import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
 import { dbStore } from '@/lib/db-store';
 import { formatDate, formatDateTime, formatINR, playChime } from '@/lib/utils';
+import { paidAmountOf, poBalancePayable } from '@/lib/finance';
 import {
   generatePOPDF,
   generatePaymentAdvicePDF,
@@ -197,7 +198,12 @@ export function RequirementLifecycleModal({
 
   const hasInvoice = linkedInvoices.length > 0;
   const hasPayment = linkedPayments.length > 0;
-  const isFullyPaid = linkedPO ? linkedPO.balance_payable <= 0 && hasPayment : false;
+  // What is left to pay comes from the payments made, not the PO's stored balance (fixed when it was raised)
+  const poBalance = linkedPO ? poBalancePayable(linkedPO, allPayments) : 0;
+  // A payment task exists from the moment goods arrive; only money actually sent makes it part paid
+  const anyPaid = linkedPayments.some((p) => paidAmountOf(p) > 0);
+  const isFullyPaid =
+    linkedPO?.status === 'Received' && hasPayment && linkedPayments.every((p) => p.status === 'Paid');
 
   // Current active step index (1-6)
   let currentStep = 1;
@@ -282,7 +288,7 @@ export function RequirementLifecycleModal({
       subtitle: 'Payment & UTR',
       icon: CreditCard,
       status: isFullyPaid ? 'complete' : hasPayment ? 'current' : hasInvoice ? 'current' : 'pending',
-      badge: isFullyPaid ? 'Fully Paid' : hasPayment ? 'Partially Paid' : 'Unpaid',
+      badge: isFullyPaid ? 'Fully Paid' : anyPaid ? 'Partially Paid' : 'Unpaid',
       badgeColor: isFullyPaid
         ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
         : hasPayment
@@ -1122,7 +1128,7 @@ export function RequirementLifecycleModal({
                       </div>
                       <div>
                         <span className="text-xs text-slate-400 block font-semibold">Balance Payable</span>
-                        <span className="font-mono font-black text-amber-600 dark:text-amber-400">{formatINR(linkedPO.balance_payable)}</span>
+                        <span className="font-mono font-black text-amber-600 dark:text-amber-400">{formatINR(poBalance)}</span>
                       </div>
                     </div>
 
@@ -1565,7 +1571,7 @@ export function RequirementLifecycleModal({
                   className={`w-6 h-6 rounded-lg flex items-center justify-center transition-transform group-hover:scale-110 ${
                     isFullyPaid
                       ? 'bg-emerald-500/20 text-emerald-500'
-                      : hasPayment
+                      : anyPaid
                       ? 'bg-amber-500/20 text-amber-500'
                       : 'bg-slate-200 dark:bg-slate-800 text-slate-400'
                   }`}
@@ -1587,12 +1593,12 @@ export function RequirementLifecycleModal({
                   className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
                     isFullyPaid
                       ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-                      : hasPayment
+                      : anyPaid
                       ? 'bg-amber-500/15 text-amber-500 border-amber-500/30'
                       : 'bg-slate-700/40 text-slate-400 border-slate-700'
                   }`}
                 >
-                  {isFullyPaid ? 'Settled & Paid' : hasPayment ? 'Partially Paid' : 'Unpaid'}
+                  {isFullyPaid ? 'Settled & Paid' : anyPaid ? 'Partially Paid' : 'Unpaid'}
                 </span>
                 <button
                   type="button"

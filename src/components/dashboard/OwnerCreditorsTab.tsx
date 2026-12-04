@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import { formatINR, formatDate } from '@/lib/utils';
 import {
   ageingBucket,
-  bucketOutstanding,
+  creditorsPosition,
   oldestOpenAgeingDays,
   outstandingAmountOf,
   paidAmountOf,
@@ -65,7 +65,9 @@ export function OwnerCreditorsTab({
   const [creditorAgeingFilter, setCreditorAgeingFilter] = useState<'all' | '0-30' | '31-60' | '61+'>('all');
   const [expandedCreditorId, setExpandedCreditorId] = useState<string | null>(null);
 
-  const creditorRows = useMemo(() => {
+  // Worked out on every render, not memoised: the store edits payments in place, so a memo keyed on the array
+  // would keep showing a balance after it was paid.
+  const creditorRows = (() => {
     const partyMap: Record<string, CreditorBalanceRow> = {};
 
     allPayments.forEach((pay) => {
@@ -128,17 +130,11 @@ export function OwnerCreditorsTab({
     });
 
     return Object.values(partyMap);
-  }, [allPayments, allVendors]);
+  })();
 
-  const ageingTotals = useMemo(
-    () =>
-      bucketOutstanding(
-        allPayments.map((p) => ({ date: p.bill_date || p.created_at, balance: outstandingAmountOf(p) }))
-      ),
-    [allPayments]
-  );
+  const ageingTotals = creditorsPosition(allPayments).buckets;
 
-  const filteredCreditors = useMemo(() => {
+  const filteredCreditors = (() => {
     return creditorRows.filter((row) => {
       if (creditorAgeingFilter !== 'all' && row.ageingCategory !== creditorAgeingFilter) return false;
       if (
@@ -151,9 +147,9 @@ export function OwnerCreditorsTab({
       }
       return true;
     });
-  }, [creditorRows, creditorAgeingFilter, creditorSearch]);
+  })();
 
-  const creditorsByMaterial = useMemo(() => {
+  const creditorsByMaterial = (() => {
     const matMap: Record<
       string,
       {
@@ -188,9 +184,9 @@ export function OwnerCreditorsTab({
     });
 
     return Object.values(matMap);
-  }, [creditorRows]);
+  })();
 
-  const paidBillsInPeriod = useMemo(() => {
+  const paidBillsInPeriod = (() => {
     return allPayments
       .filter((p) => p.status === 'Paid' && isDateInRange(p.payment_date || p.created_at))
       .sort(
@@ -198,7 +194,7 @@ export function OwnerCreditorsTab({
           new Date(b.payment_date || b.created_at).getTime() -
           new Date(a.payment_date || a.created_at).getTime()
       );
-  }, [allPayments, isDateInRange]);
+  })();
 
   return (
     <div className="space-y-6">
