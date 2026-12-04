@@ -45,3 +45,7 @@ next-env.d.ts
 /.agents/
 .skills.json
 skills-lock.json
+
+# local test reports (screenshots contain demo names and phone numbers)
+/E2E_TEST_REPORT.md
+/docs/requirement-to-payment-test/
