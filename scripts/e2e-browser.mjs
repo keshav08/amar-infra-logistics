@@ -392,8 +392,12 @@ try {
   check('"Ready to pay" opens the Payments tab on that payment', readyTapped && focused, `${readyTapped} ${focused}`);
   await head.ev(`[...document.getElementById(${JSON.stringify('payment-row-' + payId)}).querySelectorAll('button')].find((b) => b.textContent.includes('Release Pay'))?.click(); true`);
   await sleep(1200);
+  const gate = await head.ev(`(() => { const shown = (t) => [...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes(t)); return { checklist: shown('Final Pre-Payment Checklist'), form: shown('Release Vendor Disbursal') }; })()`);
+  check('Release Pay shows the checklist alone; the payment form waits for it', gate.checklist && !gate.form, JSON.stringify(gate));
   await head.click('Proceed to Payment Release');
   await sleep(800);
+  const payFormOpened = await head.ev(`[...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes('Release Vendor Disbursal'))`);
+  check('"Proceed to Payment Release" opens the payment form', payFormOpened);
   await head.type('input[placeholder^="e.g. HDFC"]', 'HDFCR52026120400001');
   await head.click('Confirm Disbursal');
   await sleep(3500);

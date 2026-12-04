@@ -69,8 +69,9 @@ export function PaymentTaskQueue({
   // Expanded Row IDs
   const [expandedPaymentIds, setExpandedPaymentIds] = useState<Set<string>>(new Set());
 
-  // Checklist & Payment Disbursal Modal States
-  const [checklistPOId, setChecklistPOId] = useState<string | null>(null);
+  // Release Pay opens the 5-point checklist first; the disbursal form opens only once it passes (or the Director overrides it)
+  const [checklistPayment, setChecklistPayment] = useState<PaymentRecord | null>(null);
+  const checklistPOId = checklistPayment?.po_id ?? null;
   const [activePaymentForModal, setActivePaymentForModal] = useState<PaymentRecord | null>(null);
 
   useModalDismiss({
@@ -207,10 +208,20 @@ export function PaymentTaskQueue({
   };
 
   const handleOpenChecklistOrPay = (pay: PaymentRecord) => {
-    // Opens Final Checklist gate first
-    setChecklistPOId(pay.po_id);
-    setActivePaymentForModal(pay);
+    // The checklist alone: the disbursal form waits for "Proceed to Payment Release"
+    setActivePaymentForModal(null);
+    setChecklistPayment(pay);
+  };
+
+  const handleChecklistPassed = () => {
+    const pay = checklistPayment;
+    setChecklistPayment(null);
+    if (!pay || !dbStore.getFinalChecklistStatus(pay.po_id).is_all_passed) return;
+    setErrorMsg('');
+    setUtrNumber('');
+    setProofUrl('');
     setPayAmount(outstandingAmountOf(pay));
+    setActivePaymentForModal(pay);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -242,6 +253,10 @@ export function PaymentTaskQueue({
     setErrorMsg('');
 
     if (!activePaymentForModal) return;
+    if (!dbStore.getFinalChecklistStatus(activePaymentForModal.po_id).is_all_passed) {
+      setErrorMsg('The pre-payment checklist has not passed for this PO. Close this form and open Release Pay again.');
+      return;
+    }
     if (payAmount <= 0) {
       setErrorMsg('Please specify a positive disbursement amount.');
       return;
@@ -764,11 +779,8 @@ export function PaymentTaskQueue({
         <FinalChecklistModal
           poId={checklistPOId}
           isOpen={Boolean(checklistPOId)}
-          onClose={() => setChecklistPOId(null)}
-          onProceedToPayment={() => {
-            // Checklist passed or override granted: open disbursal form
-            setChecklistPOId(null);
-          }}
+          onClose={() => setChecklistPayment(null)}
+          onProceedToPayment={handleChecklistPassed}
         />
       )}
 
