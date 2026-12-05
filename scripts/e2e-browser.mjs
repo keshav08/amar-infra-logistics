@@ -360,7 +360,7 @@ try {
   await head.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(800);
 
-  // ---- 7. The invoice moves it to payment; what is owed to creditors agrees on both screens at each step ----
+  // ---- 7. The invoice moves it to payment and makes the vendor a creditor; both screens agree at each step ----
   /** The Director's two figures: the owner dashboard's "owed to creditors" and the Payments screen's balance. */
   const creditors = async () => {
     await owner.go('/');
@@ -374,8 +374,9 @@ try {
   const payId = pay?.payload.id;
   const lotValue = pay?.payload.amount_to_pay ?? 0;
   const afterGrn = await creditors();
-  check('after the receipt, the owner dashboard and the Payments screen show the same amount owed, including this lot',
-    afterGrn.dashboard === afterGrn.payments && afterGrn.dashboard >= lotValue && lotValue > 0, JSON.stringify({ ...afterGrn, lotValue }));
+  const awaitingInvoice = await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.innerText.toLowerCase().includes('awaiting invoice') ?? false`);
+  check('after the receipt, both screens show the same amount owed, and the lot waits for its invoice on Payments',
+    afterGrn.dashboard === afterGrn.payments && lotValue > 0 && awaitingInvoice, JSON.stringify({ ...afterGrn, lotValue, awaitingInvoice }));
 
   const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
@@ -401,7 +402,8 @@ try {
     ready.some((n) => n.targetRoles?.includes('purchase_head')) && ready.some((n) => n.targetRoles?.includes('purchaser')) && approve.some((n) => n.targetRoles?.includes('director')),
     JSON.stringify({ ready: ready.map((n) => n.targetRoles), approve: approve.map((n) => n.targetRoles) }));
   const afterInvoice = await creditors();
-  check('the invoice does not change what is owed, on either screen', afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard === afterGrn.dashboard, JSON.stringify(afterInvoice));
+  check('the invoice makes the vendor a creditor: what is owed rises by the bill, the same on both screens',
+    afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard - afterGrn.dashboard === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
 
   // The head taps "Ready to pay": the Payments tab opens on that payment, and they release it
   await head.go('/');
@@ -430,8 +432,8 @@ try {
   const paidPay = fake.db.payload('siteprocure_payments', payId);
   check('the payment is recorded as paid', paidPay?.status === 'Paid' && paidPay?.amount_paid === lotValue, `${paidPay?.status} ${paidPay?.amount_paid} | ${await head.alert()}`);
   const afterPayment = await creditors();
-  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && afterGrn.dashboard - afterPayment.dashboard === lotValue,
-    JSON.stringify({ before: afterGrn.dashboard, after: afterPayment, lotValue }));
+  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && afterInvoice.dashboard - afterPayment.dashboard === lotValue,
+    JSON.stringify({ before: afterInvoice.dashboard, after: afterPayment, lotValue }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

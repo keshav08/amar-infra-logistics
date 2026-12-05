@@ -29,6 +29,7 @@ import {
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
+import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
@@ -66,7 +67,7 @@ import {
 } from './finance';
 import { missingRequiredGrnPhotos } from './grn-rules';
 import { isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
-import { todayDateKey } from './utils';
+import { formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { mergeHighestNumbers } from './record-numbers';
@@ -231,10 +232,11 @@ class DatabaseStore {
           if (idx === -1) {
             this.sites.push(initSite);
           } else {
+            // The official list wins where it has a value; a blank in it (details still to come) keeps what the app holds
             this.sites[idx].name = initSite.name;
-            this.sites[idx].address = initSite.address;
-            this.sites[idx].incharge_name = initSite.incharge_name;
-            this.sites[idx].incharge_phone = initSite.incharge_phone;
+            if (initSite.address) this.sites[idx].address = initSite.address;
+            if (initSite.incharge_name) this.sites[idx].incharge_name = initSite.incharge_name;
+            if (initSite.incharge_phone) this.sites[idx].incharge_phone = initSite.incharge_phone;
             if (initSite.remarks) this.sites[idx].remarks = initSite.remarks;
           }
         });
@@ -1349,13 +1351,19 @@ class DatabaseStore {
       }
     }
 
+    const vehicleProblem = poVehicleNumberProblem(poData);
+    if (vehicleProblem) throw new Error(vehicleProblem);
+
     const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
     const id = poNumber;
 
+    // Only a diesel PO carries a vehicle number
+    const { vehicle_number: vehicleNumber, ...orderData } = poData;
     const newPO: PurchaseOrder = {
       id,
       po_number: poNumber,
-      ...poData,
+      ...orderData,
+      ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
       challan_required: isInHousePurchase ? false : poData.challan_required,
       created_at: new Date().toISOString(),
@@ -1810,7 +1818,7 @@ class DatabaseStore {
     return payment;
   }
 
-  /** Tells the Director and the purchase team for the material that money has gone to the vendor. */
+  /** Tells the Director, the purchase team for the material and the site that money has gone to the vendor. */
   private notifyPaymentPaid(payment: PaymentRecord, amount: number, paidBy: string): void {
     const po = this.pos.find((p) => p.id === payment.po_id);
     const note = {
@@ -1823,6 +1831,10 @@ class DatabaseStore {
     };
     this.broadcastNotification({ ...note, targetRoles: ['director'] });
     this.notifyPurchaseTeam(note, po ? this.purchaseHeadForPO(po) : undefined);
+    const siteId = payment.site_id || po?.site_id;
+    if (siteId) {
+      this.broadcastNotification({ ...note, targetRoles: ['site_engineer'], targetUserIds: this.siteEngineerIdsFor(siteId) });
+    }
   }
 
   public recordPaymentDone(
@@ -2615,6 +2627,14 @@ class DatabaseStore {
     }
     if (updatedPO.remarks && updatedPO.remarks !== oldPO.remarks) {
       changes.push({ field: 'Remarks', old_value: oldPO.remarks, new_value: updatedPO.remarks });
+    }
+    if (updatedPO.vehicle_number !== undefined) {
+      const vehicleProblem = poVehicleNumberProblem({ items: updatedPO.items ?? oldPO.items, vehicle_number: updatedPO.vehicle_number });
+      if (vehicleProblem) throw new Error(vehicleProblem);
+      updatedPO = { ...updatedPO, vehicle_number: formatVehicleNumber(updatedPO.vehicle_number) };
+      if (updatedPO.vehicle_number !== oldPO.vehicle_number) {
+        changes.push({ field: 'Vehicle', old_value: oldPO.vehicle_number ?? '', new_value: updatedPO.vehicle_number });
+      }
     }
 
     const previousTotal = oldPO.grand_total;

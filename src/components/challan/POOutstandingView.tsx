@@ -142,7 +142,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
               onChange={(e) => setSelectedSiteId(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
-              <option value="all">All Project Sites</option>
+              <option value="all">All sites</option>
               {sites.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.code} - {s.name}

@@ -9,6 +9,8 @@ import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVar
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
+import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
+import { VehicleNumberField } from './VehicleNumberField';
 import { useLightbox } from '@/context/LightboxContext';
 import {
   FileSpreadsheet,
@@ -88,6 +90,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [siteAddress, setSiteAddress] = useState<string>(initialSite?.address || '');
   const [inchargeName, setInchargeName] = useState<string>(initialSite?.incharge_name || '');
   const [inchargeMobile, setInchargeMobile] = useState<string>(initialSite?.incharge_phone || '');
+  // Diesel is bought for one vehicle (gaadi): its number goes on the PO
+  const [vehicleNumber, setVehicleNumber] = useState<string>('');
+  const [triedSubmit, setTriedSubmit] = useState(false);
 
   // Vendor
   const vendorFilterCategory =
@@ -250,6 +255,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   };
 
   // Calculations
+  const needsVehicleNumber = poNeedsVehicleNumber({ items: lineItems });
   const totalBaseAmount = lineItems.reduce((acc, item) => acc + item.quantity * item.rate, 0);
   const totalTaxAmount = lineItems.reduce(
     (acc, item) => acc + (item.quantity * item.rate * item.gst_percent) / 100,
@@ -340,6 +346,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       return;
     }
 
+    const vehicleProblem = poVehicleNumberProblem({ items: lineItems, vehicle_number: vehicleNumber });
+    if (vehicleProblem) {
+      setTriedSubmit(true);
+      setErrorMsg(vehicleProblem);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -351,6 +364,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           site_address: siteAddress,
           site_incharge_name: inchargeName,
           site_incharge_mobile: inchargeMobile,
+          ...(needsVehicleNumber ? { vehicle_number: vehicleNumber } : {}),
           vendor_id: selectedVendor.id,
           vendor_name: selectedVendor.name,
           vendor_gstin: selectedVendor.gstin,
@@ -723,6 +737,16 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               />
             </div>
           </div>
+
+          {needsVehicleNumber && (
+            <VehicleNumberField
+              value={vehicleNumber}
+              onChange={setVehicleNumber}
+              showProblem={triedSubmit}
+              labelClassName="block text-slate-400 mb-1"
+              inputClassName="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-mono font-bold"
+            />
+          )}
         </div>
 
         {/* STEP 3: VENDOR SELECTION */}

@@ -176,13 +176,15 @@ describe('totalOutstanding: one figure for the Owner dashboard and the Payments 
     expect(totalOutstanding([jsplBill, settledWithTds, partWithTds])).toBe(1375800 + 50000);
   });
 
-  it('is what both screens use, and no screen works out a balance from net_payable', async () => {
+  it('is what every screen uses: one creditors rule on the dashboard, the Creditors tab and Payments', async () => {
     const fs = await import('node:fs');
     const read = (file: string) => fs.readFileSync(`${process.cwd()}/src/components/${file}`, 'utf8');
-    expect(read('dashboard/OwnerDashboard.tsx')).toMatch(/creditorsPosition\(allPayments\)\.total/);
-    expect(read('dashboard/OwnerCreditorsTab.tsx')).toMatch(/creditorsPosition\(allPayments\)\.buckets/);
+    const dashboard = read('dashboard/OwnerDashboard.tsx');
+    expect(dashboard).toMatch(/creditorsForOwner\(/);
+    expect(dashboard).toMatch(/creditors=\{creditors\}/);
+    expect(read('dashboard/OwnerCreditorsTab.tsx')).toMatch(/creditors\.buckets/);
     const queue = read('payment/PaymentTaskQueue.tsx');
-    expect(queue).toMatch(/creditorsPosition\(allPayments\)/);
+    expect(queue).toMatch(/creditorsVisibleTo\(/);
     expect(queue).not.toMatch(/net_payable\s*-/);
   });
 });

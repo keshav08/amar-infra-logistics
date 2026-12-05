@@ -447,7 +447,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Jagdalpur Bypass Corridor"
+                    placeholder="e.g. Jagdalpur Bypass, Bhilai Factory"
                     value={siteName}
                     onChange={(e) => setSiteName(e.target.value)}
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 font-semibold focus:border-amber-500"
@@ -478,7 +478,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. NH-30 Chainage 45-80km"
+                    placeholder="e.g. NH-30 KM 45 to 80, or a town and street"
                     value={siteAddress}
                     onChange={(e) => setSiteAddress(e.target.value)}
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 focus:border-amber-500"

@@ -1,0 +1,246 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const { memoryStorage } = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+  vi.stubGlobal('localStorage', mockStorage);
+  vi.stubGlobal('navigator', { onLine: false });
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    localStorage: mockStorage,
+    atob: globalThis.atob.bind(globalThis),
+    btoa: globalThis.btoa.bind(globalThis),
+  });
+  return { memoryStorage: store };
+});
+
+import { dbStore } from '@/lib/db-store';
+import { INITIAL_SITES } from '@/lib/seed-data';
+import { isSiteVisibleToUser } from '@/lib/access-scope';
+import { isCommittedPO } from '@/lib/finance';
+import { creditorsForOwner } from '@/lib/creditors-view';
+import { dieselByVehicle, isDieselLine, poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
+import { vehicleNumberProblem } from '@/lib/utils';
+import type { POLineItem, PurchaseOrder, UserProfile } from '@/types';
+import { DIRECTOR, REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
+
+const NEW_SITES = {
+  'site-bhilai-factory': 'Bhilai Factory',
+  'site-head-office': 'Head Office',
+  'site-shree-ram-rasoi': 'Shree Ram Rasoi',
+  'site-home-requirement': 'Home Requirement',
+} as const;
+
+const line = (over: Partial<POLineItem>): POLineItem => ({
+  id: 'l1',
+  item_name: 'TMT Steel Fe550D',
+  category: 'Steel',
+  specifications: '',
+  unit: 'MT',
+  quantity: 1,
+  rate: 60000,
+  gst_percent: 18,
+  amount: 70800,
+  freight_amount: 0,
+  ...over,
+});
+const DIESEL = line({ id: 'd1', item_name: 'HSD Diesel', category: 'Diesel', unit: 'Litres', quantity: 500, rate: 92, gst_percent: 0, amount: 46000 });
+
+/** Raises and approves a requirement at the site, then a PO for it with the given lines. */
+function raisePO(siteId: string, category: string, items: POLineItem[], extra: Partial<PurchaseOrder> = {}): PurchaseOrder {
+  const site = dbStore.getSites().find((s) => s.id === siteId)!;
+  const vendor = dbStore.getVendors()[0];
+  const req = dbStore.createRequirement({
+    site_id: site.id,
+    site_name: site.name,
+    item_category: category,
+    input_mode: 'photo',
+    item_details: { item_name: items[0].item_name, quantity: items[0].quantity, unit: items[0].unit },
+    priority: 'normal',
+    required_by_date: '2026-12-20',
+    requested_by_id: 'user-engineer',
+    requested_by_name: 'Ramesh Mohanty',
+    requested_by_phone: '9826100099',
+    status: 'Submitted',
+  });
+  dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', DIRECTOR);
+  const total = items.reduce((sum, it) => sum + it.amount, 0);
+  return dbStore.createPO(
+    {
+      requirement_id: req.id,
+      site_id: site.id,
+      site_name: site.name,
+      site_address: site.address,
+      // New sites have no incharge on file yet: the buyer types one in on the PO form
+      site_incharge_name: site.incharge_name || 'Store keeper',
+      site_incharge_mobile: site.incharge_phone || '9000000000',
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items,
+      total_base_amount: total,
+      total_tax_amount: 0,
+      total_freight: 0,
+      grand_total: total,
+      advance_amount_paid: 0,
+      balance_payable: total,
+      delivery_date: '2026-12-10',
+      terms_and_conditions: '30 days net',
+      status: 'Issued',
+      challan_required: false,
+      created_by_id: 'user-purchaser',
+      created_by_name: 'Alok Khandelwal',
+      ...extra,
+    },
+    'Alok Khandelwal',
+    'purchaser'
+  );
+}
+
+beforeEach(() => {
+  memoryStorage.clear();
+  dbStore.resetToDefaults();
+});
+
+describe('four new sites that are not road projects', () => {
+  it('are on the official list and offered wherever a site is picked', () => {
+    for (const [id, name] of Object.entries(NEW_SITES)) {
+      expect(INITIAL_SITES.find((s) => s.id === id)?.name).toBe(name);
+      expect(dbStore.getSites(true).some((s) => s.id === id)).toBe(true);
+    }
+    const codes = INITIAL_SITES.map((s) => s.code);
+    expect(new Set(codes).size).toBe(codes.length); // seed sites are matched by code too, so no two may share one
+  });
+
+  it('reach a device that already holds the old list, without losing details entered there', () => {
+    // A device with the list as it was, plus a Head Office whose incharge was entered on the device
+    const before = INITIAL_SITES.filter((s) => !(s.id in NEW_SITES) || s.id === 'site-head-office').map((s) =>
+      s.id === 'site-head-office' ? { ...s, incharge_name: 'Office Manager', incharge_phone: '9000000001' } : s.id === 'site-odi' ? { ...s, incharge_name: 'Old Name' } : s
+    );
+    memoryStorage.clear();
+    memoryStorage.set('siteprocure_sites', JSON.stringify(before));
+    (dbStore as unknown as { initialized: boolean }).initialized = false; // load again, as a device opening the app
+    const sites = dbStore.getSites(true);
+    for (const id of Object.keys(NEW_SITES)) expect(sites.some((s) => s.id === id)).toBe(true);
+    // The official list sets the values it has; its blanks (details still to come) keep what the device holds
+    expect(sites.find((s) => s.id === 'site-odi')!.incharge_name).toBe(INITIAL_SITES.find((s) => s.id === 'site-odi')!.incharge_name);
+    expect(sites.find((s) => s.id === 'site-head-office')).toMatchObject({ incharge_name: 'Office Manager', incharge_phone: '9000000001' });
+  });
+
+  it('scope a site engineer to their own site, like any other', () => {
+    const cook: UserProfile = { id: 'u-cook', name: 'Rasoi Incharge', phone: '9100000009', role: 'site_engineer', assigned_site_ids: ['site-shree-ram-rasoi'] };
+    expect(isSiteVisibleToUser('site-shree-ram-rasoi', cook)).toBe(true);
+    expect(isSiteVisibleToUser('site-home-requirement', cook)).toBe(false);
+    const director = dbStore.getUsers().find((u) => u.role === 'director')!;
+    for (const id of Object.keys(NEW_SITES)) expect(isSiteVisibleToUser(id, director)).toBe(true);
+  });
+
+  it('take requirements and POs, and count in the dashboard totals and creditors', () => {
+    const baseCommitted = dbStore.getPOs().filter(isCommittedPO).reduce((sum, p) => sum + p.grand_total, 0);
+    const home = raisePO('site-home-requirement', 'Miscellaneous', [line({ item_name: 'Water purifier', category: 'Miscellaneous', unit: 'Nos', quantity: 1, rate: 18000, amount: 18000 })]);
+    const factory = raisePO('site-bhilai-factory', 'Steel', [line({})]);
+    expect(home.site_name).toBe('Home Requirement');
+    const committed = dbStore.getPOs().filter(isCommittedPO).reduce((sum, p) => sum + p.grand_total, 0);
+    expect(committed - baseCommitted).toBe(18000 + 70800);
+
+    // Received and billed, the household purchase is owed to its vendor like any other
+    const owedBefore = creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') }).total;
+    // Received by the engineer assigned to that site (Ramesh, at OD-01, may not)
+    const homeEngineer = addApprovedUser({ name: 'Home Store', phone: '9100000010', role: 'site_engineer', pin: '1111', assigned_site_ids: ['site-home-requirement'] });
+    expect(() =>
+      dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
+    ).toThrow(/not assigned to this site/);
+    dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: homeEngineer.id, receivedByName: homeEngineer.name });
+    dbStore.addInvoice(
+      { invoice_number: 'HOME/1', po_id: home.id, po_number: home.po_number, site_id: home.site_id, site_name: home.site_name, vendor_id: home.vendor_id, vendor_name: home.vendor_name, date: '2026-12-06', amount: 18000, status: 'Payment Ready', files: [], uploaded_by_id: 'user-purchaser', uploaded_by_name: 'Alok' },
+      'Alok',
+      'purchaser'
+    );
+    const owedAfter = creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') }).total;
+    expect(owedAfter - owedBefore).toBe(18000);
+    expect(factory.status).toBe('Issued');
+  });
+
+  it('the mess (Shree Ram Rasoi) gets mess items from the in-house store, restocked by a no-requirement PO', () => {
+    const rasoi = dbStore.getSites().find((s) => s.id === 'site-shree-ram-rasoi')!;
+    const req = dbStore.createRequirement({
+      site_id: rasoi.id,
+      site_name: rasoi.name,
+      item_category: 'Mess Item',
+      input_mode: 'photo',
+      item_details: { item_name: 'Onion', quantity: 50, unit: 'Kg' },
+      priority: 'normal',
+      required_by_date: '2026-12-20',
+      requested_by_id: 'user-engineer',
+      requested_by_name: 'Ramesh Mohanty',
+      requested_by_phone: '9826100099',
+      status: 'Submitted',
+    });
+    expect(req.site_name).toBe('Shree Ram Rasoi');
+    const restock = raisePO('site-shree-ram-rasoi', 'Mess Item', [line({ item_name: 'Onion', category: 'Mess Item', unit: 'Kg', quantity: 200, rate: 30, gst_percent: 0, amount: 6000 })], { requirement_id: '' });
+    expect(restock.is_inhouse_store).toBe(true);
+  });
+});
+
+describe('a diesel PO names the vehicle it is for', () => {
+  it('uses the challan rule for a vehicle number', () => {
+    expect(vehicleNumberProblem('')).toMatch(/Enter the vehicle number/);
+    expect(vehicleNumberProblem('CG04JB8821')).toBeNull();
+    expect(vehicleNumberProblem('cg-04-jb-8821')).toBeNull();
+    expect(vehicleNumberProblem('NOT A NUMBER')).toMatch(/valid vehicle registration/);
+  });
+
+  it('knows a diesel line by its category, or its name when it has none', () => {
+    expect(isDieselLine(DIESEL)).toBe(true);
+    expect(isDieselLine({ item_name: 'Bio Diesel', category: 'Biodiesel' })).toBe(true);
+    expect(isDieselLine({ item_name: 'HSD Diesel' })).toBe(true);
+    expect(isDieselLine(line({}))).toBe(false);
+    expect(poNeedsVehicleNumber({ items: [line({}), DIESEL] })).toBe(true);
+    expect(poVehicleNumberProblem({ items: [line({})] })).toBeNull();
+  });
+
+  it('cannot be raised without a vehicle number, or with one that is not a registration', () => {
+    expect(() => raisePO('site-odi', 'Diesel', [DIESEL])).toThrow(/diesel PO needs the vehicle/);
+    expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'TRUCK NO 7' })).toThrow(/valid vehicle registration/);
+    const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'cg04jb8821' });
+    expect(po.vehicle_number).toBe('CG-04-JB-8821');
+  });
+
+  it('a PO with no diesel needs no vehicle, and keeps none', () => {
+    const po = raisePO('site-odi', 'Steel', [line({})], { vehicle_number: 'CG-04-JB-8821' });
+    expect(po.vehicle_number).toBeUndefined();
+  });
+
+  it('an edit to a diesel PO keeps the rule', () => {
+    const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'CG-04-JB-8821' });
+    expect(() => dbStore.editPO(po.id, { items: po.items, vehicle_number: '' }, 'fix', 'user-karan', 'Karan', 'director')).toThrow(/needs the vehicle/);
+    const edited = dbStore.editPO(po.id, { items: po.items, vehicle_number: 'CG07AB1234' }, 'other truck', 'user-karan', 'Karan', 'director');
+    expect(edited.vehicle_number).toBe('CG-07-AB-1234');
+    expect(edited.revisions?.[0].changes_json).toContainEqual({ field: 'Vehicle', old_value: 'CG-04-JB-8821', new_value: 'CG-07-AB-1234' });
+  });
+
+  it('the fleet view adds up diesel ordered for each vehicle', () => {
+    raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'CG-04-JB-8821' });
+    raisePO('site-rjn', 'Diesel', [{ ...DIESEL, quantity: 200, amount: 18400 }], { vehicle_number: 'CG04JB8821' });
+    raisePO('site-odi', 'Diesel', [{ ...DIESEL, quantity: 100, amount: 9200 }], { vehicle_number: 'CG-07-AB-1234' });
+    const rows = dieselByVehicle(dbStore.getPOs());
+    expect(rows.map((r) => [r.vehicle, r.litres, r.amount, r.poNumbers.length])).toEqual([
+      ['CG-04-JB-8821', 700, 64400, 2],
+      ['CG-07-AB-1234', 100, 9200, 1],
+    ]);
+  });
+});

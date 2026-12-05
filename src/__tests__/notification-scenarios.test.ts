@@ -33,8 +33,8 @@ import { notificationTab } from '@/lib/notification-links';
 import type { NotificationRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import { getTabBadges } from '@/lib/badges';
 import { invoiceQueueFor } from '@/lib/invoice-queue';
-import { creditorsPosition, poBalancePayable } from '@/lib/finance';
-import { isPaymentVisibleToUser } from '@/lib/access-scope';
+import { poBalancePayable } from '@/lib/finance';
+import { creditorsForOwner, creditorsVisibleTo } from '@/lib/creditors-view';
 import { REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
 
 /*
@@ -548,15 +548,16 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     expect(s.notes[0].message).toMatch(/approved: release it/);
   });
 
-  it('7. payment approved → the purchase team; 8. payment made → the Director and the purchase team', () => {
+  it('7. payment approved → the purchase team; 8. payment made → the Director, the purchase team and the site', () => {
     const po = raisePO('Issued');
     receive(dispatch(po).id);
     invoice(po, 'JSPL/2', 708000);
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(step(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['assocYogesh', 'yogesh']);
     const paid = step(() => dbStore.markPaymentPaid(payment.id, payment.amount_to_pay, 'NEFT/RTGS', 'UTR123', '', false, 'Alok'));
-    expect(paid.to).toEqual(['assocYogesh', 'director', 'yogesh']);
+    expect(paid.to).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
     expect(paid.tabs('director')).toEqual(['payments']);
+    expect(paid.tabs('engA')).toEqual(['requirements']);
   });
 });
 
@@ -631,48 +632,133 @@ describe('receiving a PO that has no challan', () => {
   });
 });
 
-describe('what is owed to creditors, after every step from requirement to payment', () => {
-  /** The figure each screen shows: the owner dashboard over every payment, the Payments screen over those the Director can see. */
-  const dashboardFigure = () => creditorsPosition(dbStore.getPayments()).total;
-  const paymentsScreenFigure = () =>
-    creditorsPosition(
-      dbStore.getPayments('all').filter((p) => isPaymentVisibleToUser(p, cast.director, dbStore.getUsers(), dbStore.getPOs()))
-    ).total;
+describe('end to end, requirement → PO → GRN → invoice → payment: what is owed, who is told, and every screen agrees', () => {
+  const records = () => ({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') });
+  /** Owner dashboard total, the Creditors tab's vendor rows, and the Payments screen as the Director and as Yogesh see it. */
+  const screens = () => {
+    const owner = creditorsForOwner(records());
+    return {
+      dashboard: owner.total,
+      creditorsTab: owner.vendors.reduce((sum, v) => sum + v.balance, 0),
+      paymentsDirector: creditorsVisibleTo(cast.director, dbStore.getUsers(), records(), 'all').total,
+      paymentsYogesh: creditorsVisibleTo(cast.yogesh, dbStore.getUsers(), records(), 'all').total,
+      vendor: (vendorId: string) => owner.vendors.find((v) => v.vendorKey === vendorId)?.balance ?? 0,
+    };
+  };
 
-  it('rises by what is received, does not move on the invoice, and falls by every payment, the same on both screens', () => {
-    const start = dashboardFigure();
-    const both = () => {
-      expect(paymentsScreenFigure()).toBe(dashboardFigure());
-      return dashboardFigure() - start;
+  it('owes nothing until the invoice, then the invoice; payments take it down, a second invoice adds on top', () => {
+    const start = screens();
+    const vendorId = dbStore.getVendors()[0].id;
+    /** The rise in what is owed since the start, after checking that every screen shows the same rise. */
+    const owed = () => {
+      const now = screens();
+      expect(now.paymentsDirector).toBe(now.dashboard);
+      expect(now.creditorsTab).toBe(now.dashboard);
+      const rise = now.dashboard - start.dashboard;
+      expect(now.paymentsDirector - start.paymentsDirector).toBe(rise);
+      expect(now.paymentsYogesh - start.paymentsYogesh).toBe(rise); // the Steel head sees this Steel PO too
+      expect(now.vendor(vendorId) - start.vendor(vendorId)).toBe(rise);
+      return rise;
     };
 
-    const po = raisePO('Issued', false); // requirement raised and approved inside
-    expect(both()).toBe(0);
-    expect(poBalancePayable(po, dbStore.getPayments())).toBe(708000);
+    // Requirement
+    let req!: SiteRequirement;
+    const raised = sent(() => {
+      req = raiseRequirement('Steel');
+    });
+    expect(raised.to).toEqual(['yogesh']);
+    expect(owed()).toBe(0);
+    const approved = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(approved.to).toEqual(['assocYogesh', 'engA']);
+    expect(owed()).toBe(0);
 
-    receiveDirect(po, 4); // part delivery: 4 of 10 MT
-    expect(both()).toBe(283200); // 4 × 60,000 × 1.18
+    // PO: 10 MT at ₹60,000 + 18% GST = ₹7,08,000. A PO is an order, not a bill
+    let po!: PurchaseOrder;
+    const issued = sent(() => {
+      po = raisePO('Issued', true);
+    });
+    expect(issued.toFor('PO issued for')).toEqual(['engA']);
+    expect(owed()).toBe(0);
 
-    invoice(po, 'JSPL/C1', 283200);
-    expect(both()).toBe(283200);
-
+    // GRN for the first 4 MT: a payment task appears, waiting for the invoice, but the vendor is not yet a creditor
+    const challan1 = dispatch(po, 4);
+    const grn1 = sent(() => receive(challan1.id));
+    expect(grn1.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(grn1.toFor('Payment Due')).toEqual(['director']);
     const lot1 = dbStore.getPayments().find((p) => p.po_id === po.id)!;
-    dbStore.approvePayment(lot1.id, 'Karan', 'director');
-    expect(both()).toBe(283200);
+    expect(lot1.bill_amount || 0).toBe(0); // shown on Payments as "awaiting invoice"
+    expect(owed()).toBe(0);
 
-    dbStore.markPaymentPaid(lot1.id, 100000, 'NEFT/RTGS', 'UTR-C1', '', true, 'Alok');
-    expect(both()).toBe(183200);
-    expect(poBalancePayable(po, dbStore.getPayments())).toBe(608000);
+    // Invoice for those 4 MT (4 × 60,000 × 1.18): now the vendor is owed it
+    const inv1 = sent(() => invoice(po, 'JSPL/E1', 283200));
+    expect(inv1.toFor('Approve payment')).toEqual(['director']);
+    expect(inv1.toFor('Ready to pay')).toEqual(['assocYogesh', 'yogesh']);
+    expect(new Set(inv1.notes.map((n) => n.entity_id))).toEqual(new Set([lot1.id])); // tapping opens that payment
+    expect(owed()).toBe(283200);
 
-    dbStore.markPaymentPaid(lot1.id, 183200, 'NEFT/RTGS', 'UTR-C2', '', false, 'Alok');
-    expect(both()).toBe(0);
+    // Director approves: nothing is paid yet
+    const approval = sent(() => dbStore.approvePayment(lot1.id, 'Karan', 'director'));
+    expect(approval.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(owed()).toBe(283200);
 
-    receiveDirect(po, 6); // the rest
-    expect(both()).toBe(424800);
-    invoice(po, 'JSPL/C2', 424800);
+    // Part payment of ₹1,00,000: the Director, the purchase team and the site are told
+    const part = sent(() => dbStore.markPaymentPaid(lot1.id, 100000, 'NEFT/RTGS', 'UTR-E1', '', true, 'Alok'));
+    expect(part.toFor('Part payment made')).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(owed()).toBe(183200);
+
+    // The other 6 MT arrive: received, not billed, so still nothing more is owed
+    receive(dispatch(po, 6).id);
+    expect(owed()).toBe(183200);
+
+    // Their invoice adds on top of what is still open on the first one; it does not replace or reset it
+    invoice(po, 'JSPL/E2', 424800);
+    expect(owed()).toBe(183200 + 424800);
+
+    // 1 MT sent back: its debit note (₹70,800) comes off what is owed
+    dbStore.addPurchaseReturn(
+      {
+        return_number: 'RET-E2E-1',
+        po_id: po.id,
+        po_number: po.po_number,
+        site_id: po.site_id,
+        site_name: po.site_name,
+        vendor_id: po.vendor_id,
+        vendor_name: po.vendor_name,
+        date: '2026-12-07',
+        reason: 'damaged',
+        photos: [],
+        lines: [],
+        debit_note_amount: 70800,
+        status: 'Raised',
+        created_by_id: cast.assocYogesh.id,
+        created_by_name: cast.assocYogesh.name,
+      },
+      cast.assocYogesh.name,
+      'purchaser'
+    );
+    expect(owed()).toBe(183200 + 424800 - 70800);
+
+    // The rest of the first bill, then the second bill in full: nothing is owed
+    const rest = sent(() => dbStore.markPaymentPaid(lot1.id, 183200, 'NEFT/RTGS', 'UTR-E2', '', false, 'Alok'));
+    expect(rest.toFor('Payment made')).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(owed()).toBe(424800 - 70800);
     const lot2 = dbStore.getPayments().find((p) => p.po_id === po.id && p.id !== lot1.id)!;
-    dbStore.markPaymentPaid(lot2.id, lot2.amount_to_pay, 'NEFT/RTGS', 'UTR-C3', '', false, 'Alok');
-    expect(both()).toBe(0);
+    dbStore.approvePayment(lot2.id, 'Karan', 'director');
+    const final = sent(() => dbStore.markPaymentPaid(lot2.id, lot2.amount_to_pay, 'NEFT/RTGS', 'UTR-E3', '', false, 'Alok'));
+    expect(final.toFor('Payment made')).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(owed()).toBe(0);
     expect(poBalancePayable(po, dbStore.getPayments())).toBe(0);
+  });
+
+  it('a site engineer told of a payment opens Requirements (they cannot open Payments); everyone else opens Payments', () => {
+    const po = raisePO('Issued', false);
+    receiveDirect(po, 10);
+    invoice(po, 'JSPL/E9', 708000);
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    const r = sent(() => dbStore.markPaymentPaid(payment.id, 708000, 'NEFT/RTGS', 'UTR-E9', '', false, 'Alok'));
+    const note = r.notes.find((n) => shouldDeliverNotification(n, cast.engA))!;
+    expect(notificationTab(note, 'site_engineer')).toBe('requirements');
+    expect(notificationTab(note, 'director')).toBe('payments');
+    expect(r.to).not.toContain('engB'); // another site's engineer is not told
   });
 });

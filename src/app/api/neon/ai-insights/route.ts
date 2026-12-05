@@ -125,7 +125,7 @@ export async function GET(request: Request) {
     }
 
     // E. Budget Consumption & Milestone Tracking
-    const activeSites = siteId === 'all' ? sites : sites.filter((s) => s.id === siteId);
+    const activeSites = (siteId === 'all' ? sites : sites.filter((s) => s.id === siteId)).filter((s) => s.allocated_budget > 0);
     for (const site of activeSites) {
       const budgetPct = Math.round((site.spent_amount / site.allocated_budget) * 100);
       if (budgetPct >= 65) {
@@ -153,7 +153,7 @@ export async function GET(request: Request) {
       try {
         const prompt = `You are the Executive Procurement AI Copilot for Amar Infrastructure & Logistics.
 Here is the current operational snapshot:
-- Sites: ${sites.map((s) => `${s.code} (${Math.round((s.spent_amount / s.allocated_budget) * 100)}% budget spent)`).join(', ')}
+- Sites: ${sites.filter((s) => s.allocated_budget > 0).map((s) => `${s.code} (${Math.round((s.spent_amount / s.allocated_budget) * 100)}% budget spent)`).join(', ')}
 - Open Requisitions (awaiting PO): ${openReqs.length}
 - Active POs: ${pos.filter((p) => p.status === 'Issued').length}
 - Diesel consumption logged: ${dieselLogs.reduce((acc, d) => acc + d.litres_filled, 0)} Litres
@@ -233,7 +233,7 @@ export async function POST(request: Request) {
     const context = `
 Company: Amar Infrastructure & Logistics (Amar Infra)
 Sites:
-${sites.map((s) => `- ${s.name} (${s.code}): Budget ₹${(s.allocated_budget / 10000000).toFixed(2)} Cr, Spent ₹${(s.spent_amount / 10000000).toFixed(2)} Cr (${Math.round((s.spent_amount / s.allocated_budget) * 100)}%), Incharge: ${s.incharge_name}`).join('\n')}
+${sites.map((s) => `- ${s.name} (${s.code}): ${s.allocated_budget > 0 ? `Budget ₹${(s.allocated_budget / 10000000).toFixed(2)} Cr, Spent ₹${(s.spent_amount / 10000000).toFixed(2)} Cr (${Math.round((s.spent_amount / s.allocated_budget) * 100)}%)` : 'No project budget'}, Incharge: ${s.incharge_name || 'not set'}`).join('\n')}
 
 Pending Requisitions: ${requirements.filter((r) => r.status === 'Submitted').map((r) => `${r.id} (${r.item_category} for ${r.site_name}, Priority: ${r.priority})`).join(', ') || 'None'}
 
@@ -305,8 +305,8 @@ Payments: ${payments.filter((p) => p.status === 'Pending').length} pending direc
     } else if (qLower.includes('steel') || qLower.includes('rate') || qLower.includes('price')) {
       fallbackAnswer = `TMT Steel procurement rates are currently averaging between **₹59,200 and ₹62,000 per MT** across JSPL and Jindal Steel. Recent deliveries to Rajnandgaon (RJN) achieved the lowest contracted rate (₹59,200/MT). Recommendation: leverage volume pooling across CG3 and Kodwa to negotiate at least ₹1,800/MT lower on upcoming orders.`;
     } else if (qLower.includes('budget') || qLower.includes('spent') || qLower.includes('money')) {
-      const highSpendSite = [...sites].sort((a, b) => b.spent_amount / b.allocated_budget - a.spent_amount / a.allocated_budget)[0];
-      fallbackAnswer = `Project spend is highest at **${highSpendSite.name}** at **${Math.round((highSpendSite.spent_amount / highSpendSite.allocated_budget) * 100)}%** of allocated budget (₹${(highSpendSite.spent_amount / 10000000).toFixed(2)} Cr spent). Overall company procurement budget utilization is in safe margins with healthy cash flow.`;
+      const highSpendSite = sites.filter((s) => s.allocated_budget > 0).sort((a, b) => b.spent_amount / b.allocated_budget - a.spent_amount / a.allocated_budget)[0];
+      fallbackAnswer = !highSpendSite ? 'No site has a project budget set yet.' : `Project spend is highest at **${highSpendSite.name}** at **${Math.round((highSpendSite.spent_amount / highSpendSite.allocated_budget) * 100)}%** of allocated budget (₹${(highSpendSite.spent_amount / 10000000).toFixed(2)} Cr spent). Overall company procurement budget utilization is in safe margins with healthy cash flow.`;
     } else {
       fallbackAnswer = `Executive Summary for Amar Infra: All 5 sites (${sites.map((s) => s.code).join(', ')}) are actively synchronized with Neon Postgres. We have **${requirements.filter((r) => !r.po_id).length} requisitions ready for PO**, **${payments.filter((p) => p.status === 'Pending').length} payments due**, and **₹${(sites.reduce((acc, s) => acc + s.spent_amount, 0) / 10000000).toFixed(2)} Cr** in active infrastructure commitments.`;
     }

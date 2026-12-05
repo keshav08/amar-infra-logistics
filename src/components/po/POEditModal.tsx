@@ -7,6 +7,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
+import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
+import { VehicleNumberField } from './VehicleNumberField';
 import {
   X,
   ArrowLeft,
@@ -35,6 +37,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
 
   const [deliveryDate, setDeliveryDate] = useState(po.delivery_date);
   const [remarks, setRemarks] = useState(po.remarks || '');
+  const [vehicleNumber, setVehicleNumber] = useState(po.vehicle_number || '');
+  const [triedSave, setTriedSave] = useState(false);
   const [reason, setReason] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -76,6 +80,14 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
       return;
     }
 
+    const needsVehicle = poNeedsVehicleNumber({ items });
+    const vehicleProblem = poVehicleNumberProblem({ items, vehicle_number: vehicleNumber });
+    if (vehicleProblem) {
+      setTriedSave(true);
+      setErrorMsg(vehicleProblem);
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       dbStore.editPO(
@@ -89,6 +101,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
           balance_payable: newBalancePayable,
           delivery_date: deliveryDate,
           remarks,
+          ...(needsVehicle ? { vehicle_number: vehicleNumber } : {}),
         },
         reason.trim(),
         currentUser.id,
@@ -220,6 +233,12 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
               />
             </div>
           </div>
+
+          {poNeedsVehicleNumber({ items }) && (
+            <div className="text-xs">
+              <VehicleNumberField value={vehicleNumber} onChange={setVehicleNumber} showProblem={triedSave} />
+            </div>
+          )}
 
           {/* Mandatory Reason */}
           <div>

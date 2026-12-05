@@ -26,8 +26,9 @@ import {
   labelSite,
   paidAmountOf,
   resolveMaterialCategory,
-  creditorsPosition,
 } from '@/lib/finance';
+import { creditorsForOwner } from '@/lib/creditors-view';
+import { isDieselLine } from '@/lib/diesel-po';
 import {
   Building2,
   Package,
@@ -157,8 +158,10 @@ export function OwnerDashboard({
   const allReturns = dbStore.getPurchaseReturns();
   const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns, allReturns), 0);
   const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
-  // Same function, over the same payments, as the Payments screen's total, so the two always agree
-  const totalOutstandingPayables = creditorsPosition(allPayments).total;
+  // Owed to creditors: invoiced less settled. The same function, over the same records, as the Payments screen and
+  // the Creditors tab, so the three always agree.
+  const creditors = creditorsForOwner({ pos: allPOs, invoices: dbStore.getInvoices(), payments: allPayments });
+  const totalOutstandingPayables = creditors.total;
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {
@@ -368,7 +371,7 @@ export function OwnerDashboard({
       // Calculate quantity and spend across all sites in period
       let totalQty = 0;
       let totalSpend = 0;
-      const siteSplit: Record<string, { siteName: string; siteCode: string; qty: number; spend: number }> = {};
+      const siteSplit: Record<string, { siteName: string; siteCode: string; qty: number; spend: number; vehicles?: string[] }> = {};
 
       posInPeriod.forEach((po) => {
         po.items.forEach((item) => {
@@ -387,6 +390,11 @@ export function OwnerDashboard({
             }
             siteSplit[sId].qty += item.quantity;
             siteSplit[sId].spend += item.amount;
+            // Diesel POs name the vehicle they fuel
+            if (po.vehicle_number && isDieselLine(item)) {
+              const vehicles = (siteSplit[sId].vehicles ??= []);
+              if (!vehicles.includes(po.vehicle_number)) vehicles.push(po.vehicle_number);
+            }
           }
         });
       });
@@ -857,7 +865,7 @@ export function OwnerDashboard({
                   <div className="col-span-full p-8 text-center bg-surface border border-line rounded-3xl space-y-2">
                     <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      No project sites match the current filter
+                      No sites match the current filter
                     </p>
                     <button
                       onClick={() => {
@@ -983,7 +991,7 @@ export function OwnerDashboard({
                     Register Construction Site
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-[200px]">
-                    Add a new project site or corridor for approval
+                    Add a new site for approval
                   </p>
                 </div>
               </div>
@@ -1514,18 +1522,18 @@ export function OwnerDashboard({
               <div className="bg-surface border border-line rounded-3xl overflow-hidden shadow-sm">
                 <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Split By Construction Site
+                    Split by site
                   </h3>
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-500 font-mono">
-                      {drilldownMaterialData?.siteSplit.length} Project Sites Active
+                      {drilldownMaterialData?.siteSplit.length} sites
                     </span>
                     <button
                       type="button"
                       onClick={() =>
                         downloadCsv(
                           `material-split-${drilldownMaterialData?.category || 'material'}`,
-                          ['Site Code', 'Site Name', 'Quantity', 'Unit', 'Total Spend', 'Share %'],
+                          ['Site Code', 'Site Name', 'Quantity', 'Unit', 'Total Spend', 'Share %', 'Vehicles'],
                           (drilldownMaterialData?.siteSplit || []).map((s) => [
                             s.siteCode,
                             s.siteName,
@@ -1533,6 +1541,7 @@ export function OwnerDashboard({
                             drilldownMaterialData?.unit || '',
                             s.spend,
                             `${s.sharePct}%`,
+                            (s.vehicles || []).join(' '),
                           ])
                         )
                       }
@@ -1571,7 +1580,14 @@ export function OwnerDashboard({
                               <span className="w-8 h-8 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 font-black text-xs flex items-center justify-center">
                                 {split.siteCode}
                               </span>
-                              <span>{split.siteName}</span>
+                              <span>
+                                {split.siteName}
+                                {split.vehicles && split.vehicles.length > 0 && (
+                                  <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">
+                                    Vehicles: <span className="font-mono">{split.vehicles.join(', ')}</span>
+                                  </span>
+                                )}
+                              </span>
                             </td>
                             <td className="p-3.5 font-bold text-slate-800 dark:text-slate-200">
                               {split.qty.toLocaleString()} {drilldownMaterialData?.unit}
@@ -1635,6 +1651,7 @@ export function OwnerDashboard({
           company={company}
           presetLabel={presetLabel}
           totalOutstandingPayables={totalOutstandingPayables}
+          creditors={creditors}
           isDateInRange={isDateInRange}
           onNavigateTab={onNavigateTab}
         />

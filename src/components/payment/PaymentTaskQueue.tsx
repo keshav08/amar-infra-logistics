@@ -15,7 +15,8 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
-import { creditorsPosition, outstandingAmountOf } from '@/lib/finance';
+import { outstandingAmountOf } from '@/lib/finance';
+import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -158,9 +159,15 @@ export function PaymentTaskQueue({
   // Rows shown in the ledger table also respect the global period
   const filteredPayments = ledgerPayments.filter((p) => isDateInRange(p.created_at));
 
-  // What is owed to creditors: the same function, over the same payments, as the Owner dashboard's figure, so the
-  // two agree after every receipt, invoice and payment. The ledger filters below narrow the list, not this total.
-  const creditors = creditorsPosition(allPayments);
+  // What is owed to creditors: invoiced less settled, the same function over the same records as the Owner
+  // dashboard and the Creditors tab, so all three agree after every receipt, invoice and payment. Invoices count
+  // on the POs this user can see. The ledger filters below narrow the list, not this total.
+  const creditors = creditorsVisibleTo(
+    currentUser,
+    allUsers,
+    { pos: allPOs, invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') },
+    selectedSiteId
+  );
   const totalOutstanding = creditors.total;
   const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
   const filtersActive = ledgerPayments.length !== allPayments.length;
@@ -168,7 +175,9 @@ export function PaymentTaskQueue({
     (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
     Number(selectedOwner !== 'all') +
     Number(statusFilter !== 'all');
-  const filteredOutstanding = filtersActive ? creditorsPosition(ledgerPayments).total : totalOutstanding;
+  const filteredOutstanding = filtersActive
+    ? [...new Set(ledgerPayments.map((p) => p.po_id))].reduce((sum, poId) => sum + creditors.balanceOfPO(poId), 0)
+    : totalOutstanding;
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = Array.from(new Set(allPayments.map((p) => p.vendor_name)));
@@ -740,6 +749,8 @@ export function PaymentTaskQueue({
                   const isExpanded = expandedPaymentIds.has(p.id);
                   const isPaid = p.status === 'Paid';
                   const balanceOS = outstandingAmountOf(p);
+                  // No vendor invoice yet: the vendor is not a creditor until it is uploaded
+                  const isBilled = (p.bill_amount || 0) > 0;
 
                   return (
                     <React.Fragment key={p.id}>
@@ -803,8 +814,13 @@ export function PaymentTaskQueue({
                             formatINR(balanceOS)
                           )}
                           <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">
-                            {isPaid ? 'paid' : 'to pay'}
+                            {isPaid ? 'paid' : isBilled ? 'to pay' : 'awaiting invoice'}
                           </span>
+                          {!isPaid && !isBilled && (
+                            <span className="max-md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">
+                              Awaiting invoice
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>

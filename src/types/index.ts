@@ -111,6 +111,8 @@ export interface PurchaseOrder {
   site_address: string;
   site_incharge_name: string;
   site_incharge_mobile: string;
+  /** The vehicle (gaadi) a diesel PO fuels, as CG-04-JB-8821; required when any line is diesel. */
+  vehicle_number?: string;
   vendor_id: string;
   vendor_name: string;
   vendor_gstin: string;

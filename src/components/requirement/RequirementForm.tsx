@@ -908,7 +908,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Bastar Highway Package 4"
+                  placeholder="e.g. Bastar Highway Package 4, Bhilai Factory"
                   value={newSiteName}
                   onChange={(e) => setNewSiteName(e.target.value)}
                   className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 font-semibold placeholder-slate-400"
@@ -955,7 +955,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             {materialTypeField}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Highway Stretch / Chainage / Landmark
+                Location / Landmark
               </label>
               <input
                 type="text"
@@ -1298,7 +1298,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                             type="text"
                             value={item.specs_or_description || ''}
                             onChange={(e) => handleUpdateLineItem(item.id, { specs_or_description: e.target.value })}
-                            placeholder="Chainage, pier, slab, purpose..."
+                            placeholder="Where it is used, purpose..."
                             className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-teal-500 transition-colors"
                           />
                         </td>
@@ -1593,10 +1593,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <span>What happens when you propose a new site?</span>
               </div>
               <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                New construction projects require cost-center registration and budget sign-off. Your proposal goes straight to <strong>Director Amar Agarwal&apos;s</strong> pending approvals queue.
+                A new site needs a cost centre and the Director&apos;s sign-off. Your proposal goes straight to <strong>Director Amar Agarwal&apos;s</strong> pending approvals queue.
               </p>
               <div className="pt-1.5 border-t border-amber-500/20 text-amber-800 dark:text-amber-300/90 text-xs">
-                <strong className="text-amber-700 dark:text-amber-400">🚨 Critical Site Breakdown / Emergency?</strong> If material is needed urgently before admin setup, select the nearest active corridor package, mark the requirement as <strong>Urgent 🔥</strong>, and write the specific chainage / road stretch in your description or voice note.
+                <strong className="text-amber-700 dark:text-amber-400">🚨 Critical Site Breakdown / Emergency?</strong> If material is needed urgently before admin setup, select the nearest active site, mark the requirement as <strong>Urgent 🔥</strong>, and say where the material is needed in your description or voice note.
               </div>
             </div>
 
@@ -1608,7 +1608,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Bastar Highway Package 4, Jharsuguda Bypass"
+                  placeholder="e.g. Jharsuguda Bypass, Bhilai Factory"
                   value={propSiteName}
                   onChange={(e) => setPropSiteName(e.target.value)}
                   className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 placeholder-slate-400"
@@ -1652,7 +1652,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Location / Highway Chainage / Landmark
+                  Location / Landmark
                 </label>
                 <input
                   type="text"

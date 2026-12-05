@@ -2,13 +2,7 @@
 
 import React, { useState } from 'react';
 import { formatINR, formatDate } from '@/lib/utils';
-import {
-  ageingBucket,
-  creditorsPosition,
-  oldestOpenAgeingDays,
-  outstandingAmountOf,
-  paidAmountOf,
-} from '@/lib/finance';
+import { ageingBucket, oldestOpenAgeingDays, type CreditorsLedger } from '@/lib/finance';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { PaymentRecord, PurchaseOrder, VendorMaster, CompanySettings } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
@@ -45,6 +39,8 @@ interface OwnerCreditorsTabProps {
   company: CompanySettings;
   presetLabel: string;
   totalOutstandingPayables: number;
+  /** The creditors ledger the dashboard worked out: invoiced less settled, by vendor and invoice. */
+  creditors: CreditorsLedger;
   isDateInRange: (dateStr?: string) => boolean;
   onNavigateTab: (tab: ActiveTab) => void;
 }
@@ -56,6 +52,7 @@ export function OwnerCreditorsTab({
   company,
   presetLabel,
   totalOutstandingPayables,
+  creditors,
   isDateInRange,
   onNavigateTab,
 }: OwnerCreditorsTabProps) {
@@ -65,74 +62,41 @@ export function OwnerCreditorsTab({
   const [creditorAgeingFilter, setCreditorAgeingFilter] = useState<'all' | '0-30' | '31-60' | '61+'>('all');
   const [expandedCreditorId, setExpandedCreditorId] = useState<string | null>(null);
 
-  // Worked out on every render, not memoised: the store edits payments in place, so a memo keyed on the array
-  // would keep showing a balance after it was paid.
-  const creditorRows = (() => {
-    const partyMap: Record<string, CreditorBalanceRow> = {};
+  // One row per vendor from the creditors ledger, the rule the dashboard and the Payments screen use: a vendor is
+  // owed what they have invoiced less what is settled, and only from their first invoice. Worked out on every render
+  // (the store edits records in place, so a memo would keep showing a balance after it was paid).
+  const creditorRows: CreditorBalanceRow[] = creditors.vendors.map((vendor) => {
+    const vendorObj = allVendors.find(
+      (v) => v.id === vendor.vendorKey || v.name.trim().toLowerCase() === vendor.vendorName.trim().toLowerCase()
+    );
+    const firstPO = allPOs.find((po) => po.id === vendor.bills[0]?.poId);
+    const ageingDays = oldestOpenAgeingDays(vendor.bills.map((b) => ({ date: b.date, balance: b.balance })));
+    return {
+      partyId: vendor.vendorKey,
+      partyName: vendor.vendorName,
+      gstin: vendorObj?.gstin || firstPO?.vendor_gstin || '',
+      material: vendorObj?.category || firstPO?.items[0]?.category || firstPO?.items[0]?.item_name || 'General Materials',
+      destinationSites: [...new Set(vendor.bills.map((b) => b.siteName).filter(Boolean))],
+      billedAmount: vendor.invoiced,
+      paidAmount: vendor.settled,
+      balanceOS: vendor.balance,
+      ageingDays,
+      ageingCategory: ageingBucket(ageingDays),
+      invoices: vendor.bills.map((bill) => ({
+        id: `${bill.poId}|${bill.invoiceNumber}`,
+        invoiceNumber: bill.invoiceNumber,
+        date: bill.date,
+        poNumber: bill.poNumber,
+        siteName: bill.siteName,
+        amount: bill.amount,
+        paid: bill.amount - bill.balance,
+        balance: bill.balance,
+        status: bill.balance <= 0 ? 'Paid' : bill.balance < bill.amount ? 'Partially Paid' : 'Unpaid',
+      })),
+    };
+  });
 
-    allPayments.forEach((pay) => {
-      const vId = pay.vendor_id || pay.vendor_name;
-      const vName = pay.vendor_name || 'Vendor Partner';
-      const vendorObj = allVendors.find((v) => v.id === vId || v.name === vName);
-      const gstin = vendorObj?.gstin || '22AAACI9988D1ZP';
-      const material = pay.item_name || vendorObj?.category || 'General Materials';
-      const site = pay.site_name || 'Project Site';
-
-      if (!partyMap[vName]) {
-        partyMap[vName] = {
-          partyId: vId,
-          partyName: vName,
-          gstin,
-          material,
-          destinationSites: [],
-          billedAmount: 0,
-          paidAmount: 0,
-          balanceOS: 0,
-          ageingDays: 0,
-          ageingCategory: '0-30',
-          invoices: [],
-        };
-      }
-
-      if (!partyMap[vName].destinationSites.includes(site)) {
-        partyMap[vName].destinationSites.push(site);
-      }
-
-      const billed = pay.amount_to_pay;
-      const paid = paidAmountOf(pay);
-      const balance = outstandingAmountOf(pay);
-
-      partyMap[vName].billedAmount += billed;
-      partyMap[vName].paidAmount += paid;
-      partyMap[vName].balanceOS += balance;
-
-      partyMap[vName].invoices.push({
-        id: pay.id,
-        invoiceNumber: pay.invoice_number || `INV-${pay.id.substring(0, 6)}`,
-        date: pay.bill_date || pay.created_at,
-        poNumber: pay.po_number || 'PO-2026-GEN',
-        siteName: site,
-        amount: billed,
-        paid,
-        balance,
-        status: pay.status,
-      });
-    });
-
-    // Each party ages by its oldest bill that still has a balance.
-    const now = new Date();
-    Object.values(partyMap).forEach((row) => {
-      row.ageingDays = oldestOpenAgeingDays(
-        row.invoices.map((inv) => ({ date: inv.date, balance: inv.balance })),
-        now
-      );
-      row.ageingCategory = ageingBucket(row.ageingDays);
-    });
-
-    return Object.values(partyMap);
-  })();
-
-  const ageingTotals = creditorsPosition(allPayments).buckets;
+  const ageingTotals = creditors.buckets;
 
   const filteredCreditors = (() => {
     return creditorRows.filter((row) => {

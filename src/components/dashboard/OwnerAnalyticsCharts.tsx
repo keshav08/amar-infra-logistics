@@ -64,7 +64,7 @@ export function OwnerAnalyticsCharts({
         siteId: s.id,
         name: s.code,
         spend: Number((spend / 100000).toFixed(1)),
-        budget: Number(((s.allocated_budget || 200000000) / 100000).toFixed(1)),
+        budget: Number(((s.allocated_budget || 0) / 100000).toFixed(1)), // offices, the mess and home purchases have none
       };
     });
   }, [standardSites, posInPeriod]);

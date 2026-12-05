@@ -1,5 +1,6 @@
 import type {
   GoodsReceiptNote,
+  Invoice,
   POLineItem,
   PaymentRecord,
   PurchaseOrder,
@@ -156,6 +157,173 @@ export function creditorsPosition(
     total: items.reduce((sum, item) => sum + item.balance, 0),
     buckets: bucketOutstanding(items, now),
     oldestDays: oldestOpenAgeingDays(items, now),
+  };
+}
+
+/** A PO as the creditors ledger needs it: who the vendor is, and any advance already paid to them. */
+type CreditorPO = Pick<PurchaseOrder, 'id' | 'vendor_name' | 'advance_amount_paid'> &
+  Partial<Pick<PurchaseOrder, 'vendor_id' | 'po_number' | 'site_name'>>;
+
+/** A vendor invoice as the creditors ledger needs it. */
+type CreditorInvoice = Pick<Invoice, 'po_id' | 'invoice_number' | 'amount'> &
+  Partial<Pick<Invoice, 'date' | 'created_at' | 'vendor_id' | 'vendor_name' | 'po_number' | 'site_name'>>;
+
+/** A payment task as the creditors ledger needs it: what it settled, and any bill it carries. */
+type LedgerPayment = PaymentAmounts &
+  Pick<PaymentRecord, 'po_id' | 'vendor_name'> &
+  Partial<
+    Pick<
+      PaymentRecord,
+      | 'vendor_id'
+      | 'po_number'
+      | 'site_name'
+      | 'tds_amount'
+      | 'retention_amount'
+      | 'debit_note_adjusted'
+      | 'advance_adjusted'
+      | 'bill_amount'
+      | 'bill_number'
+      | 'invoice_number'
+      | 'bill_date'
+      | 'created_at'
+    >
+  >;
+
+/** One vendor invoice and what is still owed on it. */
+export interface CreditorBill {
+  poId: string;
+  poNumber: string;
+  vendorKey: string;
+  vendorName: string;
+  siteName: string;
+  invoiceNumber: string;
+  date: string;
+  amount: number;
+  balance: number;
+}
+
+/** One vendor's position: everything they have invoiced, what is settled, and what is still owed. */
+export interface CreditorVendor {
+  vendorKey: string;
+  vendorName: string;
+  invoiced: number;
+  settled: number;
+  balance: number;
+  bills: CreditorBill[];
+}
+
+export interface CreditorsLedger {
+  total: number;
+  buckets: Record<AgeingBucket, number>;
+  oldestDays: number;
+  bills: CreditorBill[];
+  vendors: CreditorVendor[];
+  /** What is owed on one PO's invoices. */
+  balanceOfPO: (poId: string) => number;
+}
+
+const vendorKeyOf = (vendorId: string | undefined, vendorName: string) => vendorId || vendorName.trim().toLowerCase();
+
+/**
+ * What the company owes its creditors. A vendor becomes a creditor only when their invoice is uploaded, for the
+ * invoice amount: a PO or a receipt at site alone owes nothing yet. On each PO, the vendor is owed everything they
+ * have invoiced less everything settled on it: the advance paid, cash paid, TDS, retention held and debit notes
+ * for goods sent back. A second invoice adds to the first; a payment takes off what it settled. Settlement is set
+ * against the oldest invoice first, so each open invoice ages from its own date.
+ *
+ * The owner dashboard, the Payments screen and the Creditors tab all show this, so their figures always agree.
+ * A payment task that carries a bill but has no invoice record (from before invoices were kept) counts as an
+ * invoice for its bill amount.
+ */
+export function creditorsLedger({
+  pos,
+  invoices,
+  payments,
+  now = new Date(),
+}: {
+  pos: CreditorPO[];
+  invoices: CreditorInvoice[];
+  payments: LedgerPayment[];
+  now?: Date;
+}): CreditorsLedger {
+  const poById = new Map(pos.map((po) => [po.id, po]));
+  const recorded = new Set(invoices.map((inv) => `${inv.po_id}|${inv.invoice_number}`));
+  type Raw = Omit<CreditorBill, 'balance'>;
+  const billsByPO = new Map<string, Raw[]>();
+  const addBill = (bill: Raw) => billsByPO.set(bill.poId, [...(billsByPO.get(bill.poId) ?? []), bill]);
+
+  for (const inv of invoices) {
+    if (!(inv.amount > 0)) continue;
+    const po = poById.get(inv.po_id);
+    const vendorName = inv.vendor_name || po?.vendor_name || 'Vendor';
+    addBill({
+      poId: inv.po_id,
+      poNumber: inv.po_number || po?.po_number || inv.po_id,
+      vendorKey: vendorKeyOf(inv.vendor_id || po?.vendor_id, vendorName),
+      vendorName,
+      siteName: inv.site_name || po?.site_name || '',
+      invoiceNumber: inv.invoice_number,
+      date: inv.date || inv.created_at || '',
+      amount: inv.amount,
+    });
+  }
+  for (const pay of payments) {
+    const number = pay.invoice_number || pay.bill_number || '';
+    if (!(pay.bill_amount && pay.bill_amount > 0) || recorded.has(`${pay.po_id}|${number}`)) continue;
+    const po = poById.get(pay.po_id);
+    addBill({
+      poId: pay.po_id,
+      poNumber: pay.po_number || po?.po_number || pay.po_id,
+      vendorKey: vendorKeyOf(pay.vendor_id || po?.vendor_id, pay.vendor_name),
+      vendorName: pay.vendor_name,
+      siteName: pay.site_name || po?.site_name || '',
+      invoiceNumber: number,
+      date: pay.bill_date || pay.created_at || '',
+      amount: pay.bill_amount,
+    });
+  }
+
+  const bills: CreditorBill[] = [];
+  const poBalances = new Map<string, number>();
+  for (const [poId, raw] of billsByPO) {
+    const poPayments = payments.filter((p) => p.po_id === poId);
+    const po = poById.get(poId);
+    const advance = po ? po.advance_amount_paid || 0 : poPayments.reduce((sum, p) => sum + (p.advance_adjusted || 0), 0);
+    let pool =
+      advance +
+      poPayments.reduce(
+        (sum, p) => sum + paidAmountOf(p) + (p.tds_amount || 0) + (p.retention_amount || 0) + (p.debit_note_adjusted || 0),
+        0
+      );
+    let poBalance = 0;
+    for (const bill of [...raw].sort((a, b) => a.date.localeCompare(b.date))) {
+      const applied = Math.min(pool, bill.amount);
+      pool -= applied;
+      const balance = Math.round(bill.amount - applied);
+      poBalance += balance;
+      bills.push({ ...bill, balance });
+    }
+    poBalances.set(poId, poBalance);
+  }
+
+  const vendorMap = new Map<string, CreditorVendor>();
+  for (const bill of bills) {
+    const row = vendorMap.get(bill.vendorKey) ?? { vendorKey: bill.vendorKey, vendorName: bill.vendorName, invoiced: 0, settled: 0, balance: 0, bills: [] };
+    row.invoiced += bill.amount;
+    row.settled += bill.amount - bill.balance;
+    row.balance += bill.balance;
+    row.bills.push(bill);
+    vendorMap.set(bill.vendorKey, row);
+  }
+
+  const aged = bills.map((b) => ({ date: b.date, balance: b.balance }));
+  return {
+    total: bills.reduce((sum, b) => sum + b.balance, 0),
+    buckets: bucketOutstanding(aged, now),
+    oldestDays: oldestOpenAgeingDays(aged, now),
+    bills,
+    vendors: [...vendorMap.values()].sort((a, b) => b.balance - a.balance),
+    balanceOfPO: (poId) => poBalances.get(poId) ?? 0,
   };
 }
 

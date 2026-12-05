@@ -170,6 +170,7 @@ export function POList({
       `Grand Total: ${formatINR(po.grand_total)}\n` +
       `Expected Delivery: ${formatDate(po.delivery_date)}\n` +
       `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})\n` +
+      (po.vehicle_number ? `Vehicle: ${po.vehicle_number}\n` : '') +
       `Official computer-generated order by Amar Infrastructure & Logistics.`
     );
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
@@ -365,6 +366,7 @@ export function POList({
                           <span className="truncate block">
                             <span className="md:hidden">{po.site_name}{' • '}</span>
                             {po.items.map(i => i.item_name).join(', ')}
+                            {po.vehicle_number && <span className="font-mono">{' • '}{po.vehicle_number}</span>}
                           </span>
                           <span className="text-xs text-slate-400 max-md:hidden">Delivery: {formatDate(po.delivery_date)}</span>
                         </td>

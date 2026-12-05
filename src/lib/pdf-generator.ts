@@ -110,8 +110,17 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setTextColor(71, 85, 105);
   doc.text(`Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})`, 14 + colWidth + 10, y + 17);
   doc.text(`Expected Delivery: ${formatDate(po.delivery_date)}`, 14 + colWidth + 10, y + 22);
+  // A diesel PO fuels one vehicle: its number sits with the delivery details, where the pump reads it
+  const destinationY = po.vehicle_number ? y + 32 : y + 27;
+  if (po.vehicle_number) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Vehicle No.: ${po.vehicle_number}`, 14 + colWidth + 10, y + 27);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+  }
   const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address}`, colWidth - 8);
-  doc.text(siteAddressLines, 14 + colWidth + 10, y + 27);
+  doc.text(siteAddressLines, 14 + colWidth + 10, destinationY);
 
   y += 44;
 
@@ -486,7 +495,7 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(51, 65, 85);
   doc.text(`Requisition ID: ${req.id}`, 18, y + 14);
-  doc.text(`Project Site: ${req.site_name}`, 18, y + 20);
+  doc.text(`Site: ${req.site_name}`, 18, y + 20);
   doc.text(`Requested By: ${req.requested_by_name} (${req.requested_by_phone})`, 18, y + 26);
   doc.text(`Sanctioning Director: ${req.reviewed_by || 'Directorate Board'}`, 18, y + 32);
   doc.text(`Required By Date: ${formatDate(req.required_by_date)}  |  Priority: ${req.priority.toUpperCase()}`, 18, y + 38);

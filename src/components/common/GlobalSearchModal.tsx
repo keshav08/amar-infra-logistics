@@ -282,7 +282,7 @@ export function GlobalSearchModal({
                 <div className="space-y-1">
                   <div className="px-2 text-xs font-bold text-slate-400 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-purple-500" />
-                    <span>Project Sites</span>
+                    <span>Sites</span>
                   </div>
                   {results.matchedSites.map((s) => (
                     <button

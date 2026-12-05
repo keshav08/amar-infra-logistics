@@ -145,6 +145,19 @@ export function validateIndianVehicleNumber(vehicleNo: string): boolean {
   return regex.test(clean);
 }
 
+/**
+ * What is wrong with a vehicle number as typed, or null when it will do: the rule challans have always used. It is
+ * required; anything longer than a short tag must be an Indian registration (CG-04-JB-8821).
+ */
+export function vehicleNumberProblem(raw?: string | null): string | null {
+  const value = (raw ?? '').trim();
+  if (!value) return 'Enter the vehicle number.';
+  if (value.length > 4 && !validateIndianVehicleNumber(value)) {
+    return 'Enter a valid vehicle registration number (e.g. CG-04-JB-8821).';
+  }
+  return null;
+}
+
 export function formatVehicleNumber(raw: string): string {
   const clean = raw.trim().toUpperCase().replace(/[\s-]/g, '');
   if (clean.length < 5) return raw.toUpperCase();

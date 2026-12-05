@@ -316,6 +316,7 @@ export function RequirementLifecycleModal({
       `Grand Total: ${formatINR(po.grand_total)}\n` +
       `Expected Delivery: ${formatDate(po.delivery_date)}\n` +
       `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})\n` +
+      (po.vehicle_number ? `Vehicle: ${po.vehicle_number}\n` : '') +
       `Official computer-generated order by Amar Infrastructure & Logistics.`
     );
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
@@ -1145,6 +1146,11 @@ export function RequirementLifecycleModal({
                         <span className="text-xs text-slate-400 font-semibold block">Site Delivery Contact</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200 block">{linkedPO.site_incharge_name}</span>
                         <span className="font-mono text-slate-500 text-xs block">{linkedPO.site_incharge_mobile}</span>
+                        {linkedPO.vehicle_number && (
+                          <span className="text-xs text-slate-500 block mt-1">
+                            Vehicle <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{linkedPO.vehicle_number}</span>
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1838,7 +1844,7 @@ export function RequirementLifecycleModal({
                         </span>
                       </div>
                       <div className="p-2 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs text-slate-400 font-bold block">Project Site</span>
+                        <span className="text-xs text-slate-400 font-bold block">Site</span>
                         <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
                           {activeReq.site_name}
                         </span>

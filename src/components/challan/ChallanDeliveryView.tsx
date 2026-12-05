@@ -16,6 +16,7 @@ import { isInHouseStoreCategory } from '@/lib/inhouse-store';
 import { defaultChallanLines } from '@/lib/finance';
 import {
   validateIndianVehicleNumber,
+  vehicleNumberProblem,
   formatVehicleNumber,
   formatDate,
   todayDateKey,
@@ -232,13 +233,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       return;
     }
 
-    if (!vehicleNumber.trim()) {
-      setErrorMsg('Please enter Vehicle Number.');
-      return;
-    }
-
-    if (vehicleNumber.trim().length > 4 && !validateIndianVehicleNumber(vehicleNumber)) {
-      setErrorMsg('Please enter a valid vehicle registration number (e.g. CG-04-JB-8821).');
+    const vehicleProblem = vehicleNumberProblem(vehicleNumber);
+    if (vehicleProblem) {
+      setErrorMsg(vehicleProblem);
       return;
     }
 
@@ -303,7 +300,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
         site_from_id: 'shop-vendor',
         site_from_name: siteFrom.trim(),
         site_to_id: effectiveSiteToId,
-        site_to_name: targetSite ? targetSite.name : linkedRequirement?.site_name || activePO?.site_name || 'Project Site',
+        site_to_name: targetSite ? targetSite.name : linkedRequirement?.site_name || activePO?.site_name || 'Site',
         date: deliveryDate || todayDateKey(),
         vehicle_number: formatVehicleNumber(vehicleNumber),
         actual_qty: dispatchedSum,
@@ -530,6 +527,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 <span className="text-slate-500 dark:text-slate-400 block text-xs truncate">
                   Vendor: {activePO.vendor_name} • Due: {formatDate(activePO.delivery_date)}
                 </span>
+                {activePO.vehicle_number && (
+                  <span className="text-slate-600 dark:text-slate-300 block text-xs">
+                    Diesel for vehicle <span className="font-mono font-bold">{activePO.vehicle_number}</span>
+                  </span>
+                )}
               </div>
 
               <div>

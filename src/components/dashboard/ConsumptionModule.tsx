@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { dieselByVehicle } from '@/lib/diesel-po';
 import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
@@ -28,6 +29,9 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
   const sites = dbStore.getSites();
   const stockLedger = dbStore.getStockLedger(selectedSiteId);
   const dieselLogs = dbStore.getDieselLogs(selectedSiteId);
+  const dieselVehicles = dieselByVehicle(
+    dbStore.getPOs().filter((po) => !selectedSiteId || selectedSiteId === 'all' || po.site_id === selectedSiteId)
+  );
 
   // Tab switcher inside consumption module
   const [activeSubTab, setActiveSubTab] = useState<'stock' | 'wastage' | 'diesel' | 'budget'>('stock');
@@ -525,6 +529,31 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
               </tbody>
             </table>
           </div>
+
+          {/* Diesel bought on POs, by the vehicle each was raised for */}
+          <div className="pt-3 border-t border-slate-800 space-y-2">
+            <h4 className="text-xs font-bold text-slate-200">Diesel ordered on POs, by vehicle</h4>
+            {dieselVehicles.length === 0 ? (
+              <p className="text-xs text-slate-400">No diesel PO names a vehicle yet.</p>
+            ) : (
+              <ul className="divide-y divide-slate-800 text-xs">
+                {dieselVehicles.map((row) => (
+                  <li key={row.vehicle} className="py-2 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-100 block">{row.vehicle}</span>
+                      <span className="text-slate-400 block truncate">
+                        {row.poNumbers.join(', ')} • {row.siteNames.join(', ')}
+                      </span>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-bold text-amber-400 block">{row.litres.toLocaleString('en-IN')} L</span>
+                      <span className="text-slate-400">{formatINR(row.amount, true)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       )}
 
@@ -615,7 +644,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           </div>
 
           <div className="space-y-3.5">
-            {sites.map((site) => {
+            {sites.filter((site) => site.allocated_budget > 0).map((site) => {
               const pct = Math.min(100, Math.round((site.spent_amount / site.allocated_budget) * 100));
               const remaining = site.allocated_budget - site.spent_amount;
 

@@ -158,7 +158,8 @@ describe('one purchase, requirement to payment', () => {
     expect(sent(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['alok', 'yogesh']);
 
     const paid = sent(() => dbStore.markPaymentPaid(payment.id, payment.amount_to_pay, 'NEFT/RTGS', 'UTR-9', '', false, 'Alok Khandelwal'));
-    expect(paid.to).toEqual(['alok', 'karan', 'yogesh']);
+    // Money sent: the Director, the purchase team and the site that asked for it
+    expect(paid.to).toEqual(['alok', 'karan', 'ramesh', 'yogesh']);
     expect(paid.notes[0].title).toBe(`Payment made: ${po.po_number}`);
   });
 

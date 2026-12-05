@@ -22,6 +22,17 @@ const SLOT_KEYS: (keyof GRNAttachments)[] = [
 ];
 
 /** Only the Site Engineer (and the Director) receive goods at site. */
+/** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
+function DieselVehicleNote({ poId }: { poId?: string }) {
+  const vehicle = poId ? dbStore.getPOs().find((p) => p.id === poId)?.vehicle_number : undefined;
+  if (!vehicle) return null;
+  return (
+    <span className="text-xs text-slate-600 dark:text-slate-300 block">
+      Diesel for vehicle <span className="font-mono font-bold">{vehicle}</span>
+    </span>
+  );
+}
+
 function canReceiveAtSite(role: string): boolean {
   return role === 'site_engineer' || role === 'director';
 }
@@ -202,6 +213,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {challan.po_number} • {challan.vendor_name} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
           </p>
+          <DieselVehicleNote poId={challan.po_id} />
         </div>
         <button type="button" onClick={onCancel} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white" aria-label="Close">
           <X className="w-4 h-4" />
@@ -399,6 +411,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {po.vendor_name} • {po.site_name} • No challan for this PO
           </p>
+          <DieselVehicleNote poId={po.id} />
         </div>
         <button type="button" onClick={onCancel} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white" aria-label="Close">
           <X className="w-4 h-4" />
@@ -563,6 +576,7 @@ export function ChallanReceiveView() {
                       <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs block">{po.po_number}</span>
                       <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{po.vendor_name}</span>
                       <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{po.site_name}</span>
+                      <DieselVehicleNote poId={po.id} />
                     </div>
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 shrink-0">
                       {po.status === 'Partially Received' ? 'Part received' : 'Ordered'}
@@ -631,6 +645,7 @@ export function ChallanReceiveView() {
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                     {challan.site_to_name} • {challan.vehicle_number} • {formatDate(challan.date)}
                   </span>
+                  <DieselVehicleNote poId={challan.po_id} />
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 shrink-0">
                   In Transit

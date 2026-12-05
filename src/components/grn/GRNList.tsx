@@ -277,6 +277,9 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                           <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate max-md:text-sm">{grn.item_name}</span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                             {grn.site_name}
+                            {linkedPO?.vehicle_number && (
+                              <span title="Vehicle the diesel is for"> • <span className="font-mono">{linkedPO.vehicle_number}</span></span>
+                            )}
                             <span className="md:hidden"> • {formatDate(grn.created_at)}</span>
                           </span>
                         </td>
