@@ -29,7 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { INITIAL_SITES } from '@/lib/seed-data';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
-import { isCommittedPO } from '@/lib/finance';
+import { billRefOf, isCommittedPO } from '@/lib/finance';
 import { creditorsForOwner } from '@/lib/creditors-view';
 import { dieselByVehicle, isDieselLine, poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { vehicleNumberProblem } from '@/lib/utils';
@@ -165,6 +165,10 @@ describe('four new sites that are not road projects', () => {
       dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
     ).toThrow(/not assigned to this site/);
     dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: homeEngineer.id, receivedByName: homeEngineer.name });
+    // Before the vendor's invoice the task carries no invoice number, not a made-up one
+    const unbilled = dbStore.getPayments('all').find((p) => p.po_id === home.id)!;
+    expect(unbilled.bill_number).toBe('');
+    expect(billRefOf(unbilled)).toBeNull();
     dbStore.addInvoice(
       { invoice_number: 'HOME/1', po_id: home.id, po_number: home.po_number, site_id: home.site_id, site_name: home.site_name, vendor_id: home.vendor_id, vendor_name: home.vendor_name, date: '2026-12-06', amount: 18000, status: 'Payment Ready', files: [], uploaded_by_id: 'user-purchaser', uploaded_by_name: 'Alok' },
       'Alok',
@@ -172,6 +176,7 @@ describe('four new sites that are not road projects', () => {
     );
     const owedAfter = creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') }).total;
     expect(owedAfter - owedBefore).toBe(18000);
+    expect(billRefOf(dbStore.getPayments('all').find((p) => p.po_id === home.id)!)).toBe('HOME/1');
     expect(factory.status).toBe('Issued');
   });
 

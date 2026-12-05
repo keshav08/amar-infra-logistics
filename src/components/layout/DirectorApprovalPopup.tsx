@@ -9,6 +9,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDateTime } from '@/lib/utils';
+import { billRefOf } from '@/lib/finance';
 import {
   Check,
   X,
@@ -404,7 +405,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                   </div>
                   <div>
                     <span className="text-slate-500 block text-xs">Bill Ref:</span>
-                    <span className="font-semibold">{pay.bill_number}</span>
+                    <span className="font-semibold">{billRefOf(pay) ?? 'No invoice yet'}</span>
                   </div>
                   <div>
                     <span className="text-slate-500 block text-xs">3-Way Match:</span>

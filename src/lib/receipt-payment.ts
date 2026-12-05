@@ -65,7 +65,7 @@ export function buildReceiptPayment({ id, po, grn, paymentsOfPO, invoicesOfPO, r
     advance_adjusted: advanceApplied,
     net_payable: netPayable,
     grn_quantity_verified: grn.qty_received,
-    bill_number: invoice?.invoice_number ?? `INV-${grn.vehicle_number.replace(/[^a-zA-Z0-9]/g, '')}`,
+    bill_number: invoice?.invoice_number ?? '', // filled in when the vendor's invoice is uploaded
     bill_amount: invoice?.amount ?? 0,
     bill_photo_url: grn.attachments.bill,
     three_way_match: match,

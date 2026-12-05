@@ -374,9 +374,11 @@ try {
   const payId = pay?.payload.id;
   const lotValue = pay?.payload.amount_to_pay ?? 0;
   const afterGrn = await creditors();
-  const awaitingInvoice = await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.innerText.toLowerCase().includes('awaiting invoice') ?? false`);
+  const unbilledRow = await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.innerText ?? ''`);
+  // No vendor invoice yet: no made-up invoice number, and no Release Pay until the bill is in
+  const awaitingInvoice = /awaiting invoice/i.test(unbilledRow) && /no invoice yet/i.test(unbilledRow) && !/release pay/i.test(unbilledRow) && !/\bINV-/.test(unbilledRow);
   check('after the receipt, both screens show the same amount owed, and the lot waits for its invoice on Payments',
-    afterGrn.dashboard === afterGrn.payments && lotValue > 0 && awaitingInvoice, JSON.stringify({ ...afterGrn, lotValue, awaitingInvoice }));
+    afterGrn.dashboard === afterGrn.payments && lotValue > 0 && awaitingInvoice, JSON.stringify({ ...afterGrn, lotValue, awaitingInvoice, row: unbilledRow.replace(/\s+/g, ' ').slice(0, 160) }));
 
   const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');

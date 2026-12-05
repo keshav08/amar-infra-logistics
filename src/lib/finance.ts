@@ -122,6 +122,14 @@ export function paidAmountOf(payment: PaymentAmounts): number {
 }
 
 /**
+ * The vendor's invoice number on a payment task, or null while no invoice is in. Tasks made at receipt before the
+ * bill arrived once carried a made-up "INV-<vehicle>" number; this hides it until the real invoice is attached.
+ */
+export function billRefOf(payment: Partial<Pick<PaymentRecord, 'bill_number' | 'bill_amount'>>): string | null {
+  return (payment.bill_amount || 0) > 0 && payment.bill_number ? payment.bill_number : null;
+}
+
+/**
  * Amount still owed on a payment task; Pending, Approved and Partially Paid bills are all open.
  *
  * This is the one definition of "owed": the billed amount less the advance adjusted (`amount_to_pay`), less cash

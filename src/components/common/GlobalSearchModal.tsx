@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
+import { billRefOf } from '@/lib/finance';
 import { ActiveTab } from '@/components/layout/BottomNav';
 import {
   Search,
@@ -266,7 +267,7 @@ export function GlobalSearchModal({
                     >
                       <div className="min-w-0">
                         <div className="font-bold truncate">
-                          {p.vendor_name} • {p.bill_number}
+                          {p.vendor_name} • {billRefOf(p) ?? 'No invoice yet'}
                         </div>
                         <div className="text-xs text-slate-500 truncate">
                           {p.po_number} • {formatINR(p.net_payable)} • {p.status}

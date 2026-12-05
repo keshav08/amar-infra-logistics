@@ -189,6 +189,27 @@ describe('totalOutstanding: one figure for the Owner dashboard and the Payments 
   });
 });
 
+describe('payment tasks before the invoice and with nothing due', () => {
+  it('shows an invoice number only once the invoice is in', () => {
+    expect(billRefOf({ bill_number: 'JSPL/1', bill_amount: 100000 })).toBe('JSPL/1');
+    // Older tasks were given "INV-<vehicle>" at receipt: hidden until a real bill arrives
+    expect(billRefOf({ bill_number: 'INV-CG04JB8821', bill_amount: 0 })).toBeNull();
+    expect(billRefOf({ bill_number: '', bill_amount: 0 })).toBeNull();
+  });
+
+  it('offers Release Pay only on a billed task with something to pay', async () => {
+    const fs = await import('node:fs');
+    const queue = fs.readFileSync(`${process.cwd()}/src/components/payment/PaymentTaskQueue.tsx`, 'utf8');
+    const action = queue.slice(queue.indexOf('balanceOS <= 0 ?'), queue.indexOf('<span>Release Pay</span>'));
+    expect(action).toMatch(/Nothing due/);
+    expect(action).toMatch(/!isBilled \?/);
+    expect(action).toMatch(/<span>Checklist<\/span>/);
+    expect(queue).not.toMatch(/\{p\.bill_number\}/);
+    const i18n = fs.readFileSync(`${process.cwd()}/src/lib/i18n.ts`, 'utf8');
+    expect(i18n).not.toMatch(/Construction Sites Overview/);
+  });
+});
+
 describe('resolveMaterialCategory', () => {
   it('maps both spellings of bitumen to one category', () => {
     expect(resolveMaterialCategory({ category: 'Bitumen', item_name: 'VG-30' })).toBe('Bitumen');
@@ -372,7 +393,7 @@ describe('fuelEfficiency', () => {
   });
 });
 
-import { isCommittedPO } from '@/lib/finance';
+import { billRefOf, isCommittedPO } from '@/lib/finance';
 
 describe('isCommittedPO', () => {
   it('counts issued and received POs as committed spend', () => {

@@ -8,6 +8,7 @@ import {
   CompanySettings,
 } from '@/types';
 import { formatDate, formatDateTime } from './utils';
+import { billRefOf } from './finance';
 
 function formatPdfINR(amount: number | undefined | null): string {
   const num = Number(amount || 0);
@@ -326,7 +327,7 @@ export function generatePaymentAdvicePDF(
   doc.setTextColor(71, 85, 105);
   doc.text(`Vendor / Payee: ${payment.vendor_name}`, 18, y + 16);
   doc.text(`PO Reference: ${payment.po_number || 'N/A'}`, 18, y + 22);
-  doc.text(`Bill / Invoice Ref: ${payment.bill_number || 'Direct Entry'}`, 18, y + 28);
+  doc.text(`Bill / Invoice Ref: ${billRefOf(payment) ?? 'No invoice yet'}`, 18, y + 28);
   doc.text(`Site Destination: ${payment.site_name}`, 18, y + 34);
   doc.text(`Payment Mode: ${payment.payment_mode || 'NEFT/RTGS'}`, 18, y + 40);
 
