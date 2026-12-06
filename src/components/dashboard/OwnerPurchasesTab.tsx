@@ -18,6 +18,8 @@ import type { ActiveTab } from '../layout/BottomNav';
 import type { SiteRequirement } from '@/types';
 import { Download, Search, ChevronRight } from 'lucide-react';
 
+const PurchaseTrailModal = dynamic(() => import('./PurchaseTrailModal').then((m) => m.PurchaseTrailModal), { ssr: false });
+
 const RequirementLifecycleModal = dynamic(
   () => import('@/components/requirement/RequirementLifecycleModal').then((m) => m.RequirementLifecycleModal),
   { ssr: false }
@@ -42,8 +44,9 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const [groupBy, setGroupBy] = useState<GroupBy>('all');
   const [shown, setShown] = useState(PAGE);
   const [trailFor, setTrailFor] = useState<SiteRequirement | null>(null);
+  const [openRowId, setOpenRowId] = useState<string | null>(null);
 
-  const allRows = buildPurchaseRows({
+  const data = {
     requirements: dbStore.getRequirements(),
     pos: dbStore.getPOs(),
     challans: dbStore.getChallans(),
@@ -51,7 +54,11 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     invoices: dbStore.getInvoices(),
     payments: dbStore.getPayments(),
     returns: dbStore.getPurchaseReturns(),
-  }).filter((row) => isDateInRange(row.raisedAt));
+  };
+  const everyRow = buildPurchaseRows(data);
+  const allRows = everyRow.filter((row) => isDateInRange(row.raisedAt));
+  // Read from the current records on every render, so the trail stays live while it is open
+  const openRow = openRowId ? everyRow.find((r) => r.id === openRowId) : undefined;
 
   const siteOptions = Array.from(new Map(allRows.map((r) => [r.siteId, r.siteName])).entries()).sort((a, b) =>
     a[1].localeCompare(b[1])
@@ -64,11 +71,8 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const groups = groupBy === 'all' ? null : groupPurchaseRows(rows, groupBy);
   const isFiltered = siteId !== 'all' || material !== 'all' || stage !== 'all' || search.trim() !== '';
 
-  const openTrail = (row: PurchaseRow) => {
-    if (row.requirement) setTrailFor(row.requirement);
-    else if (onNavigateToPO) onNavigateToPO(row.pos[0].id);
-    else onNavigateTab('pos');
-  };
+  // Every purchase opens its trail, a requirement's or an in-house store PO's alike
+  const openTrail = (row: PurchaseRow) => setOpenRowId(row.id);
 
   const exportCsv = () =>
     downloadCsv(
@@ -235,6 +239,22 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
             </button>
           )}
         </div>
+      )}
+
+      {openRow && (
+        <PurchaseTrailModal
+          row={openRow}
+          data={data}
+          onClose={() => setOpenRowId(null)}
+          onOpenLifecycle={
+            openRow.requirement
+              ? () => {
+                  setOpenRowId(null);
+                  setTrailFor(openRow.requirement!);
+                }
+              : undefined
+          }
+        />
       )}
 
       {trailFor && (

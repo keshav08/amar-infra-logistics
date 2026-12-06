@@ -21,8 +21,8 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import { buildPurchaseRows, filterPurchaseRows, groupPurchaseRows, totalsOf } from '@/lib/purchase-trail';
-import { createTwoLinePO, dispatch, receiveAll } from './helpers/lifecycle-fixtures';
+import { buildPurchaseRows, filterPurchaseRows, groupPurchaseRows, purchaseTimeline, totalsOf } from '@/lib/purchase-trail';
+import { REQUIRED_PHOTOS, createTwoLinePO, dispatch, receiveAll } from './helpers/lifecycle-fixtures';
 
 const allData = () => ({
   requirements: dbStore.getRequirements(),
@@ -31,6 +31,7 @@ const allData = () => ({
   grns: dbStore.getGRNs(),
   invoices: dbStore.getInvoices(),
   payments: dbStore.getPayments(),
+  returns: dbStore.getPurchaseReturns(),
 });
 const ALL = { siteId: 'all', material: 'all', stage: 'all', search: '' };
 
@@ -86,5 +87,65 @@ describe("the Owner's list of purchases", () => {
     }
     const bySite = groupPurchaseRows(rows, 'site');
     expect(bySite.every((g) => g.rows.every((r) => r.siteId === g.key))).toBe(true);
+  });
+});
+
+describe('the trail of one purchase', () => {
+  it('shows every step of every PO raised for the requirement, oldest first, with who did it', () => {
+    const po = createTwoLinePO();
+    receiveAll(dispatch(po, [{ lineId: 'steel', qty: 10 }]));
+    // A second PO for the same requirement, delivered straight to site without a challan
+    const second = dbStore.createPO({ ...po, po_number: undefined as never, items: [po.items[1]], grand_total: 472000, challan_required: false, created_by_name: 'Alok' } as never);
+    dbStore.receivePODirect(second.id, {
+      lines: [{ line_id: 'cement', qty_received: 1000 }],
+      attachments: REQUIRED_PHOTOS,
+      receivedById: 'user-se-1',
+      receivedByName: 'Raju Goyal',
+    });
+    dbStore.addInvoice(
+      { invoice_number: 'JSPL/9', po_id: po.id, po_number: po.po_number, site_id: po.site_id, site_name: po.site_name, vendor_id: po.vendor_id, vendor_name: po.vendor_name, date: '2026-12-06', amount: 708000, status: 'Payment Ready', uploaded_by_id: 'user-pur-1', uploaded_by_name: 'Alok' } as never,
+      'Alok',
+      'purchaser'
+    );
+    const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
+    dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-TRAIL', '', false, 'Alok');
+
+    const row = buildPurchaseRows(allData()).find((r) => r.id === po.requirement_id)!;
+    expect(row.pos).toHaveLength(2);
+    const trail = purchaseTimeline(row, allData());
+    const steps = trail.map((e) => `${e.title}${e.by ? ` by ${e.by}` : ''}`);
+    expect(steps).toEqual(
+      expect.arrayContaining([
+        'Requirement raised by Raju Goyal',
+        'Requirement approved by Yogesh Sir',
+        'PO raised by Purchaser',
+        'PO raised by Alok',
+        'Challan dispatched by Purchaser',
+        'Received at site by Raju Goyal',
+        'Vendor invoice uploaded by Alok',
+        'Payment approved by Karan',
+        'Paid in full by Alok',
+      ])
+    );
+    // The PO received without a challan shows its receipt too
+    const receipts = trail.filter((e) => e.step === 'grn');
+    expect(receipts.some((e) => /without a challan/.test(e.detail))).toBe(true);
+    expect(receipts.some((e) => /against challan/.test(e.detail))).toBe(true);
+    expect(trail.find((e) => e.title === 'Paid in full')?.detail).toMatch(/UTR-TRAIL/);
+    // In order: the request comes first and the payment last
+    expect(trail[0].step).toBe('requirement');
+    expect(trail[trail.length - 1].title).toBe('Paid in full');
+    expect([...trail].sort((a, b) => a.at.localeCompare(b.at))).toEqual(trail);
+  });
+
+  it('a purchase raised without a requirement starts at its PO', () => {
+    const template = createTwoLinePO();
+    const po = dbStore.createPO({ ...template, requirement_id: undefined, po_number: undefined, is_inhouse_store: true, created_by_name: 'Store' } as never);
+    const row = buildPurchaseRows(allData()).find((r) => r.id === po.id)!;
+    const trail = purchaseTimeline(row, allData());
+    expect(trail[0].step).toBe('po');
+    expect(trail[0].by).toBe('Store');
+    expect(trail.some((e) => e.step === 'requirement')).toBe(false);
   });
 });

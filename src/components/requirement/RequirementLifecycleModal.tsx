@@ -174,20 +174,33 @@ export function RequirementLifecycleModal({
     ? allPayments.filter((p) => p.po_id === linkedPO.id)
     : [];
 
-  // Calculate lot quantities across challans
+  // What arrived is what the site received (GRNs), with or without a challan; challans only say what was sent
+  const linkedGRNs = linkedPO ? dbStore.getGRNs().filter((g) => g.po_id === linkedPO.id) : [];
+  const directGRNs = linkedGRNs.filter((g) => !g.challan_id);
   let totalOrdered = 0;
   let totalReceived = 0;
   if (linkedPO) {
     linkedPO.items.forEach((it) => {
       totalOrdered += it.quantity;
     });
-    linkedChallans.forEach((c) => {
-      c.lines.forEach((l) => {
-        totalReceived += l.qty_sent_site;
-      });
+    linkedGRNs.forEach((g) => {
+      totalReceived += g.qty_received;
     });
   }
   const pendingQty = Math.max(0, totalOrdered - totalReceived);
+  // The PO's own unit (MT, Bags, kg, litres...); "units" when its lines differ
+  const poUnits = Array.from(new Set((linkedPO?.items ?? []).map((it) => it.unit).filter(Boolean)));
+  const unitLabel = poUnits.length === 1 ? poUnits[0] : 'units';
+  const qty = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} ${unitLabel}`;
+  // The bill against the receipt, as the payment tasks' 3-way match found it
+  const billedPayments = linkedPayments.filter((p) => (p.bill_amount || 0) > 0);
+  const matchLabel =
+    billedPayments.length === 0
+      ? 'Not checked yet: no bill'
+      : billedPayments.every((p) => p.three_way_match?.is_matched)
+        ? 'Bill matches the goods received'
+        : `Bill differs from the goods received by ${Math.max(...billedPayments.map((p) => Math.abs(p.three_way_match?.variance_percentage || 0))).toFixed(1)}%`;
+  const matchOk = billedPayments.length > 0 && billedPayments.every((p) => p.three_way_match?.is_matched);
 
   // Determine stage status (Purchase Head / Director approval required before PO)
   const isApproved = activeReq.status === 'Approved';
@@ -195,7 +208,7 @@ export function RequirementLifecycleModal({
   const isSubmitted = activeReq.status === 'Submitted';
 
   const hasPO = Boolean(linkedPO);
-  const hasChallan = linkedChallans.length > 0;
+  const hasChallan = linkedChallans.length > 0 || linkedGRNs.length > 0; // something has been sent or received
   const isFullyDelivered = hasPO && totalReceived >= totalOrdered && totalOrdered > 0;
 
   const hasInvoice = linkedInvoices.length > 0;
@@ -263,7 +276,7 @@ export function RequirementLifecycleModal({
       badge: isFullyDelivered
         ? 'Fulfilled'
         : hasChallan
-        ? `${totalReceived.toFixed(1)} MT Sent (${pendingQty.toFixed(1)} O/S)`
+        ? `${qty(totalReceived)} received (${qty(pendingQty)} to come)`
         : hasPO
         ? 'Awaiting Dispatch'
         : 'Pending PO',
@@ -1270,7 +1283,7 @@ export function RequirementLifecycleModal({
 
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-400">
-                  {linkedChallans.length} Delivery Lot(s)
+                  {linkedChallans.length + directGRNs.length} Delivery Lot(s)
                 </span>
                 <button
                   type="button"
@@ -1286,7 +1299,7 @@ export function RequirementLifecycleModal({
                 <div className="flex justify-between items-center font-bold">
                   <span>Fulfillment Progress</span>
                   <span className={pendingQty > 0 ? 'text-amber-500' : 'text-emerald-500'}>
-                    {totalReceived.toFixed(1)} MT / {totalOrdered.toFixed(1)} MT ({pendingQty.toFixed(1)} MT Outstanding)
+                    {qty(totalReceived)} of {qty(totalOrdered)} received ({qty(pendingQty)} to come)
                   </span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -1329,7 +1342,7 @@ export function RequirementLifecycleModal({
                           <span className="text-slate-600 dark:text-slate-400">
                             Delivered Quantity:{' '}
                             <strong className="text-teal-600 dark:text-teal-400 font-mono font-bold">
-                              {chal.actual_qty} MT
+                              {qty(chal.actual_qty)}
                             </strong>
                           </span>
                           <div className="flex items-center gap-2">
@@ -1359,8 +1372,29 @@ export function RequirementLifecycleModal({
                       </div>
                     ))}
                   </div>
-                ) : (
+                ) : directGRNs.length === 0 ? (
                   <p className="text-xs text-slate-500 italic">No delivery challans recorded yet.</p>
+                ) : null}
+
+                {directGRNs.length > 0 && (
+                  <ul className="space-y-2" aria-label="Received without a challan">
+                    {directGRNs.map((grn) => (
+                      <li
+                        key={grn.id}
+                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2"
+                      >
+                        <span>
+                          <strong className="font-mono text-teal-600 dark:text-teal-400">
+                            {grn.qty_received} {grn.unit} {grn.item_name}
+                          </strong>{' '}
+                          received without a challan
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {formatDateTime(grn.created_at)} by {grn.received_by_name}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
 
                 {/* Action Bar for Stage 4 */}
@@ -1455,21 +1489,21 @@ export function RequirementLifecycleModal({
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800 text-xs font-bold">
                     <span>Automated 3-Way Reconciliation Verification</span>
-                    <span className="text-emerald-500 flex items-center gap-1 font-mono">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> 0.00 MT Variance Verified
+                    <span className={`flex items-center gap-1 ${matchOk ? 'text-emerald-500' : 'text-amber-600 dark:text-amber-400'}`}>
+                      {matchOk && <CheckCircle2 className="w-3.5 h-3.5" />} {matchLabel}
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs">
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                       <span className="text-xs text-slate-400 block font-semibold">1. Purchase Order</span>
                       <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                        {totalOrdered.toFixed(1)} MT @ PO Rates
+                        {qty(totalOrdered)} at PO rates
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                       <span className="text-xs text-slate-400 block font-semibold">2. Gate Weighbridge</span>
                       <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
-                        {totalReceived.toFixed(1)} MT Net Received
+                        {qty(totalReceived)} received
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">

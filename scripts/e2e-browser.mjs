@@ -484,6 +484,18 @@ try {
   const holdsNameless = (await head2.store('siteprocure_payments')).some((p) => !p.vendor_name);
   check('the Payments tab shows even when a payment has no vendor name', shownRows > 0 && pageErrors.length === errorsBefore,
     `${shownRows} rows, a payment with no vendor name on the phone: ${holdsNameless}, new page errors: ${JSON.stringify(pageErrors.slice(errorsBefore))}`);
+
+  // The Director opens this purchase from "All purchases" and sees every step, with who did it
+  await owner.go('/'); await sleep(2500);
+  await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim().startsWith('All'))?.click(); true`);
+  await sleep(1000);
+  const rowOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('li > button')].find((e) => e.offsetParent && e.textContent.includes(${JSON.stringify(poNumber)})); b?.click(); return !!b; })()`);
+  await sleep(1200);
+  const trailText = await owner.ev(`document.querySelector('[aria-labelledby="purchase-trail-title"]')?.innerText ?? ''`);
+  await owner.shot('16-purchase-trail');
+  check('the Director opens a purchase and sees its whole trail, with who did each step',
+    rowOpened && ['Requirement raised', 'PO raised', 'Received at site', 'without a challan', 'Vendor invoice uploaded', 'Paid in full'].every((t) => trailText.includes(t)),
+    trailText.replace(/\s+/g, ' ').slice(0, 400));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

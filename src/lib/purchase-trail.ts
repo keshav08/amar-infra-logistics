@@ -2,6 +2,7 @@ import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, 
 import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
+import { formatDate } from './utils';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -189,4 +190,149 @@ export function filterPurchaseRows(rows: PurchaseRow[], filter: PurchaseFilter):
       .toLowerCase();
     return haystack.includes(query);
   });
+}
+
+/** The step of a purchase an event belongs to, in the order a purchase moves through them. */
+export type TrailStep = 'requirement' | 'approval' | 'po' | 'challan' | 'grn' | 'return' | 'invoice' | 'payment';
+
+/** One thing that happened to a purchase: what, when, who did it, and on which record. */
+export interface TrailEvent {
+  step: TrailStep;
+  title: string;
+  /** When it happened: an ISO time, or a YYYY-MM-DD date where only the day is known. */
+  at: string;
+  by?: string;
+  detail: string;
+  /** The record's own number (PO, challan, GRN, invoice or payment), to find it elsewhere in the app. */
+  ref?: string;
+  /** A step that went wrong (a requirement or challan refused). */
+  failed?: boolean;
+}
+
+const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+/**
+ * Everything that happened to one purchase, oldest first, each with who did it and when: the requirement and its
+ * approval, then for every PO raised for it, the PO and its approval, challans, receipts at site, goods sent back,
+ * the vendor's invoices and the payments. A PO raised without a requirement (an in-house store purchase) starts at
+ * the PO.
+ */
+export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, data: PurchaseData): TrailEvent[] {
+  const events: TrailEvent[] = [];
+  const req = row.requirement;
+  if (req) {
+    const dated = requirementDateOf(req);
+    const entered = req.created_at?.slice(0, 10);
+    events.push({
+      step: 'requirement',
+      title: 'Requirement raised',
+      at: dated,
+      by: req.requested_by_name,
+      detail: `${req.item_category || 'Material'} for ${req.site_name}, needed by ${formatDate(req.required_by_date)}${
+        entered && entered !== dated ? `. Entered on ${formatDate(entered)}` : ''
+      }`,
+      ref: req.id,
+    });
+    if (req.reviewed_at && req.status !== 'Submitted' && req.status !== 'Draft') {
+      const refused = req.status === 'Rejected';
+      events.push({
+        step: 'approval',
+        title: refused ? 'Requirement rejected' : req.status === 'Query' ? 'Query raised on the requirement' : 'Requirement approved',
+        at: req.reviewed_at,
+        by: req.reviewed_by,
+        detail: req.approval_comment || '',
+        failed: refused,
+      });
+    }
+  }
+
+  for (const po of row.pos) {
+    events.push({
+      step: 'po',
+      title: po.status === 'Pending Approval' ? 'PO raised, waiting for approval' : 'PO raised',
+      at: po.created_at,
+      by: po.created_by_name,
+      detail: `${po.vendor_name}, ${rupees(po.grand_total)}${po.vehicle_number ? `, vehicle ${po.vehicle_number}` : ''}${
+        po.challan_required === false ? ', no challan' : ''
+      }`,
+      ref: po.po_number,
+    });
+    if (po.approved_at && po.approved_by_name) {
+      events.push({ step: 'po', title: 'PO approved', at: po.approved_at, by: po.approved_by_name, detail: po.po_number, ref: po.po_number });
+    }
+    for (const challan of data.challans.filter((c) => c.po_id === po.id)) {
+      const qty = challan.lines.map((l) => `${l.qty_sent_site} ${l.item_name}`).join(', ');
+      events.push({
+        step: 'challan',
+        title: 'Challan dispatched',
+        at: challan.created_at,
+        by: challan.created_by_name,
+        detail: `${qty} on vehicle ${challan.vehicle_number}`,
+        ref: challan.challan_number,
+      });
+      if (challan.status === 'Rejected' && challan.rejected_at) {
+        events.push({
+          step: 'challan',
+          title: 'Challan refused at site',
+          at: challan.rejected_at,
+          by: challan.received_by_name,
+          detail: challan.rejection_reason || '',
+          ref: challan.challan_number,
+          failed: true,
+        });
+      }
+    }
+    for (const grn of data.grns.filter((g) => g.po_id === po.id)) {
+      const challan = grn.challan_id ? data.challans.find((c) => c.id === grn.challan_id) : undefined;
+      events.push({
+        step: 'grn',
+        title: 'Received at site',
+        at: grn.created_at,
+        by: grn.received_by_name,
+        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, ${challan ? `against challan ${challan.challan_number}` : 'without a challan'}`,
+        ref: grn.id,
+      });
+    }
+    for (const ret of (data.returns ?? []).filter((r) => r.po_id === po.id)) {
+      events.push({
+        step: 'return',
+        title: 'Goods sent back to the vendor',
+        at: ret.created_at,
+        by: ret.created_by_name,
+        detail: `Debit note ${ret.debit_note_number ?? ''} for ${rupees(ret.debit_note_amount)}${ret.reason ? `: ${ret.reason}` : ''}`.replace('  ', ' '),
+        ref: ret.return_number,
+      });
+    }
+    for (const inv of data.invoices.filter((i) => i.po_id === po.id)) {
+      events.push({
+        step: 'invoice',
+        title: 'Vendor invoice uploaded',
+        at: inv.created_at,
+        by: inv.uploaded_by_name,
+        detail: `Invoice ${inv.invoice_number} dated ${formatDate(inv.date)}, ${rupees(inv.amount)}`,
+        ref: inv.invoice_number,
+      });
+    }
+    for (const pay of data.payments.filter((p) => p.po_id === po.id)) {
+      if (pay.approved_at) {
+        events.push({ step: 'payment', title: 'Payment approved', at: pay.approved_at, by: pay.approved_by, detail: pay.id, ref: pay.id });
+      }
+      const paid = paidAmountOf(pay);
+      if (paid > 0) {
+        events.push({
+          step: 'payment',
+          title: pay.status === 'Paid' ? 'Paid in full' : 'Part paid',
+          // The payment date is a day; the task's last change on that day gives its time, to order it after the approval
+          at: pay.updated_at?.startsWith(pay.payment_date ?? '') ? pay.updated_at : pay.payment_date || pay.updated_at,
+          by: pay.paid_by,
+          detail: `${rupees(paid)} paid${pay.utr_number ? `, UTR ${pay.utr_number}` : ''}${
+            pay.status === 'Paid' ? '' : `; ${rupees(outstandingAmountOf(pay))} still to pay`
+          }`,
+          ref: pay.id,
+        });
+      }
+    }
+  }
+  // Oldest first; a date-only event sorts before the times on its day
+  return events.sort((a, b) => a.at.localeCompare(b.at));
 }
