@@ -623,6 +623,12 @@ export interface NotificationRecord {
   title: string;
   message: string;
   entity_id?: string;
+  /**
+   * The PO and requirement the notice is about, when it has them: tapping it opens the right record even on a
+   * phone that does not hold the entity itself (a Site Engineer told of a payment holds no payments).
+   */
+  po_id?: string;
+  requirement_id?: string;
   targetRoles?: UserRole[];
   targetUserIds?: string[];
   targetNames?: string[];

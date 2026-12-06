@@ -69,7 +69,7 @@ import {
   type PONetPosition,
 } from './finance';
 import { missingRequiredGrnPhotos } from './grn-rules';
-import { isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
+import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
@@ -816,13 +816,23 @@ class DatabaseStore {
   }) {
     this.init();
     const now = new Date().toISOString();
-    const entityId = (payload.data as { id?: unknown } | null)?.id;
+    const subject = (payload.data ?? {}) as { id?: unknown; po_id?: unknown; requirement_id?: unknown };
+    const entityId = typeof subject.id === 'string' ? subject.id : undefined;
+    // A PO is its own PO; payments, invoices and challans name theirs. The requirement comes from the PO.
+    const poId =
+      typeof subject.po_id === 'string' ? subject.po_id : this.pos.some((p) => p.id === entityId) ? entityId : undefined;
+    const requirementId =
+      typeof subject.requirement_id === 'string'
+        ? subject.requirement_id
+        : this.pos.find((p) => p.id === poId)?.requirement_id || undefined;
     const record: NotificationRecord = {
       id: `NOTIF-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       type: payload.type,
       title: payload.title,
       message: payload.message,
-      entity_id: typeof entityId === 'string' ? entityId : undefined,
+      entity_id: entityId,
+      ...(poId ? { po_id: poId } : {}),
+      ...(requirementId ? { requirement_id: requirementId } : {}),
       targetRoles: payload.targetRoles,
       targetUserIds: payload.targetUserIds,
       targetNames: payload.targetNames,
@@ -870,15 +880,35 @@ class DatabaseStore {
     return assigned.length > 0 ? assigned.map((u) => u.id) : undefined;
   }
 
-  /** Ids of the approved Site Engineers whose sites include the given site; undefined when none are found. */
-  private siteEngineerIdsFor(siteId: string): string[] | undefined {
-    const engineers = this.users.filter(
-      (u) =>
-        u.role === 'site_engineer' &&
-        (u.account_status || 'Approved') === 'Approved' &&
-        isSiteVisibleToUser(siteId, u)
-    );
-    return engineers.length > 0 ? engineers.map((u) => u.id) : undefined;
+  /**
+   * Ids of the approved Site Engineers assigned to the given site. An engineer with no site is assigned to none,
+   * as on the server, so a notice for one site never reaches engineers of others.
+   */
+  private siteEngineerIdsFor(siteId: string): string[] {
+    return this.users
+      .filter(
+        (u) =>
+          u.role === 'site_engineer' &&
+          (u.account_status || 'Approved') === 'Approved' &&
+          (getEffectiveSiteScope(u) ?? []).includes(siteId)
+      )
+      .map((u) => u.id);
+  }
+
+  /**
+   * A notice for whoever receives material at a site: its Site Engineers, or the Director (who may receive at any
+   * site) when no engineer is assigned there, such as Head Office.
+   */
+  private notifySiteReceivers(
+    siteId: string,
+    note: { type: NotificationType; title: string; message: string; data: unknown }
+  ): void {
+    const engineers = this.siteEngineerIdsFor(siteId);
+    if (engineers.length > 0) {
+      this.broadcastNotification({ ...note, targetRoles: ['site_engineer'], targetUserIds: engineers });
+    } else {
+      this.broadcastNotification({ ...note, targetRoles: ['director'] });
+    }
   }
 
   /** The Purchase Head responsible for a PO's material, from its requirement, else its first line. */
@@ -1579,15 +1609,13 @@ class DatabaseStore {
     if (po.is_inhouse_store) return;
     const items = po.items.map((it) => it.item_name).join(', ');
     const noChallan = po.challan_required === false;
-    this.broadcastNotification({
+    this.notifySiteReceivers(po.site_id, {
       type: noChallan ? 'RECEIVE_AT_SITE' : 'PO_APPROVED',
       title: noChallan ? `Receive at site: ${po.po_number}` : `PO issued for ${po.site_name}: ${po.po_number}`,
       message: noChallan
         ? `${items} ordered from ${po.vendor_name} for ${po.site_name}. No challan for this PO: when the material arrives, receive it on the GRN tab.`
         : `${items} ordered from ${po.vendor_name}. You will be notified when the challan is dispatched, to receive it on the GRN tab.`,
       data: po,
-      targetRoles: ['site_engineer'],
-      targetUserIds: this.siteEngineerIdsFor(po.site_id),
     });
   }
 
@@ -1892,8 +1920,10 @@ class DatabaseStore {
     this.broadcastNotification({ ...note, targetRoles: ['director'] });
     this.notifyPurchaseTeam(note, po ? this.purchaseHeadForPO(po) : undefined);
     const siteId = payment.site_id || po?.site_id;
-    if (siteId) {
-      this.broadcastNotification({ ...note, targetRoles: ['site_engineer'], targetUserIds: this.siteEngineerIdsFor(siteId) });
+    // The site's engineers follow their requirement to payment; with none assigned, the Director (told above) is enough
+    const engineers = siteId ? this.siteEngineerIdsFor(siteId) : [];
+    if (engineers.length > 0) {
+      this.broadcastNotification({ ...note, targetRoles: ['site_engineer'], targetUserIds: engineers });
     }
   }
 
@@ -2039,13 +2069,11 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
 
     // Tell the Site Engineers of the destination site that a delivery is on its way.
-    this.broadcastNotification({
+    this.notifySiteReceivers(newChallan.site_to_id, {
       type: 'GRN_CREATED',
       title: `Challan dispatched: ${newChallan.challan_number}`,
       message: `${newChallan.lines.length} line(s) on vehicle ${newChallan.vehicle_number} for ${newChallan.site_to_name}. Verify and receive it at site.`,
       data: newChallan,
-      targetRoles: ['site_engineer'],
-      targetUserIds: this.siteEngineerIdsFor(newChallan.site_to_id),
     });
 
     // Audit log

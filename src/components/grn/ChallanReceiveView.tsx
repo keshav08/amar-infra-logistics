@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
 import { isRequiredGrnPhoto, missingRequiredGrnPhotos } from '@/lib/grn-rules';
@@ -530,10 +530,40 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 }
 
 /** Challans dispatched to the user's sites that are waiting to be verified and received. */
-export function ChallanReceiveView() {
+/** Scrolls a PO or challan in the lists below into view and marks it, for a notification that named it. */
+function useFocusedItem(focusId: string | null | undefined, onFocusHandled?: () => void): string | null {
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusId) return;
+    let frame = 0;
+    const t = setTimeout(() => {
+      setHighlighted(focusId);
+      // Scroll once the row has rendered, then let the parent clear the request
+      frame = requestAnimationFrame(() => {
+        document.getElementById(`receive-item-${focusId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onFocusHandled?.();
+      });
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      cancelAnimationFrame(frame);
+    };
+  }, [focusId, onFocusHandled]);
+  return highlighted;
+}
+
+export function ChallanReceiveView({
+  focusId,
+  onFocusHandled,
+}: {
+  /** A PO (received without a challan) or a challan to bring into view, from a notification. */
+  focusId?: string | null;
+  onFocusHandled?: () => void;
+} = {}) {
   const { currentUser } = useAuth();
   const [activeChallanId, setActiveChallanId] = useState<string | null>(null);
   const [, setVersion] = useState(0);
+  const highlightedId = useFocusedItem(focusId, onFocusHandled);
 
   // Read on every render (not memoised): challans dispatched from another device arrive through the
   // Neon sync, and the page re-renders when the store changes, so they must show up here at once.
@@ -573,7 +603,12 @@ export function ChallanReceiveView() {
             {awaitingDirect.map((po) => {
               const lines = dbStore.getDirectReceiptLines(po.id).filter((line) => line.toReceive > 0);
               return (
-                <li key={po.id} className="rounded-2xl border border-line bg-surface p-3.5 space-y-2 shadow-xs">
+                <li
+                  key={po.id}
+                  id={`receive-item-${po.id}`}
+                  aria-current={highlightedId === po.id ? 'true' : undefined}
+                  className={`rounded-2xl border border-line bg-surface p-3.5 space-y-2 shadow-xs ${highlightedId === po.id ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''}`}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs block">{po.po_number}</span>
@@ -638,7 +673,12 @@ export function ChallanReceiveView() {
       ) : (
         <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {awaiting.map((challan) => (
-            <li key={challan.id} className="rounded-2xl border border-line bg-surface p-3.5 space-y-2 shadow-xs">
+            <li
+              key={challan.id}
+              id={`receive-item-${challan.id}`}
+              aria-current={highlightedId === challan.id ? 'true' : undefined}
+              className={`rounded-2xl border border-line bg-surface p-3.5 space-y-2 shadow-xs ${highlightedId === challan.id ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''}`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs block">{challan.challan_number}</span>

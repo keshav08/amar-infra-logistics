@@ -66,6 +66,9 @@ export function POList({
 
   React.useEffect(() => {
     if (!highlightedPOId) return;
+    // A PO waiting for approval is listed under "Approve PO", every other PO under the POs list
+    const waitingApproval = dbStore.getPOs().find((po) => po.id === highlightedPOId)?.status === 'Pending Approval';
+    const sectionTimer = setTimeout(() => setPoSection(waitingApproval ? 'approve' : 'pos'), 0);
     const timer = setTimeout(() => {
       setStatusFilter('all');
       setSearchQuery('');
@@ -78,6 +81,7 @@ export function POList({
       onClearHighlight?.();
     }, 4500);
     return () => {
+      clearTimeout(sectionTimer);
       clearTimeout(timer);
       clearTimeout(clearTimer);
     };

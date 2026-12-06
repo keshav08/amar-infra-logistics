@@ -116,7 +116,7 @@ const AuditLogDrawer = dynamic(
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
-import { notificationTab } from '@/lib/notification-links';
+import { notificationTarget } from '@/lib/notification-links';
 import type { AppNotification } from '@/context/RealtimeContext';
 import { getTabBadges } from '@/lib/badges';
 import { canCreatePO, canDispatchChallan } from '@/lib/access-scope';
@@ -193,6 +193,11 @@ function AppContent() {
   // A payment notification opens its payment task on the Payments tab
   const [focusPaymentId, setFocusPaymentId] = useState<string | null>(null);
   const clearFocusPayment = useCallback(() => setFocusPaymentId(null), []);
+  // A PO or challan waiting to be received (GRN tab), and a challan (Challan tab), brought into view from a notice
+  const [focusReceiveId, setFocusReceiveId] = useState<string | null>(null);
+  const clearFocusReceive = useCallback(() => setFocusReceiveId(null), []);
+  const [focusChallanId, setFocusChallanId] = useState<string | null>(null);
+  const clearFocusChallan = useCallback(() => setFocusChallanId(null), []);
 
   // Sub-views (create mode toggles)
   const [isCreatingRequirement, setIsCreatingRequirement] = useState(false);
@@ -395,20 +400,30 @@ function AppContent() {
   };
 
   const handleOpenNotification = (notification: AppNotification) => {
-    const tab = notificationTab(notification, currentUser.role);
-    if (tab === 'pos' && notification.entityId) {
-      handleNavigateToPO(notification.entityId);
+    const target = notificationTarget(notification, currentUser.role, {
+      pos: dbStore.getPOs(),
+      payments: dbStore.getPayments(),
+      invoices: dbStore.getInvoices(),
+    });
+    if (target.tab === 'pos' && target.poId) {
+      handleNavigateToPO(target.poId);
       return;
     }
-    navigateToTab(tab);
+    navigateToTab(target.tab);
     setIsCreatingRequirement(false);
     setIsCreatingPO(false);
     setIsCreatingGRN(false);
     setIsCreatingChallan(false);
-    if (tab === 'requirements' && notification.entityId?.startsWith('REQ-')) setFocusRequirementId(notification.entityId);
+    setPreselectedPOForGRN(null);
+    if (target.requirementId) setFocusRequirementId(target.requirementId);
     // "Upload invoice": open the upload with that PO already chosen
-    if (tab === 'invoice' && notification.entityId) setPreselectedPOForInvoice(notification.entityId);
-    if (tab === 'payments' && notification.entityId?.startsWith('PAY-')) setFocusPaymentId(notification.entityId);
+    if (target.invoicePOId) setPreselectedPOForInvoice(target.invoicePOId);
+    if (target.paymentId) setFocusPaymentId(target.paymentId);
+    if (target.receiveItemId) {
+      setGrnSubView('deliveries');
+      setFocusReceiveId(target.receiveItemId);
+    }
+    if (target.challanId) setFocusChallanId(target.challanId);
   };
 
   /** Opens a requirement on the Requests tab, where it is approved, queried or ordered. */
@@ -763,6 +778,8 @@ function AppContent() {
                   setIsCreatingChallan(true);
                 }}
                 onReturnGoods={(poId, challanId) => handleOpenPurchaseReturnModal(poId, { challanId })}
+                focusChallanId={focusChallanId}
+                onFocusHandled={clearFocusChallan}
               />
             )}
           </div>
@@ -805,7 +822,7 @@ function AppContent() {
             </div>
 
             {/* Challans dispatched to this user's sites, waiting to be verified and received */}
-            {!isCreatingGRN && <ChallanReceiveView />}
+            {!isCreatingGRN && <ChallanReceiveView focusId={focusReceiveId} onFocusHandled={clearFocusReceive} />}
 
             {/* Sub-view switcher: GRN Deliveries vs PO Outstanding */}
             {!isCreatingGRN && (

@@ -16,6 +16,9 @@ export interface AppNotification {
   title: string;
   message: string;
   entityId?: string;
+  /** The PO and requirement the notice is about, when it has them. */
+  poId?: string;
+  requirementId?: string;
   timestamp: string;
   read: boolean;
   targetRoles?: UserRole[];
@@ -50,6 +53,8 @@ function toAppNotification(n: NotificationRecord): AppNotification {
     title: n.title,
     message: n.message,
     entityId: n.entity_id,
+    poId: n.po_id,
+    requirementId: n.requirement_id,
     timestamp: n.created_at,
     read: false,
     targetRoles: n.targetRoles,

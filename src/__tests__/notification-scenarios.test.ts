@@ -29,7 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { arrivalsFor } from '@/lib/notification-alerts';
-import { notificationTab } from '@/lib/notification-links';
+import { notificationTab, notificationTarget } from '@/lib/notification-links';
 import type { NotificationRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import { getTabBadges } from '@/lib/badges';
 import { invoiceQueueFor } from '@/lib/invoice-queue';
@@ -109,17 +109,17 @@ function approvedRequirement(): SiteRequirement {
   return req;
 }
 
-function raisePO(status: 'Issued' | 'Pending Approval', challanRequired = true): PurchaseOrder {
+function raisePO(status: 'Issued' | 'Pending Approval', challanRequired = true, site = siteA): PurchaseOrder {
   const req = approvedRequirement();
   const vendor = dbStore.getVendors()[0];
   return dbStore.createPO(
     {
       requirement_id: req.id,
-      site_id: siteA.id,
-      site_name: siteA.name,
-      site_address: siteA.address,
-      site_incharge_name: siteA.incharge_name,
-      site_incharge_mobile: siteA.incharge_phone,
+      site_id: site.id,
+      site_name: site.name,
+      site_address: site.address,
+      site_incharge_name: site.incharge_name,
+      site_incharge_mobile: site.incharge_phone,
       vendor_id: vendor.id,
       vendor_name: vendor.name,
       vendor_gstin: vendor.gstin,
@@ -820,5 +820,106 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     expect(notificationTab(note, 'site_engineer')).toBe('requirements');
     expect(notificationTab(note, 'director')).toBe('payments');
     expect(r.to).not.toContain('engB'); // another site's engineer is not told
+  });
+});
+
+describe('tapping a notice opens the record it is about', () => {
+  /** What the given person's tap opens, with the records their own phone holds. */
+  const tap = (note: NotificationRecord, user: UserProfile, holdsPayments = true) =>
+    notificationTarget(
+      { type: note.type, title: note.title, entityId: note.entity_id, poId: note.po_id, requirementId: note.requirement_id },
+      user.role,
+      { pos: dbStore.getPOs(), payments: holdsPayments ? dbStore.getPayments() : [], invoices: dbStore.getInvoices() }
+    );
+
+  it('a PO sent for approval opens that PO (listed under Approve PO)', () => {
+    const s = sent(() => raisePO('Pending Approval'));
+    const note = s.notes.find((n) => n.type === 'PO_SUBMITTED')!;
+    const target = tap(note, cast.yogesh);
+    expect(target).toMatchObject({ tab: 'pos', poId: note.entity_id });
+    expect(dbStore.getPOs().find((p) => p.id === target.poId)?.status).toBe('Pending Approval');
+  });
+
+  it('receiving at site opens that PO or challan on the GRN tab; a refused challan opens it on the Challan tab', () => {
+    const direct = raisePO('Issued', false);
+    const receiveNote = dbStore.getNotifications().find((n) => n.type === 'RECEIVE_AT_SITE' && n.entity_id === direct.id)!;
+    expect(tap(receiveNote, cast.engA)).toEqual({ tab: 'grn', receiveItemId: direct.id });
+
+    const po = raisePO('Issued', true);
+    let challanId = '';
+    const dispatched = sent(() => {
+      challanId = dispatch(po, 10).id;
+    });
+    expect(tap(dispatched.notes.find((n) => n.title.startsWith('Challan dispatched'))!, cast.engA)).toEqual({ tab: 'grn', receiveItemId: challanId });
+
+    const refused = sent(() => dbStore.rejectChallan(challanId, { reason: 'Wrong grade', rejectedById: cast.engA.id, rejectedByName: cast.engA.name }));
+    expect(tap(refused.notes.find((n) => n.title.startsWith('Challan rejected'))!, cast.assocYogesh)).toEqual({ tab: 'challan', challanId });
+  });
+
+  it('a payment made opens the requirement it paid for on the site engineer\'s phone, which holds no payments', () => {
+    const po = raisePO('Issued', false);
+    receiveDirect(po, 10);
+    invoice(po, 'JSPL/T1', 708000);
+    const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    const paid = sent(() => dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-T1', '', false, 'Alok'));
+    const siteNote = paid.notes.find((n) => shouldDeliverNotification(n, cast.engA))!;
+    expect(siteNote).toMatchObject({ entity_id: task.id, po_id: po.id, requirement_id: po.requirement_id });
+    expect(tap(siteNote, cast.engA, false)).toEqual({ tab: 'requirements', requirementId: po.requirement_id });
+    expect(tap(paid.notes.find((n) => shouldDeliverNotification(n, cast.director))!, cast.director)).toEqual({ tab: 'payments', paymentId: task.id });
+  });
+
+  it('an invoice logged with no payment task left to bill opens the PO\'s payment task', () => {
+    const po = raisePO('Issued', false);
+    receiveDirect(po, 10);
+    invoice(po, 'JSPL/T2', 708000);
+    const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    const second = sent(() => invoice(po, 'JSPL/T3', 1000)); // nothing left unbilled: the notice names the invoice
+    const note = second.notes.find((n) => n.type === 'PAYMENT_READY')!;
+    expect(note.entity_id).toMatch(/^INV-/);
+    expect(tap(note, cast.yogesh)).toEqual({ tab: 'payments', paymentId: task.id });
+  });
+});
+
+describe('notices for a site reach only the people at that site', () => {
+  const headOffice = () => {
+    const site = dbStore.getSites().find((s) => s.id === 'site-head-office')!;
+    return { id: site.id, name: site.name, address: site.address, incharge_name: site.incharge_name, incharge_phone: site.incharge_phone };
+  };
+
+  it('a site with no engineer: the Director, who may receive anywhere, is told to receive; no other site\'s engineer is', () => {
+    const roaming = addApprovedUser({ name: 'Engineer No Site', phone: '9100000006', role: 'site_engineer', pin: '1111' });
+    const others = [cast.engA, cast.engB, cast.ramesh, roaming];
+
+    let directPO!: PurchaseOrder;
+    const direct = sent(() => {
+      directPO = raisePO('Issued', false, headOffice());
+    });
+    const receiveNotes = direct.notes.filter((n) => n.type === 'RECEIVE_AT_SITE');
+    expect(receiveNotes).toHaveLength(1);
+    expect(shouldDeliverNotification(receiveNotes[0], cast.director)).toBe(true);
+    for (const engineer of others) expect(shouldDeliverNotification(receiveNotes[0], engineer)).toBe(false);
+    expect(notificationTab(receiveNotes[0], 'director')).toBe('grn');
+
+    const po = raisePO('Issued', true, headOffice());
+    const dispatched = sent(() => dispatch(po, 10));
+    const note = dispatched.notes.find((n) => n.title.startsWith('Challan dispatched'))!;
+    expect(shouldDeliverNotification(note, cast.director)).toBe(true);
+    for (const engineer of others) expect(shouldDeliverNotification(note, engineer)).toBe(false);
+    expect(notificationTab(note, 'director')).toBe('grn');
+
+    receiveDirect(directPO, 10, cast.director); // the Director receives at Head Office
+    invoice(directPO, 'HO/1', 708000);
+    const task = dbStore.getPayments().find((p) => p.po_id === directPO.id)!;
+    const paid = sent(() => dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-HO', '', false, 'Alok'));
+    for (const engineer of others) {
+      expect(paid.notes.some((n) => shouldDeliverNotification(n, engineer))).toBe(false); // amounts stay with the people paying
+    }
+  });
+
+  it('an engineer with no site assigned gets no site\'s notices', () => {
+    const roaming = addApprovedUser({ name: 'Engineer No Site', phone: '9100000006', role: 'site_engineer', pin: '1111' });
+    const s = sent(() => raisePO('Issued', false));
+    expect(s.notes.some((n) => shouldDeliverNotification(n, roaming))).toBe(false);
+    expect(s.notes.some((n) => shouldDeliverNotification(n, cast.engA))).toBe(true);
   });
 });

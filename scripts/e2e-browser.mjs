@@ -333,6 +333,14 @@ try {
   await site.go('/'); await sleep(1500);
   const receiveNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'RECEIVE_AT_SITE' && r.payload.entity_id === poId);
   check('the site engineer is told to receive it at site', receiveNote?.payload.targetRoles?.includes('site_engineer'), receiveNote?.payload.title ?? `notices in the database: ${[...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications').map((r) => r.payload.type).join(', ')}`);
+  // Tapping the notice opens the GRN tab with that PO brought into view
+  await site.go('/'); await sleep(2500);
+  await site.clickSel('button[aria-label^="Notifications"]'); await sleep(600);
+  const receiveTapped = await site.ev(`(() => { const el = [...document.querySelectorAll('div.cursor-pointer')].find(e => e.offsetParent && e.textContent.trim().startsWith('Receive at site: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
+  await sleep(1500);
+  const receiveFocused = await site.ev(`document.getElementById(${JSON.stringify('receive-item-' + poId)})?.getAttribute('aria-current') === 'true'`);
+  await site.shot('9c-site-receive-focused');
+  check('tapping "Receive at site" opens the GRN tab on that PO', receiveTapped && receiveFocused, `${receiveTapped} ${receiveFocused}`);
   const grnBadge = await site.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes('GRN'))?.textContent.trim()`);
   check('the GRN tab shows it waiting', /GRN\D*1|1\D*GRN/.test(grnBadge ?? ''), grnBadge);
   await site.tab('GRN');

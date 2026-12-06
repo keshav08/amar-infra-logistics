@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
@@ -15,6 +15,9 @@ interface ChallanListProps {
   onNewChallan: (po: PurchaseOrder | null) => void;
   /** Records goods from a delivered challan going back to the vendor (purchase team only). */
   onReturnGoods?: (poId: string, challanId: string) => void;
+  /** A challan to bring into view (its PO opened), from a notification. */
+  focusChallanId?: string | null;
+  onFocusHandled?: () => void;
 }
 
 function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
@@ -40,11 +43,32 @@ function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
  * Challans grouped by the PO they fulfil, like the PO list is grouped by requirement. Each PO shows its
  * delivery matrix (ordered / sent / in transit / received / still to send) and every challan raised against it.
  */
-export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
+export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
   const { currentUser } = useAuth();
   const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [highlightedChallanId, setHighlightedChallanId] = useState<string | null>(null);
+
+  // A notice about a challan opens its PO and scrolls to it
+  useEffect(() => {
+    if (!focusChallanId) return;
+    const poId = dbStore.getChallans().find((c) => c.id === focusChallanId)?.po_id;
+    let frame = 0;
+    const t = setTimeout(() => {
+      setSearch('');
+      if (poId) setExpanded((prev) => new Set(prev).add(poId));
+      setHighlightedChallanId(focusChallanId);
+      frame = requestAnimationFrame(() => {
+        document.getElementById(`challan-row-${focusChallanId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onFocusHandled?.();
+      });
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      cancelAnimationFrame(frame);
+    };
+  }, [focusChallanId, onFocusHandled]);
 
   const allUsers = dbStore.getUsers();
   const records = getLifecycleRecords();
@@ -202,7 +226,14 @@ export function ChallanList({ onNewChallan, onReturnGoods }: ChallanListProps) {
                       ) : (
                         <ul className="space-y-2">
                           {poChallans.map((challan) => (
-                            <li key={challan.id} className="rounded-xl border border-line bg-surface p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <li
+                              key={challan.id}
+                              id={`challan-row-${challan.id}`}
+                              aria-current={highlightedChallanId === challan.id ? 'true' : undefined}
+                              className={`rounded-xl border border-line bg-surface p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                                highlightedChallanId === challan.id ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''
+                              }`}
+                            >
                               <div className="min-w-0">
                                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
                                 <span className="text-xs text-slate-500 dark:text-slate-400 block">

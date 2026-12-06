@@ -1,5 +1,5 @@
 import type { ActiveTab } from '@/components/layout/BottomNav';
-import type { NotificationType, UserRole } from '@/types';
+import type { Invoice, NotificationType, PaymentRecord, PurchaseOrder, UserRole } from '@/types';
 
 /** The tab a notification opens when tapped: where its reader acts on it next. */
 export function notificationTab(
@@ -21,8 +21,11 @@ export function notificationTab(
     case 'INVOICE_DUE':
       return 'invoice';
     case 'GRN_CREATED':
-      // The Site Engineer receives a dispatched challan on the GRN tab; the purchase team follows challans up
-      return role === 'site_engineer' ? 'grn' : 'challan';
+      // A dispatched challan is received on the GRN tab (by the Director where the site has no engineer); the
+      // purchase team follows challans up on the Challan tab
+      return role === 'site_engineer' || (role === 'director' && notification.title.startsWith('Challan dispatched'))
+        ? 'grn'
+        : 'challan';
     case 'INVOICE_LOGGED':
     case 'PAYMENT_READY':
     case 'PAYMENT_DUE':
@@ -33,5 +36,62 @@ export function notificationTab(
       return role === 'site_engineer' ? 'requirements' : 'payments';
     case 'NEW_SITE_PROPOSAL':
       return notification.title.startsWith('New Account Approval') ? 'users' : 'dashboard';
+  }
+}
+
+/** What tapping a notification opens: its tab, and the record to bring into view there. */
+export interface NotificationTarget {
+  tab: ActiveTab;
+  /** POs tab: the PO to show (in "Approve PO" while it waits for approval). */
+  poId?: string;
+  /** Requests tab: the requirement whose lifecycle opens. */
+  requirementId?: string;
+  /** Payments tab: the payment task to open. */
+  paymentId?: string;
+  /** Invoice tab: the PO chosen for the upload. */
+  invoicePOId?: string;
+  /** GRN tab: the PO or challan waiting to be received. */
+  receiveItemId?: string;
+  /** Challan tab: the challan to show. */
+  challanId?: string;
+}
+
+/**
+ * Resolves a tapped notification to the record it is about. The notice names its own record, and the PO and
+ * requirement behind it, so a reader who cannot open the record itself still lands on the right one (a Site
+ * Engineer told of a payment opens the requirement it paid for).
+ */
+export function notificationTarget(
+  notification: { type: NotificationType; title: string; entityId?: string; poId?: string; requirementId?: string },
+  role: UserRole,
+  records: { pos: Pick<PurchaseOrder, 'id' | 'requirement_id'>[]; payments: Pick<PaymentRecord, 'id' | 'po_id' | 'invoice_number' | 'bill_number'>[]; invoices: Pick<Invoice, 'id' | 'po_id' | 'invoice_number'>[] }
+): NotificationTarget {
+  const tab = notificationTab(notification, role);
+  const id = notification.entityId;
+  const poId = notification.poId ?? (records.pos.some((p) => p.id === id) ? id : undefined);
+  switch (tab) {
+    case 'pos':
+      return { tab, poId: poId ?? id };
+    case 'requirements': {
+      const requirementId =
+        id?.startsWith('REQ-') ? id : notification.requirementId ?? records.pos.find((p) => p.id === poId)?.requirement_id;
+      return { tab, requirementId: requirementId || undefined };
+    }
+    case 'payments': {
+      if (id?.startsWith('PAY-') || records.payments.some((p) => p.id === id)) return { tab, paymentId: id };
+      // An invoice logged with no payment task to bill: open the task its PO has for that bill, else the PO's latest
+      const invoice = records.invoices.find((inv) => inv.id === id);
+      const ofPO = records.payments.filter((p) => p.po_id === (invoice?.po_id ?? poId));
+      const billed = invoice && ofPO.find((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number);
+      return { tab, paymentId: (billed ?? ofPO[0])?.id };
+    }
+    case 'invoice':
+      return { tab, invoicePOId: poId ?? id };
+    case 'grn':
+      return { tab, receiveItemId: id };
+    case 'challan':
+      return { tab, challanId: id };
+    default:
+      return { tab };
   }
 }
