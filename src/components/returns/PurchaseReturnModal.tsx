@@ -6,6 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
+import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
 import { computeReturnCredit, findPOLine, isDeliveredChallan, returnableQty } from '@/lib/finance';
 import {
@@ -163,7 +164,8 @@ export function PurchaseReturnModal({
           activePO?.site_id || 'RETURN',
           'REJECTED-LOT'
         );
-        setPhotos((prev) => [...prev, compressed]);
+        const photoUrl = await uploadDocumentToCloud(compressed, { fileName: `return-${Date.now()}.jpg`, folder: 'return-evidence' });
+        setPhotos((prev) => [...prev, photoUrl]);
       } catch (err) {
         console.error('Photo compression error:', err);
       } finally {

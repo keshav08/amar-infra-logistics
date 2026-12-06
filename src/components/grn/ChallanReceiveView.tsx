@@ -6,6 +6,7 @@ import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
 import { isRequiredGrnPhoto, missingRequiredGrnPhotos } from '@/lib/grn-rules';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
+import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useToast } from '@/context/ToastContext';
@@ -65,8 +66,10 @@ function useReceiptPhotos(siteName: string) {
       setUploadingSlot(slot);
       setPhotoError('');
       const compressed = await compressAndWatermarkImage(file, siteName || 'Amar Infra');
+      // Stored as a file, with only its link on the GRN; offline it stays on the phone until it can be uploaded
+      const photoUrl = await uploadDocumentToCloud(compressed, { fileName: `grn-${slot}-${Date.now()}.jpg`, folder: 'grn-evidence' });
       const stamp = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'medium' });
-      setAttachments((prev) => ({ ...prev, [slot]: compressed }));
+      setAttachments((prev) => ({ ...prev, [slot]: photoUrl }));
       setTimestamps((prev) => ({ ...prev, [slot]: stamp }));
     } catch {
       setPhotoError('Failed to process the photo. Please try again.');

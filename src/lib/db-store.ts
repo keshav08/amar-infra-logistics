@@ -175,6 +175,7 @@ class DatabaseStore {
   private syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   private lastHydratedAt: string | null = null;
   private firstSyncDone = false;
+  private warnedStorageFull = false;
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
   /** Saves go to the server one request at a time, in the order they were made (a receipt before its payment). */
@@ -351,14 +352,28 @@ class DatabaseStore {
 
   private save(key: string, data: unknown) {
     if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(key, JSON.stringify(data));
-        if (this.enableRemoteSync && navigator.onLine) {
-          this.scheduleRemoteSync(key, data);
-        }
-      } catch (err) {
-        console.warn('Storage save failed:', err);
+      this.writeLocal(key, data);
+      // Sent to Neon even when this device's storage is full: the change must not stay on one phone
+      if (this.enableRemoteSync && navigator.onLine) {
+        this.scheduleRemoteSync(key, data);
       }
+    }
+  }
+
+  /**
+   * Keeps a collection on this device. When the browser's storage is full the write is skipped and the app works
+   * from memory: one collection that no longer fits must not stop the others, or a download, from being kept.
+   */
+  private writeLocal(key: string, data: unknown): boolean {
+    try {
+      localStorage.setItem(key, JSON.stringify(data));
+      return true;
+    } catch (err) {
+      if (!this.warnedStorageFull) {
+        this.warnedStorageFull = true;
+        console.warn('Device storage is full; working from memory:', err);
+      }
+      return false;
     }
   }
 
@@ -437,7 +452,7 @@ class DatabaseStore {
     Object.values(this.syncTimers).forEach(clearTimeout);
     this.syncTimers = {};
     for (const [key, records] of this.syncedCollections()) {
-      localStorage.setItem(key, JSON.stringify(records));
+      this.writeLocal(key, records);
     }
     this.notify();
   }
@@ -638,77 +653,77 @@ class DatabaseStore {
       try {
         if (collections[STORAGE_KEYS.SITES]) {
           this.sites = mergeById(this.sites, collections[STORAGE_KEYS.SITES] as SiteMaster[]);
-          localStorage.setItem(STORAGE_KEYS.SITES, JSON.stringify(this.sites));
+          this.writeLocal(STORAGE_KEYS.SITES, this.sites);
         }
         if (collections[STORAGE_KEYS.ITEMS]) {
           this.items = mergeById(this.items, collections[STORAGE_KEYS.ITEMS] as ItemMaster[]);
-          localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(this.items));
+          this.writeLocal(STORAGE_KEYS.ITEMS, this.items);
         }
         if (collections[STORAGE_KEYS.VENDORS]) {
           this.vendors = mergeById(this.vendors, collections[STORAGE_KEYS.VENDORS] as VendorMaster[]);
-          localStorage.setItem(STORAGE_KEYS.VENDORS, JSON.stringify(this.vendors));
+          this.writeLocal(STORAGE_KEYS.VENDORS, this.vendors);
         }
         if (collections[STORAGE_KEYS.REQUIREMENTS]) {
           this.requirements = mergeById(this.requirements, collections[STORAGE_KEYS.REQUIREMENTS] as SiteRequirement[]);
-          localStorage.setItem(STORAGE_KEYS.REQUIREMENTS, JSON.stringify(this.requirements));
+          this.writeLocal(STORAGE_KEYS.REQUIREMENTS, this.requirements);
         }
         if (collections[STORAGE_KEYS.POS]) {
           this.pos = mergeById(this.pos, collections[STORAGE_KEYS.POS] as PurchaseOrder[]);
-          localStorage.setItem(STORAGE_KEYS.POS, JSON.stringify(this.pos));
+          this.writeLocal(STORAGE_KEYS.POS, this.pos);
         }
         if (collections[STORAGE_KEYS.GRNS]) {
           this.grns = mergeById(this.grns, collections[STORAGE_KEYS.GRNS] as GoodsReceiptNote[]);
-          localStorage.setItem(STORAGE_KEYS.GRNS, JSON.stringify(this.grns));
+          this.writeLocal(STORAGE_KEYS.GRNS, this.grns);
         }
         if (collections[STORAGE_KEYS.CHALLANS]) {
           this.challans = mergeById(this.challans, collections[STORAGE_KEYS.CHALLANS] as Challan[]);
-          localStorage.setItem(STORAGE_KEYS.CHALLANS, JSON.stringify(this.challans));
+          this.writeLocal(STORAGE_KEYS.CHALLANS, this.challans);
         }
         if (collections[STORAGE_KEYS.INVOICES]) {
           this.invoices = mergeById(this.invoices, collections[STORAGE_KEYS.INVOICES] as Invoice[]);
-          localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(this.invoices));
+          this.writeLocal(STORAGE_KEYS.INVOICES, this.invoices);
         }
         if (collections[STORAGE_KEYS.PAYMENTS]) {
           this.payments = mergeById(this.payments, collections[STORAGE_KEYS.PAYMENTS] as PaymentRecord[]);
-          localStorage.setItem(STORAGE_KEYS.PAYMENTS, JSON.stringify(this.payments));
+          this.writeLocal(STORAGE_KEYS.PAYMENTS, this.payments);
         }
         if (collections[STORAGE_KEYS.ADVANCE]) {
           this.advancePayments = mergeById(this.advancePayments, collections[STORAGE_KEYS.ADVANCE] as AdvancePaymentRecord[]);
-          localStorage.setItem(STORAGE_KEYS.ADVANCE, JSON.stringify(this.advancePayments));
+          this.writeLocal(STORAGE_KEYS.ADVANCE, this.advancePayments);
         }
         if (collections[STORAGE_KEYS.STOCK]) {
           this.stockLedger = mergeById(this.stockLedger, collections[STORAGE_KEYS.STOCK] as StockLedgerEntry[]);
-          localStorage.setItem(STORAGE_KEYS.STOCK, JSON.stringify(this.stockLedger));
+          this.writeLocal(STORAGE_KEYS.STOCK, this.stockLedger);
         }
         if (collections[STORAGE_KEYS.DIESEL]) {
           this.dieselLogs = mergeById(this.dieselLogs, collections[STORAGE_KEYS.DIESEL] as DieselConsumptionEntry[]);
-          localStorage.setItem(STORAGE_KEYS.DIESEL, JSON.stringify(this.dieselLogs));
+          this.writeLocal(STORAGE_KEYS.DIESEL, this.dieselLogs);
         }
         if (collections[STORAGE_KEYS.AUDIT]) {
           this.auditLogs = mergeById(this.auditLogs, collections[STORAGE_KEYS.AUDIT] as AuditLog[]);
-          localStorage.setItem(STORAGE_KEYS.AUDIT, JSON.stringify(this.auditLogs));
+          this.writeLocal(STORAGE_KEYS.AUDIT, this.auditLogs);
         }
         if (collections[STORAGE_KEYS.RETURNS]) {
           this.purchaseReturns = mergeById(this.purchaseReturns, collections[STORAGE_KEYS.RETURNS] as PurchaseReturn[]);
-          localStorage.setItem(STORAGE_KEYS.RETURNS, JSON.stringify(this.purchaseReturns));
+          this.writeLocal(STORAGE_KEYS.RETURNS, this.purchaseReturns);
         }
         if (collections[STORAGE_KEYS.REVISIONS]) {
           this.poRevisions = mergeById(this.poRevisions, collections[STORAGE_KEYS.REVISIONS] as PORevision[]);
-          localStorage.setItem(STORAGE_KEYS.REVISIONS, JSON.stringify(this.poRevisions));
+          this.writeLocal(STORAGE_KEYS.REVISIONS, this.poRevisions);
         }
         if (collections[STORAGE_KEYS.USERS]) {
           this.users = mergeById(this.users, collections[STORAGE_KEYS.USERS] as UserProfile[]);
-          localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(this.users));
+          this.writeLocal(STORAGE_KEYS.USERS, this.users);
         }
         if (collections[STORAGE_KEYS.PERMISSIONS]) {
           this.userItemPermissions = mergeById(this.userItemPermissions, collections[STORAGE_KEYS.PERMISSIONS] as UserItemPermission[]);
-          localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(this.userItemPermissions));
+          this.writeLocal(STORAGE_KEYS.PERMISSIONS, this.userItemPermissions);
         }
         if (collections[STORAGE_KEYS.NOTIFICATIONS]) {
           this.notifications = newestNotifications(
             mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[])
           );
-          localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(this.notifications));
+          this.writeLocal(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
         }
       } finally {
         this.enableRemoteSync = prevRemoteSync;

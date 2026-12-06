@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { memoryStorage, apiFetch } = vi.hoisted(() => {
+const { memoryStorage, apiFetch, fullKeys } = vi.hoisted(() => {
   const store = new Map<string, string>();
+  // Keys whose writes fail as a full browser storage does ('*' for every key)
+  const full = new Set<string>();
   const mockStorage = {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => {
+      if (full.has(k) || full.has('*')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
       store.set(k, String(v));
     },
     removeItem: (k: string) => {
@@ -24,7 +27,7 @@ const { memoryStorage, apiFetch } = vi.hoisted(() => {
     atob: globalThis.atob.bind(globalThis),
     btoa: globalThis.btoa.bind(globalThis),
   });
-  return { memoryStorage: store, apiFetch: vi.fn() };
+  return { memoryStorage: store, apiFetch: vi.fn(), fullKeys: full };
 });
 
 vi.mock('@/lib/api-client', () => ({ apiFetch }));
@@ -52,6 +55,7 @@ function fromAnotherDevice(overrides: Partial<NotificationRecord> = {}): Notific
 }
 
 beforeEach(() => {
+  fullKeys.clear();
   memoryStorage.clear();
   dbStore.resetToDefaults();
   apiFetch.mockReset();
@@ -116,5 +120,34 @@ describe('a notification created on another device', () => {
     expect(kept).toHaveLength(150);
     expect(kept[0].id).toBe('NOTIF-bulk-199');
     expect(kept.some((n) => n.id === 'NOTIF-bulk-0')).toBe(false);
+  });
+});
+
+describe("when the phone's storage is full", () => {
+  it('a collection that no longer fits does not stop the rest of the download, notifications included', async () => {
+    const remote = fromAnotherDevice();
+    const grn = { id: 'GRN-big', po_id: 'PO-1', site_id: 'site-odi', updated_at: remote.updated_at };
+    fullKeys.add('siteprocure_grns');
+    apiFetch.mockImplementation(async (url: string) =>
+      url.startsWith('/api/neon/sync')
+        ? ok({ success: true, collections: { siteprocure_grns: [grn], [KEY]: [remote] }, latestUpdatedAt: remote.updated_at })
+        : ok({})
+    );
+
+    expect(await dbStore.hydrateFromNeon()).toBe(true);
+    expect(dbStore.getNotifications()[0].id).toBe(remote.id);
+    expect(JSON.parse(memoryStorage.get(KEY)!).some((n: NotificationRecord) => n.id === remote.id)).toBe(true);
+    // Not kept on the phone, but the app still has it for this session
+    expect(dbStore.getGRNs().some((g) => g.id === 'GRN-big')).toBe(true);
+  });
+
+  it('a change made on the phone still reaches Neon', async () => {
+    fullKeys.add('*');
+    dbStore.registerUser({ name: 'Full Phone', phone: '9100000022', role: 'site_engineer', pin: '1111', assigned_site_ids: ['site-odi'] });
+    await new Promise((r) => setTimeout(r, 700));
+    const pushed = apiFetch.mock.calls
+      .filter(([url, init]) => url === '/api/neon/sync' && init?.method === 'POST')
+      .flatMap(([, init]) => JSON.parse(init.body).items as { collection: string; record: Record<string, unknown> }[]);
+    expect(pushed.some((i) => i.collection === KEY && i.record.title === 'New Account Approval: Full Phone')).toBe(true);
   });
 });
