@@ -441,6 +441,15 @@ try {
   check('the invoice makes the vendor a creditor: what is owed rises by the bill, the same on both screens',
     afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard - afterGrn.dashboard === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
 
+  // A period long before this bill: the Payments list still shows it, with its age, because it is still owed
+  await owner.go('/?from=2020-01-01&to=2020-01-31');
+  await owner.tab('Payments');
+  await sleep(1000);
+  const oldPeriodRow = await owner.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { age: r.querySelector('[data-testid="payment-age"]')?.textContent ?? '', total: Number([...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN) } : null; })()`);
+  await owner.shot('12b-owner-payments-old-period');
+  check('an unpaid bill stays on the Payments list in any period, with its age, and the total does not change',
+    Boolean(oldPeriodRow) && /^(Today|\d+ days?)$/.test(oldPeriodRow.age) && oldPeriodRow.total === afterInvoice.payments, JSON.stringify(oldPeriodRow));
+
   // The head taps "Ready to pay": the Payments tab opens on that payment, and they release it
   await head.go('/');
   await sleep(2500);

@@ -144,6 +144,36 @@ export function outstandingAmountOf(payment: PaymentAmounts): number {
   return Math.max(0, balance);
 }
 
+/** Anything not yet paid in full (awaiting the bill, pending, approved or part paid) is still open. */
+export function isPaymentOpen(payment: Pick<PaymentRecord, 'status'>): boolean {
+  return payment.status !== 'Paid';
+}
+
+/** The day a payment task belongs to for the period filter: the day it was paid, once it is. */
+export function paymentPeriodDate(payment: Pick<PaymentRecord, 'created_at'> & Partial<Pick<PaymentRecord, 'payment_date'>>): string {
+  return payment.payment_date || payment.created_at;
+}
+
+/**
+ * Whether the Payments list shows a task for the chosen period. Money owed does not stop being owed when the period
+ * changes, so open tasks always show; the period picks only which paid ones (the history) appear.
+ */
+export function paymentShownInPeriod(
+  payment: Pick<PaymentRecord, 'status' | 'created_at'> & Partial<Pick<PaymentRecord, 'payment_date'>>,
+  isDateInRange: (date: string) => boolean
+): boolean {
+  return isPaymentOpen(payment) || isDateInRange(paymentPeriodDate(payment));
+}
+
+/** How long an open task has waited: from the vendor's bill date once billed, else from the receipt. */
+export function paymentAgeDays(
+  payment: Pick<PaymentRecord, 'created_at'> & Partial<Pick<PaymentRecord, 'bill_date' | 'bill_amount'>>,
+  now: Date = new Date()
+): number {
+  const billed = (payment.bill_amount || 0) > 0 && payment.bill_date;
+  return ageingDays(billed ? payment.bill_date! : payment.created_at, now);
+}
+
 /** Total owed to creditors across payment tasks: the Owner dashboard and the Payments screen both use this. */
 export function totalOutstanding(payments: PaymentAmounts[]): number {
   return payments.reduce((sum, payment) => sum + outstandingAmountOf(payment), 0);

@@ -15,7 +15,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
-import { billRefOf, outstandingAmountOf } from '@/lib/finance';
+import { ageingBucket, billRefOf, outstandingAmountOf, paymentAgeDays, paymentShownInPeriod } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -156,8 +156,9 @@ export function PaymentTaskQueue({
     return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });
 
-  // Rows shown in the ledger table also respect the global period
-  const filteredPayments = ledgerPayments.filter((p) => isDateInRange(p.created_at));
+  // Rows in the ledger table: everything still owed, whatever the period, and what was paid in the period
+  const filteredPayments = ledgerPayments.filter((p) => paymentShownInPeriod(p, isDateInRange));
+  const paidElsewhere = ledgerPayments.length - filteredPayments.length;
 
   // What is owed to creditors: invoiced less settled, the same function over the same records as the Owner
   // dashboard and the Creditors tab, so all three agree after every receipt, invoice and payment. Invoices count
@@ -723,7 +724,7 @@ export function PaymentTaskQueue({
           <PeriodEmptyState
             message={
               ledgerPayments.length > 0
-                ? `No payment records in ${presetLabel}. ${ledgerPayments.length} exist in other periods.`
+                ? `Nothing is owed, and nothing was paid in ${presetLabel}. ${paidElsewhere} paid in other periods.`
                 : 'No payment records match the ledger filters.'
             }
             showAllTime={ledgerPayments.length > 0}
@@ -771,6 +772,7 @@ export function PaymentTaskQueue({
                               <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             )}
                             <span>{formatDate(p.created_at)}</span>
+                            {!isPaid && <PaymentAge payment={p} />}
                           </div>
                         </td>
 
@@ -1114,5 +1116,29 @@ export function PaymentTaskQueue({
         </div>
       )}
     </div>
+  );
+}
+
+const AGE_STYLE = {
+  '0-30': 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+  '31-60': 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
+  '61+': 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+} as const;
+
+/** How long an open task has waited, coloured by the same 0–30 / 31–60 / over 60 day bands as the totals above. */
+function PaymentAge({ payment }: { payment: PaymentRecord }) {
+  const days = paymentAgeDays(payment);
+  const billed = (payment.bill_amount || 0) > 0;
+  const label = days === 0 ? 'Today' : days === 1 ? '1 day' : `${days} days`;
+  return (
+    <span
+      data-testid="payment-age"
+      title={billed ? 'Days since the vendor\'s bill' : 'Days since the goods were received; no bill yet'}
+      className={`px-1.5 py-0.5 rounded text-xs font-semibold ${
+        billed ? AGE_STYLE[ageingBucket(days)] : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+      }`}
+    >
+      {label}
+    </span>
   );
 }
