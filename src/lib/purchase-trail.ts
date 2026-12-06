@@ -1,6 +1,6 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
 import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
-import { poStage, requirementStage, type LifecycleRecords, type RequirementStage } from './lifecycle';
+import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
 import { formatDate } from './utils';
 
@@ -17,6 +17,8 @@ export interface PurchaseRow {
   materials: string[];
   raisedAt: string;
   stage: RequirementStage;
+  /** Still in progress or still owed: shown whatever the period, because it still needs someone. */
+  open: boolean;
   vendorNames: string[];
   ordered: number;
   received: number;
@@ -75,6 +77,32 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   };
 }
 
+const FINISHED_PO_STAGES: ReadonlySet<PoStage> = new Set(['Settled', 'Cancelled']);
+
+/**
+ * Whether a purchase is still open. It is finished once nothing is owed and either its requirement was rejected, or
+ * every PO raised for it is settled or cancelled. A requirement whose every PO was cancelled still needs a PO, so it
+ * stays open; anything else still needs someone too.
+ */
+export function isPurchaseOpen(
+  requirement: Pick<SiteRequirement, 'status'> | undefined,
+  pos: Pick<PurchaseOrder, 'id' | 'status'>[],
+  records: LifecycleRecords,
+  outstanding: number
+): boolean {
+  if (outstanding > 0) return true;
+  if (requirement?.status === 'Rejected' && pos.every((po) => po.status === 'Cancelled')) return false;
+  if (pos.length === 0) return true;
+  const stages = pos.map((po) => poStage(po, records));
+  if (!stages.every((stage) => FINISHED_PO_STAGES.has(stage))) return true;
+  return Boolean(requirement) && !stages.includes('Settled');
+}
+
+/** The purchases the Owner sees for a period: every open one, whenever raised, and the finished ones raised in it. */
+export function purchaseRowsForPeriod(rows: PurchaseRow[], isDateInRange: (date: string) => boolean): PurchaseRow[] {
+  return rows.filter((row) => row.open || isDateInRange(row.raisedAt));
+}
+
 /** Every purchase, newest first: each requirement with its POs, then POs raised without a requirement. */
 export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
   const records: LifecycleRecords = data;
@@ -89,6 +117,7 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
     // The PO the requirement points to decides its stage; otherwise the latest one raised against it
     const mainPO = pos.find((po) => po.id === req.po_id) ?? [...pos].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
     const materials = requirementMaterials(req);
+    const money = moneyFor(pos, data);
     return {
       id: req.id,
       requirement: req,
@@ -100,7 +129,8 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
       raisedAt: requirementDateOf(req), // the day it is for, which may be earlier than when it was entered
       stage: requirementStage(req, mainPO, records),
       vendorNames: Array.from(new Set(pos.map((po) => po.vendor_name))),
-      ...moneyFor(pos, data),
+      ...money,
+      open: isPurchaseOpen(req, pos, records, money.outstanding),
     };
   });
 
@@ -109,6 +139,7 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
     .filter((po) => !po.requirement_id || !requirementIds.has(po.requirement_id))
     .map((po) => {
       const materials = poMaterials(po);
+      const money = moneyFor([po], data);
       return {
         id: po.id,
         pos: [po],
@@ -119,7 +150,8 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
         raisedAt: po.created_at,
         stage: poStage(po, records),
         vendorNames: [po.vendor_name],
-        ...moneyFor([po], data),
+        ...money,
+        open: isPurchaseOpen(undefined, [po], records, money.outstanding),
       };
     });
 

@@ -136,7 +136,7 @@ export function PendingApprovalsWidget({
                   {site.code}
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">
-                  New Construction Site Proposal
+                  New site proposal
                 </span>
                 <span className="text-xs font-black bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">
                   Admin Sign-off Required

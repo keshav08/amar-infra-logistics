@@ -1,0 +1,32 @@
+/**
+ * Which notices reach the Director, in one place. The Director sees every requirement, PO and payment on their
+ * screens whatever this says; these flags only decide what they are told about as it happens.
+ *
+ * Today the Director is told about what waits on them (POs and payments to approve, new sites and accounts) and
+ * about money (a receipt that raises a payment task, a payment made), and not about each new requirement, which
+ * goes only to the Purchase Head responsible for its material. The client has yet to confirm this (December 2026),
+ * so change a flag here, not the code that sends the notice.
+ */
+export const DIRECTOR_NOTICES = {
+  /** A requirement raised at a site (the responsible Purchase Head is always told). */
+  newRequirement: false,
+  /** A PO raised for approval before it is issued. */
+  poAwaitingApproval: true,
+  /** Goods received at site, raising a payment task. */
+  paymentDue: true,
+  /** The vendor's invoice is in and the payment waits for the Director's approval. */
+  approvePayment: true,
+  /** A payment, in full or in part, was made to a vendor. */
+  paymentMade: true,
+  /** A site proposed by someone other than the Director. */
+  newSite: true,
+  /** A new account waiting for approval. */
+  newAccount: true,
+} as const;
+
+export type DirectorNotice = keyof typeof DIRECTOR_NOTICES;
+
+/** Whether the Director is told of this kind of event; the flags above can be swapped for a test. */
+export function directorIsTold(notice: DirectorNotice, routing: Record<DirectorNotice, boolean> = DIRECTOR_NOTICES): boolean {
+  return routing[notice];
+}

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const { memoryStorage } = vi.hoisted(() => {
   const store = new Map<string, string>();
@@ -21,6 +21,8 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
+import { DIRECTOR_NOTICES } from '@/lib/notice-routing';
+import { isRequirementVisibleToUser } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { notificationTab } from '@/lib/notification-links';
 import type { NotificationRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
@@ -211,6 +213,44 @@ function issuePOData(req: SiteRequirement) {
     status: 'Issued' as const,
   };
 }
+
+describe("what the Director is told about, from one table", () => {
+  afterEach(() => {
+    dbStore.directorNoticeRouting = { ...DIRECTOR_NOTICES };
+  });
+
+  it('a new requirement goes only to its Purchase Head; the table can add the Director without other changes', () => {
+    expect(DIRECTOR_NOTICES.newRequirement).toBe(false);
+    expect(sent(() => raise('Cement')).to).toEqual(['yogesh']);
+
+    dbStore.directorNoticeRouting = { ...DIRECTOR_NOTICES, newRequirement: true };
+    const told = sent(() => raise('Cement'));
+    expect(told.to).toEqual(['karan', 'yogesh']);
+    expect(told.notes.every((n) => n.type === 'NEW_REQUIREMENT')).toBe(true);
+  });
+
+  it('a PO waiting for approval reaches the Director unless the table says otherwise', () => {
+    const req = raise('Cement');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
+    const raiseForApproval = () =>
+      dbStore.createPO(
+        { ...issuePOData(req), status: 'Pending Approval' as const, created_by_id: 'user-purchaser', created_by_name: 'Alok Khandelwal' },
+        'Alok Khandelwal',
+        'purchaser'
+      );
+    expect(sent(raiseForApproval).to).toContain('karan');
+
+    dbStore.directorNoticeRouting = { ...DIRECTOR_NOTICES, poAwaitingApproval: false };
+    expect(sent(raiseForApproval).to).not.toContain('karan');
+  });
+
+  it('whatever the table says, the Director can see every requirement', () => {
+    const req = raise('Cement');
+    expect(isRequirementVisibleToUser(req, people.karan, dbStore.getUsers())).toBe(true);
+    const others = dbStore.getRequirements().filter((r) => !isRequirementVisibleToUser(r, people.karan, dbStore.getUsers()));
+    expect(others).toEqual([]);
+  });
+});
 
 describe('tapping a notification', () => {
   it('opens the screen where its reader acts on it', () => {

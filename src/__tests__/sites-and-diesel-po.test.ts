@@ -262,6 +262,8 @@ describe('screens for sites that are not road projects', () => {
       'components/admin/AdminSettingsModal.tsx',
       'components/dashboard/OwnerDashboard.tsx',
       'components/requirement/RequirementLifecycleModal.tsx',
+      'components/dashboard/PendingApprovalsWidget.tsx',
+      'lib/db-store.ts', // notices and audit entries
     ]) {
       const text = read(file);
       expect(text, file).not.toMatch(/Construction Site|construction site|निर्माण साइट/);

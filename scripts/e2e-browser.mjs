@@ -450,6 +450,14 @@ try {
   check('an unpaid bill stays on the Payments list in any period, with its age, and the total does not change',
     Boolean(oldPeriodRow) && /^(Today|\d+ days?)$/.test(oldPeriodRow.age) && oldPeriodRow.total === afterInvoice.payments, JSON.stringify(oldPeriodRow));
 
+  // The same long-ago period on the dashboard: "All purchases" still lists this purchase, because it is still open
+  await owner.go('/?from=2020-01-01&to=2020-01-31');
+  await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim().startsWith('All'))?.click(); true`);
+  await sleep(1000);
+  const openInOldPeriod = await owner.ev(`[...document.querySelectorAll('li > button')].some((e) => e.offsetParent && e.textContent.includes(${JSON.stringify(poNumber)}))`);
+  await owner.shot('12c-owner-purchases-old-period');
+  check('the Director sees an open purchase on "All purchases" whatever the period', openInOldPeriod === true, String(openInOldPeriod));
+
   // The head taps "Ready to pay": the Payments tab opens on that payment, and they release it
   await head.go('/');
   await sleep(2500);

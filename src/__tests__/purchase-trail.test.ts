@@ -21,7 +21,17 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import { buildPurchaseRows, filterPurchaseRows, groupPurchaseRows, purchaseTimeline, totalsOf } from '@/lib/purchase-trail';
+import {
+  buildPurchaseRows,
+  filterPurchaseRows,
+  groupPurchaseRows,
+  isPurchaseOpen,
+  purchaseRowsForPeriod,
+  purchaseTimeline,
+  totalsOf,
+} from '@/lib/purchase-trail';
+import { addDaysToDateKey, monthStartOf } from '@/lib/requirement-date';
+import { todayDateKey } from '@/lib/utils';
 import { REQUIRED_PHOTOS, createTwoLinePO, dispatch, receiveAll } from './helpers/lifecycle-fixtures';
 
 const allData = () => ({
@@ -147,5 +157,62 @@ describe('the trail of one purchase', () => {
     expect(trail[0].step).toBe('po');
     expect(trail[0].by).toBe('Store');
     expect(trail.some((e) => e.step === 'requirement')).toBe(false);
+  });
+});
+
+describe('which purchases the Owner sees for a period', () => {
+  const none = { challans: [], grns: [], invoices: [], payments: [] };
+  const po = (id: string, status: 'Issued' | 'Received' | 'Cancelled') => ({ id, status });
+  const settledRecords = {
+    ...none,
+    invoices: [{ po_id: 'po-1' }],
+    payments: [{ po_id: 'po-1', status: 'Paid' as const, amount_to_pay: 1000, amount_paid: 1000 }],
+  };
+
+  it('a purchase is open until nothing is owed and nothing is left to do', () => {
+    // Waiting on the Purchase Head, or approved with no PO yet
+    expect(isPurchaseOpen({ status: 'Submitted' }, [], none, 0)).toBe(true);
+    expect(isPurchaseOpen({ status: 'Approved' }, [], none, 0)).toBe(true);
+    // Received but not billed, or billed and owed
+    expect(isPurchaseOpen({ status: 'Approved' }, [po('po-1', 'Received')], none, 0)).toBe(true);
+    expect(isPurchaseOpen({ status: 'Approved' }, [po('po-1', 'Received')], settledRecords, 500)).toBe(true);
+    // A second PO still on its way keeps it open
+    expect(isPurchaseOpen({ status: 'Approved' }, [po('po-1', 'Received'), po('po-2', 'Issued')], settledRecords, 0)).toBe(true);
+    // Its only PO cancelled: the requirement still needs one
+    expect(isPurchaseOpen({ status: 'Approved' }, [po('po-1', 'Cancelled')], none, 0)).toBe(true);
+
+    // Finished: rejected, settled, or a PO without a requirement that was cancelled
+    expect(isPurchaseOpen({ status: 'Rejected' }, [], none, 0)).toBe(false);
+    expect(isPurchaseOpen({ status: 'Approved' }, [po('po-1', 'Received')], settledRecords, 0)).toBe(false);
+    expect(isPurchaseOpen({ status: 'Approved' }, [po('po-1', 'Received'), po('po-2', 'Cancelled')], settledRecords, 0)).toBe(false);
+    expect(isPurchaseOpen(undefined, [po('po-1', 'Cancelled')], none, 0)).toBe(false);
+  });
+
+  it('an open requirement from an earlier month still shows; a finished one shows only in its own period', () => {
+    const earlier = addDaysToDateKey(monthStartOf(todayDateKey()), -20);
+    dbStore.setAllowPastRequirementDates(true, { name: 'Karan', role: 'director' });
+    const waiting = dbStore.createRequirement({
+      site_id: 'site-odi',
+      site_name: 'OD-01 Narbhangpur Odisha',
+      item_category: 'Cement',
+      input_mode: 'photo',
+      item_details: { item_name: 'OPC 53', quantity: 100, unit: 'Bags' },
+      priority: 'normal',
+      required_by_date: addDaysToDateKey(earlier, 7),
+      requirement_date: earlier,
+      requested_by_id: 'user-engineer',
+      requested_by_name: 'Ramesh Mohanty',
+      requested_by_phone: '9826100099',
+      status: 'Submitted',
+    });
+    const thisMonth = (date: string) => date.slice(0, 10) >= monthStartOf(todayDateKey());
+
+    let shown = purchaseRowsForPeriod(buildPurchaseRows(allData()), thisMonth);
+    expect(shown.find((r) => r.id === waiting.id)?.open).toBe(true);
+
+    dbStore.updateRequirementStatus(waiting.id, 'Rejected', 'Not needed', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
+    shown = purchaseRowsForPeriod(buildPurchaseRows(allData()), thisMonth);
+    expect(shown.some((r) => r.id === waiting.id)).toBe(false);
+    expect(purchaseRowsForPeriod(buildPurchaseRows(allData()), (d) => d.slice(0, 10) === earlier).some((r) => r.id === waiting.id)).toBe(true);
   });
 });

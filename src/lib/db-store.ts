@@ -30,6 +30,7 @@ import {
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
+import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { materialTypeFor } from './material-types';
 import {
@@ -884,6 +885,13 @@ class DatabaseStore {
    * Ids of the approved Site Engineers assigned to the given site. An engineer with no site is assigned to none,
    * as on the server, so a notice for one site never reaches engineers of others.
    */
+  /** Who the Director is told about: DIRECTOR_NOTICES, unless a test swaps in its own flags. */
+  public directorNoticeRouting: Record<DirectorNotice, boolean> = { ...DIRECTOR_NOTICES };
+
+  private directorIsTold(notice: DirectorNotice): boolean {
+    return directorIsTold(notice, this.directorNoticeRouting);
+  }
+
   private siteEngineerIdsFor(siteId: string): string[] {
     return this.users
       .filter(
@@ -1000,7 +1008,7 @@ class DatabaseStore {
       actor_id: 'user-amar',
       actor_name: adminName,
       actor_role: 'director',
-      comment: `Construction site ${site.name} (${site.code}) approved by admin for project operations.`,
+      comment: `Site ${site.name} (${site.code}) approved.`,
     });
 
     this.notify();
@@ -1024,7 +1032,7 @@ class DatabaseStore {
       actor_id: 'user-amar',
       actor_name: adminName,
       actor_role: 'director',
-      comment: `Construction site proposal ${site.name} (${site.code}) rejected: ${site.rejection_reason}`,
+      comment: `Site proposal ${site.name} (${site.code}) rejected: ${site.rejection_reason}`,
     });
 
     this.notify();
@@ -1065,15 +1073,15 @@ class DatabaseStore {
       actor_name: creatorName,
       actor_role: creatorRole,
       comment: autoApprove
-        ? `New construction site registered & approved: ${newSite.name} (${newSite.code})`
-        : `New construction site proposal submitted: ${newSite.name} (${newSite.code}) - Pending Admin Approval`,
+        ? `New site registered and approved: ${newSite.name} (${newSite.code})`
+        : `New site proposed: ${newSite.name} (${newSite.code}), waiting for the Director's approval`,
     });
 
-    if (!autoApprove) {
+    if (!autoApprove && this.directorIsTold('newSite')) {
       this.broadcastNotification({
         type: 'NEW_SITE_PROPOSAL',
-        title: `New Construction Site Added: ${newSite.name} (${newSite.code})`,
-        message: `${creatorName} added new construction site "${newSite.name}". Director approval required.`,
+        title: `New site added: ${newSite.name} (${newSite.code})`,
+        message: `${creatorName} added the site "${newSite.name}". Director approval required.`,
         data: newSite,
         targetRoles: ['director'],
       });
@@ -1226,6 +1234,15 @@ class DatabaseStore {
         targetRoles: ['purchase_head'],
         targetNames: this.headTargetNames(respectiveHead),
       });
+      if (this.directorIsTold('newRequirement')) {
+        this.broadcastNotification({
+          type: 'NEW_REQUIREMENT',
+          title: `New Requirement: ${newReq.item_category}`,
+          message: `${newReq.requested_by_name} raised a request at ${newReq.site_name}.`,
+          data: newReq,
+          targetRoles: ['director'],
+        });
+      }
       if (newReq.status === 'Approved') {
         // Raised already approved: the associates who raise the PO need to know straight away.
         this.broadcastNotification({
@@ -1517,13 +1534,15 @@ class DatabaseStore {
     if (newPO.status === 'Pending Approval') {
       // Ask the Director, and the Purchase Head responsible for the material, to approve it.
       const message = `${creatorName} raised ${poNumber} for ${newPO.vendor_name} (${amount}) at ${newPO.site_name}. It needs approval before it is issued.`;
-      this.broadcastNotification({
-        type: 'PO_SUBMITTED',
-        title: `PO waiting for approval: ${poNumber}`,
-        message,
-        data: newPO,
-        targetRoles: ['director'],
-      });
+      if (this.directorIsTold('poAwaitingApproval')) {
+        this.broadcastNotification({
+          type: 'PO_SUBMITTED',
+          title: `PO waiting for approval: ${poNumber}`,
+          message,
+          data: newPO,
+          targetRoles: ['director'],
+        });
+      }
       const headName = this.getResponsiblePurchaseHead(newPO.items[0]?.category);
       this.broadcastNotification({
         type: 'PO_SUBMITTED',
@@ -1759,7 +1778,7 @@ class DatabaseStore {
 
       // "Payment Due": the Director approves the release. The purchase team is told once per receipt to upload
       // the invoice (see notifyInvoiceDue), which is what they act on next.
-      this.broadcastNotification({
+      if (this.directorIsTold('paymentDue')) this.broadcastNotification({
         type: 'PAYMENT_DUE',
         title: `Payment Due: ${po.po_number}`,
         message: `${newGRN.qty_received} ${newGRN.unit} received${
@@ -1917,7 +1936,7 @@ class DatabaseStore {
       }.`,
       data: payment,
     };
-    this.broadcastNotification({ ...note, targetRoles: ['director'] });
+    if (this.directorIsTold('paymentMade')) this.broadcastNotification({ ...note, targetRoles: ['director'] });
     this.notifyPurchaseTeam(note, po ? this.purchaseHeadForPO(po) : undefined);
     const siteId = payment.site_id || po?.site_id;
     // The site's engineers follow their requirement to payment; with none assigned, the Director (told above) is enough
@@ -2512,7 +2531,7 @@ class DatabaseStore {
     const billed = `₹${invoice.amount.toLocaleString('en-IN')}`;
     const subject = payment ?? invoice;
     const needsApproval = !payment || payment.status === 'Pending';
-    if (needsApproval) {
+    if (needsApproval && this.directorIsTold('approvePayment')) {
       this.broadcastNotification({
         type: 'INVOICE_LOGGED',
         title: `Approve payment: ${invoice.po_number}`,
@@ -2963,7 +2982,7 @@ class DatabaseStore {
         message: `${newUser.name} (${newUser.phone}) registered as ${newUser.role}. Approval required.`,
         data: newUser,
       };
-      this.broadcastNotification({ ...accountNote, targetRoles: ['director'] });
+      if (this.directorIsTold('newAccount')) this.broadcastNotification({ ...accountNote, targetRoles: ['director'] });
       if (newUser.role === 'purchaser') {
         this.broadcastNotification({
           ...accountNote,

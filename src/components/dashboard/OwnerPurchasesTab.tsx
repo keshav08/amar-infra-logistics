@@ -9,6 +9,7 @@ import {
   buildPurchaseRows,
   filterPurchaseRows,
   groupPurchaseRows,
+  purchaseRowsForPeriod,
   totalsOf,
   type PurchaseRow,
   type PurchaseTotals,
@@ -56,7 +57,9 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     returns: dbStore.getPurchaseReturns(),
   };
   const everyRow = buildPurchaseRows(data);
-  const allRows = everyRow.filter((row) => isDateInRange(row.raisedAt));
+  // Open purchases show whatever the period, because they still need someone; finished ones by the day raised
+  const allRows = purchaseRowsForPeriod(everyRow, isDateInRange);
+  const openFromEarlier = allRows.filter((row) => !isDateInRange(row.raisedAt)).length;
   // Read from the current records on every render, so the trail stays live while it is open
   const openRow = openRowId ? everyRow.find((r) => r.id === openRowId) : undefined;
 
@@ -103,7 +106,9 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">All purchases</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Every requirement and PO raised in {presetLabel}. Tap one to see its trail from requirement to payment.
+            Every purchase still open, and those raised in {presetLabel}
+            {openFromEarlier > 0 ? ` (${openFromEarlier} open from earlier)` : ''}. Tap one to see its trail from
+            requirement to payment.
           </p>
         </div>
         <div role="radiogroup" aria-label="Group purchases" className="inline-flex p-1 rounded-xl bg-surface-muted border border-line self-start">
