@@ -246,9 +246,28 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
 }
 
 /** A record as it may be stored: user records never keep a PIN. */
-export function storable(collection: string, record: Rec): Rec {
+export function storable(collection: string, record: Rec, existing?: Rec): Rec {
+  if (collection === C.PAYMENTS) return keepBilling(record, existing);
   if (collection !== C.USERS) return record;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { pin, ...rest } = record;
   return rest;
+}
+
+/** What a vendor's invoice writes onto the payment task it bills (see dbStore.attachInvoiceToOldestUnbilledPayment). */
+const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_date', 'three_way_match'] as const;
+
+/**
+ * A billed payment task never goes back to unbilled. A device that has not yet pulled the invoice still holds the
+ * task unbilled, and saving it (the Director approving it, say) would otherwise wipe the bill the invoice put there:
+ * the task would lose its invoice and wait for one already uploaded. Its other changes are kept.
+ */
+function keepBilling(record: Rec, existing: Rec | undefined): Rec {
+  const billed = (r: Rec | undefined) => Number(r?.bill_amount) > 0;
+  if (!existing || !billed(existing) || billed(record)) return record;
+  const kept: Rec = { ...record };
+  for (const field of BILLING_FIELDS) {
+    if (existing[field] !== undefined) kept[field] = existing[field];
+  }
+  return kept;
 }

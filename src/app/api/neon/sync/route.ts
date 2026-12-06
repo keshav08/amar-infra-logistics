@@ -219,7 +219,7 @@ export async function POST(request: Request) {
         continue;
       }
 
-      let record = storable(item.collection, item.record);
+      let record = storable(item.collection, item.record, existing.get(`${item.collection}|${id}`));
       if ('rebuildPayment' in decision) {
         const rebuilt = await rebuildReceiptPayment(sql, item.record);
         if (!rebuilt) {

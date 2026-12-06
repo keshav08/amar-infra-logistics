@@ -227,6 +227,19 @@ describe('the purchase team and the Director', () => {
     expect((await save('alok', 'siteprocure_users', { ...people.alok, role: 'director' })).rejected).toHaveLength(1);
   });
 
+  it('a payment task, once billed by an invoice, is not unbilled by a device that had not seen the invoice yet', async () => {
+    const unbilled = neon.current.payload('siteprocure_payments', 'PAY-1')!;
+    const billing = { bill_number: 'SCT/77', invoice_number: 'SCT/77', bill_amount: 23600, three_way_match: { bill_amount: 23600 } };
+    // The Purchase Associate uploads the invoice, billing the task
+    expect((await save('alok', 'siteprocure_payments', { ...unbilled, ...billing, updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    // The Director approves from the copy he had before that: the approval is kept, and so is the bill
+    expect((await save('karan', 'siteprocure_payments', { ...unbilled, status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:01:00Z' })).syncedCount).toBe(1);
+    expect(neon.current.payload('siteprocure_payments', 'PAY-1')).toMatchObject({ ...billing, status: 'Approved', approved_by: 'Karan' });
+    // A newer bill still replaces it
+    await save('alok', 'siteprocure_payments', { ...unbilled, ...billing, bill_amount: 20000, status: 'Approved', updated_at: '2026-12-09T00:02:00Z' });
+    expect(neon.current.payload('siteprocure_payments', 'PAY-1')?.bill_amount).toBe(20000);
+  });
+
   it('a Purchase Head approves Purchase Associates only, and nobody edits history', async () => {
     expect((await save('yogesh', 'siteprocure_users', { ...people.santosh, account_status: 'Approved' })).rejected).toHaveLength(1);
     neon.current.put('siteprocure_users', { id: 'user-neha', name: 'Neha', phone: '9826155555', role: 'purchaser', account_status: 'Pending' });
