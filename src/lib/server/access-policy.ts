@@ -259,7 +259,7 @@ export function storable(collection: string, record: Rec, existing?: Rec): Rec {
 }
 
 /** What a vendor's invoice writes onto the payment task it bills (see dbStore.attachInvoiceToOldestUnbilledPayment). */
-const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_date', 'three_way_match'] as const;
+const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_date', 'three_way_match', 'debit_note_in_bill'] as const;
 
 /**
  * A billed payment task never goes back to unbilled. A device that has not yet pulled the invoice still holds the

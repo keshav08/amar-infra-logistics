@@ -293,6 +293,11 @@ export interface PaymentRecord {
   retention_amount?: number;
   /** Credit from purchase returns (debit notes) taken off this bill, so returned goods are never paid for. */
   debit_note_adjusted?: number;
+  /**
+   * Of debit_note_adjusted, the part the vendor's bill already left out: credit taken off this task before it was
+   * billed, for goods the vendor then did not bill. It does not come off what is owed a second time.
+   */
+  debit_note_in_bill?: number;
   debit_note_numbers?: string[];
   invoice_number?: string;
   bill_date?: string;

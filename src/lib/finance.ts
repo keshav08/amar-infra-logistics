@@ -188,6 +188,7 @@ type LedgerPayment = PaymentAmounts &
       | 'tds_amount'
       | 'retention_amount'
       | 'debit_note_adjusted'
+      | 'debit_note_in_bill'
       | 'advance_adjusted'
       | 'bill_amount'
       | 'bill_number'
@@ -300,7 +301,7 @@ export function creditorsLedger({
     let pool =
       advance +
       poPayments.reduce(
-        (sum, p) => sum + paidAmountOf(p) + (p.tds_amount || 0) + (p.retention_amount || 0) + (p.debit_note_adjusted || 0),
+        (sum, p) => sum + paidAmountOf(p) + (p.tds_amount || 0) + (p.retention_amount || 0) + debitNoteAgainstBill(p),
         0
       );
     let poBalance = 0;
@@ -333,6 +334,28 @@ export function creditorsLedger({
     vendors: [...vendorMap.values()].sort((a, b) => b.balance - a.balance),
     balanceOfPO: (poId) => poBalances.get(poId) ?? 0,
   };
+}
+
+/**
+ * The debit-note credit that still comes off a payment task's bill. A return before the invoice is taken off the
+ * task at once; when the vendor's bill then leaves those goods out, that part is already outside the bill.
+ */
+export function debitNoteAgainstBill(payment: Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'debit_note_in_bill'>>): number {
+  return Math.max(0, (payment.debit_note_adjusted || 0) - (payment.debit_note_in_bill || 0));
+}
+
+/**
+ * How much of the debit notes already on an unbilled task the vendor's bill leaves out: the task was worth its
+ * amount to pay plus those debit notes before the goods went back, and a bill below that left the difference out.
+ */
+export function debitNoteLeftOutOfBill(
+  payment: Pick<PaymentRecord, 'amount_to_pay'> & Partial<Pick<PaymentRecord, 'debit_note_adjusted'>>,
+  billAmount: number
+): number {
+  const debit = payment.debit_note_adjusted || 0;
+  if (debit <= 0) return 0;
+  const valueBeforeReturns = payment.amount_to_pay + debit;
+  return Math.round(Math.min(debit, Math.max(0, valueBeforeReturns - billAmount)));
 }
 
 type SettlingPayment = PaymentAmounts &
@@ -808,7 +831,7 @@ export function invoiceSettlement(
     PaymentRecord,
     'invoice_number' | 'bill_number' | 'amount_paid' | 'tds_amount' | 'retention_amount' | 'advance_adjusted'
   > &
-    Partial<Pick<PaymentRecord, 'debit_note_adjusted'>>)[]
+    Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'debit_note_in_bill'>>)[]
 ): { settled: number; balance: number; status: 'Payment Ready' | 'Partially Paid' | 'Paid' } {
   const settled = payments
     .filter((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number)
@@ -819,7 +842,7 @@ export function invoiceSettlement(
         (p.tds_amount || 0) +
         (p.retention_amount || 0) +
         (p.advance_adjusted || 0) +
-        (p.debit_note_adjusted || 0),
+        debitNoteAgainstBill(p),
       0
     );
   const balance = Math.max(0, invoice.amount - settled);

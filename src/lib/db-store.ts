@@ -57,6 +57,8 @@ import {
   applyDebitNote,
   availableReturnCredit,
   computeThreeWayMatch,
+  debitNoteAgainstBill,
+  debitNoteLeftOutOfBill,
   findPOLine,
   invoiceSettlement,
   outstandingAmountOf,
@@ -2532,11 +2534,19 @@ class DatabaseStore {
     payment.bill_number = invoice.invoice_number;
     payment.invoice_number = invoice.invoice_number;
     payment.bill_amount = invoice.amount;
-    payment.three_way_match = computeThreeWayMatch({
+    // Goods sent back before the bill were already taken off this task. A bill that leaves them out must not have
+    // their debit note taken off again; a bill that still includes them does.
+    const leftOut = debitNoteLeftOutOfBill(payment, invoice.amount);
+    if (leftOut > 0) payment.debit_note_in_bill = leftOut;
+    const stillOff = debitNoteAgainstBill(payment);
+    const match = computeThreeWayMatch({
       poAmount: payment.three_way_match.po_amount,
       grnValue: payment.three_way_match.grn_calculated_value,
-      billAmount: invoice.amount,
+      billAmount: Math.max(0, invoice.amount - stillOff),
     });
+    payment.three_way_match = payment.debit_note_adjusted
+      ? { ...match, bill_amount: invoice.amount, debit_note_amount: payment.three_way_match.debit_note_amount }
+      : match;
     payment.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
     this.syncInvoiceSettlement(invoice.po_id);

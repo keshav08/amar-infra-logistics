@@ -751,6 +751,65 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     expect(poBalancePayable(po, dbStore.getPayments())).toBe(0);
   });
 
+  /** 1 MT of the 10 MT received goes back before the vendor bills: a debit note of ₹70,800. */
+  const returnOneTonne = (po: PurchaseOrder) =>
+    dbStore.addPurchaseReturn(
+      {
+        return_number: 'RET-PRE-1',
+        po_id: po.id,
+        po_number: po.po_number,
+        site_id: po.site_id,
+        site_name: po.site_name,
+        vendor_id: po.vendor_id,
+        vendor_name: po.vendor_name,
+        date: '2026-12-07',
+        reason: 'damaged',
+        photos: [],
+        lines: [],
+        debit_note_amount: 70800,
+        status: 'Raised',
+        created_by_id: cast.assocYogesh.id,
+        created_by_name: cast.assocYogesh.name,
+      },
+      cast.assocYogesh.name,
+      'purchaser'
+    );
+
+  it('goods sent back before the bill come off once, whether the vendor bills them or leaves them out', () => {
+    for (const vendorBills of ['what was kept', 'everything delivered'] as const) {
+      memoryStorage.clear();
+      dbStore.resetToDefaults();
+      cast = buildCast();
+      const start = screens();
+      const po = raisePO('Issued', false);
+      receiveDirect(po, 10); // ₹7,08,000 received
+      returnOneTonne(po);
+      expect(screens().dashboard - start.dashboard).toBe(0); // still not billed
+      const queued = invoiceQueueFor(cast.yogesh, dbStore.getUsers(), dbStore.getPOs(), {
+        grns: dbStore.getGRNs(),
+        invoices: dbStore.getInvoices(),
+        returns: dbStore.getPurchaseReturns(),
+      }).find((r) => r.po.id === po.id)!;
+      expect(queued.balanceToInvoice).toBe(637200); // the invoice screen offers what was kept
+
+      invoice(po, 'JSPL/R1', vendorBills === 'what was kept' ? 637200 : 708000);
+      const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+      const now = screens();
+      expect(now.dashboard - start.dashboard, vendorBills).toBe(637200); // owed: the kept goods, once
+      expect(now.paymentsDirector - start.paymentsDirector, vendorBills).toBe(637200);
+      expect(task.amount_to_pay, vendorBills).toBe(637200); // and the task asks for the same
+      expect(task.three_way_match.is_matched, vendorBills).toBe(true); // the bill net of what is still to come off matches the goods kept
+
+      dbStore.approvePayment(task.id, 'Karan', 'director');
+      dbStore.markPaymentPaid(task.id, 600000, 'NEFT/RTGS', 'UTR-R1', '', true, 'Alok');
+      expect(screens().dashboard - start.dashboard, vendorBills).toBe(37200);
+      expect(dbStore.getInvoices().find((i) => i.po_id === po.id)?.status, vendorBills).toBe('Partially Paid');
+      dbStore.markPaymentPaid(task.id, 37200, 'NEFT/RTGS', 'UTR-R2', '', false, 'Alok');
+      expect(screens().dashboard - start.dashboard, vendorBills).toBe(0);
+      expect(dbStore.getInvoices().find((i) => i.po_id === po.id)?.status, vendorBills).toBe('Paid');
+    }
+  });
+
   it('a site engineer told of a payment opens Requirements (they cannot open Payments); everyone else opens Payments', () => {
     const po = raisePO('Issued', false);
     receiveDirect(po, 10);
