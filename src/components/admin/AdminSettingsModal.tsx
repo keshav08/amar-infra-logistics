@@ -123,7 +123,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       try {
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
       } catch {}
-      setSaveMsg(`Construction site "${siteName}" (${cleanCode}) created and activated successfully.`);
+      setSaveMsg(`Site "${siteName}" (${cleanCode}) created and activated successfully.`);
       setSiteViewTab('active');
     } else {
       setSaveMsg(`Site proposal for "${siteName}" (${cleanCode}) submitted for Director / Admin approval.`);
@@ -183,7 +183,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 {t('admin_settings_title')}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Expand Construction Sites, Admin Approval Gates & System Masters
+                Sites, approvals and system settings
               </p>
             </div>
           </div>
@@ -226,7 +226,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             <div>
               <span className="font-extrabold text-slate-900 dark:text-slate-100 text-xs flex items-center gap-1.5">
                 <Building className="w-4 h-4 text-amber-500" />
-                <span>Construction Sites Lifecycle</span>
+                <span>Sites</span>
               </span>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Sites can be expanded across states. All new sites require Admin approval.
@@ -289,8 +289,8 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               {pendingSites.length === 0 ? (
                 <div className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-1">
                   <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
-                  <p className="font-bold text-slate-800 dark:text-slate-200">All Construction Sites Approved</p>
-                  <p className="text-xs text-slate-400">There are no construction sites awaiting administrative review.</p>
+                  <p className="font-bold text-slate-800 dark:text-slate-200">All sites approved</p>
+                  <p className="text-xs text-slate-400">No sites are waiting for approval.</p>
                 </div>
               ) : (
                 pendingSites.map((site) => (
@@ -436,7 +436,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             <form onSubmit={handleCreateSite} className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
               <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800">
                 <span className="font-bold text-slate-900 dark:text-slate-100">
-                  New Construction Site Registration
+                  Register a new site
                 </span>
                 <span className="text-xs text-amber-600 dark:text-amber-400 font-semibold">
                   {currentUser.role === 'director' ? 'Admin Action' : 'Requires Admin Approval'}
@@ -460,7 +460,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 </div>
                 <div>
                   <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
-                    Construction Project Name *
+                    Site name *
                   </label>
                   <input
                     type="text"
@@ -567,8 +567,8 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-md transition-all active:scale-95"
               >
                 {currentUser.role === 'director' && autoApproveAsAdmin
-                  ? 'Register & Activate Construction Site'
-                  : 'Submit Construction Site for Admin Approval'}
+                  ? 'Register and activate the site'
+                  : 'Send the site for approval'}
               </button>
             </form>
           )}

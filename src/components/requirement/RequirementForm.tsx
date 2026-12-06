@@ -665,13 +665,13 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       );
     } else {
       if (!siteId) {
-        setErrorMsg('Please select a construction site.');
+        setErrorMsg('Please select a site.');
         return;
       }
 
       const selectedSite = sites.find((s) => s.id === siteId);
       if (!selectedSite) {
-        setErrorMsg('Please select a valid construction site.');
+        setErrorMsg('Please select a valid site.');
         return;
       }
       finalSiteName = selectedSite.name;
@@ -836,7 +836,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               New Material Requisition
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Procurement indent for construction &amp; infrastructure sites
+              Material request for a site
             </p>
           </div>
         </div>
@@ -893,7 +893,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <div>
                   <div className="flex items-center gap-2">
                     <h4 className="font-black text-xs text-amber-700 dark:text-amber-300">
-                      Adding New Construction Site & Requisition
+                      Adding a new site and its request
                     </h4>
                     <span className="text-xs font-black px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
                       Non-Blocking Flow
@@ -994,7 +994,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     type="button"
                     onClick={() => setIsNewSiteMode(true)}
                     className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
-                    title="Add new construction site (Admin only)"
+                    title="Add a new site (Director only)"
                   >
                     <Plus className="w-3 h-3" />
                     <span>New Site</span>
@@ -1024,7 +1024,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   </option>
                 ))}
                 <option value="__NEW_SITE__" className="text-amber-600 font-bold">
-                  ➕ + Add New Construction Site...
+                  + Add a new site...
                 </option>
               </select>
             </div>
@@ -1574,7 +1574,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         </div>
       </form>
 
-      {/* Propose New Construction Site Modal */}
+      {/* Propose a new site */}
       {showProposeModal && (
         <div className="fixed inset-0 z-60 bg-black/60 dark:bg-black/85 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
           <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 overflow-y-auto max-h-[92vh] space-y-4 text-slate-900 dark:text-slate-100 text-xs">
@@ -1589,7 +1589,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                    Propose New Construction Site
+                    Propose a new site
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Submit a new package/location to Admin (Director Amar Agarwal)

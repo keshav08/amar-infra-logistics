@@ -83,7 +83,7 @@ export const translations = {
 
     // Requirement Form
     new_requirement: 'Raise Material Requirement',
-    select_site: 'Select Construction Site',
+    select_site: 'Select site',
     select_item: 'Select Item Category',
     input_mode_typed: 'Enter Quantities',
     input_mode_photo: 'Take Photo of Slip / Material',
@@ -305,7 +305,7 @@ export const translations = {
 
     // Requirement Form
     new_requirement: 'नई सामग्री मांग दर्ज करें',
-    select_site: 'निर्माण साइट चुनें',
+    select_site: 'साइट चुनें',
     select_item: 'सामग्री श्रेणी चुनें',
     input_mode_typed: 'मात्रा दर्ज करें',
     input_mode_photo: 'पर्ची / सामग्री की फोटो लें',
@@ -409,7 +409,7 @@ export const translations = {
     payment_done_title: 'भुगतान दर्ज एवं पूर्ण हो गया!',
 
     // Owner Dashboard
-    dashboard_summary: 'सभी निर्माण साइटों का लाइव कार्यकारी दृश्य',
+    dashboard_summary: 'सभी साइटों का लाइव कार्यकारी दृश्य',
     kpi_pending_approvals: 'लंबित अनुमोदन',
     kpi_active_pos: 'रास्ते में सामग्री (POs)',
     kpi_received_material: 'प्राप्त सामग्री मूल्य',

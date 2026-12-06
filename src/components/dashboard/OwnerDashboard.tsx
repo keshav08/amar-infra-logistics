@@ -213,8 +213,9 @@ export function OwnerDashboard({
       const sitePOs = posInPeriod.filter((p) => p.site_id === site.id);
       const siteChallans = challansInPeriod.filter((c) => c.site_to_id === site.id);
       const spend = sitePOs.reduce((sum, p) => sum + p.grand_total, 0);
-      const budget = site.allocated_budget || 200000000;
-      const budgetPct = Math.round((spend / budget) * 100);
+      // A site with no budget (Head Office, the mess, household) has no budget to use up
+      const budget = site.allocated_budget || 0;
+      const budgetPct = budget > 0 ? Math.round((spend / budget) * 100) : 0;
       map[site.id] = {
         poCount: sitePOs.length,
         spend,
@@ -735,7 +736,7 @@ export function OwnerDashboard({
                         poCount: 0,
                         spend: 0,
                         challanCount: 0,
-                        budget: 200000000,
+                        budget: 0,
                         budgetPct: 0,
                       };
                       const isOver = m.budgetPct >= 100;
@@ -763,14 +764,16 @@ export function OwnerDashboard({
                               <span>•</span>
                               <span
                                 className={`font-bold ${
-                                  isOver
-                                    ? 'text-rose-500'
-                                    : isNear
-                                      ? 'text-amber-500'
-                                      : 'text-emerald-600 dark:text-emerald-400'
+                                  m.budget <= 0
+                                    ? 'text-slate-500 dark:text-slate-400'
+                                    : isOver
+                                      ? 'text-rose-500'
+                                      : isNear
+                                        ? 'text-amber-500'
+                                        : 'text-emerald-600 dark:text-emerald-400'
                                 }`}
                               >
-                                {m.budgetPct}% budget
+                                {m.budget > 0 ? `${m.budgetPct}% budget` : 'No budget set'}
                               </span>
                             </div>
                           </div>
@@ -808,7 +811,7 @@ export function OwnerDashboard({
                             poCount: 0,
                             spend: 0,
                             challanCount: 0,
-                            budget: 200000000,
+                            budget: 0,
                             budgetPct: 0,
                           };
                           const isOver = m.budgetPct >= 100;
@@ -836,14 +839,16 @@ export function OwnerDashboard({
                               <td className="p-3.5">
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                                    isOver
-                                      ? 'status-chip-rejected'
-                                      : isNear
-                                        ? 'status-chip-pending'
-                                        : 'status-chip-approved'
+                                    m.budget <= 0
+                                      ? 'text-slate-500 dark:text-slate-400'
+                                      : isOver
+                                        ? 'status-chip-rejected'
+                                        : isNear
+                                          ? 'status-chip-pending'
+                                          : 'status-chip-approved'
                                   }`}
                                 >
-                                  {m.budgetPct}% of {formatINR(m.budget, true)}
+                                  {m.budget > 0 ? `${m.budgetPct}% of ${formatINR(m.budget, true)}` : 'No budget set'}
                                 </span>
                               </td>
                               <td className="p-3.5 text-right">
@@ -883,7 +888,7 @@ export function OwnerDashboard({
                     poCount: 0,
                     spend: 0,
                     challanCount: 0,
-                    budget: 200000000,
+                    budget: 0,
                     budgetPct: 0,
                   };
                   const sitePOsCount = m.poCount;
@@ -951,8 +956,14 @@ export function OwnerDashboard({
                             />
                           </div>
                           <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
-                            <span>Allocated: {formatINR(budget, true)}</span>
-                            <span>{pct}% Utilized</span>
+                            {budget > 0 ? (
+                              <>
+                                <span>Allocated: {formatINR(budget, true)}</span>
+                                <span>{pct}% Utilized</span>
+                              </>
+                            ) : (
+                              <span>No budget set</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -974,7 +985,7 @@ export function OwnerDashboard({
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label="Register Construction Site"
+                  aria-label="Register a site"
                   onClick={onOpenAddSite}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -988,7 +999,7 @@ export function OwnerDashboard({
                     <Plus className="w-5 h-5 stroke-[2.5]" />
                   </div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Register Construction Site
+                    Register a site
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-[200px]">
                     Add a new site for approval

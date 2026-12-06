@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { memoryStorage } = vi.hoisted(() => {
@@ -248,5 +249,35 @@ describe('a diesel PO names the vehicle it is for', () => {
       ['CG-04-JB-8821', 700, 64400, 2],
       ['CG-07-AB-1234', 100, 9200, 1],
     ]);
+  });
+});
+
+describe('screens for sites that are not road projects', () => {
+  const read = (file: string) => readFileSync(`${process.cwd()}/src/${file}`, 'utf8');
+
+  it('no screen calls a site a construction site, or makes the weighbridge a stage of every purchase', () => {
+    for (const file of [
+      'lib/i18n.ts',
+      'components/requirement/RequirementForm.tsx',
+      'components/admin/AdminSettingsModal.tsx',
+      'components/dashboard/OwnerDashboard.tsx',
+      'components/requirement/RequirementLifecycleModal.tsx',
+    ]) {
+      const text = read(file);
+      expect(text, file).not.toMatch(/Construction Site|construction site|निर्माण साइट/);
+    }
+    // The kata slip stays an optional field on the receipt form; only the stage names assumed one
+    expect(read('components/requirement/RequirementLifecycleModal.tsx')).not.toMatch(/Gate Weighbridge|Gate Deliveries/);
+  });
+
+  it('a site with no budget is not given one: no made-up allocation, and it never counts as near or over budget', () => {
+    const dashboard = read('components/dashboard/OwnerDashboard.tsx');
+    expect(dashboard).not.toMatch(/200000000/);
+    expect(dashboard).toMatch(/No budget set/);
+  });
+
+  it('the trail shows quantities in the PO\'s own unit, not always MT', () => {
+    const lifecycle = read('components/requirement/RequirementLifecycleModal.tsx');
+    expect(lifecycle).not.toMatch(/MT Sent|MT Net Received|MT @ PO Rates|MT Variance Verified|\{chal\.actual_qty\} MT/);
   });
 });

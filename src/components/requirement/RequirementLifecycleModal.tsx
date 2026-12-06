@@ -269,8 +269,8 @@ export function RequirementLifecycleModal({
     },
     {
       id: 4,
-      title: 'Gate Deliveries',
-      subtitle: 'Weighbridge & GRN',
+      title: 'Deliveries',
+      subtitle: 'Received at site (GRN)',
       icon: Truck,
       status: isFullyDelivered ? 'complete' : hasChallan ? 'current' : hasPO ? 'current' : 'pending',
       badge: isFullyDelivered
@@ -1273,7 +1273,7 @@ export function RequirementLifecycleModal({
                 </div>
                 <div>
                   <h3 className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
-                    <span>Stage 4: Gate Deliveries &amp; Weighbridge (GRN)</span>
+                    <span>Stage 4: Deliveries received at site (GRN)</span>
                     <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold hidden sm:inline">
                       (Click to {expandedStages[4] ? 'Collapse' : 'Inspect Deliveries'})
                     </span>
@@ -1501,7 +1501,7 @@ export function RequirementLifecycleModal({
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                      <span className="text-xs text-slate-400 block font-semibold">2. Gate Weighbridge</span>
+                      <span className="text-xs text-slate-400 block font-semibold">2. Received at site</span>
                       <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
                         {qty(totalReceived)} received
                       </span>
