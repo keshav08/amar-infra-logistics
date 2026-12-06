@@ -1,10 +1,18 @@
 /**
- * The app moved from the US (us-east4) to Singapore (asia-southeast1) on 2026-12-04, to be nearer its users in India.
- * The US addresses still run and save to the Singapore database, so a phone that has changes it has not sent yet
- * (made offline, or while saving was failing) sends them from there first, then moves to the new address.
+ * Addresses the app has moved away from, each with where it lives now.
+ *
+ * - 2026-12-04: from the US (us-east4) to Singapore (asia-southeast1), to be nearer its users in India.
+ * - 2026-12-06: the live site to its own domain, amarinfra.co.in. The demo stays on its hosted.app address.
+ *
+ * The old addresses still run and save to the same database, so a phone that has changes it has not sent yet (made
+ * offline, or while saving was failing) sends them from there first, then moves. Storage, the sign-in and push
+ * alerts belong to one address, so a phone signs in again once at the new one.
  */
+export const LIVE_ORIGIN = 'https://amarinfra.co.in';
+
 export const MOVED_TO: Readonly<Record<string, string>> = {
-  'amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app': 'https://siteprocure--amar-infra-ltd.asia-southeast1.hosted.app',
+  'amar-infra-siteprocure--amar-infra-ltd.us-east4.hosted.app': LIVE_ORIGIN,
+  'siteprocure--amar-infra-ltd.asia-southeast1.hosted.app': LIVE_ORIGIN,
   'amar-infra-demo--amar-infra-ltd.us-east4.hosted.app': 'https://siteprocure-demo--amar-infra-ltd.asia-southeast1.hosted.app',
 };
 
