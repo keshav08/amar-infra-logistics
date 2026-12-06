@@ -109,8 +109,11 @@ export function PaymentTaskQueue({
   const allVendors = dbStore.getVendors();
   const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
 
+  // A record missing a name (an incomplete one from another device) must not stop the whole list from showing
   const getVendorMeta = (p: PaymentRecord) =>
-    allVendors.find((v) => v.id === p.vendor_id || v.name.toLowerCase() === p.vendor_name.toLowerCase());
+    allVendors.find(
+      (v) => v.id === p.vendor_id || (!!p.vendor_name && (v.name ?? '').toLowerCase() === p.vendor_name.toLowerCase())
+    );
 
   // Check if user has permission to view category
   const hasCategoryPermission = (category?: string) => {
@@ -145,13 +148,10 @@ export function PaymentTaskQueue({
       selectedItem === 'all' ||
       (po?.items || []).some((it) => it.item_name.toLowerCase().includes(selectedItem.toLowerCase()));
 
+    const query = searchQuery.toLowerCase();
     const matchSearch =
       searchQuery === '' ||
-      p.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.po_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.vendor_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.site_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.bill_number.toLowerCase().includes(searchQuery.toLowerCase());
+      [p.id, p.po_number, p.vendor_name, p.site_name, p.bill_number].some((field) => (field ?? '').toLowerCase().includes(query));
 
     return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });

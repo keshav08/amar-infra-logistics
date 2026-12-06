@@ -5,6 +5,7 @@ import {
   isRequirementVisibleToUser,
   isPOVisibleToUser,
 } from '@/lib/access-scope';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 describe('Account approval and per-role visibility', () => {
   it('sends every new account for approval by the right people, and keeps no PIN in the record', () => {
@@ -129,7 +130,7 @@ describe('Account approval and per-role visibility', () => {
       items: [{ id: '1', category: 'Steel', item_name: 'TMT 12mm', quantity: 10, unit: 'MT' }],
       input_mode: 'typed' as const,
       priority: 'normal' as const,
-      required_by_date: '2026-12-01',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: se.id,
       requested_by_name: se.name,
       requested_by_phone: se.phone,

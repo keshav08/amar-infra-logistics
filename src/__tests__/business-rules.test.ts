@@ -34,6 +34,7 @@ import {
   validateIndianGSTIN,
   calculateRateVariance,
 } from '@/lib/utils';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', () => {
   beforeEach(() => {
@@ -80,7 +81,7 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
       input_mode: 'typed',
       item_details: { item_name: 'VG-30 Bitumen', quantity: 20, unit: 'MT' },
       priority: 'urgent',
-      required_by_date: '2026-12-20',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
@@ -185,7 +186,7 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
       input_mode: 'typed',
       item_details: { item_name: 'TMT Steel', quantity: 10, unit: 'MT' },
       priority: 'normal',
-      required_by_date: '2026-12-25',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
@@ -370,7 +371,7 @@ describe('mess items run through the in-house store', () => {
       input_mode: 'typed',
       item_details: { item_name: 'Potatoes', quantity: 50, unit: 'Kg' },
       priority: 'normal',
-      required_by_date: '2026-12-10',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Mess Incharge',
       requested_by_phone: '9826100001',

@@ -27,6 +27,7 @@ import {
   Mic,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { requirementDateOf } from '@/lib/requirement-date';
 
 interface POCreateFormProps {
   sourceRequirement?: SiteRequirement | null;
@@ -1162,7 +1163,7 @@ function RequirementPhotoPanel({
         <h3 className="text-sm font-bold text-slate-100">Requirement photo</h3>
         <p className="text-xs text-slate-400">
           {requirement.id}: {requirement.item_category} at {requirement.site_name}, raised by {requirement.requested_by_name} on{' '}
-          {formatDate(requirement.created_at)}
+          {formatDate(requirementDateOf(requirement))}
         </p>
         {!photoUrl && (
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400">

@@ -53,6 +53,7 @@ import {
 } from '@/lib/pdf-generator';
 import { authorizeWrite } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
   beforeEach(() => {
@@ -93,7 +94,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       input_mode: 'typed',
       item_details: { item_name: 'TMT Steel Bar 12mm', quantity: 50, unit: 'MT' },
       priority: 'urgent',
-      required_by_date: '2026-12-01',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Raju Goyal',
       requested_by_phone: '7974261631',
@@ -305,7 +306,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       input_mode: 'typed',
       item_details: { item_name: 'OPC 53 Grade Cement', quantity: 200, unit: 'Bags' },
       priority: 'normal',
-      required_by_date: '2026-12-05',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Raju Goyal',
       requested_by_phone: '7974261631',
@@ -490,7 +491,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
         input_mode: 'typed',
         item_details: { item_name: 'OPC 53 Cement Lot 1', quantity: 100, unit: 'Bags' },
         priority: 'normal',
-        required_by_date: '2026-12-10',
+        required_by_date: dateKeyDaysFromToday(14),
         requested_by_id: 'user-ramesh',
         requested_by_name: 'Ramesh Mohanty',
         requested_by_phone: '9826100001',
@@ -637,7 +638,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       input_mode: 'typed',
       item_details: { item_name: 'Tipper Hire', quantity: 10, unit: 'Hours' },
       priority: 'normal',
-      required_by_date: '2026-12-10',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
@@ -790,7 +791,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       input_mode: 'typed',
       item_details: { item_name: 'PPC Cement', quantity: 200, unit: 'Bags' },
       priority: 'normal',
-      required_by_date: '2026-12-15',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',
@@ -968,7 +969,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
         input_mode: 'typed',
         item_details: { item_name: 'MS Shuttering Plates 900x600mm', quantity: 50, unit: 'Nos' },
         priority: 'normal',
-        required_by_date: '2026-12-22',
+        required_by_date: dateKeyDaysFromToday(14),
         requested_by_id: 'user-se-1',
         requested_by_name: 'Ramesh Mohanty',
         requested_by_phone: '9876543210',

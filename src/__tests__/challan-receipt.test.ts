@@ -28,6 +28,7 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import type { Challan, GRNAttachments, PurchaseOrder } from '@/types';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 const PHOTO = 'data:image/jpeg;base64,AAA';
 const ALL_REQUIRED_PHOTOS: GRNAttachments = { site_slip: PHOTO, bill: PHOTO, vehicle_photo_front: PHOTO };
@@ -43,7 +44,7 @@ function createTwoLinePO(): PurchaseOrder {
     input_mode: 'photo',
     item_details: { item_name: 'TMT Steel Fe550D', quantity: 10, unit: 'MT' },
     priority: 'normal',
-    required_by_date: '2026-12-20',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-se-1',
     requested_by_name: 'Raju Goyal',
     requested_by_phone: '7974261631',

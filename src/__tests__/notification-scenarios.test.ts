@@ -36,6 +36,7 @@ import { invoiceQueueFor } from '@/lib/invoice-queue';
 import { poBalancePayable } from '@/lib/finance';
 import { creditorsForOwner, creditorsVisibleTo } from '@/lib/creditors-view';
 import { REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 /*
  * Every notification the app sends, checked against one cast of people with different roles, sites and
@@ -92,7 +93,7 @@ function raiseRequirement(category: string, status: 'Submitted' | 'Approved' = '
       input_mode: 'photo',
       item_details: { item_name: 'TMT Steel Fe550D', quantity: 10, unit: 'MT' },
       priority: 'normal',
-      required_by_date: '2026-12-20',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: cast.engA.id,
       requested_by_name: cast.engA.name,
       requested_by_phone: cast.engA.phone,

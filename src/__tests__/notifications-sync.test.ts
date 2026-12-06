@@ -30,6 +30,7 @@ import { dbStore } from '@/lib/db-store';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import type { PurchaseOrder, UserProfile } from '@/types';
 import { DIRECTOR, addApprovedUser, createTwoLinePO, dispatch } from './helpers/lifecycle-fixtures';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 /** A second PO for the same site and vendor as `base`, raised for approval instead of issued directly. */
 function createPendingPO(base: PurchaseOrder, creator: UserProfile): PurchaseOrder {
@@ -40,7 +41,7 @@ function createPendingPO(base: PurchaseOrder, creator: UserProfile): PurchaseOrd
     input_mode: 'photo',
     item_details: { item_name: 'TMT Steel Fe550D', quantity: 10, unit: 'MT' },
     priority: 'normal',
-    required_by_date: '2026-12-20',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-se-1',
     requested_by_name: 'Raju Goyal',
     requested_by_phone: '7974261631',

@@ -1,6 +1,7 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
 import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type RequirementStage } from './lifecycle';
+import { requirementDateOf } from './requirement-date';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -95,7 +96,7 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
       siteName: req.site_name,
       material: materials[0],
       materials,
-      raisedAt: req.created_at,
+      raisedAt: requirementDateOf(req), // the day it is for, which may be earlier than when it was entered
       stage: requirementStage(req, mainPO, records),
       vendorNames: Array.from(new Set(pos.map((po) => po.vendor_name))),
       ...moneyFor(pos, data),

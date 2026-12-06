@@ -240,6 +240,18 @@ describe('the purchase team and the Director', () => {
     expect(neon.current.payload('siteprocure_payments', 'PAY-1')?.bill_amount).toBe(20000);
   });
 
+  it("only the Director changes the settings for everyone, and every role can read them", async () => {
+    const setting = { id: 'app-settings', allow_past_requirement_dates: true, updated_by: 'Someone', updated_at: '2026-12-09T00:00:00Z' };
+    for (const who of ['ravi', 'alok', 'yogesh'] as const) {
+      expect((await save(who, 'siteprocure_settings', setting)).rejected).toHaveLength(1);
+    }
+    expect(neon.current.payload('siteprocure_settings', 'app-settings')).toBeUndefined();
+    expect((await save('karan', 'siteprocure_settings', { ...setting, updated_by: 'Karan' })).syncedCount).toBe(1);
+    // A Site Engineer's phone needs it to know which requirement dates to offer
+    const { json } = await download('ravi');
+    expect(json.collections.siteprocure_settings).toEqual([expect.objectContaining({ allow_past_requirement_dates: true, updated_by: 'Karan' })]);
+  });
+
   it('a Purchase Head approves Purchase Associates only, and nobody edits history', async () => {
     expect((await save('yogesh', 'siteprocure_users', { ...people.santosh, account_status: 'Approved' })).rejected).toHaveLength(1);
     neon.current.put('siteprocure_users', { id: 'user-neha', name: 'Neha', phone: '9826155555', role: 'purchaser', account_status: 'Pending' });

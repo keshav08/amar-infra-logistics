@@ -65,6 +65,24 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
 
   if (!isOpen) return null;
 
+  // The Director's switch for everyone: read from the synced settings on every render
+  const pastDatesSetting = dbStore.getAppSettings();
+  const allowPastDates = pastDatesSetting.allow_past_requirement_dates;
+  const togglePastDates = () => {
+    try {
+      dbStore.setAllowPastRequirementDates(!allowPastDates, currentUser);
+      setErrorMsg('');
+      setSaveMsg(
+        !allowPastDates
+          ? 'Requirements can now be dated any day up to today.'
+          : 'Requirements can now be dated only from the 1st of this month.'
+      );
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
   const handleCreateSite = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -555,6 +573,44 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             </form>
           )}
         </div>
+
+        {/* Requirement dates: the current month only, or any past day (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <span id="past-requirement-dates-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                Allow past requirement dates
+              </span>
+              <p id="past-requirement-dates-help" className="text-xs text-slate-500 dark:text-slate-400">
+                {allowPastDates
+                  ? 'On: a requirement can be dated any day up to today, including earlier months.'
+                  : 'Off: a requirement can be dated only from the 1st of the current month to today.'}{' '}
+                Applies to everyone who raises requirements.
+              </p>
+              {pastDatesSetting.updated_by && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Last changed by {pastDatesSetting.updated_by}, {formatDate(pastDatesSetting.updated_at)}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowPastDates}
+              aria-labelledby="past-requirement-dates-label"
+              aria-describedby="past-requirement-dates-help"
+              onClick={togglePastDates}
+              className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                allowPastDates ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${allowPastDates ? 'translate-x-5' : ''}`}
+              />
+            </button>
+          </div>
+        )}
 
         {/* SECTION 2: SLA THRESHOLD */}
         <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">

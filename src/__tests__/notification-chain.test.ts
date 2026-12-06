@@ -25,6 +25,7 @@ import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { notificationTab } from '@/lib/notification-links';
 import type { NotificationRecord, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import { REQUIRED_PHOTOS } from './helpers/lifecycle-fixtures';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 /*
  * The whole purchase, step by step, with the people on the live system: Karan (Owner/Director), Yogesh
@@ -52,7 +53,7 @@ function raise(category: string): SiteRequirement {
     input_mode: 'photo',
     media_url: 'data:image/jpeg;base64,AAA',
     priority: 'normal',
-    required_by_date: '2026-12-20',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-engineer',
     requested_by_name: 'Ramesh Mohanty',
     requested_by_phone: '9826100099',

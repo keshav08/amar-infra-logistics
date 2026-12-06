@@ -24,6 +24,8 @@ export const C = {
   USERS: 'siteprocure_users',
   PERMISSIONS: 'siteprocure_permissions',
   NOTIFICATIONS: 'siteprocure_app_notifications',
+  /** The Director's settings for everyone (one record): read by all, changed by the Director only. */
+  SETTINGS: 'siteprocure_settings',
 } as const;
 
 export const SYNCED_COLLECTIONS: readonly string[] = Object.values(C);
@@ -55,7 +57,7 @@ export function recordSites(collection: string, record: Rec): string[] {
 // What a Site Engineer may download: their own sites' work, the material list, and who to notify.
 // Never payments, advances, invoices, vendors (bank details), returns, permissions or diesel.
 const ENGINEER_SITE_COLLECTIONS = new Set<string>([C.SITES, C.REQUIREMENTS, C.POS, C.GRNS, C.CHALLANS, C.STOCK]);
-const ENGINEER_OPEN_COLLECTIONS = new Set<string>([C.ITEMS]);
+const ENGINEER_OPEN_COLLECTIONS = new Set<string>([C.ITEMS, C.SETTINGS]);
 
 /** A colleague as a Site Engineer sees them: enough to route notifications, no phone number. */
 function colleagueView(user: UserProfile) {
@@ -219,6 +221,8 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return userWrite(user, item.record, existing);
     case C.PERMISSIONS:
       return DENY('Only the Director changes permissions.');
+    case C.SETTINGS:
+      return DENY('Only the Director changes settings.');
     case C.SITES:
       // Settling a payment adds to the site's spend; the site itself is the Director's
       if (existing && onlyChanges(existing, item.record, ['spent_amount', 'updated_at'])) return ALLOW;

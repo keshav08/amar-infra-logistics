@@ -28,6 +28,7 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import type { PurchaseOrder } from '@/types';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 /** Steel 10 MT (₹6.8L incl. GST) + cement 1000 bags (₹4.72L incl. GST), with a ₹4L advance. */
 function createMultiItemPO(advance: number, vendorIndex = 0): PurchaseOrder {
@@ -41,7 +42,7 @@ function createMultiItemPO(advance: number, vendorIndex = 0): PurchaseOrder {
     input_mode: 'typed',
     item_details: { item_name: 'TMT Steel Fe550D', quantity: 10, unit: 'MT' },
     priority: 'normal',
-    required_by_date: '2026-12-05',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-se-1',
     requested_by_name: 'Raju Goyal',
     requested_by_phone: '7974261631',

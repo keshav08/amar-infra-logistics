@@ -183,6 +183,13 @@ try {
   check('the engineer cannot write a payment or another site\'s requirement through the API', forgedWrite.status === 200 && !fake.db.payload('siteprocure_payments', 'PAY-FAKE') && fake.db.payload('siteprocure_requirements', 'REQ-2026-002')?.status !== 'Rejected', forgedWrite.body.slice(0, 200));
   const peers = await eng.store('siteprocure_users');
   check('the engineer\'s phone holds no phone numbers or PINs of colleagues', !peers.some((u) => u.id !== 'user-engineer' && (u.phone || u.pin)) && !peers.some((u) => u.pin), `${peers.length} users`);
+  // The requirement date: from the 1st of this month to today, until the Director allows earlier dates
+  const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  await eng.click('New request'); await sleep(1200);
+  const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.value, min: el.min, max: el.max }; })()`);
+  check('a new requirement is dated today, and can go back only to the 1st of this month',
+    dateField?.value === todayKey() && dateField?.max === todayKey() && dateField?.min === todayKey().slice(0, 8) + '01', JSON.stringify(dateField));
+  await eng.go('/');
 
   // Change own PIN from the profile menu
   await eng.clickSel('button[aria-label^="Account"]'); await sleep(500);
@@ -266,6 +273,17 @@ try {
   check('the reset clears the lock and the new PIN signs in', (await pur.ev('location.pathname')) === '/', await pur.alert());
   const ownerStatus = await owner.api('/api/neon/status');
   const engStatus = await eng.api('/api/neon/status');
+  // The Director allows past requirement dates from Settings, for everyone (no reload here: a reload uploads the
+  // app's built-in vendor list, which this test database does not hold, and changes what later steps see)
+  await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  const switchBefore = await owner.ev(`document.querySelector('button[role="switch"][aria-labelledby="past-requirement-dates-label"]')?.getAttribute('aria-checked') ?? null`);
+  await owner.clickSel('button[role="switch"][aria-labelledby="past-requirement-dates-label"]'); await sleep(1500);
+  await owner.shot('7b-past-dates-on');
+  const savedSetting = fake.db.payload('siteprocure_settings', 'app-settings');
+  check('the Director turns on "Allow past requirement dates", and it is saved for everyone',
+    switchBefore === 'false' && savedSetting?.allow_past_requirement_dates === true && savedSetting?.updated_by === 'Karan', JSON.stringify({ switchBefore, savedSetting }));
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Back')?.click()`); await sleep(500);
   check('database status is for the Director only', ownerStatus.status === 200 && engStatus.status === 403, `${ownerStatus.status}/${engStatus.status}`);
 
   // ---- 5. Purchase Head raises a PO, only for the materials they look after ----
@@ -306,6 +324,13 @@ try {
   await site.go('/login');
   await site.signIn('9826100099', 'Site Engineer', '5820'); // changed in step 1
   await sleep(3000);
+  await site.tab('Requests');
+  await site.click('New request'); await sleep(1200);
+  const widerField = await site.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { min: el.min, max: el.max, hint: el.parentElement?.parentElement?.innerText }; })()`);
+  await site.shot('9b-site-requirement-date');
+  check("with the Director's switch on, the engineer's phone allows any past requirement date, never a future one",
+    widerField && widerField.min === '' && widerField.max === todayKey() && /Any day up to today/.test(widerField.hint ?? ''), JSON.stringify(widerField));
+  await site.go('/'); await sleep(1500);
   const receiveNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'RECEIVE_AT_SITE' && r.payload.entity_id === poId);
   check('the site engineer is told to receive it at site', receiveNote?.payload.targetRoles?.includes('site_engineer'), receiveNote?.payload.title ?? `notices in the database: ${[...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications').map((r) => r.payload.type).join(', ')}`);
   const grnBadge = await site.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes('GRN'))?.textContent.trim()`);
@@ -340,7 +365,8 @@ try {
   await sleep(2500);
   await head.clickSel('button[aria-label^="Notifications"]');
   await sleep(600);
-  const tapped = await head.ev(`(() => { const el = [...document.querySelectorAll('button, [role=button], li, div')].reverse().find(e => e.offsetParent && e.textContent.trim().startsWith('Upload invoice: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
+  // The notice in the bell's list (the same notice may also be on screen as a toast, which is not the list)
+  const tapped = await head.ev(`(() => { const el = [...document.querySelectorAll('div.cursor-pointer')].find(e => e.offsetParent && e.textContent.trim().startsWith('Upload invoice: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
   await sleep(2000);
   await head.shot('11-head-invoice-tab');
   const chosen = await head.ev(`document.querySelector('[data-testid="invoice-po"]')?.dataset.poId ?? ''`);
@@ -412,7 +438,7 @@ try {
   await sleep(2500);
   await head.clickSel('button[aria-label^="Notifications"]');
   await sleep(600);
-  const readyTapped = await head.ev(`(() => { const el = [...document.querySelectorAll('button, [role=button], li, div')].reverse().find(e => e.offsetParent && e.textContent.trim().startsWith('Ready to pay: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
+  const readyTapped = await head.ev(`(() => { const el = [...document.querySelectorAll('div.cursor-pointer')].find(e => e.offsetParent && e.textContent.trim().startsWith('Ready to pay: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
   await sleep(2000);
   const focused = await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.getAttribute('aria-current') === 'true'`);
   await head.shot('13-head-payment-focused');
@@ -436,6 +462,20 @@ try {
   const afterPayment = await creditors();
   check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && afterInvoice.dashboard - afterPayment.dashboard === lotValue,
     JSON.stringify({ before: afterInvoice.dashboard, after: afterPayment, lotValue }));
+
+  // A phone that signs in now gets the app's built-in vendors from the server first (the Director's phone sent them
+  // on a reload), ahead of the test vendor. The Payments tab must still show when a payment has no vendor name (PAY-1).
+  const errorsBefore = pageErrors.length;
+  const head2 = await phone('purchase-head-second-phone');
+  await head2.go('/login');
+  await head2.signIn('9826110001', 'Purchase Head', fake.PINS['user-yogesh']);
+  await sleep(3000);
+  await head2.tab('Payments'); await sleep(1500);
+  await head2.shot('15-second-phone-payments');
+  const shownRows = await head2.ev(`document.querySelectorAll('[id^="payment-row-"]').length`);
+  const holdsNameless = (await head2.store('siteprocure_payments')).some((p) => !p.vendor_name);
+  check('the Payments tab shows even when a payment has no vendor name', shownRows > 0 && pageErrors.length === errorsBefore,
+    `${shownRows} rows, a payment with no vendor name on the phone: ${holdsNameless}, new page errors: ${JSON.stringify(pageErrors.slice(errorsBefore))}`);
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

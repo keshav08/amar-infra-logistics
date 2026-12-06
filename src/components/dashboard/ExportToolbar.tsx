@@ -6,6 +6,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { formatINR } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
 import { FileDown, FileText } from 'lucide-react';
+import { requirementDateOf } from '@/lib/requirement-date';
 
 interface ExportToolbarProps {
   selectedSiteId?: string;
@@ -26,6 +27,7 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
       'Priority',
       'Status',
       'Requested By',
+      'Requirement Date',
       'Required By',
       'PO Number',
       'Created At',
@@ -41,6 +43,7 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
       r.priority,
       r.status,
       r.requested_by_name,
+      requirementDateOf(r),
       r.required_by_date,
       r.po_id || '',
       r.created_at,

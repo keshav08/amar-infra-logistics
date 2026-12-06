@@ -35,6 +35,7 @@ import { dieselByVehicle, isDieselLine, poNeedsVehicleNumber, poVehicleNumberPro
 import { vehicleNumberProblem } from '@/lib/utils';
 import type { POLineItem, PurchaseOrder, UserProfile } from '@/types';
 import { DIRECTOR, REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 const NEW_SITES = {
   'site-bhilai-factory': 'Bhilai Factory',
@@ -69,7 +70,7 @@ function raisePO(siteId: string, category: string, items: POLineItem[], extra: P
     input_mode: 'photo',
     item_details: { item_name: items[0].item_name, quantity: items[0].quantity, unit: items[0].unit },
     priority: 'normal',
-    required_by_date: '2026-12-20',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-engineer',
     requested_by_name: 'Ramesh Mohanty',
     requested_by_phone: '9826100099',
@@ -189,7 +190,7 @@ describe('four new sites that are not road projects', () => {
       input_mode: 'photo',
       item_details: { item_name: 'Onion', quantity: 50, unit: 'Kg' },
       priority: 'normal',
-      required_by_date: '2026-12-20',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-engineer',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9826100099',

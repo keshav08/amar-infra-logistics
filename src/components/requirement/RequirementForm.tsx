@@ -5,7 +5,8 @@ import { dbStore } from '@/lib/db-store';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { compressAndWatermarkImage, dateKeyDaysFromToday, playChime, todayDateKey } from '@/lib/utils';
+import { compressAndWatermarkImage, dateKeyDaysFromToday, formatDate, playChime, todayDateKey } from '@/lib/utils';
+import { addDaysToDateKey, requiredByProblem, requirementDateProblem, requirementDateWindow } from '@/lib/requirement-date';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { PriorityLevel, InputMode, SteelQuantities } from '@/types';
@@ -500,6 +501,15 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
   const [priority, setPriority] = useState<PriorityLevel>('urgent');
   // A week ahead by default: a fixed date would go stale, and the site can bring it forward for urgent material
   const [requiredByDate, setRequiredByDate] = useState<string>(() => dateKeyDaysFromToday(7));
+  // The day the requirement is for: today, or an earlier day within what the Director allows
+  const [requirementDate, setRequirementDate] = useState<string>(() => todayDateKey());
+  const allowPastDates = dbStore.getAppSettings().allow_past_requirement_dates;
+  const dateWindow = requirementDateWindow(allowPastDates);
+  const changeRequirementDate = (value: string) => {
+    setRequirementDate(value);
+    // Required-by never falls before the requirement's own date
+    if (value && requiredByDate < value) setRequiredByDate(addDaysToDateKey(value, 7));
+  };
 
   // State
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -582,8 +592,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       return;
     }
 
-    if (!requiredByDate || requiredByDate < todayDateKey()) {
-      setErrorMsg('Pick a required-by date of today or later.');
+    const dateIssue = requirementDateProblem(requirementDate, allowPastDates) ?? requiredByProblem(requiredByDate, requirementDate);
+    if (dateIssue) {
+      setErrorMsg(dateIssue);
       return;
     }
 
@@ -719,6 +730,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       voice_transcript: voiceTranscript || undefined,
       priority,
       required_by_date: requiredByDate,
+      requirement_date: requirementDate,
       requested_by_id: currentUser.id,
       requested_by_name: currentUser.name,
       requested_by_phone: currentUser.phone,
@@ -1058,6 +1070,29 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               })()}
             </div>
 
+            {/* Requirement date: within the current month, or any past day when the Director allows it */}
+            <div>
+              <label htmlFor="requirement-date" className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+                {t('requirement_date')} *
+              </label>
+              <div className="relative">
+                <input
+                  id="requirement-date"
+                  type="date"
+                  value={requirementDate}
+                  min={dateWindow.min}
+                  max={dateWindow.max}
+                  onChange={(e) => changeRequirementDate(e.target.value)}
+                  className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
+                  required
+                />
+                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {dateWindow.min ? `${formatDate(dateWindow.min)} to today` : 'Any day up to today'}
+              </p>
+            </div>
+
             {/* Required By Date */}
             <div>
               <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
@@ -1067,7 +1102,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 <input
                   type="date"
                   value={requiredByDate}
-                  min={todayDateKey()}
+                  min={requirementDate || todayDateKey()}
                   onChange={(e) => setRequiredByDate(e.target.value)}
                   className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
                   required

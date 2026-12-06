@@ -29,6 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import type { UserProfile } from '@/types';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 const DIRECTOR = { id: 'user-karan', name: 'Karan' };
 
@@ -41,7 +42,7 @@ function createSubmittedRequirement(category = 'Steel') {
     input_mode: 'photo',
     item_details: { item_name: 'TMT Steel', quantity: 10, unit: 'MT' },
     priority: 'normal',
-    required_by_date: '2026-12-20',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-se-1',
     requested_by_name: 'Ramesh Mohanty',
     requested_by_phone: '9876543210',

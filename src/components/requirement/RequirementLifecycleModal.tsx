@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
 import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
 import { dbStore } from '@/lib/db-store';
-import { formatDate, formatDateTime, formatINR, playChime } from '@/lib/utils';
+import { formatDate, formatDateTime, formatINR, playChime, toLocalDateKey } from '@/lib/utils';
 import { paidAmountOf, poBalancePayable } from '@/lib/finance';
 import {
   generatePOPDF,
@@ -47,6 +47,7 @@ import {
   Crown,
   Award,
 } from 'lucide-react';
+import { requirementDateOf } from '@/lib/requirement-date';
 
 interface RequirementLifecycleModalProps {
   isOpen: boolean;
@@ -590,7 +591,10 @@ export function RequirementLifecycleModal({
 
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {formatDateTime(activeReq.created_at)}
+                  {/* A requirement dated earlier than it was entered shows both */}
+                  {requirementDateOf(activeReq) !== toLocalDateKey(activeReq.created_at)
+                    ? `${formatDate(requirementDateOf(activeReq))} (entered ${formatDateTime(activeReq.created_at)})`
+                    : formatDateTime(activeReq.created_at)}
                 </span>
                 <button
                   type="button"

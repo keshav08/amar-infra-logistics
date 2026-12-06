@@ -28,6 +28,7 @@ import {
   GitBranch,
   MessageCircleQuestion,
 } from 'lucide-react';
+import { requirementDateOf } from '@/lib/requirement-date';
 
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -363,7 +364,7 @@ export function RequirementList({
                         <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
-                            <span>{req.created_at ? formatDate(req.created_at) : '—'}</span>
+                            <span>{requirementDateOf(req) ? formatDate(requirementDateOf(req)) : '—'}</span>
                           </div>
                         </td>
                         <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">
@@ -428,7 +429,7 @@ export function RequirementList({
                     <span className="shrink-0 max-w-[55%] truncate font-semibold text-amber-700 dark:text-amber-400">• {qty}</span>
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-mono">{req.id}</span> • {req.requested_by_name} • {req.created_at ? formatDate(req.created_at) : '—'}
+                    <span className="font-mono">{req.id}</span> • {req.requested_by_name} • {requirementDateOf(req) ? formatDate(requirementDateOf(req)) : '—'}
                   </p>
                 </button>
                 {isExpanded && (

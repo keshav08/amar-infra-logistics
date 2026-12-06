@@ -30,6 +30,7 @@ import { dbStore } from '@/lib/db-store';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { isPaymentVisibleToUser } from '@/lib/access-scope';
 import { DIRECTOR, REQUIRED_PHOTOS, addApprovedUser, createTwoLinePO, dispatch, receiveAll } from './helpers/lifecycle-fixtures';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 type Notification = Parameters<Parameters<typeof dbStore.subscribeNotifications>[0]>[0];
 
@@ -93,7 +94,7 @@ describe('a Purchase Head can only act on requirements for their own materials',
       input_mode: 'photo',
       item_details: { item_name: 'TMT Steel', quantity: 10, unit: 'MT' },
       priority: 'normal',
-      required_by_date: '2026-12-30',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh',
       requested_by_phone: '9876543210',
@@ -268,7 +269,7 @@ describe('raising a query on a requirement', () => {
       input_mode: 'photo',
       item_details: { item_name: 'TMT Steel', quantity: 10, unit: 'MT' },
       priority: 'normal',
-      required_by_date: '2026-12-20',
+      required_by_date: dateKeyDaysFromToday(14),
       requested_by_id: 'user-se-1',
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9876543210',

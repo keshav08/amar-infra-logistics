@@ -54,6 +54,7 @@ import * as syncRoute from '@/app/api/neon/sync/route';
 import { signSession } from '@/lib/server/session';
 import { DEMO_USERS } from '@/lib/seed-data';
 import type { SiteRequirement, UserRole } from '@/types';
+import { dateKeyDaysFromToday } from '@/lib/utils';
 
 type Store = (typeof import('@/lib/db-store'))['dbStore'];
 type Device = { storage: Map<string, string>; store: Store; cookie: string; signedOut: number };
@@ -92,7 +93,7 @@ function raiseSlipRequirement(store: Store, category = 'Cement', siteId = 'site-
     input_mode: 'photo',
     media_url: 'data:image/jpeg;base64,AAA',
     priority: 'normal',
-    required_by_date: '2026-12-20',
+    required_by_date: dateKeyDaysFromToday(14),
     requested_by_id: 'user-engineer',
     requested_by_name: 'Ramesh Mohanty',
     requested_by_phone: '9826100099',

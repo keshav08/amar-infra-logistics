@@ -26,6 +26,7 @@ import {
   UserProfile,
   NotificationRecord,
   NotificationType,
+  AppSettings,
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
@@ -71,6 +72,7 @@ import { formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { mergeHighestNumbers } from './record-numbers';
+import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
 /** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
@@ -117,6 +119,7 @@ const STORAGE_KEYS = {
   PERMISSIONS: 'siteprocure_permissions',
   USERS: 'siteprocure_users',
   NOTIFICATIONS: 'siteprocure_app_notifications',
+  SETTINGS: 'siteprocure_settings',
 };
 
 /**
@@ -166,6 +169,8 @@ class DatabaseStore {
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
   private notifications: NotificationRecord[] = [];
+  /** The Director's settings for everyone: a list of one record, synced like any other collection. */
+  private appSettings: AppSettings[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
 
   private listeners: Set<StoreListener> = new Set();
@@ -210,6 +215,7 @@ class DatabaseStore {
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+        this.appSettings = this.load<AppSettings[]>(STORAGE_KEYS.SETTINGS, []);
         this.users = this.load(
           STORAGE_KEYS.USERS,
           sample(DEMO_USERS.map((u) => ({ ...u, pin: u.pin || '1234', account_status: 'Approved' as const })))
@@ -446,6 +452,7 @@ class DatabaseStore {
     this.userItemPermissions = [];
     this.users = [];
     this.notifications = [];
+    this.appSettings = [];
     this.syncedJson = {};
     this.lastHydratedAt = null;
     this.firstSyncDone = false;
@@ -568,6 +575,7 @@ class DatabaseStore {
       [STORAGE_KEYS.USERS, this.users],
       [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
       [STORAGE_KEYS.NOTIFICATIONS, this.notifications],
+      [STORAGE_KEYS.SETTINGS, this.appSettings],
     ];
   }
 
@@ -719,6 +727,10 @@ class DatabaseStore {
           this.userItemPermissions = mergeById(this.userItemPermissions, collections[STORAGE_KEYS.PERMISSIONS] as UserItemPermission[]);
           this.writeLocal(STORAGE_KEYS.PERMISSIONS, this.userItemPermissions);
         }
+        if (collections[STORAGE_KEYS.SETTINGS]) {
+          this.appSettings = mergeById(this.appSettings, collections[STORAGE_KEYS.SETTINGS] as AppSettings[]);
+          this.writeLocal(STORAGE_KEYS.SETTINGS, this.appSettings);
+        }
         if (collections[STORAGE_KEYS.NOTIFICATIONS]) {
           this.notifications = newestNotifications(
             mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[])
@@ -762,6 +774,7 @@ class DatabaseStore {
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
     this.notifications = [];
+    this.appSettings = [];
 
     if (typeof window !== 'undefined') {
       Object.keys(STORAGE_KEYS).forEach((k) => {
@@ -1096,10 +1109,39 @@ class DatabaseStore {
     return this.requirements.find((r) => r.id === id);
   }
 
+  /** The Director's settings for everyone; the defaults until the Director first changes one. */
+  public getAppSettings(): AppSettings {
+    this.init();
+    return this.appSettings.find((s) => s.id === APP_SETTINGS_ID) ?? DEFAULT_APP_SETTINGS;
+  }
+
+  /** Lets requirements be dated before the current month, or not. The Director's switch, for every phone. */
+  public setAllowPastRequirementDates(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director changes this setting.');
+    const updated: AppSettings = {
+      ...this.getAppSettings(),
+      allow_past_requirement_dates: allow,
+      updated_by: actor.name,
+      updated_at: new Date().toISOString(),
+    };
+    this.appSettings = [updated, ...this.appSettings.filter((s) => s.id !== APP_SETTINGS_ID)];
+    this.save(STORAGE_KEYS.SETTINGS, this.appSettings);
+    this.notify();
+    return updated;
+  }
+
   public createRequirement(
     reqData: Omit<SiteRequirement, 'id' | 'created_at' | 'updated_at'>,
     actorRole: UserRole = 'site_engineer'
   ): SiteRequirement {
+    // The day it is for: today unless chosen, within what the Director allows; required-by on or after it
+    const requirementDate = reqData.requirement_date || todayDateKey();
+    const dateProblem = requirementDateProblem(requirementDate, this.getAppSettings().allow_past_requirement_dates);
+    if (dateProblem) throw new Error(dateProblem);
+    const requiredByIssue = reqData.status === 'Draft' ? null : requiredByProblem(reqData.required_by_date, requirementDate);
+    if (requiredByIssue) throw new Error(requiredByIssue);
+
     const id = this.nextNumber('REQ-2026-', this.requirements.map((r) => r.id), 3, this.requirements.length + 1);
 
     const now = new Date().toISOString();
@@ -1113,6 +1155,7 @@ class DatabaseStore {
     const newReq: SiteRequirement = {
       id,
       ...reqData,
+      requirement_date: requirementDate,
       status: resolvedStatus,
       reviewed_by:
         resolvedStatus === 'Approved'

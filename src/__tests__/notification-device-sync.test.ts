@@ -151,3 +151,25 @@ describe("when the phone's storage is full", () => {
     expect(pushed.some((i) => i.collection === KEY && i.record.title === 'New Account Approval: Full Phone')).toBe(true);
   });
 });
+
+describe("the Director's settings", () => {
+  it("are sent to Neon when the Director changes them, and reach other phones on their next sync", async () => {
+    dbStore.setAllowPastRequirementDates(true, { name: 'Karan', role: 'director' });
+    await new Promise((r) => setTimeout(r, 700));
+    const pushed = apiFetch.mock.calls
+      .filter(([url, init]) => url === '/api/neon/sync' && init?.method === 'POST')
+      .flatMap(([, init]) => JSON.parse(init.body).items as { collection: string; record: Record<string, unknown> }[]);
+    expect(pushed.some((i) => i.collection === 'siteprocure_settings' && i.record.allow_past_requirement_dates === true)).toBe(true);
+
+    // Another phone: starts with the default, then downloads the Director's change
+    memoryStorage.clear();
+    dbStore.resetToDefaults();
+    expect(dbStore.getAppSettings().allow_past_requirement_dates).toBe(false);
+    const at = new Date(Date.now() + 1000).toISOString();
+    apiFetch.mockResolvedValue(
+      ok({ success: true, collections: { siteprocure_settings: [{ id: 'app-settings', allow_past_requirement_dates: true, updated_by: 'Karan', updated_at: at }] }, latestUpdatedAt: at })
+    );
+    await dbStore.hydrateFromNeon();
+    expect(dbStore.getAppSettings()).toMatchObject({ allow_past_requirement_dates: true, updated_by: 'Karan' });
+  });
+});

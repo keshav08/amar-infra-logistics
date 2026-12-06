@@ -65,6 +65,8 @@ export interface SiteRequirement {
   voice_transcript?: string;
   priority: PriorityLevel;
   required_by_date: string;
+  /** The day the requirement is for (YYYY-MM-DD). Older records have none: their date is the day they were entered. */
+  requirement_date?: string;
   requested_by_id: string;
   requested_by_name: string;
   requested_by_phone: string;
@@ -548,6 +550,15 @@ export interface CompanySettings {
   email: string;
   reapproval_threshold_percentage: number;
   advance_payment_enabled: boolean;
+  updated_at: string;
+}
+
+/** Settings the Director sets for everyone: one record, synced to every phone. */
+export interface AppSettings {
+  id: string;
+  /** On: a requirement may be dated any day up to today. Off: only from the 1st of the current month. */
+  allow_past_requirement_dates: boolean;
+  updated_by?: string;
   updated_at: string;
 }
 

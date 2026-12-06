@@ -9,6 +9,7 @@ import {
 } from '@/types';
 import { formatDate, formatDateTime } from './utils';
 import { billRefOf } from './finance';
+import { requirementDateOf } from './requirement-date';
 
 function formatPdfINR(amount: number | undefined | null): string {
   const num = Number(amount || 0);
@@ -499,7 +500,7 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   doc.text(`Site: ${req.site_name}`, 18, y + 20);
   doc.text(`Requested By: ${req.requested_by_name} (${req.requested_by_phone})`, 18, y + 26);
   doc.text(`Sanctioning Director: ${req.reviewed_by || 'Directorate Board'}`, 18, y + 32);
-  doc.text(`Required By Date: ${formatDate(req.required_by_date)}  |  Priority: ${req.priority.toUpperCase()}`, 18, y + 38);
+  doc.text(`Requirement Date: ${formatDate(requirementDateOf(req))}  |  Required By: ${formatDate(req.required_by_date)}  |  Priority: ${req.priority.toUpperCase()}`, 18, y + 38);
 
   y += 50;
   doc.setFillColor(15, 23, 42);
