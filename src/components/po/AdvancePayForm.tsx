@@ -1,0 +1,130 @@
+'use client';
+
+import React, { useState } from 'react';
+import { dbStore } from '@/lib/db-store';
+import { compressAndWatermarkImage, formatINR } from '@/lib/utils';
+import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import type { AdvancePaymentRecord, PaymentMode, UserRole } from '@/types';
+import { Loader2 } from 'lucide-react';
+
+const PAYMENT_MODES: PaymentMode[] = ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash'];
+
+const inputClass =
+  'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100';
+const primaryButton =
+  'px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 active:scale-95 disabled:opacity-50';
+const quietButton =
+  'px-3 py-1.5 rounded-xl border border-line text-slate-700 dark:text-slate-300 text-xs font-semibold active:scale-95';
+
+/**
+ * Paying an approved advance: the mode, the bank reference and, if there is one, the payment slip. Used on the PO's
+ * Advance section and on the Payments tab.
+ */
+export function AdvancePayForm({
+  advance,
+  actor,
+  onPaid,
+  onCancel,
+}: {
+  advance: AdvancePaymentRecord;
+  actor: { id: string; name: string; role: UserRole };
+  onPaid: () => void;
+  onCancel: () => void;
+}) {
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>('NEFT/RTGS');
+  const [utr, setUtr] = useState('');
+  const [proofUrl, setProofUrl] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [error, setError] = useState('');
+
+  const uploadProof = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploading(true);
+    const isPdf = file.type === 'application/pdf';
+    try {
+      // A photo of the slip is compressed on the phone first; a PDF goes as it is
+      const dataUrl = isPdf
+        ? await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          })
+        : await compressAndWatermarkImage(file, advance.site_name || 'Amar Infra');
+      setProofUrl(
+        await uploadDocumentToCloud(dataUrl, {
+          fileName: `advance-${advance.po_number ?? advance.id}-${Date.now()}.${isPdf ? 'pdf' : 'jpg'}`,
+          folder: 'advance-proofs',
+        })
+      );
+    } catch {
+      setError('Could not read the payment slip. Please try again.');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  return (
+    <form
+      className="space-y-2 text-xs"
+      data-testid="advance-pay-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError('');
+        try {
+          dbStore.payPOAdvance(advance.id, { payment_mode: paymentMode, utr_reference: utr, proof_url: proofUrl || undefined }, actor);
+          onPaid();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'That did not work. Please try again.');
+        }
+      }}
+    >
+      <span className="block font-semibold text-slate-800 dark:text-slate-200">
+        Pay {formatINR(advance.amount)} to {advance.vendor_name ?? 'the vendor'}
+      </span>
+      <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value as PaymentMode)} aria-label="Payment mode" className={inputClass}>
+        {PAYMENT_MODES.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+      </select>
+      <input
+        type="text"
+        value={utr}
+        onChange={(e) => setUtr(e.target.value)}
+        placeholder="Bank UTR / reference"
+        aria-label="Bank UTR or reference"
+        className={`${inputClass} font-mono`}
+        required
+      />
+      <label className="block cursor-pointer text-teal-700 dark:text-teal-300 font-semibold">
+        {isUploading ? (
+          <span className="flex items-center gap-1">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            Uploading...
+          </span>
+        ) : proofUrl ? (
+          'Payment slip attached'
+        ) : (
+          'Attach the payment slip (optional)'
+        )}
+        <input type="file" accept="image/*,application/pdf" onChange={uploadProof} className="hidden" />
+      </label>
+      {error && (
+        <p role="alert" className="text-rose-600 dark:text-rose-400">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" disabled={isUploading} className={primaryButton}>
+          Record payment
+        </button>
+        <button type="button" onClick={onCancel} className={quietButton}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

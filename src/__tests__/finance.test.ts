@@ -197,13 +197,12 @@ describe('payment tasks before the invoice and with nothing due', () => {
     expect(billRefOf({ bill_number: '', bill_amount: 0 })).toBeNull();
   });
 
-  it('offers Release Pay only on a billed task with something to pay', async () => {
+  it('lists billed tasks only, and offers Release Pay where there is something to pay', async () => {
     const fs = await import('node:fs');
     const queue = fs.readFileSync(`${process.cwd()}/src/components/payment/PaymentTaskQueue.tsx`, 'utf8');
+    expect(queue).toMatch(/billInPaymentsLedger\(p\) && isPaymentVisibleToUser/);
     const action = queue.slice(queue.indexOf('balanceOS <= 0 ?'), queue.indexOf('<span>Release Pay</span>'));
     expect(action).toMatch(/Nothing due/);
-    expect(action).toMatch(/!isBilled \?/);
-    expect(action).toMatch(/<span>Checklist<\/span>/);
     expect(queue).not.toMatch(/\{p\.bill_number\}/);
     const i18n = fs.readFileSync(`${process.cwd()}/src/lib/i18n.ts`, 'utf8');
     expect(i18n).not.toMatch(/Construction Sites Overview/);

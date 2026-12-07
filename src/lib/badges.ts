@@ -130,7 +130,7 @@ export function getTabBadges(
         ).length
       : 0;
 
-  // Advances, on the POs tab where they are approved and paid
+  // Advances: the Director approves them on the POs tab; the purchase team pays approved ones from Payments
   const advanceWanted = user.role === 'director' ? 'Requested' : isPurchaseTeam ? 'Approved' : null;
   const advances = advanceWanted
     ? (data.advances ?? []).filter((a) => {
@@ -139,13 +139,15 @@ export function getTabBadges(
         return Boolean(po && isPOVisibleToUser(po, user, data.users));
       }).length
     : 0;
+  const advancesToApprove = user.role === 'director' ? advances : 0;
+  const advancesToPay = isPurchaseTeam ? advances : 0;
 
   return {
     requirements: visibleRequirements.filter(wantsRequirement).length,
-    pos: toOrder + toApprove + advances,
+    pos: toOrder + toApprove + advancesToApprove,
     challan,
     grn,
     invoice,
-    payments,
+    payments: payments + advancesToPay,
   };
 }

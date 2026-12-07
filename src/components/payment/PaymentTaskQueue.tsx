@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
+import { AdvancePaymentRecord, PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { isPaymentVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
@@ -39,6 +39,15 @@ import confetti from 'canvas-confetti';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { AdvancePayForm } from '@/components/po/AdvancePayForm';
+import {
+  advanceInPaymentsLedger,
+  advanceLedgerDate,
+  advanceShownInPeriod,
+  billInPaymentsLedger,
+  paymentsLedgerRows,
+  type LedgerRow,
+} from '@/lib/payment-ledger';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -54,19 +63,27 @@ interface PaymentTaskQueueProps {
 function paymentStatusText(p: PaymentRecord): string {
   if (p.status === 'Paid') return 'Paid & Closed';
   if (outstandingAmountOf(p) <= 0) return 'Nothing due';
-  return (p.bill_amount || 0) > 0 ? 'Release Pay' : 'Checklist';
+  return 'Release Pay';
 }
 
+const isAdvancePaid = (a: AdvancePaymentRecord) => a.status === 'Paid';
+/** The record behind a ledger row: a payment task, or an advance on a PO. */
+const recordOf = (row: LedgerRow) => (row.kind === 'bill' ? row.payment : row.advance);
+
 /** How the payment ledger can be sorted: newest first by the date it shows, unless a header or the phone menu says otherwise. */
-const PAYMENT_SORT_COLUMNS: SortColumn<PaymentRecord>[] = [
-  dateColumn('date', 'Date', (p) => p.created_at),
-  textColumn('party', 'Party Name', (p) => p.vendor_name),
-  textColumn('ref', 'Invoice / PO', (p) => `${billRefOf(p) ?? 'No invoice yet'} ${p.po_number ?? ''}`),
-  textColumn('mode', 'Cash / Credit', () => 'Credit'),
-  numberColumn('bill', 'Bill Amount', (p) => p.bill_amount),
-  numberColumn('paid', 'Paid', (p) => p.amount_paid || 0),
-  numberColumn('balance', 'Balance O/S', (p) => outstandingAmountOf(p)),
-  textColumn('status', 'Status / Action', (p) => paymentStatusText(p)),
+const PAYMENT_SORT_COLUMNS: SortColumn<LedgerRow>[] = [
+  dateColumn('date', 'Date', (r) => (r.kind === 'bill' ? r.payment.created_at : advanceLedgerDate(r.advance))),
+  textColumn('party', 'Party Name', (r) => recordOf(r).vendor_name),
+  textColumn('ref', 'Invoice / PO', (r) =>
+    r.kind === 'bill' ? `${billRefOf(r.payment) ?? 'No invoice yet'} ${r.payment.po_number ?? ''}` : `Advance ${r.advance.po_number ?? ''}`
+  ),
+  textColumn('mode', 'Cash / Credit', (r) => (r.kind === 'bill' ? 'Credit' : 'Advance')),
+  numberColumn('bill', 'Bill Amount', (r) => (r.kind === 'bill' ? r.payment.bill_amount : undefined)),
+  numberColumn('paid', 'Paid', (r) => (r.kind === 'bill' ? r.payment.amount_paid || 0 : isAdvancePaid(r.advance) ? r.advance.amount : 0)),
+  numberColumn('balance', 'Balance O/S', (r) => (r.kind === 'bill' ? outstandingAmountOf(r.payment) : isAdvancePaid(r.advance) ? 0 : r.advance.amount)),
+  textColumn('status', 'Status / Action', (r) =>
+    r.kind === 'bill' ? paymentStatusText(r.payment) : isAdvancePaid(r.advance) ? 'Advance paid' : 'Pay advance'
+  ),
 ];
 
 export function PaymentTaskQueue({
@@ -121,17 +138,32 @@ export function PaymentTaskQueue({
   const [isCompressing, setIsCompressing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // An approved advance being paid from here (it is also payable on its PO)
+  const [payingAdvance, setPayingAdvance] = useState<AdvancePaymentRecord | null>(null);
+  useModalDismiss({
+    isOpen: Boolean(payingAdvance),
+    onDismiss: () => setPayingAdvance(null),
+    modalId: `advance-pay-${payingAdvance?.id || 'modal'}`,
+    priority: 15,
+  });
+
   // Fetch data (segregated by user's site & material ownership)
   const allUsers = dbStore.getUsers();
   const allPOs = dbStore.getPOs();
+  // A receipt's task waits on the Invoice tab until the vendor's invoice is logged; it shows here from then on.
+  // Advances show once the Director approves them: to pay, then paid.
   const allPayments = dbStore
     .getPayments(selectedSiteId)
-    .filter((p) => isPaymentVisibleToUser(p, currentUser, allUsers, allPOs));
+    .filter((p) => billInPaymentsLedger(p) && isPaymentVisibleToUser(p, currentUser, allUsers, allPOs));
+  const allAdvances = dbStore
+    .getAdvancePayments(selectedSiteId)
+    .filter((a) => advanceInPaymentsLedger(a) && isPaymentVisibleToUser(a, currentUser, allUsers, allPOs));
+  const allRows = paymentsLedgerRows(allPayments, allAdvances);
   const allVendors = dbStore.getVendors();
   const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
 
   // A record missing a name (an incomplete one from another device) must not stop the whole list from showing
-  const getVendorMeta = (p: PaymentRecord) =>
+  const getVendorMeta = (p: { vendor_id?: string; vendor_name?: string }) =>
     allVendors.find(
       (v) => v.id === p.vendor_id || (!!p.vendor_name && (v.name ?? '').toLowerCase() === p.vendor_name.toLowerCase())
     );
@@ -154,7 +186,8 @@ export function PaymentTaskQueue({
   // Payments matching every ledger filter except the period. Outstanding totals and ageing
   // use these, because money owed does not stop being owed when the period changes.
   const sort = useListSort(PAYMENT_SORT_COLUMNS, 'date');
-  const ledgerPayments = sort.apply(allPayments).filter((p) => {
+  const ledgerRows = sort.apply(allRows).filter((row) => {
+    const p = recordOf(row);
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
     const vendorMeta = getVendorMeta(p);
@@ -173,14 +206,22 @@ export function PaymentTaskQueue({
     const query = searchQuery.toLowerCase();
     const matchSearch =
       searchQuery === '' ||
-      [p.id, p.po_number, p.vendor_name, p.site_name, p.bill_number].some((field) => (field ?? '').toLowerCase().includes(query));
+      [p.id, p.po_number, p.vendor_name, p.site_name, row.kind === 'bill' ? row.payment.bill_number : row.advance.utr_reference].some((field) =>
+        (field ?? '').toLowerCase().includes(query)
+      );
 
     return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });
+  const billsOf = (rows: LedgerRow[]) => rows.flatMap((r) => (r.kind === 'bill' ? [r.payment] : []));
+  const ledgerPayments = billsOf(ledgerRows);
 
   // Rows in the ledger table: everything still owed, whatever the period, and what was paid in the period
-  const filteredPayments = ledgerPayments.filter((p) => paymentShownInPeriod(p, isDateInRange));
-  const paidElsewhere = ledgerPayments.length - filteredPayments.length;
+  const filteredRows = ledgerRows.filter((r) =>
+    r.kind === 'bill' ? paymentShownInPeriod(r.payment, isDateInRange) : advanceShownInPeriod(r.advance, isDateInRange)
+  );
+  const filteredPayments = billsOf(filteredRows);
+  const filteredAdvances = filteredRows.flatMap((r) => (r.kind === 'advance' ? [r.advance] : []));
+  const paidElsewhere = ledgerRows.length - filteredRows.length;
 
   // What is owed to creditors: invoiced less settled, the same function over the same records as the Owner
   // dashboard and the Creditors tab, so all three agree after every receipt, invoice and payment. Invoices count
@@ -193,7 +234,7 @@ export function PaymentTaskQueue({
   );
   const totalOutstanding = creditors.total;
   const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
-  const filtersActive = ledgerPayments.length !== allPayments.length;
+  const filtersActive = ledgerRows.length !== allRows.length;
   const activeFilterCount =
     (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
     Number(selectedOwner !== 'all') +
@@ -203,7 +244,9 @@ export function PaymentTaskQueue({
     : totalOutstanding;
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
-  const distinctParties = Array.from(new Set(allPayments.map((p) => p.vendor_name)));
+  const distinctParties = Array.from(
+    new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name)))
+  );
   const distinctOwners = Array.from(
     new Set(
       allVendors
@@ -335,7 +378,7 @@ export function PaymentTaskQueue({
   };
 
   const handleExportLedgerCSV = () => {
-    if (filteredPayments.length === 0) return;
+    if (filteredRows.length === 0) return;
     const headers = [
       'Payment ID',
       'PO Number',
@@ -373,7 +416,27 @@ export function PaymentTaskQueue({
         p.utr_number || '',
       ].join(',');
     });
-    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...rows].join('\n'));
+    // Advances: what is to pay, and what was paid, before any bill
+    const advanceRows = filteredAdvances.map((a) => {
+      const paid = isAdvancePaid(a);
+      return [
+        a.id,
+        a.po_number ?? '',
+        `"${a.vendor_name ?? ''}"`,
+        `"${a.site_name}"`,
+        '"Advance"',
+        allPOs.find((o) => o.id === a.po_id)?.grand_total ?? '',
+        '',
+        a.amount,
+        0,
+        0,
+        paid ? a.amount : 0,
+        paid ? 0 : a.amount,
+        paid ? 'Advance Paid' : 'Advance Approved',
+        a.utr_reference || '',
+      ].join(',');
+    });
+    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...rows, ...advanceRows].join('\n'));
     const link = document.createElement('a');
     link.href = csv;
     link.download = `AmarInfra_Vendor_Ledger_${new Date().toISOString().split('T')[0]}.csv`;
@@ -386,7 +449,8 @@ export function PaymentTaskQueue({
     const dueRows = filteredPayments.filter(
       (p) => outstandingAmountOf(p) > 0
     );
-    if (dueRows.length === 0) return;
+    const advancesDue = filteredAdvances.filter((a) => !isAdvancePaid(a));
+    if (dueRows.length === 0 && advancesDue.length === 0) return;
     const headers = [
       'Transaction Type',
       'Beneficiary Account',
@@ -408,7 +472,19 @@ export function PaymentTaskQueue({
         `"${[p.po_number, billRefOf(p)].filter(Boolean).join(' ')}"`,
       ].join(',');
     });
-    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...lines].join('\n'));
+    const advanceLines = advancesDue.map((a) => {
+      const vendor = getVendorMeta(a);
+      return [
+        a.amount >= 200000 ? 'RTGS' : 'NEFT',
+        vendor?.account_number || 'NA',
+        vendor?.ifsc || 'NA',
+        `"${a.vendor_name ?? ''}"`,
+        a.amount.toFixed(2),
+        'INR',
+        `"${[a.po_number, 'Advance'].filter(Boolean).join(' ')}"`,
+      ].join(',');
+    });
+    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...lines, ...advanceLines].join('\n'));
     const link = document.createElement('a');
     link.href = csv;
     link.download = `AmarInfra_H2H_NEFT_Batch_${new Date().toISOString().split('T')[0]}.csv`;
@@ -740,18 +816,18 @@ export function PaymentTaskQueue({
         </div>
       </div>
 
-      {filteredPayments.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
+      {filteredRows.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
 
       {/* Ledger Table: Date | Party Name | Invoice / PO | Cash / Credit | Bill Amount | Paid | Balance O/S */}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
-        {filteredPayments.length === 0 ? (
+        {filteredRows.length === 0 ? (
           <PeriodEmptyState
             message={
-              ledgerPayments.length > 0
+              ledgerRows.length > 0
                 ? `Nothing is owed, and nothing was paid in ${presetLabel}. ${paidElsewhere} paid in other periods.`
                 : 'No payment records match the ledger filters.'
             }
-            showAllTime={ledgerPayments.length > 0}
+            showAllTime={ledgerRows.length > 0}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -770,12 +846,27 @@ export function PaymentTaskQueue({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
-                {filteredPayments.map((p) => {
+                {filteredRows.map((row) => {
+                  if (row.kind === 'advance') {
+                    const a = row.advance;
+                    const owner = getVendorMeta(a)?.assigned_owner;
+                    return (
+                      <AdvanceLedgerRow
+                        key={a.id}
+                        advance={a}
+                        owner={owner && owner !== 'General' ? owner : undefined}
+                        expanded={expandedPaymentIds.has(a.id)}
+                        highlighted={highlightedPaymentId === a.id}
+                        onToggle={() => toggleExpandRow(a.id)}
+                        onPay={a.po_id && currentUser.role !== 'site_engineer' ? () => setPayingAdvance(a) : undefined}
+                        onViewSlip={(url) => openLightbox({ url, title: `Advance slip - ${a.id}` })}
+                      />
+                    );
+                  }
+                  const p = row.payment;
                   const isExpanded = expandedPaymentIds.has(p.id);
                   const isPaid = p.status === 'Paid';
                   const balanceOS = outstandingAmountOf(p);
-                  // No vendor invoice yet: the vendor is not a creditor until it is uploaded
-                  const isBilled = (p.bill_amount || 0) > 0;
                   const billRef = billRefOf(p);
 
                   return (
@@ -846,13 +937,8 @@ export function PaymentTaskQueue({
                             formatINR(balanceOS)
                           )}
                           <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">
-                            {isPaid ? 'paid' : isBilled ? 'to pay' : 'awaiting invoice'}
+                            {isPaid ? 'paid' : 'to pay'}
                           </span>
-                          {!isPaid && !isBilled && (
-                            <span className="max-md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">
-                              Awaiting invoice
-                            </span>
-                          )}
                         </td>
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
@@ -865,16 +951,6 @@ export function PaymentTaskQueue({
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-line">
                               Nothing due
                             </span>
-                          ) : !isBilled ? (
-                            // The checklist stops payment until the invoice is in; the Director can still open it to override
-                            <button
-                              onClick={() => handleOpenChecklistOrPay(p)}
-                              title="No vendor invoice yet. Open the checklist to see what is missing."
-                              className="px-3 py-1 rounded-xl text-xs font-bold border border-line text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 mx-auto transition-all active:scale-95"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>Checklist</span>
-                            </button>
                           ) : (
                             <button
                               onClick={() => handleOpenChecklistOrPay(p)}
@@ -963,6 +1039,38 @@ export function PaymentTaskQueue({
           </div>
         )}
       </div>
+
+      {/* Paying an approved advance */}
+      {payingAdvance && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm" onClick={() => setPayingAdvance(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pay advance on ${payingAdvance.po_number ?? payingAdvance.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-surface border border-line rounded-2xl shadow-2xl p-4 space-y-3 text-slate-800 dark:text-slate-100"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <Banknote className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                Pay advance: {payingAdvance.po_number}
+              </h3>
+              <button type="button" onClick={() => setPayingAdvance(null)} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Approved by {payingAdvance.approved_by_name ?? 'the Director'}. Once paid, it comes off this PO&apos;s bills.
+            </p>
+            <AdvancePayForm
+              advance={payingAdvance}
+              actor={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+              onPaid={() => setPayingAdvance(null)}
+              onCancel={() => setPayingAdvance(null)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* 5-Item Final Checklist Gate Modal */}
       {checklistPOId && (
@@ -1165,5 +1273,155 @@ function PaymentAge({ payment }: { payment: PaymentRecord }) {
     >
       {label}
     </span>
+  );
+}
+
+/** An advance on a PO in the payments ledger: approved and to pay (payable here), or paid. A tap shows its trail. */
+function AdvanceLedgerRow({
+  advance: a,
+  owner,
+  expanded,
+  highlighted,
+  onToggle,
+  onPay,
+  onViewSlip,
+}: {
+  advance: AdvancePaymentRecord;
+  owner?: string;
+  expanded: boolean;
+  highlighted: boolean;
+  onToggle: () => void;
+  onPay?: () => void;
+  onViewSlip: (url: string) => void;
+}) {
+  const paid = a.status === 'Paid';
+  return (
+    <>
+      <tr
+        id={`payment-row-${a.id}`}
+        data-testid={`advance-row-${a.id}`}
+        data-status={a.status}
+        onClick={onToggle}
+        aria-current={highlighted ? 'true' : undefined}
+        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors scroll-mt-24 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'party_balance'_'ref_action'_'date_action'] ${
+          expanded ? 'bg-slate-50/90 dark:bg-slate-800/50' : ''
+        } ${highlighted ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''}`}
+      >
+        <td className="p-3 max-md:p-0 max-md:[grid-area:date] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          <div className="flex items-center gap-1.5">
+            {expanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+            <span>{formatDate(advanceLedgerDate(a))}</span>
+          </div>
+        </td>
+
+        <td className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0 font-bold text-slate-900 dark:text-slate-100">
+          <span className="block max-md:truncate">{a.vendor_name}</span>
+          <span className="block text-xs text-slate-500 dark:text-slate-400 font-normal max-md:truncate">
+            {a.site_name}
+            {owner ? ` • ${owner}` : ''}
+          </span>
+        </td>
+
+        <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
+          <span className="font-sans font-semibold text-sky-700 dark:text-sky-300 block max-md:inline">Advance</span>
+          <span className="hidden max-md:inline" aria-hidden="true"> • </span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{a.po_number ?? a.id}</span>
+        </td>
+
+        <td className="p-3 max-md:hidden">
+          <span className="px-2 py-0.5 rounded text-xs font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300">Advance</span>
+        </td>
+
+        <td className="p-3 max-md:hidden text-right font-mono text-slate-400" aria-label="No bill">
+          —
+        </td>
+
+        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatINR(paid ? a.amount : 0)}</td>
+
+        <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-600 dark:text-amber-400 max-md:text-sm whitespace-nowrap">
+          {paid ? (
+            <>
+              <span className="md:hidden text-emerald-700 dark:text-emerald-400">{formatINR(a.amount)}</span>
+              <span className="max-md:hidden">{formatINR(0)}</span>
+            </>
+          ) : (
+            formatINR(a.amount)
+          )}
+          <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">{paid ? 'advance paid' : 'advance to pay'}</span>
+        </td>
+
+        <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
+          {paid ? (
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+              Advance paid
+            </span>
+          ) : onPay ? (
+            <button
+              type="button"
+              onClick={onPay}
+              className="px-3 py-1 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-sm flex items-center gap-1 mx-auto transition-all active:scale-95"
+            >
+              <Banknote className="w-3.5 h-3.5" />
+              <span>Pay advance</span>
+            </button>
+          ) : (
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-line">
+              Approved
+            </span>
+          )}
+        </td>
+      </tr>
+
+      {expanded && (
+        <tr className="max-md:block">
+          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+              <div>
+                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
+                {paid && a.paid_at ? (
+                  <>
+                    <span className="font-semibold block">{formatDate(a.paid_at)}</span>
+                    <span className="text-slate-500 block">Mode: {a.payment_mode}</span>
+                  </>
+                ) : (
+                  <span className="font-semibold block text-slate-500 dark:text-slate-400">Not paid yet</span>
+                )}
+              </div>
+              <div>
+                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
+                <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">{a.utr_reference || '—'}</span>
+                {a.paid_by && <span className="text-slate-500 block">Paid by: {a.paid_by}</span>}
+              </div>
+              <div>
+                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Director approval</span>
+                <span className="font-semibold block">
+                  {a.approved_by_name ?? 'Approved'}
+                  {a.approved_at ? `, ${formatDate(a.approved_at)}` : ''}
+                </span>
+                {a.requested_by_name && (
+                  <span className="text-slate-500 block">
+                    Asked by {a.requested_by_name}
+                    {a.percent_of_po !== undefined ? ` (${a.percent_of_po}% of PO)` : ''}
+                  </span>
+                )}
+                {a.notes && <span className="text-slate-500 block">{a.notes}</span>}
+              </div>
+              <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
+                <span className="text-slate-500 dark:text-slate-400">Comes off this PO&apos;s bills once paid</span>
+                {a.proof_url && (
+                  <button
+                    type="button"
+                    onClick={() => onViewSlip(a.proof_url!)}
+                    className="text-xs text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
+                  >
+                    <Eye className="w-3 h-3" /> View payment slip
+                  </button>
+                )}
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }

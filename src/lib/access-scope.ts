@@ -189,7 +189,8 @@ export function isChallanVisibleToUser(challan: Challan, user: UserProfile): boo
 }
 
 export function isPaymentVisibleToUser(
-  payment: PaymentRecord,
+  // A payment task, or an advance paid on a PO: by its site, and the materials of its PO
+  payment: Pick<PaymentRecord, 'site_id'> & { po_id?: string },
   user: UserProfile,
   allUsers: UserProfile[],
   allPOs: PurchaseOrder[]

@@ -4,13 +4,12 @@ import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { advanceAmountFor, isAdvanceOpen } from '@/lib/finance';
-import { compressAndWatermarkImage, formatDate, formatINR, playChime } from '@/lib/utils';
-import { uploadDocumentToCloud } from '@/lib/upload-helper';
-import type { AdvancePaymentRecord, PaymentMode, PurchaseOrder } from '@/types';
-import { Banknote, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { formatDate, formatINR, playChime } from '@/lib/utils';
+import type { AdvancePaymentRecord, PurchaseOrder } from '@/types';
+import { Banknote, CheckCircle2, XCircle } from 'lucide-react';
+import { AdvancePayForm } from './AdvancePayForm';
 
 const STAGES_TAKING_ADVANCE: PurchaseOrder['status'][] = ['Pending Approval', 'Issued', 'Partially Received'];
-const PAYMENT_MODES: PaymentMode[] = ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash'];
 
 const inputClass =
   'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100';
@@ -51,10 +50,6 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
   const [value, setValue] = useState('');
   const [notes, setNotes] = useState('');
   const [reason, setReason] = useState('');
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>('NEFT/RTGS');
-  const [utr, setUtr] = useState('');
-  const [proofUrl, setProofUrl] = useState('');
-  const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState('');
 
   if (currentUser.role === 'site_engineer') return null;
@@ -72,38 +67,8 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
       setValue('');
       setNotes('');
       setReason('');
-      setUtr('');
-      setProofUrl('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That did not work. Please try again.');
-    }
-  };
-
-  const uploadProof = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setIsUploading(true);
-    const isPdf = file.type === 'application/pdf';
-    try {
-      // A photo of the slip is compressed on the phone first; a PDF goes as it is
-      const dataUrl = isPdf
-        ? await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          })
-        : await compressAndWatermarkImage(file, po.site_name || 'Amar Infra');
-      setProofUrl(
-        await uploadDocumentToCloud(dataUrl, {
-          fileName: `advance-${po.po_number}-${Date.now()}.${isPdf ? 'pdf' : 'jpg'}`,
-          folder: 'advance-proofs',
-        })
-      );
-    } catch {
-      setError('Could not read the payment slip. Please try again.');
-    } finally {
-      setIsUploading(false);
     }
   };
 
@@ -218,35 +183,15 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
         )}
 
         {mode === 'pay' && open && (
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(() => dbStore.payPOAdvance(open.id, { payment_mode: paymentMode, utr_reference: utr, proof_url: proofUrl || undefined }, actor));
+          <AdvancePayForm
+            advance={open}
+            actor={actor}
+            onPaid={() => {
+              playChime('success');
+              setMode('idle');
             }}
-          >
-            <span className="block font-semibold text-slate-800 dark:text-slate-200">Pay {formatINR(open.amount)} to {po.vendor_name}</span>
-            <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value as PaymentMode)} aria-label="Payment mode" className={inputClass}>
-              {PAYMENT_MODES.map((m) => (
-                <option key={m} value={m}>{m}</option>
-              ))}
-            </select>
-            <input type="text" value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="Bank UTR / reference" aria-label="Bank UTR or reference" className={`${inputClass} font-mono`} required />
-            <label className="block cursor-pointer text-teal-700 dark:text-teal-300 font-semibold">
-              {isUploading ? (
-                <span className="flex items-center gap-1"><Loader2 className="w-3.5 h-3.5 animate-spin" />Uploading...</span>
-              ) : proofUrl ? (
-                'Payment slip attached'
-              ) : (
-                'Attach the payment slip (optional)'
-              )}
-              <input type="file" accept="image/*,application/pdf" onChange={uploadProof} className="hidden" />
-            </label>
-            <div className="flex gap-2">
-              <button type="submit" disabled={isUploading} className={primaryButton}>Record payment</button>
-              <button type="button" onClick={() => setMode('idle')} className={quietButton}>Cancel</button>
-            </div>
-          </form>
+            onCancel={() => setMode('idle')}
+          />
         )}
 
         {error && <p role="alert" className="text-rose-600 dark:text-rose-400">{error}</p>}

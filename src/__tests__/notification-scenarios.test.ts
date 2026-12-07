@@ -35,6 +35,7 @@ import { getTabBadges } from '@/lib/badges';
 import { invoiceQueueFor } from '@/lib/invoice-queue';
 import { poBalancePayable } from '@/lib/finance';
 import { creditorsForOwner, creditorsVisibleTo } from '@/lib/creditors-view';
+import { paymentsLedgerRows } from '@/lib/payment-ledger';
 import { REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
@@ -1036,6 +1037,22 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(() => receiveWith(dispatch(raisePO('Issued')).id, { proof: 'one_file' })).toThrow(/one PDF/);
   });
 
+  it('a receipt goes to the Invoice tab only; the Payments tab lists it once its invoice is logged', () => {
+    const po = raisePO('Issued');
+    const ledger = () =>
+      paymentsLedgerRows(dbStore.getPayments(), dbStore.getAdvancePayments()).filter((r) => r.kind === 'bill' && r.payment.po_id === po.id);
+    const received = sent(() => receive(dispatch(po).id));
+    // The purchase team is asked for the invoice, and the notice opens the Invoice tab
+    const asked = received.notes.find((n) => n.type === 'INVOICE_DUE')!;
+    expect(notificationTab(asked, 'purchaser')).toBe('invoice');
+    expect(received.notes.map((n) => n.type)).not.toContain('PAYMENT_DUE');
+    expect(ledger()).toEqual([]);
+
+    const logged = sent(() => invoice(po, 'JSPL/LEDGER', 708000));
+    expect(ledger()).toHaveLength(1);
+    expect(logged.notes.map((n) => notificationTab(n, 'director'))).toEqual(expect.arrayContaining(['payments']));
+  });
+
   it('payment still needs the receipt: an invoice alone raises no payment task', () => {
     const po = raisePO('Issued');
     invoice(po, 'JSPL/ONLY', 708000);
@@ -1088,6 +1105,25 @@ describe('an advance on a PO: asked for by the purchase team, approved by the Di
     expect(dbStore.getPOs().find((p) => p.id === po.id)).toMatchObject({ advance_amount_paid: 100000, balance_payable: 608000 });
     const trail = dbStore.getAuditLogs('advance_payment', advance.id).map((a) => a.action);
     expect(trail).toEqual(expect.arrayContaining(['ADVANCE_REQUESTED', 'APPROVED', 'PAID']));
+  });
+
+  it('shows on the Payments tab once approved, to pay there, then as paid; its notices open it there', () => {
+    const po = raisePO('Issued');
+    const advance = dbStore.requestPOAdvance(po.id, { amount: 100000 }, as(cast.assocYogesh));
+    const row = () =>
+      paymentsLedgerRows(dbStore.getPayments(), dbStore.getAdvancePayments()).find((r) => r.kind === 'advance' && r.id === advance.id);
+    const target = (n: NotificationRecord, role: UserProfile['role']) =>
+      notificationTarget({ ...n, entityId: n.entity_id, poId: n.po_id }, role, { pos: dbStore.getPOs(), payments: [], invoices: [] });
+    // Waiting for the Director: on the PO only
+    expect(row()).toBeUndefined();
+
+    const approved = sent(() => dbStore.approvePOAdvance(advance.id, as(cast.director)));
+    expect(row()).toMatchObject({ kind: 'advance', advance: { status: 'Approved' } });
+    expect(target(approved.notes[0], 'purchaser')).toEqual({ tab: 'payments', paymentId: advance.id });
+
+    const paid = sent(() => dbStore.payPOAdvance(advance.id, { payment_mode: 'UPI', utr_reference: 'UTR-ADV-9' }, as(cast.assocYogesh)));
+    expect(row()).toMatchObject({ kind: 'advance', advance: { status: 'Paid', utr_reference: 'UTR-ADV-9' } });
+    expect(target(paid.notes[0], 'director')).toEqual({ tab: 'payments', paymentId: advance.id });
   });
 
   it('a rejected advance needs a reason, tells whoever asked, and frees the PO for another', () => {

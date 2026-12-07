@@ -156,7 +156,7 @@ describe('getTabBadges', () => {
   });
 });
 
-describe('advances on the POs badge', () => {
+describe('advances on the badges', () => {
   const pos = [{ id: 'po1', status: 'Issued', site_id: 'site-a', items: [{ id: 'l', item_name: 'Steel', quantity: 10, unit: 'MT' }] }] as never[];
   const advances = [
     { po_id: 'po1', status: 'Requested' },
@@ -164,9 +164,9 @@ describe('advances on the POs badge', () => {
     { po_id: 'po1', status: 'Paid' },
     { po_id: 'po-gone', status: 'Requested' },
   ] as never[];
-  it('the Director counts the advances to approve; the purchase team, the approved ones to pay', () => {
-    expect(getTabBadges(user('director'), { ...empty, pos, advances }).pos).toBe(1);
-    expect(getTabBadges(user('purchaser'), { ...empty, pos, advances }).pos).toBe(1);
-    expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), { ...empty, pos, advances }).pos).toBe(0);
+  it('the Director counts the advances to approve on POs; the purchase team, the approved ones to pay on Payments', () => {
+    expect(getTabBadges(user('director'), { ...empty, pos, advances })).toMatchObject({ pos: 1, payments: 0 });
+    expect(getTabBadges(user('purchaser'), { ...empty, pos, advances })).toMatchObject({ pos: 0, payments: 1 });
+    expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), { ...empty, pos, advances })).toMatchObject({ pos: 0, payments: 0 });
   });
 });
