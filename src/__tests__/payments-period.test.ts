@@ -101,3 +101,91 @@ describe('the Director sees one figure owed to creditors, whatever the period', 
     expect(figures()).toEqual({ dashboard: before - task.amount_to_pay, payments: before - task.amount_to_pay, rowsLongAgo: before - task.amount_to_pay });
   });
 });
+
+describe("the client's LDO purchase (7 Dec): 1,000 litres for ₹86,700, no challan", () => {
+  it('owes nothing at the receipt, then the dashboard and Payments both rise by the invoice, and the row is listed', () => {
+    const director = dbStore.getUsers().find((u) => u.role === 'director')!;
+    const site = dbStore.getSites()[0];
+    const vendor = dbStore.getVendors()[0];
+    const owed = () => {
+      const data = { pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') };
+      return { dashboard: creditorsForOwner(data).total, payments: creditorsVisibleTo(director, dbStore.getUsers(), data, 'all').total };
+    };
+    const start = owed();
+    const req = dbStore.createRequirement({
+      site_id: site.id,
+      site_name: site.name,
+      item_category: 'LDO',
+      input_mode: 'typed',
+      item_details: { item_name: 'LDO Material', quantity: 1000, unit: 'Litres' },
+      priority: 'urgent',
+      required_by_date: todayDateKey(),
+      requested_by_id: 'user-karan',
+      requested_by_name: 'Karan',
+      requested_by_phone: '9876543210',
+      status: 'Submitted',
+    });
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Karan', 'director');
+    // As on the client's PO: 1,000 L at ₹65 + 18% GST, with ₹10,000 freight
+    const po = dbStore.createPO({
+      requirement_id: req.id,
+      site_id: site.id,
+      site_name: site.name,
+      site_address: site.address,
+      site_incharge_name: site.incharge_name,
+      site_incharge_mobile: site.incharge_phone,
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items: [{ id: 'ldo', item_name: 'LDO Material', category: 'LDO', specifications: '', unit: 'Litres', quantity: 1000, rate: 65, gst_percent: 18, amount: 65000, freight_amount: 10000 }],
+      total_base_amount: 65000,
+      total_tax_amount: 11700,
+      total_freight: 10000,
+      grand_total: 86700,
+      advance_amount_paid: 0,
+      balance_payable: 86700,
+      delivery_date: todayDateKey(),
+      terms_and_conditions: '',
+      status: 'Issued',
+      challan_required: false,
+      created_by_id: 'user-karan',
+      created_by_name: 'Karan',
+    });
+
+    dbStore.receivePODirect(po.id, {
+      lines: [{ line_id: 'ldo', qty_received: 1000 }],
+      attachments: { site_slip: 'x', bill: 'x', vehicle_photo_front: 'x' },
+      receivedById: 'user-karan',
+      receivedByName: 'Karan',
+      actorRole: 'director',
+    });
+    expect(owed()).toEqual(start);
+
+    dbStore.addInvoice(
+      {
+        invoice_number: '6516165',
+        po_id: po.id,
+        po_number: po.po_number,
+        site_id: site.id,
+        site_name: site.name,
+        vendor_id: vendor.id,
+        vendor_name: vendor.name,
+        date: todayDateKey(),
+        amount: 86700,
+        status: 'Payment Ready',
+        files: [],
+        uploaded_by_id: 'user-yogesh',
+        uploaded_by_name: 'Yogesh Sir',
+      },
+      'Yogesh Sir',
+      'purchase_head'
+    );
+    expect(owed()).toEqual({ dashboard: start.dashboard + 86700, payments: start.payments + 86700 });
+    const row = dbStore.getPayments('all').find((p) => p.po_id === po.id)!;
+    expect(row).toMatchObject({ bill_number: '6516165', bill_amount: 86700 });
+    expect(outstandingAmountOf(row)).toBe(86700);
+    expect(paymentShownInPeriod(row, THIS_DAY) && paymentShownInPeriod(row, LONG_AGO)).toBe(true);
+  });
+});
