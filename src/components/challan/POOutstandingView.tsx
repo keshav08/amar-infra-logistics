@@ -10,6 +10,37 @@ import {
   Search,
   Send,
 } from 'lucide-react';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
+
+interface OutstandingRow {
+  poId: string;
+  poNumber: string;
+  siteId: string;
+  siteName: string;
+  vendorId: string;
+  vendorName: string;
+  itemName: string;
+  unit: string;
+  requiredQty: number;
+  cumulativeSentQty: number;
+  outstandingQty: number;
+  stockQty: number;
+  poDate: string;
+}
+
+/** How the outstanding lines can be sorted: by their PO's date (newest first) unless a header or the phone menu says otherwise. */
+const OUTSTANDING_SORT_COLUMNS: SortColumn<OutstandingRow>[] = [
+  dateColumn('date', 'PO Date', (r) => r.poDate),
+  textColumn('po', 'PO Ref', (r) => r.poNumber),
+  textColumn('party', 'Party Name', (r) => r.vendorName),
+  textColumn('site', 'Delivery Site', (r) => r.siteName),
+  textColumn('item', 'Item Description', (r) => r.itemName),
+  numberColumn('required', 'Required (PO)', (r) => r.requiredQty),
+  numberColumn('sent', 'Sent So Far', (r) => r.cumulativeSentQty),
+  numberColumn('pending', 'Pending O/S', (r) => r.outstandingQty),
+  numberColumn('stock', 'Stock', (r) => r.stockQty),
+];
 
 interface POOutstandingViewProps {
   onSelectPO?: (poId: string) => void;
@@ -24,28 +55,13 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   const [selectedItem, setSelectedItem] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [reminderSentMap, setReminderSentMap] = useState<Record<string, boolean>>({});
+  const sort = useListSort(OUTSTANDING_SORT_COLUMNS, 'date');
 
   const sites = dbStore.getSites();
   const allPOs = dbStore.getPOs();
   const allChallans = dbStore.getChallans();
 
   // Calculate pending-to-send items grouped by PO line
-  interface OutstandingRow {
-    poId: string;
-    poNumber: string;
-    siteId: string;
-    siteName: string;
-    vendorId: string;
-    vendorName: string;
-    itemName: string;
-    unit: string;
-    requiredQty: number;
-    cumulativeSentQty: number;
-    outstandingQty: number;
-    stockQty: number;
-    poDate: string;
-  }
-
   const outstandingRows: OutstandingRow[] = [];
 
   allPOs.forEach((po) => {
@@ -87,7 +103,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   });
 
   // Filter rows
-  const filteredRows = outstandingRows.filter((r) => {
+  const filteredRows = sort.apply(outstandingRows).filter((r) => {
     const matchSite = selectedSiteId === 'all' || r.siteId === selectedSiteId;
     const matchParty = selectedParty === 'all' || r.vendorName === selectedParty;
     const matchItem = selectedItem === 'all' || r.itemName.toLowerCase().includes(selectedItem.toLowerCase());
@@ -200,6 +216,8 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
       </div>
 
       {/* Outstanding Table */}
+      {/* Shown on every screen: the table has no date column, so this is the way back to date order */}
+      {filteredRows.length > 0 && <SortMenu sort={sort} />}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
           <PeriodEmptyState
@@ -211,14 +229,14 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
             <table className="w-full text-xs text-left max-md:block">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
-                  <th className="p-3 font-bold">PO Ref</th>
-                  <th className="p-3 font-bold">Party Name</th>
-                  <th className="p-3 font-bold">Delivery Site</th>
-                  <th className="p-3 font-bold">Item Description</th>
-                  <th className="p-3 font-bold text-right">Required (PO)</th>
-                  <th className="p-3 font-bold text-right">Sent So Far</th>
-                  <th className="p-3 font-bold text-right">Pending O/S</th>
-                  <th className="p-3 font-bold text-right">Stock</th>
+                  <SortableTh sort={sort} column="po" className="p-3" />
+                  <SortableTh sort={sort} column="party" className="p-3" />
+                  <SortableTh sort={sort} column="site" className="p-3" />
+                  <SortableTh sort={sort} column="item" className="p-3" />
+                  <SortableTh sort={sort} column="required" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="sent" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="pending" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="stock" className="p-3 text-right" />
                   <th className="p-3 font-bold text-center">Action</th>
                 </tr>
               </thead>

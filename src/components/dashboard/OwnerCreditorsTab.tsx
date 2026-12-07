@@ -7,6 +7,8 @@ import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { PaymentRecord, PurchaseOrder, VendorMaster, CompanySettings } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
 import { Search, ChevronRight, ChevronDown, Download } from 'lucide-react';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortableTh } from '@/components/common/SortControls';
 
 interface CreditorBalanceRow {
   partyId: string;
@@ -31,6 +33,28 @@ interface CreditorBalanceRow {
     status: string;
   }>;
 }
+
+/** Vendors owed: largest balance first (the ledger's own order) unless a header says otherwise. */
+const CREDITOR_SORT_COLUMNS: SortColumn<CreditorBalanceRow>[] = [
+  textColumn('party', 'Party Name', (row) => row.partyName),
+  textColumn('material', 'Material', (row) => row.material),
+  textColumn('sites', 'Destination Site(s)', (row) => row.destinationSites.join(', ')),
+  numberColumn('billed', 'Billed (₹)', (row) => row.billedAmount),
+  numberColumn('paid', 'Paid (₹)', (row) => row.paidAmount),
+  numberColumn('balance', 'Balance O/S (₹)', (row) => row.balanceOS),
+  // The ageing bucket shown, in the finer order of the days behind it (oldest first on the first tap)
+  numberColumn('ageing', 'Ageing', (row) => row.ageingDays),
+];
+
+/** Paid bills: newest payment first unless a header says otherwise. */
+const PAID_BILL_SORT_COLUMNS: SortColumn<PaymentRecord>[] = [
+  dateColumn('date', 'Payment Date', (pay) => pay.payment_date || pay.created_at),
+  textColumn('party', 'Party Name', (pay) => pay.vendor_name),
+  textColumn('ref', 'PO / Invoice Ref', (pay) => pay.po_number || 'PO-2026-GEN'),
+  textColumn('site', 'Destination Site', (pay) => pay.site_name),
+  numberColumn('amount', 'Amount Paid (₹)', (pay) => pay.paid_amount || pay.amount_to_pay),
+  textColumn('mode', 'Mode & UTR', (pay) => pay.payment_mode || 'NEFT'),
+];
 
 interface OwnerCreditorsTabProps {
   allPayments: PaymentRecord[];
@@ -61,6 +85,8 @@ export function OwnerCreditorsTab({
   const [creditorSearch, setCreditorSearch] = useState<string>('');
   const [creditorAgeingFilter, setCreditorAgeingFilter] = useState<'all' | '0-30' | '31-60' | '61+'>('all');
   const [expandedCreditorId, setExpandedCreditorId] = useState<string | null>(null);
+  const creditorSort = useListSort(CREDITOR_SORT_COLUMNS, 'balance');
+  const paidBillSort = useListSort(PAID_BILL_SORT_COLUMNS, 'date');
 
   // One row per vendor from the creditors ledger, the rule the dashboard and the Payments screen use: a vendor is
   // owed what they have invoiced less what is settled, and only from their first invoice. Worked out on every render
@@ -99,7 +125,7 @@ export function OwnerCreditorsTab({
   const ageingTotals = creditors.buckets;
 
   const filteredCreditors = (() => {
-    return creditorRows.filter((row) => {
+    return creditorSort.apply(creditorRows).filter((row) => {
       if (creditorAgeingFilter !== 'all' && row.ageingCategory !== creditorAgeingFilter) return false;
       if (
         creditorSearch.trim() &&
@@ -150,15 +176,9 @@ export function OwnerCreditorsTab({
     return Object.values(matMap);
   })();
 
-  const paidBillsInPeriod = (() => {
-    return allPayments
-      .filter((p) => p.status === 'Paid' && isDateInRange(p.payment_date || p.created_at))
-      .sort(
-        (a, b) =>
-          new Date(b.payment_date || b.created_at).getTime() -
-          new Date(a.payment_date || a.created_at).getTime()
-      );
-  })();
+  const paidBillsInPeriod = paidBillSort.apply(
+    allPayments.filter((p) => p.status === 'Paid' && isDateInRange(p.payment_date || p.created_at))
+  );
 
   return (
     <div className="space-y-6">
@@ -296,13 +316,13 @@ export function OwnerCreditorsTab({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
-                      <th className="p-3.5 font-bold">Party Name</th>
-                      <th className="p-3.5 font-bold">Material</th>
-                      <th className="p-3.5 font-bold">Destination Site(s)</th>
-                      <th className="p-3.5 font-bold">Billed (₹)</th>
-                      <th className="p-3.5 font-bold">Paid (₹)</th>
-                      <th className="p-3.5 font-bold">Balance O/S (₹)</th>
-                      <th className="p-3.5 font-bold">Ageing</th>
+                      <SortableTh sort={creditorSort} column="party" className="p-3.5" />
+                      <SortableTh sort={creditorSort} column="material" className="p-3.5" />
+                      <SortableTh sort={creditorSort} column="sites" className="p-3.5" />
+                      <SortableTh sort={creditorSort} column="billed" className="p-3.5" />
+                      <SortableTh sort={creditorSort} column="paid" className="p-3.5" />
+                      <SortableTh sort={creditorSort} column="balance" className="p-3.5" />
+                      <SortableTh sort={creditorSort} column="ageing" className="p-3.5" />
                       <th className="p-3.5 font-bold text-right">Details</th>
                     </tr>
                   </thead>
@@ -526,12 +546,12 @@ export function OwnerCreditorsTab({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
-                  <th className="p-3.5 font-bold">Payment Date</th>
-                  <th className="p-3.5 font-bold">Party Name</th>
-                  <th className="p-3.5 font-bold">PO / Invoice Ref</th>
-                  <th className="p-3.5 font-bold">Destination Site</th>
-                  <th className="p-3.5 font-bold">Amount Paid (₹)</th>
-                  <th className="p-3.5 font-bold">Mode &amp; UTR</th>
+                  <SortableTh sort={paidBillSort} column="date" className="p-3.5" />
+                  <SortableTh sort={paidBillSort} column="party" className="p-3.5" />
+                  <SortableTh sort={paidBillSort} column="ref" className="p-3.5" />
+                  <SortableTh sort={paidBillSort} column="site" className="p-3.5" />
+                  <SortableTh sort={paidBillSort} column="amount" className="p-3.5" />
+                  <SortableTh sort={paidBillSort} column="mode" className="p-3.5" />
                   <th className="p-3.5 font-bold text-right">Payment Advice</th>
                 </tr>
               </thead>

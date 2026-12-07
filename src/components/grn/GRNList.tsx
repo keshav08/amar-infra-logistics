@@ -23,6 +23,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { NoPhotoTag } from './ReceiptProofTag';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 interface GRNListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -58,7 +60,23 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   const allChallans = dbStore.getChallans();
   const allRequirements = dbStore.getRequirements();
 
-  const filteredGRNs = allGRNs.filter((g) => {
+  // How the receipts can be sorted: newest first unless a header or the phone menu says otherwise
+  const poOfGRN = (grn: GoodsReceiptNote) => allPOs.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
+  const grnSortColumns: SortColumn<GoodsReceiptNote>[] = [
+    dateColumn('date', 'Date & GRN / Lot', (grn) => grn.created_at),
+    textColumn('requirement', 'Requirement', (grn) => grn.requirement_id || poOfGRN(grn)?.requirement_id),
+    textColumn('po', 'PO Approved', (grn) => grn.po_number),
+    textColumn('challan', 'Challan Created', (grn) => {
+      const challan = allChallans.find((c) => c.po_id === grn.po_id);
+      return challan ? challan.challan_number : grn.vehicle_number;
+    }),
+    textColumn('material', 'Material & Site', (grn) => `${grn.item_name} ${grn.site_name}`),
+    numberColumn('received', 'Received', (grn) => grn.qty_received),
+    textColumn('validation', 'Validate Items Received', (grn) => grn.site_validation_status || 'Pending'),
+  ];
+  const sort = useListSort(grnSortColumns, 'date');
+
+  const filteredGRNs = sort.apply(allGRNs).filter((g) => {
     return (
       searchQuery === '' ||
       g.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -172,6 +190,8 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
       </div>
 
       {/* GRN List Table */}
+      {/* Phones: the table's headers are hidden, so sort from here */}
+      {filteredGRNs.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
       {filteredGRNs.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
           <p className="text-sm font-medium">No Goods Receipt Notes found.</p>
@@ -182,13 +202,13 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
             <table className="w-full text-xs text-left max-md:block">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
-                  <th className="p-3 font-bold">Date &amp; GRN / Lot</th>
-                  <th className="p-3 font-bold">Requirement</th>
-                  <th className="p-3 font-bold">PO Approved</th>
-                  <th className="p-3 font-bold">Challan Created</th>
-                  <th className="p-3 font-bold">Material &amp; Site</th>
-                  <th className="p-3 font-bold text-right">Received</th>
-                  <th className="p-3 font-bold text-center">Validate Items Received</th>
+                  <SortableTh sort={sort} column="date" className="p-3" />
+                  <SortableTh sort={sort} column="requirement" className="p-3" />
+                  <SortableTh sort={sort} column="po" className="p-3" />
+                  <SortableTh sort={sort} column="challan" className="p-3" />
+                  <SortableTh sort={sort} column="material" className="p-3" />
+                  <SortableTh sort={sort} column="received" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="validation" className="p-3 text-center" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">

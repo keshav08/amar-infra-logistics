@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { SiteRequirement, PaymentRecord } from '@/types';
+import { SiteRequirement, PaymentRecord, SiteMaster, UserProfile } from '@/types';
 import { formatINR, playChime } from '@/lib/utils';
 import {
   Check,
@@ -13,6 +13,16 @@ import {
 import confetti from 'canvas-confetti';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { awaitsPaymentApproval } from '@/lib/finance';
+import { requirementDateOf } from '@/lib/requirement-date';
+import { dateColumn, sortRows } from '@/lib/list-sort';
+
+// Each section of the widget lists its newest item first.
+const SITE_NEWEST = dateColumn<SiteMaster>('date', 'Date', (site) => site.requested_at ?? site.approved_at);
+// The requirement's own date, then the moment it was entered, so the same day keeps the latest on top
+const REQUIREMENT_NEWEST = dateColumn<SiteRequirement>('date', 'Date', (req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`);
+const PAYMENT_NEWEST = dateColumn<PaymentRecord>('date', 'Date', (pay) => pay.created_at);
+// An account has no created date: `updated_at` is set when it registers (and on each later change).
+const USER_NEWEST = dateColumn<UserProfile>('date', 'Date', (u) => u.updated_at ?? u.approved_at);
 
 interface PendingApprovalsWidgetProps {
   onOpenRequirement: (req: SiteRequirement) => void;
@@ -37,19 +47,22 @@ export function PendingApprovalsWidget({
     return dbStore.subscribe(() => setTick((v) => v + 1));
   }, []);
 
-  const pendingRequirements =
+  const pendingRequirements = sortRows(
     currentUser.role === 'purchase_head' || currentUser.role === 'director'
       ? dbStore.getRequirements(selectedSiteId).filter((r) => r.status === 'Submitted')
-      : [];
+      : [],
+    REQUIREMENT_NEWEST,
+    'desc'
+  );
 
   // Payments to approve: the vendor's invoice is in. One still waiting for its invoice is not up for approval yet.
-  const pendingPayments = dbStore.getPayments(selectedSiteId).filter(awaitsPaymentApproval);
+  const pendingPayments = sortRows(dbStore.getPayments(selectedSiteId).filter(awaitsPaymentApproval), PAYMENT_NEWEST, 'desc');
 
   // Pending expandable sites (visible to Director for approval)
-  const pendingSites = currentUser.role === 'director' ? dbStore.getPendingSites() : [];
+  const pendingSites = sortRows(currentUser.role === 'director' ? dbStore.getPendingSites() : [], SITE_NEWEST, 'desc');
 
   // Pending new user accounts (Site Engineer & Purchase Head -> Director; Purchase Associate -> Director or Purchase Head)
-  const pendingUsers = dbStore.getPendingUsersForRole(currentUser.role);
+  const pendingUsers = sortRows(dbStore.getPendingUsersForRole(currentUser.role), USER_NEWEST, 'desc');
 
   const totalPending =
     pendingRequirements.length + pendingPayments.length + pendingSites.length + pendingUsers.length;

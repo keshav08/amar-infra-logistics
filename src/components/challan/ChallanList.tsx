@@ -10,6 +10,19 @@ import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
 import type { Challan, PurchaseOrder } from '@/types';
 import { ChevronDown, ChevronRight, Plus, RotateCcw, Search, Truck } from 'lucide-react';
+import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu } from '@/components/common/SortControls';
+
+/** How the PO cards can be sorted: by the PO's date (newest first) unless the "Sort by" menu says otherwise. */
+const PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
+  dateColumn('date', 'Date', (po) => po.created_at),
+  textColumn('poNumber', 'PO Number', (po) => po.po_number),
+  textColumn('vendor', 'Vendor', (po) => po.vendor_name),
+  textColumn('site', 'Site', (po) => po.site_name),
+];
+
+/** The challans under a PO, newest first: the challan's date, then the moment it was entered. */
+const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
 
 interface ChallanListProps {
   onNewChallan: (po: PurchaseOrder | null) => void;
@@ -49,6 +62,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [highlightedChallanId, setHighlightedChallanId] = useState<string | null>(null);
+  const sort = useListSort(PO_SORT_COLUMNS, 'date');
 
   // A notice about a challan opens its PO and scrolls to it
   useEffect(() => {
@@ -72,8 +86,8 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
 
   const allUsers = dbStore.getUsers();
   const records = getLifecycleRecords();
-  const pos = dbStore
-    .getPOs()
+  const pos = sort
+    .apply(dbStore.getPOs())
     // Received POs stay listed for their challan history; "Challan not required" POs never take one.
     .filter((po) => po.challan_required !== false && po.status !== 'Pending Approval' && po.status !== 'Cancelled')
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers))
@@ -86,7 +100,11 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
         po.site_name.toLowerCase().includes(q)
       );
     });
-  const challans = dbStore.getChallans().filter((c) => isChallanVisibleToUser(c, currentUser));
+  const challans = sortRows(
+    dbStore.getChallans().filter((c) => isChallanVisibleToUser(c, currentUser)),
+    CHALLAN_DATE_COLUMN,
+    'desc'
+  );
   const inTransitCount = challans.filter((c) => c.status === 'Dispatched').length;
 
   const toggle = (id: string) =>
@@ -127,6 +145,8 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
           No issued POs yet. Once a PO is issued, you can raise challans against it here.
         </p>
       ) : (
+        <>
+        <SortMenu sort={sort} />
         <ul className="space-y-3">
           {pos.map((po) => {
             const matrix = dbStore.getPODeliveryMatrix(po.id);
@@ -293,6 +313,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
             );
           })}
         </ul>
+        </>
       )}
     </div>
   );

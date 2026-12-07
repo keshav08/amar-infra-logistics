@@ -5,6 +5,9 @@ import { dbStore } from '@/lib/db-store';
 import { formatDateTime } from '@/lib/utils';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { History, X, ArrowLeft, User, ArrowRight } from 'lucide-react';
+import type { AuditLog } from '@/types';
+import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu } from '@/components/common/SortControls';
 
 interface AuditLogDrawerProps {
   isOpen: boolean;
@@ -12,6 +15,14 @@ interface AuditLogDrawerProps {
   entityType?: string;
   entityId?: string;
 }
+
+/** How the audit trail can be sorted: newest entry first unless the "Sort by" menu says otherwise. */
+const AUDIT_SORT_COLUMNS: SortColumn<AuditLog>[] = [
+  dateColumn('date', 'Date', (log) => log.created_at),
+  textColumn('actor', 'Actor', (log) => log.actor_name),
+  textColumn('action', 'Action', (log) => log.action),
+  textColumn('entity', 'Entity', (log) => `${log.entity_type} ${log.entity_id}`),
+];
 
 export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditLogDrawerProps) {
   // Dismiss on Escape and Browser Back
@@ -22,9 +33,11 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
     priority: 15,
   });
 
+  const sort = useListSort(AUDIT_SORT_COLUMNS, 'date');
+
   if (!isOpen) return null;
 
-  const logs = dbStore.getAuditLogs(entityType, entityId);
+  const logs = sort.apply(dbStore.getAuditLogs(entityType, entityId));
 
   return (
     <div className="fixed inset-0 z-60 bg-black/80 backdrop-blur-xs flex items-end sm:items-stretch sm:justify-end">
@@ -64,6 +77,8 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
             </button>
           </div>
         </div>
+
+        {logs.length > 0 && <SortMenu sort={sort} />}
 
         {/* Timeline Log List */}
         <div className="flex-1 overflow-y-auto space-y-4 pr-1">

@@ -28,6 +28,8 @@ import {
   MessageCircleQuestion,
 } from 'lucide-react';
 import { requirementDateOf } from '@/lib/requirement-date';
+import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -41,6 +43,19 @@ interface RequirementListProps {
   focusRequirementId?: string | null;
   onFocusHandled?: () => void;
 }
+
+
+/** How the requirements list can be sorted: by its date (newest first) unless a header or the phone menu says otherwise. */
+const REQUIREMENT_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
+  // The requirement's own date, then the moment it was entered, so the same day keeps the latest on top
+  dateColumn('date', 'Date', (req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
+  textColumn('id', 'ID', (req) => req.id),
+  textColumn('material', 'Material / Category', (req) => req.item_category),
+  textColumn('site', 'Site', (req) => req.site_name),
+  textColumn('qty', 'Qty', (req) => requirementQuantityText(req)),
+  textColumn('requestedBy', 'Requested By', (req) => req.requested_by_name),
+  textColumn('status', 'Status', (req) => req.status),
+];
 
 export function RequirementList({
   onOpenAudit,
@@ -281,7 +296,8 @@ export function RequirementList({
     );
   };
 
-  const filteredRequirements = allRequirements.filter((req) => {
+  const sort = useListSort(REQUIREMENT_SORT_COLUMNS, 'date');
+  const filteredRequirements = sort.apply(allRequirements).filter((req) => {
     const matchStatus = activeStatusFilter === 'all' || req.status === activeStatusFilter;
     const matchSearch =
       searchQuery === '' ||
@@ -333,13 +349,13 @@ export function RequirementList({
             <table className="w-full text-xs text-left">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
                 <tr>
-                  <th className="p-3 font-bold">Date</th>
-                  <th className="p-3 font-bold">ID</th>
-                  <th className="p-3 font-bold">Material / Category</th>
-                  <th className="p-3 font-bold">Site</th>
-                  <th className="p-3 font-bold">Qty</th>
-                  <th className="p-3 font-bold">Requested By</th>
-                  <th className="p-3 font-bold text-center">Status</th>
+                  <SortableTh sort={sort} column="date" className="p-3" />
+                  <SortableTh sort={sort} column="id" className="p-3" />
+                  <SortableTh sort={sort} column="material" className="p-3" />
+                  <SortableTh sort={sort} column="site" className="p-3" />
+                  <SortableTh sort={sort} column="qty" className="p-3" />
+                  <SortableTh sort={sort} column="requestedBy" className="p-3" />
+                  <SortableTh sort={sort} column="status" className="p-3 text-center" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -393,6 +409,7 @@ export function RequirementList({
         </div>
 
         {/* Phone layout: one card per requirement instead of a wide table */}
+        <SortMenu sort={sort} className="md:hidden" />
         <ul className="md:hidden space-y-2.5" aria-label="Material requirements">
           {filteredRequirements.map((req) => {
             const isExpanded = expandedReqIds.has(req.id);

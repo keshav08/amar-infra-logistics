@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { InvoiceFile } from '@/types';
+import { Invoice, InvoiceFile } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
@@ -12,6 +12,8 @@ import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortableTh } from '@/components/common/SortControls';
 import {
   FileUp,
   X,
@@ -93,6 +95,29 @@ export function InvoiceUploadPanel({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successBanner, setSuccessBanner] = useState('');
+
+  // The receipts a bill was matched to (see attachInvoiceToOldestUnbilledPayment)
+  const grnIdsOfInvoice = (inv: Invoice) =>
+    allPayments
+      .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+      .flatMap((p) => p.grn_ids ?? [])
+      .join(', ');
+  // How the uploaded invoices can be sorted: by the invoice date (newest first) unless a header says otherwise
+  const invoiceSortColumns: SortColumn<Invoice>[] = [
+    textColumn('invoice', 'Invoice #', (inv) => inv.invoice_number),
+    textColumn('po', 'PO #', (inv) => inv.po_number),
+    textColumn('grn', 'GRN', (inv) => grnIdsOfInvoice(inv)),
+    textColumn('vendor', 'Vendor', (inv) => inv.vendor_name),
+    textColumn('site', 'Site', (inv) => inv.site_name),
+    // The bill's date, then the moment it was logged, so the same day keeps the latest on top
+    dateColumn('date', 'Date', (inv) => `${inv.date ?? ''} ${inv.created_at ?? ''}`),
+    numberColumn('amount', 'Amount', (inv) => inv.amount),
+    numberColumn('settled', 'Settled', (inv) => invoiceSettlement(inv, allPayments).settled),
+    numberColumn('balance', 'Balance', (inv) => invoiceSettlement(inv, allPayments).balance),
+    textColumn('status', 'Status', (inv) => invoiceSettlement(inv, allPayments).status),
+  ];
+  const invoiceSort = useListSort(invoiceSortColumns, 'date');
+  const sortedInvoices = invoiceSort.apply(allInvoices);
 
   if (isModal && !isOpen) return null;
 
@@ -620,21 +645,21 @@ export function InvoiceUploadPanel({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-line text-slate-500 dark:text-slate-400">
-                    <th className="py-2 pr-3 font-bold">Invoice #</th>
-                    <th className="py-2 px-3 font-bold">PO #</th>
-                    <th className="py-2 px-3 font-bold">GRN</th>
-                    <th className="py-2 px-3 font-bold">Vendor</th>
-                    <th className="py-2 px-3 font-bold">Site</th>
-                    <th className="py-2 px-3 font-bold">Date</th>
-                    <th className="py-2 px-3 font-bold text-right">Amount</th>
-                    <th className="py-2 px-3 font-bold text-right">Settled</th>
-                    <th className="py-2 px-3 font-bold text-right">Balance</th>
-                    <th className="py-2 px-3 font-bold">Status</th>
+                    <SortableTh sort={invoiceSort} column="invoice" className="py-2 pr-3" />
+                    <SortableTh sort={invoiceSort} column="po" className="py-2 px-3" />
+                    <SortableTh sort={invoiceSort} column="grn" className="py-2 px-3" />
+                    <SortableTh sort={invoiceSort} column="vendor" className="py-2 px-3" />
+                    <SortableTh sort={invoiceSort} column="site" className="py-2 px-3" />
+                    <SortableTh sort={invoiceSort} column="date" className="py-2 px-3" />
+                    <SortableTh sort={invoiceSort} column="amount" className="py-2 px-3 text-right" />
+                    <SortableTh sort={invoiceSort} column="settled" className="py-2 px-3 text-right" />
+                    <SortableTh sort={invoiceSort} column="balance" className="py-2 px-3 text-right" />
+                    <SortableTh sort={invoiceSort} column="status" className="py-2 px-3" />
                     <th className="py-2 pl-3 font-bold text-right">Attachments</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-line/50">
-                  {allInvoices.map((inv) => {
+                  {sortedInvoices.map((inv) => {
                     const settlement = invoiceSettlement(inv, allPayments);
                     return (
                     <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-elevated/40">
@@ -646,10 +671,7 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
                         {/* The receipts this bill was matched to (see attachInvoiceToOldestUnbilledPayment) */}
-                        {allPayments
-                          .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
-                          .flatMap((p) => p.grn_ids ?? [])
-                          .join(', ') || '—'}
+                        {grnIdsOfInvoice(inv) || '—'}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                         {inv.vendor_name}

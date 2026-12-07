@@ -9,6 +9,8 @@ import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
 import { fuelEfficiency } from '@/lib/finance';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { StockLedgerEntry, DieselConsumptionEntry } from '@/types';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import {
   Fuel,
   PackageCheck,
@@ -18,6 +20,32 @@ import {
   ArrowLeft,
   Gauge,
 } from 'lucide-react';
+
+const isLowStock = (stock: StockLedgerEntry) => stock.closing_stock <= stock.minimum_threshold;
+
+/** The stock ledger: last updated first unless a header or the phone menu says otherwise. */
+const STOCK_SORT_COLUMNS: SortColumn<StockLedgerEntry>[] = [
+  textColumn('site', 'Site Location', (stock) => stock.site_name),
+  textColumn('item', 'Item Category', (stock) => stock.item_name),
+  numberColumn('opening', 'Opening', (stock) => stock.opening_stock),
+  numberColumn('received', '+ Received', (stock) => stock.received_qty),
+  numberColumn('issued', '- Issued', (stock) => stock.issued_qty),
+  numberColumn('closing', '= Closing Stock', (stock) => stock.closing_stock),
+  textColumn('status', 'Status', (stock) => (isLowStock(stock) ? 'Reorder Low' : 'Healthy')),
+  // Not a column of the table: the ledger's own date, which orders it by default
+  dateColumn('updated', 'Last updated', (stock) => stock.updated_at),
+];
+
+/** The diesel log: newest fill first unless a header or the phone menu says otherwise. */
+const DIESEL_SORT_COLUMNS: SortColumn<DieselConsumptionEntry>[] = [
+  dateColumn('date', 'Date & Slip', (d) => d.date),
+  textColumn('equipment', 'Equipment', (d) => d.vehicle_name),
+  textColumn('site', 'Site', (d) => d.site_name),
+  numberColumn('litres', 'Litres Filled', (d) => d.litres_filled),
+  numberColumn('run', 'Hours/KM', (d) => d.hours_run_or_km),
+  numberColumn('efficiency', 'Efficiency Rate', (d) => d.kmpl_or_lph),
+  textColumn('operator', 'Operator', (d) => d.driver_operator),
+];
 
 interface ConsumptionModuleProps {
   selectedSiteId?: string;
@@ -56,6 +84,11 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
   const [driverName, setDriverName] = useState('Sunder Lal');
   const [slipNo, setSlipNo] = useState('DSL-SLIP-8821');
   const [fuelType, setFuelType] = useState<'Diesel' | 'LDO'>('Diesel');
+
+  const stockSort = useListSort(STOCK_SORT_COLUMNS, 'updated');
+  const dieselSort = useListSort(DIESEL_SORT_COLUMNS, 'date');
+  const sortedStock = stockSort.apply(stockLedger);
+  const sortedDieselLogs = dieselSort.apply(dieselLogs);
 
   const handleAddDieselLog = (e: React.FormEvent) => {
     e.preventDefault();
@@ -318,8 +351,10 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           </div>
 
           {/* Mobile Card List (Screen < sm) */}
+          {/* Shown on every screen: the table has no date column, so this is the way back to date order */}
+          <SortMenu sort={stockSort} />
           <div className="space-y-3 block sm:hidden">
-            {stockLedger.map((stock) => {
+            {sortedStock.map((stock) => {
               const isLow = stock.closing_stock <= stock.minimum_threshold;
               return (
                 <div
@@ -373,17 +408,17 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
                 <tr className="border-b border-slate-800 text-slate-500 text-xs font-bold">
-                  <th className="py-2.5 px-3">Site Location</th>
-                  <th className="py-2.5 px-3">Item Category</th>
-                  <th className="py-2.5 px-3 text-right">Opening</th>
-                  <th className="py-2.5 px-3 text-right text-emerald-400">+ Received</th>
-                  <th className="py-2.5 px-3 text-right text-amber-400">- Issued</th>
-                  <th className="py-2.5 px-3 text-right font-black text-white">= Closing Stock</th>
-                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <SortableTh sort={stockSort} column="site" className="py-2.5 px-3" />
+                  <SortableTh sort={stockSort} column="item" className="py-2.5 px-3" />
+                  <SortableTh sort={stockSort} column="opening" className="py-2.5 px-3 text-right" />
+                  <SortableTh sort={stockSort} column="received" className="py-2.5 px-3 text-right text-emerald-400" />
+                  <SortableTh sort={stockSort} column="issued" className="py-2.5 px-3 text-right text-amber-400" />
+                  <SortableTh sort={stockSort} column="closing" className="py-2.5 px-3 text-right font-black text-white" />
+                  <SortableTh sort={stockSort} column="status" className="py-2.5 px-3 text-center" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-medium">
-                {stockLedger.map((stock) => {
+                {sortedStock.map((stock) => {
                   const isLow = stock.closing_stock <= stock.minimum_threshold;
                   return (
                     <tr key={stock.id} className="hover:bg-slate-800/40 transition-colors">
@@ -443,8 +478,9 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
           </div>
 
           {/* Mobile Card List (Screen < sm) */}
+          <SortMenu sort={dieselSort} className="sm:hidden" />
           <div className="space-y-3 block sm:hidden">
-            {dieselLogs.map((d) => (
+            {sortedDieselLogs.map((d) => (
               <div
                 key={d.id}
                 className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-xs"
@@ -491,17 +527,17 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
                 <tr className="border-b border-slate-800 text-slate-500 text-xs font-bold">
-                  <th className="py-2.5 px-3">Date & Slip</th>
-                  <th className="py-2.5 px-3">Equipment</th>
-                  <th className="py-2.5 px-3">Site</th>
-                  <th className="py-2.5 px-3 text-right">Litres Filled</th>
-                  <th className="py-2.5 px-3 text-right">Hours/KM</th>
-                  <th className="py-2.5 px-3 text-right">Efficiency Rate</th>
-                  <th className="py-2.5 px-3">Operator</th>
+                  <SortableTh sort={dieselSort} column="date" className="py-2.5 px-3" />
+                  <SortableTh sort={dieselSort} column="equipment" className="py-2.5 px-3" />
+                  <SortableTh sort={dieselSort} column="site" className="py-2.5 px-3" />
+                  <SortableTh sort={dieselSort} column="litres" className="py-2.5 px-3 text-right" />
+                  <SortableTh sort={dieselSort} column="run" className="py-2.5 px-3 text-right" />
+                  <SortableTh sort={dieselSort} column="efficiency" className="py-2.5 px-3 text-right" />
+                  <SortableTh sort={dieselSort} column="operator" className="py-2.5 px-3" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-medium">
-                {dieselLogs.map((d) => (
+                {sortedDieselLogs.map((d) => (
                   <tr key={d.id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-3 px-3">
                       <span className="font-mono text-slate-200 block">{d.slip_no}</span>

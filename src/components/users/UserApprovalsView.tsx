@@ -25,6 +25,8 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
+import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 type StatusFilter = 'Pending' | 'Approved' | 'Rejected' | 'All';
 
@@ -44,6 +46,23 @@ const ROLE_META: Record<
   purchaser: { label: 'Purchase Associate', icon: ShoppingCart },
   director: { label: 'Admin / Director', icon: Crown },
 };
+
+const STATUS_TEXT: Record<'Pending' | 'Approved' | 'Rejected', string> = {
+  Pending: 'Pending',
+  Approved: 'Approved',
+  Rejected: 'Declined',
+};
+
+/** How the user list can be sorted: newest account first unless a header or the phone menu says otherwise. */
+const USER_SORT_COLUMNS: SortColumn<UserProfile>[] = [
+  // An account has no created date: `updated_at` is set when it registers (and on each later change).
+  dateColumn('date', 'Date', (u) => u.updated_at ?? u.approved_at),
+  textColumn('user', 'User', (u) => u.name),
+  textColumn('contact', 'Contact', (u) => u.phone),
+  textColumn('role', 'Role', (u) => ROLE_META[u.role]?.label || u.role),
+  textColumn('status', 'Status', (u) => STATUS_TEXT[u.account_status || 'Approved']),
+  textColumn('reviewedBy', 'Reviewed By', (u) => u.approved_by_name),
+];
 
 function canReviewUser(reviewerRole: UserRole, targetRole: UserRole): boolean {
   if (reviewerRole === 'director') return true;
@@ -86,15 +105,17 @@ export function UserApprovalsView() {
           ? rejectedUsers
           : allManagedUsers;
 
+  const sort = useListSort(USER_SORT_COLUMNS, 'date');
   const q = searchQuery.trim().toLowerCase();
+  const sortedUsers = sort.apply(statusScopedUsers);
   const filteredUsers = q
-    ? statusScopedUsers.filter(
+    ? sortedUsers.filter(
         (u) =>
           u.name.toLowerCase().includes(q) ||
           u.phone.toLowerCase().includes(q) ||
           (ROLE_META[u.role]?.label || u.role).toLowerCase().includes(q)
       )
-    : statusScopedUsers;
+    : sortedUsers;
 
   const handleApprove = (user: UserProfile) => {
     try {
@@ -251,6 +272,8 @@ export function UserApprovalsView() {
         </div>
       ) : (
         <>
+          {/* Shown on every screen: the table has no date column, so this is the way back to date order */}
+          <SortMenu sort={sort} />
           {/* Mobile Card List (< md) */}
           <div className="md:hidden space-y-2.5">
             {filteredUsers.map((u) => {
@@ -421,11 +444,11 @@ export function UserApprovalsView() {
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold text-slate-500 dark:text-slate-400">
-                  <th className="py-3 px-4">User</th>
-                  <th className="py-3 px-4">Contact</th>
-                  <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Reviewed By</th>
+                  <SortableTh sort={sort} column="user" className="py-3 px-4" />
+                  <SortableTh sort={sort} column="contact" className="py-3 px-4" />
+                  <SortableTh sort={sort} column="role" className="py-3 px-4" />
+                  <SortableTh sort={sort} column="status" className="py-3 px-4" />
+                  <SortableTh sort={sort} column="reviewedBy" className="py-3 px-4" />
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>

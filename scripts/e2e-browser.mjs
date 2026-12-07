@@ -562,6 +562,40 @@ try {
     rowOpened && ['Requirement raised', 'PO raised', 'Received at site', 'without a challan', 'Vendor invoice uploaded', 'Paid in full'].every((t) => trailText.includes(t)),
     trailText.replace(/\s+/g, ' ').slice(0, 400));
 
+  // Lists open newest first, and sort from the "Sort by" menu on a phone or by a header on a desktop
+  await head2.tab('Requests'); await sleep(1200);
+  const phoneMenu = await head2.ev(`(() => { const m = [...document.querySelectorAll('[data-testid="sort-menu"]')].find((e) => e.offsetParent); return m ? m.querySelector('select').value : null; })()`);
+  await head2.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(800);
+  const readTable = `(() => {
+    const table = [...document.querySelectorAll('table')].find((t) => t.offsetParent && t.querySelector('th[aria-sort]'));
+    if (!table) return null;
+    const heads = [...table.querySelectorAll('thead th')];
+    const col = (name) => heads.findIndex((th) => th.textContent.trim().startsWith(name));
+    const rows = [...table.querySelectorAll('tbody > tr')].filter((tr) => tr.cells.length === heads.length);
+    return {
+      dateSort: heads[col('Date')]?.getAttribute('aria-sort'),
+      dates: rows.map((tr) => Date.parse(tr.cells[col('Date')].innerText.trim())).filter((d) => !Number.isNaN(d)),
+      sites: rows.map((tr) => tr.cells[col('Site')].innerText.trim()),
+    };
+  })()`;
+  const ordered = (list, dir) => list.every((v, i) => i === 0 || (dir === 'desc' ? list[i - 1] >= v : list[i - 1] <= v));
+  const atFirst = await head2.ev(readTable);
+  await head2.ev(`[...document.querySelectorAll('th[aria-sort] button')].find((b) => b.offsetParent && b.textContent.trim().startsWith('Date'))?.click(); true`);
+  await sleep(400);
+  const flipped = await head2.ev(readTable);
+  await head2.ev(`[...document.querySelectorAll('th[aria-sort] button')].find((b) => b.offsetParent && b.textContent.trim().startsWith('Site'))?.click(); true`);
+  await sleep(400);
+  const bySite = await head2.ev(readTable);
+  const collate = new Intl.Collator('en-IN', { numeric: true, sensitivity: 'base' });
+  await head2.shot('17-requirements-sorted-by-site-desktop');
+  await head2.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  check('lists open newest first and sort by a header (desktop) or the "Sort by" menu (phone)',
+    phoneMenu === 'date' &&
+      atFirst?.dateSort === 'descending' && atFirst.dates.length > 1 && ordered(atFirst.dates, 'desc') &&
+      flipped?.dateSort === 'ascending' && ordered(flipped.dates, 'asc') &&
+      bySite?.sites.every((v, i, a) => i === 0 || collate.compare(a[i - 1], v) <= 0),
+    JSON.stringify({ phoneMenu, first: atFirst?.dateSort, n: atFirst?.dates.length, flipped: flipped?.dateSort, sites: bySite?.sites.slice(0, 4) }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

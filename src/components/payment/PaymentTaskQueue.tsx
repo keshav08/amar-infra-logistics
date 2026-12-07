@@ -37,6 +37,8 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -47,6 +49,25 @@ interface PaymentTaskQueueProps {
   focusPaymentId?: string | null;
   onFocusHandled?: () => void;
 }
+
+/** The Status / Action cell's wording for a payment row. */
+function paymentStatusText(p: PaymentRecord): string {
+  if (p.status === 'Paid') return 'Paid & Closed';
+  if (outstandingAmountOf(p) <= 0) return 'Nothing due';
+  return (p.bill_amount || 0) > 0 ? 'Release Pay' : 'Checklist';
+}
+
+/** How the payment ledger can be sorted: newest first by the date it shows, unless a header or the phone menu says otherwise. */
+const PAYMENT_SORT_COLUMNS: SortColumn<PaymentRecord>[] = [
+  dateColumn('date', 'Date', (p) => p.created_at),
+  textColumn('party', 'Party Name', (p) => p.vendor_name),
+  textColumn('ref', 'Invoice / PO', (p) => `${billRefOf(p) ?? 'No invoice yet'} ${p.po_number ?? ''}`),
+  textColumn('mode', 'Cash / Credit', () => 'Credit'),
+  numberColumn('bill', 'Bill Amount', (p) => p.bill_amount),
+  numberColumn('paid', 'Paid', (p) => p.amount_paid || 0),
+  numberColumn('balance', 'Balance O/S', (p) => outstandingAmountOf(p)),
+  textColumn('status', 'Status / Action', (p) => paymentStatusText(p)),
+];
 
 export function PaymentTaskQueue({
   selectedSiteId,
@@ -132,7 +153,8 @@ export function PaymentTaskQueue({
 
   // Payments matching every ledger filter except the period. Outstanding totals and ageing
   // use these, because money owed does not stop being owed when the period changes.
-  const ledgerPayments = allPayments.filter((p) => {
+  const sort = useListSort(PAYMENT_SORT_COLUMNS, 'date');
+  const ledgerPayments = sort.apply(allPayments).filter((p) => {
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
     const vendorMeta = getVendorMeta(p);
@@ -718,6 +740,8 @@ export function PaymentTaskQueue({
         </div>
       </div>
 
+      {filteredPayments.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
+
       {/* Ledger Table: Date | Party Name | Invoice / PO | Cash / Credit | Bill Amount | Paid | Balance O/S */}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredPayments.length === 0 ? (
@@ -735,14 +759,14 @@ export function PaymentTaskQueue({
             <table className="w-full text-xs text-left max-md:block">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
-                  <th className="p-3 font-bold">Date</th>
-                  <th className="p-3 font-bold">Party Name</th>
-                  <th className="p-3 font-bold">Invoice / PO</th>
-                  <th className="p-3 font-bold">Cash / Credit</th>
-                  <th className="p-3 font-bold text-right">Bill Amount</th>
-                  <th className="p-3 font-bold text-right">Paid</th>
-                  <th className="p-3 font-bold text-right">Balance O/S</th>
-                  <th className="p-3 font-bold text-center">Status / Action</th>
+                  <SortableTh sort={sort} column="date" className="p-3" />
+                  <SortableTh sort={sort} column="party" className="p-3" />
+                  <SortableTh sort={sort} column="ref" className="p-3" />
+                  <SortableTh sort={sort} column="mode" className="p-3" />
+                  <SortableTh sort={sort} column="bill" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="paid" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="balance" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="status" className="p-3 text-center" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">

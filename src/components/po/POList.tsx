@@ -28,6 +28,18 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { POAdvanceSection } from './POAdvanceSection';
+import { requirementDateOf } from '@/lib/requirement-date';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
+
+/** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
+const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
+  // The requirement's own date, then the moment it was entered, so the same day keeps the latest on top
+  dateColumn('date', 'Date', (req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
+  textColumn('id', 'ID', (req) => req.id),
+  textColumn('material', 'Material / Category', (req) => req.item_category),
+  textColumn('site', 'Site', (req) => req.site_name),
+];
 
 interface POListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -97,12 +109,25 @@ export function POList({
   const allChallans = dbStore.getChallans();
   const allPayments = dbStore.getPayments();
 
+  /** How the PO list can be sorted: by the PO's date (newest first) unless a header or the phone menu says otherwise. */
+  const poSortColumns: SortColumn<PurchaseOrder>[] = [
+    dateColumn('date', 'Date', (po) => po.created_at),
+    textColumn('poNumber', 'PO Number', (po) => po.po_number),
+    textColumn('vendor', 'Vendor', (po) => po.vendor_name),
+    textColumn('site', 'Site', (po) => po.site_name),
+    textColumn('items', 'Items', (po) => po.items.map((i) => i.item_name).join(', ')),
+    numberColumn('grandTotal', 'Grand Total', (po) => po.grand_total),
+    numberColumn('balance', 'Balance Payable', (po) => poBalancePayable(po, allPayments)),
+    textColumn('status', 'Status', (po) => poStage(po, lifecycleRecords)),
+  ];
+  const sort = useListSort(poSortColumns, 'date');
+  const awaitingSort = useListSort(AWAITING_PO_SORT_COLUMNS, 'date');
+
   const pendingApprovalPOs = allPOs.filter(
     (po) => po.status === 'Pending Approval' && isDateInRange(po.created_at)
   );
   // Requirements the Purchase Head approved that still need a PO: they wait here for the Purchase Associate
-  const requirementsAwaitingPO = dbStore
-    .getRequirements()
+  const requirementsAwaitingPO = awaitingSort.apply(dbStore.getRequirements())
     .filter((req) => req.status === 'Approved' && !req.po_id)
     .filter((req) => !allPOs.some((po) => po.requirement_id === req.id && po.status !== 'Cancelled'))
     .filter((req) => isRequirementVisibleToUser(req, currentUser, dbStore.getUsers()));
@@ -113,7 +138,8 @@ export function POList({
   /** Editing, invoicing and returning a PO is the purchase team's work; a Site Engineer only receives against it. */
   const canManagePO = currentUser.role !== 'site_engineer';
 
-  const filteredPOs = (poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {
+  // Both sections keep the same chosen sort
+  const filteredPOs = sort.apply(poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {
     const matchStatus = poSection === 'approve' || statusFilter === 'all' || po.status === statusFilter;
     const matchSearch =
       searchQuery === '' ||
@@ -236,6 +262,7 @@ export function POList({
           <h2 className="text-xs font-black text-amber-700 dark:text-amber-300">
             Approved Requirements — PO Pending ({requirementsAwaitingPO.length})
           </h2>
+          <SortMenu sort={awaitingSort} />
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {requirementsAwaitingPO.map((req) => (
               <li
@@ -318,19 +345,23 @@ export function POList({
           />
         </div>
       ) : (
+        <>
+        <SortMenu sort={sort} className="md:hidden" />
         <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left max-md:block">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line max-md:hidden">
                 <tr>
-                  <th className="p-3 font-bold">Date</th>
-                  <th className="p-3 font-bold">PO Number</th>
-                  <th className="p-3 font-bold">Vendor</th>
-                  <th className="p-3 font-bold">Site</th>
-                  <th className="p-3 font-bold">Items</th>
-                  <th className="p-3 font-bold text-right">Grand Total</th>
-                  <th className="p-3 font-bold text-right">Balance Payable</th>
-                  <th className="p-3 font-bold text-center">Status / Action</th>
+                  <SortableTh sort={sort} column="date" className="p-3" />
+                  <SortableTh sort={sort} column="poNumber" className="p-3" />
+                  <SortableTh sort={sort} column="vendor" className="p-3" />
+                  <SortableTh sort={sort} column="site" className="p-3" />
+                  <SortableTh sort={sort} column="items" className="p-3" />
+                  <SortableTh sort={sort} column="grandTotal" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="balance" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="status" className="p-3 text-center">
+                    Status / Action
+                  </SortableTh>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
@@ -541,6 +572,7 @@ export function POList({
             </table>
           </div>
         </div>
+        </>
       )}
       {/* Edit PO Revision Modal */}
       {activeEditPO && (

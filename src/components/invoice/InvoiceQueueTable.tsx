@@ -4,12 +4,30 @@ import React, { useEffect, useState } from 'react';
 import type { InvoiceQueueRow } from '@/lib/invoice-queue';
 import { formatDate, formatINR } from '@/lib/utils';
 import { PackageCheck, Search } from 'lucide-react';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 interface InvoiceQueueTableProps {
   rows: InvoiceQueueRow[];
   selectedPOId: string;
   onSelect: (row: InvoiceQueueRow) => void;
 }
+
+/**
+ * How the queue can be sorted. It opens oldest receipt first (what has waited longest for an invoice, as
+ * posAwaitingInvoice orders it) until a header or the phone menu says otherwise.
+ */
+const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
+  textColumn('po', 'PO #', (r) => r.po.po_number),
+  textColumn('vendor', 'Vendor', (r) => r.po.vendor_name),
+  textColumn('site', 'Site', (r) => r.po.site_name),
+  textColumn('material', 'Material received', (r) => r.material),
+  numberColumn('poValue', 'PO value', (r) => r.poValue),
+  numberColumn('received', 'Received (after returns)', (r) => r.receivedValue),
+  numberColumn('invoiced', 'Invoiced so far', (r) => r.invoicedSoFar),
+  numberColumn('balance', 'Balance to invoice', (r) => r.balanceToInvoice),
+  dateColumn('lastReceived', 'Last received', (r) => r.lastReceivedAt),
+];
 
 const fieldClass =
   'h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-semibold min-w-0';
@@ -26,7 +44,8 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
   const vendors = [...new Set(rows.map((r) => r.po.vendor_name))].sort();
   const sites = [...new Set(rows.map((r) => r.po.site_name))].sort();
   const q = query.trim().toLowerCase();
-  const shown = rows.filter(
+  const sort = useListSort(QUEUE_SORT_COLUMNS, 'lastReceived', 'asc');
+  const shown = sort.apply(rows).filter(
     (r) =>
       (vendor === 'all' || r.po.vendor_name === vendor) &&
       (site === 'all' || r.po.site_name === site) &&
@@ -108,6 +127,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
           ) : (
             <>
               {/* Phones: one card per PO; tapping it picks the PO */}
+              <SortMenu sort={sort} className="md:hidden" />
               <ul className="space-y-2 md:hidden">
                 {shown.map((r) => (
                   <li key={r.po.id}>
@@ -163,15 +183,15 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
                 <table className="w-full text-left border-collapse">
                   <thead className="bg-surface-muted text-slate-600 dark:text-slate-300">
                     <tr className="border-b border-line">
-                      <th scope="col" className="py-2 px-3 font-bold">PO #</th>
-                      <th scope="col" className="py-2 px-3 font-bold">Vendor</th>
-                      <th scope="col" className="py-2 px-3 font-bold">Site</th>
-                      <th scope="col" className="py-2 px-3 font-bold">Material received</th>
-                      <th scope="col" className="py-2 px-3 font-bold text-right">PO value</th>
-                      <th scope="col" className="py-2 px-3 font-bold text-right">Received (after returns)</th>
-                      <th scope="col" className="py-2 px-3 font-bold text-right">Invoiced so far</th>
-                      <th scope="col" className="py-2 px-3 font-bold text-right">Balance to invoice</th>
-                      <th scope="col" className="py-2 px-3 font-bold">Last received</th>
+                      <SortableTh sort={sort} column="po" className="py-2 px-3" />
+                      <SortableTh sort={sort} column="vendor" className="py-2 px-3" />
+                      <SortableTh sort={sort} column="site" className="py-2 px-3" />
+                      <SortableTh sort={sort} column="material" className="py-2 px-3" />
+                      <SortableTh sort={sort} column="poValue" className="py-2 px-3 text-right" />
+                      <SortableTh sort={sort} column="received" className="py-2 px-3 text-right" />
+                      <SortableTh sort={sort} column="invoiced" className="py-2 px-3 text-right" />
+                      <SortableTh sort={sort} column="balance" className="py-2 px-3 text-right" />
+                      <SortableTh sort={sort} column="lastReceived" className="py-2 px-3" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-line/50">

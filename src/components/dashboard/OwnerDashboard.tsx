@@ -14,7 +14,7 @@ import { downloadCsv } from '@/lib/csv-export';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
 import { PurchaseOverviewHero } from './PurchaseOverviewHero';
-import { SiteRequirement, PaymentRecord } from '@/types';
+import { SiteRequirement, PaymentRecord, SiteMaster } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
 import { CORE_MATERIAL_CONFIG } from './OwnerDashboardConstants';
 import { ViewModeToggle, type ViewMode } from './ViewModeToggle';
@@ -31,6 +31,8 @@ import {
 import { creditorsForOwner } from '@/lib/creditors-view';
 import { posAwaitingInvoice } from '@/lib/invoice-queue';
 import { isDieselLine } from '@/lib/diesel-po';
+import { dateColumn, numberColumn, textColumn, useListSort } from '@/lib/list-sort';
+import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import {
   Building2,
   Package,
@@ -99,7 +101,6 @@ export function OwnerDashboard({
 
   // Fast Search, Sorting & View Controls for Sites and Materials
   const [siteSearchQuery, setSiteSearchQuery] = useState<string>('');
-  const [siteSort, setSiteSort] = useState<'spend_desc' | 'budget_pct_desc' | 'alpha'>('spend_desc');
   const [siteViewMode, setSiteViewMode] = useState<ViewMode>('table');
   const [materialViewMode, setMaterialViewMode] = useState<ViewMode>('table');
   const [siteBudgetFilter, setSiteBudgetFilter] = useState<'all' | 'near_over' | 'active'>('all');
@@ -263,14 +264,25 @@ export function OwnerDashboard({
       list = list.filter((s) => (siteMetricsMap[s.id]?.poCount || 0) > 0);
     }
 
-    return [...list].sort((a, b) => {
-      const ma = siteMetricsMap[a.id] || { spend: 0, budgetPct: 0 };
-      const mb = siteMetricsMap[b.id] || { spend: 0, budgetPct: 0 };
-      if (siteSort === 'budget_pct_desc') return mb.budgetPct - ma.budgetPct;
-      if (siteSort === 'alpha') return a.name.localeCompare(b.name);
-      return mb.spend - ma.spend;
-    });
-  }, [standardSites, siteSearchQuery, siteBudgetFilter, siteSort, siteMetricsMap]);
+    return list;
+  }, [standardSites, siteSearchQuery, siteBudgetFilter, siteMetricsMap]);
+
+  // Sites: highest spend first (as before) until a header or the "Sort by" menu says otherwise
+  const siteSort = useListSort<SiteMaster>(
+    [
+      textColumn('site', 'Site', (s) => `${s.code} ${s.name}`),
+      textColumn('incharge', 'Incharge', (s) => s.incharge_name),
+      numberColumn('pos', 'POs', (s) => siteMetricsMap[s.id]?.poCount ?? 0),
+      numberColumn('deliveries', 'Deliveries', (s) => siteMetricsMap[s.id]?.challanCount ?? 0),
+      numberColumn('spend', 'Period Spend', (s) => siteMetricsMap[s.id]?.spend ?? 0),
+      // A site with no budget shows "No budget set", so it goes last
+      numberColumn('budget', 'Budget Used', (s) =>
+        (siteMetricsMap[s.id]?.budget ?? 0) > 0 ? siteMetricsMap[s.id].budgetPct : null
+      ),
+    ],
+    'spend'
+  );
+  const sortedSites = siteSort.apply(filteredSites);
 
   // Drilldown Site Data
   const drilldownSite = useMemo(
@@ -340,6 +352,7 @@ export function OwnerDashboard({
 
     return Object.values(itemMap);
   }, [selectedSiteDrilldown, posInPeriod, challansInPeriod]);
+  type SiteItemRow = (typeof siteItemBreakdown)[number];
 
   const filteredSiteItems = useMemo(() => {
     return siteItemBreakdown.filter((item) => {
@@ -354,6 +367,20 @@ export function OwnerDashboard({
       return true;
     });
   }, [siteItemBreakdown, siteItemCategoryFilter, siteItemSearch]);
+
+  // A site's items: largest spend first until a header says otherwise
+  const siteItemSort = useListSort<SiteItemRow>(
+    [
+      textColumn('name', 'Item Description', (i) => i.name),
+      textColumn('category', 'Category', (i) => i.category),
+      numberColumn('qty', 'Qty Consumed', (i) => i.quantity),
+      numberColumn('rate', 'Avg Rate', (i) => i.rateAvg),
+      numberColumn('spend', 'Total Spend (₹)', (i) => i.amount),
+      dateColumn('lastDate', 'Last Delivery', (i) => i.lastDate),
+    ],
+    'spend'
+  );
+  const sortedSiteItems = siteItemSort.apply(filteredSiteItems);
 
   // ==========================================
   // TAB 2 DATA: MATERIAL WISE CALCULATIONS
@@ -452,12 +479,41 @@ export function OwnerDashboard({
         (m.responsiblePerson && m.responsiblePerson.toLowerCase().includes(q))
     );
   }, [materialAggregates, materialSearchQuery]);
+  type MaterialRow = (typeof materialAggregates)[number];
+  type MaterialSplitRow = MaterialRow['siteSplit'][number];
+
+  // Materials: largest period spend first until a header or the "Sort by" menu says otherwise
+  // Opens in the standard material order (Diesel, Gitti, Steel, ...), as before; the headers sort it otherwise
+  const materialSort = useListSort<MaterialRow>(
+    [
+      numberColumn('standard', 'Standard order', (m) => materialAggregates.indexOf(m)),
+      textColumn('material', 'Material', (m) => m.category),
+      textColumn('lead', 'Lead', (m) => m.responsiblePerson),
+      numberColumn('qty', 'Total Quantity', (m) => m.totalQty),
+      numberColumn('spend', 'Period Spend', (m) => m.totalSpend),
+    ],
+    'standard',
+    'asc'
+  );
+  const sortedMaterials = materialSort.apply(filteredMaterialAggregates);
 
   // Selected Material Drilldown Data
   const drilldownMaterialData = useMemo(() => {
     if (!selectedMaterialDrilldown) return null;
     return materialAggregates.find((m) => m.category === selectedMaterialDrilldown) || null;
   }, [selectedMaterialDrilldown, materialAggregates]);
+
+  // A material's split by site: largest spend first until a header says otherwise
+  const materialSplitSort = useListSort<MaterialSplitRow>(
+    [
+      textColumn('site', 'Site Code & Name', (s) => `${s.siteCode} ${s.siteName}`),
+      numberColumn('qty', 'Quantity Consumed', (s) => s.qty),
+      numberColumn('spend', 'Total Spend (₹)', (s) => s.spend),
+      numberColumn('share', 'Material Share %', (s) => s.sharePct),
+    ],
+    'spend'
+  );
+  const sortedMaterialSplit = materialSplitSort.apply(drilldownMaterialData?.siteSplit ?? []);
 
   return (
     <div className="space-y-6 pb-12 font-sans">
@@ -684,18 +740,7 @@ export function OwnerDashboard({
                     )}
                   </div>
 
-                  <select
-                    aria-label="Sort sites"
-                    value={siteSort}
-                    onChange={(e) =>
-                      setSiteSort(e.target.value as 'spend_desc' | 'budget_pct_desc' | 'alpha')
-                    }
-                    className="h-9 px-2.5 rounded-xl bg-surface border border-line text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500 cursor-pointer"
-                  >
-                    <option value="spend_desc">Sort: Highest Spend</option>
-                    <option value="budget_pct_desc">Sort: Budget % Used</option>
-                    <option value="alpha">Sort: Name (A–Z)</option>
-                  </select>
+                  <SortMenu sort={siteSort} />
 
                   <ViewModeToggle value={siteViewMode} onChange={setSiteViewMode} />
 
@@ -747,7 +792,7 @@ export function OwnerDashboard({
                 <>
                   {/* Mobile Compact List (< md) */}
                   <div className="md:hidden bg-surface border border-line rounded-2xl divide-y divide-slate-100 dark:divide-line/40 shadow-sm overflow-hidden">
-                    {filteredSites.map((site) => {
+                    {sortedSites.map((site) => {
                       const m = siteMetricsMap[site.id] || {
                         poCount: 0,
                         spend: 0,
@@ -812,17 +857,17 @@ export function OwnerDashboard({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold text-slate-500 dark:text-slate-400">
-                          <th className="p-3.5">Site</th>
-                          <th className="p-3.5">Incharge</th>
-                          <th className="p-3.5">POs</th>
-                          <th className="p-3.5">Deliveries</th>
-                          <th className="p-3.5">Period Spend</th>
-                          <th className="p-3.5">Budget Used</th>
+                          <SortableTh sort={siteSort} column="site" className="p-3.5" />
+                          <SortableTh sort={siteSort} column="incharge" className="p-3.5" />
+                          <SortableTh sort={siteSort} column="pos" className="p-3.5" />
+                          <SortableTh sort={siteSort} column="deliveries" className="p-3.5" />
+                          <SortableTh sort={siteSort} column="spend" className="p-3.5" />
+                          <SortableTh sort={siteSort} column="budget" className="p-3.5" />
                           <th className="p-3.5 text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-line/40">
-                        {filteredSites.map((site) => {
+                        {sortedSites.map((site) => {
                           const m = siteMetricsMap[site.id] || {
                             poCount: 0,
                             spend: 0,
@@ -899,7 +944,7 @@ export function OwnerDashboard({
                     </button>
                   </div>
                 ) : (
-                  filteredSites.map((site) => {
+                  sortedSites.map((site) => {
                   const m = siteMetricsMap[site.id] || {
                     poCount: 0,
                     spend: 0,
@@ -1110,7 +1155,7 @@ export function OwnerDashboard({
                       downloadCsv(
                         `site-breakdown-${drilldownSite?.code || 'site'}`,
                         ['Item', 'Category', 'Quantity', 'Unit', 'Avg Rate', 'Total Spend', 'POs', 'Challans', 'Last Delivery'],
-                        filteredSiteItems.map((i) => [
+                        sortedSiteItems.map((i) => [
                           i.name,
                           i.category,
                           i.quantity,
@@ -1137,13 +1182,13 @@ export function OwnerDashboard({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
-                        <th className="p-3.5 font-bold">Item Description</th>
-                        <th className="p-3.5 font-bold">Category</th>
-                        <th className="p-3.5 font-bold">Qty Consumed</th>
-                        <th className="p-3.5 font-bold">Avg Rate</th>
-                        <th className="p-3.5 font-bold">Total Spend (₹)</th>
+                        <SortableTh sort={siteItemSort} column="name" className="p-3.5" />
+                        <SortableTh sort={siteItemSort} column="category" className="p-3.5" />
+                        <SortableTh sort={siteItemSort} column="qty" className="p-3.5" />
+                        <SortableTh sort={siteItemSort} column="rate" className="p-3.5" />
+                        <SortableTh sort={siteItemSort} column="spend" className="p-3.5" />
                         <th className="p-3.5 font-bold">Source Documents</th>
-                        <th className="p-3.5 font-bold">Last Delivery</th>
+                        <SortableTh sort={siteItemSort} column="lastDate" className="p-3.5" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-line/40">
@@ -1154,7 +1199,7 @@ export function OwnerDashboard({
                           </td>
                         </tr>
                       ) : (
-                        filteredSiteItems.map((item, idx) => (
+                        sortedSiteItems.map((item, idx) => (
                           <tr
                             key={idx}
                             className="hover:bg-slate-50/50 dark:hover:bg-elevated/40 transition-colors"
@@ -1258,11 +1303,14 @@ export function OwnerDashboard({
               </div>
 
               {/* Material List View (Mobile compact list + Desktop table) or Tiles Grid */}
+              {filteredMaterialAggregates.length > 0 && (
+                <SortMenu sort={materialSort} className="mb-3" />
+              )}
               {materialViewMode === 'table' && filteredMaterialAggregates.length > 0 ? (
                 <>
                   {/* Mobile Compact List (< md) */}
                   <div className="md:hidden bg-surface border border-line rounded-2xl divide-y divide-slate-100 dark:divide-line/40 shadow-sm overflow-hidden">
-                    {filteredMaterialAggregates.map((mat) => {
+                    {sortedMaterials.map((mat) => {
                       const Icon = mat.icon;
                       return (
                         <button
@@ -1309,16 +1357,16 @@ export function OwnerDashboard({
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-xs font-bold text-slate-500 dark:text-slate-400">
-                            <th className="p-3.5">Material</th>
-                            <th className="p-3.5">Lead</th>
-                            <th className="p-3.5">Total Quantity</th>
-                            <th className="p-3.5">Period Spend</th>
+                            <SortableTh sort={materialSort} column="material" className="p-3.5" />
+                            <SortableTh sort={materialSort} column="lead" className="p-3.5" />
+                            <SortableTh sort={materialSort} column="qty" className="p-3.5" />
+                            <SortableTh sort={materialSort} column="spend" className="p-3.5" />
                             <th className="p-3.5">Site Split</th>
                             <th className="p-3.5 text-right">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-line/40">
-                          {filteredMaterialAggregates.map((mat) => {
+                          {sortedMaterials.map((mat) => {
                             const Icon = mat.icon;
                             return (
                               <tr
@@ -1410,7 +1458,7 @@ export function OwnerDashboard({
                     </button>
                   </div>
                 ) : (
-                  filteredMaterialAggregates.map((mat) => {
+                  sortedMaterials.map((mat) => {
                   const Icon = mat.icon;
                   return (
                     <div
@@ -1561,7 +1609,7 @@ export function OwnerDashboard({
                         downloadCsv(
                           `material-split-${drilldownMaterialData?.category || 'material'}`,
                           ['Site Code', 'Site Name', 'Quantity', 'Unit', 'Total Spend', 'Share %', 'Vehicles'],
-                          (drilldownMaterialData?.siteSplit || []).map((s) => [
+                          sortedMaterialSplit.map((s) => [
                             s.siteCode,
                             s.siteName,
                             s.qty,
@@ -1583,10 +1631,10 @@ export function OwnerDashboard({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-line bg-slate-50 dark:bg-elevated/50 text-slate-600 dark:text-slate-300">
-                        <th className="p-3.5 font-bold">Site Code & Name</th>
-                        <th className="p-3.5 font-bold">Quantity Consumed</th>
-                        <th className="p-3.5 font-bold">Total Spend (₹)</th>
-                        <th className="p-3.5 font-bold">Material Share %</th>
+                        <SortableTh sort={materialSplitSort} column="site" className="p-3.5" />
+                        <SortableTh sort={materialSplitSort} column="qty" className="p-3.5" />
+                        <SortableTh sort={materialSplitSort} column="spend" className="p-3.5" />
+                        <SortableTh sort={materialSplitSort} column="share" className="p-3.5" />
                         <th className="p-3.5 font-bold">Action</th>
                       </tr>
                     </thead>
@@ -1598,7 +1646,7 @@ export function OwnerDashboard({
                           </td>
                         </tr>
                       ) : (
-                        drilldownMaterialData?.siteSplit.map((split, idx) => (
+                        sortedMaterialSplit.map((split, idx) => (
                           <tr
                             key={idx}
                             className="hover:bg-slate-50/50 dark:hover:bg-elevated/40 transition-colors"

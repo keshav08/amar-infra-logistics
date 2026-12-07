@@ -15,6 +15,8 @@ import {
   type PurchaseTotals,
 } from '@/lib/purchase-trail';
 import { StageBadge } from '@/components/common/StageBadge';
+import { SortMenu } from '@/components/common/SortControls';
+import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import type { ActiveTab } from '../layout/BottomNav';
 import type { SiteRequirement } from '@/types';
 import { Download, Search, ChevronRight } from 'lucide-react';
@@ -28,6 +30,21 @@ const RequirementLifecycleModal = dynamic(
 
 type GroupBy = 'all' | 'site' | 'material';
 const PAGE = 40;
+
+/** How the purchases can be sorted: by the day raised (newest first) unless the "Sort by" menu says otherwise. */
+const PURCHASE_SORT_COLUMNS: SortColumn<PurchaseRow>[] = [
+  dateColumn('raised', 'Date raised', (row) => row.raisedAt),
+  textColumn('id', 'Purchase', (row) => row.id),
+  textColumn('material', 'Material', (row) => row.materials.join(', ')),
+  textColumn('site', 'Site', (row) => row.siteName),
+  textColumn('vendor', 'Vendor / PO', (row) =>
+    row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${row.pos.map((po) => po.po_number).join(', ')}` : ''
+  ),
+  textColumn('stage', 'Stage', (row) => row.stage),
+  numberColumn('ordered', 'Ordered', (row) => row.ordered),
+  numberColumn('due', 'Due', (row) => row.outstanding),
+  numberColumn('paid', 'Paid', (row) => row.paid),
+];
 
 interface OwnerPurchasesTabProps {
   isDateInRange: (iso: string) => boolean;
@@ -46,6 +63,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const [shown, setShown] = useState(PAGE);
   const [trailFor, setTrailFor] = useState<SiteRequirement | null>(null);
   const [openRowId, setOpenRowId] = useState<string | null>(null);
+  const sort = useListSort(PURCHASE_SORT_COLUMNS, 'raised');
 
   const data = {
     requirements: dbStore.getRequirements(),
@@ -69,7 +87,8 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const materialOptions = Array.from(new Set(allRows.flatMap((r) => r.materials))).sort();
   const stageOptions = Array.from(new Set(allRows.map((r) => r.stage))).sort();
 
-  const rows = filterPurchaseRows(allRows, { siteId, material, stage, search });
+  // Sorted before grouping and paging, so each group and each page follows the chosen order
+  const rows = sort.apply(filterPurchaseRows(allRows, { siteId, material, stage, search }));
   const totals = totalsOf(rows);
   const groups = groupBy === 'all' ? null : groupPurchaseRows(rows, groupBy);
   const isFiltered = siteId !== 'all' || material !== 'all' || stage !== 'all' || search.trim() !== '';
@@ -188,6 +207,8 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
       </div>
 
       <TotalsStrip totals={totals} label={isFiltered ? 'Matching purchases' : 'All purchases'} />
+
+      {rows.length > 0 && <SortMenu sort={sort} />}
 
       {rows.length === 0 ? (
         <div className="rounded-2xl border border-line bg-surface p-10 text-center">

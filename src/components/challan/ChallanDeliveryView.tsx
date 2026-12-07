@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { PurchaseOrder, ChallanLine } from '@/types';
+import { PurchaseOrder, ChallanLine, Challan } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import {
   isSiteVisibleToUser,
@@ -28,6 +28,10 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { dateColumn, sortRows } from '@/lib/list-sort';
+
+/** The challans already recorded on the PO, newest first: the challan's date, then the moment it was entered. */
+const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
 
 interface ChallanDeliveryViewProps {
   preselectedPO?: PurchaseOrder | null;
@@ -573,7 +577,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-                {existingChallansForPO.map((c, cIdx) => (
+                {sortRows(existingChallansForPO, CHALLAN_DATE_COLUMN, 'desc').map((c, cIdx) => (
                   <div key={c.id || cIdx} className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{c.challan_number}</span>

@@ -5,6 +5,8 @@ import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
 import { grnPhotosRequired, receiptProofProblem } from '@/lib/grn-rules';
 import { MAX_RECEIPT_PAGES, imageSize, isTooBigToUpload, photosToPdf, type ReceiptPage } from '@/lib/receipt-pdf';
+import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { SortMenu } from '@/components/common/SortControls';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
@@ -709,6 +711,23 @@ function useFocusedItem(focusId: string | null | undefined, onFocusHandled?: () 
   return highlighted;
 }
 
+/** POs to receive without a challan: newest first by the day the PO was raised. */
+const DIRECT_PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
+  dateColumn('date', 'Date', (po) => po.created_at),
+  textColumn('po', 'PO number', (po) => po.po_number),
+  textColumn('vendor', 'Vendor', (po) => po.vendor_name),
+  textColumn('site', 'Site', (po) => po.site_name),
+];
+
+/** Challans on their way to site: newest first by the challan's date. */
+const CHALLAN_SORT_COLUMNS: SortColumn<Challan>[] = [
+  dateColumn('date', 'Date', (c) => `${c.date || c.challan_date || ''} ${c.created_at ?? ''}`),
+  textColumn('challan', 'Challan number', (c) => c.challan_number),
+  textColumn('po', 'PO number', (c) => c.po_number),
+  textColumn('vendor', 'Vendor', (c) => c.vendor_name),
+  textColumn('site', 'Site', (c) => c.site_to_name),
+];
+
 export function ChallanReceiveView({
   focusId,
   onFocusHandled,
@@ -721,17 +740,19 @@ export function ChallanReceiveView({
   const [activeChallanId, setActiveChallanId] = useState<string | null>(null);
   const [, setVersion] = useState(0);
   const highlightedId = useFocusedItem(focusId, onFocusHandled);
+  const directSort = useListSort(DIRECT_PO_SORT_COLUMNS, 'date');
+  const challanSort = useListSort(CHALLAN_SORT_COLUMNS, 'date');
 
   // Read on every render (not memoised): challans dispatched from another device arrive through the
   // Neon sync, and the page re-renders when the store changes, so they must show up here at once.
-  const awaiting = dbStore
-    .getChallans()
-    .filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser));
+  const awaiting = challanSort.apply(
+    dbStore.getChallans().filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser))
+  );
   const activeChallan = awaiting.find((challan) => challan.id === activeChallanId);
   const canReceive = canReceiveAtSite(currentUser.role);
   // POs with no challan: the material comes straight to site and is received against the PO
   const users = dbStore.getUsers();
-  const awaitingDirect = dbStore.getPOsAwaitingDirectReceipt().filter((po) => isPOVisibleToUser(po, currentUser, users));
+  const awaitingDirect = directSort.apply(dbStore.getPOsAwaitingDirectReceipt().filter((po) => isPOVisibleToUser(po, currentUser, users)));
   const [activeDirectPOId, setActiveDirectPOId] = useState<string | null>(null);
   const activeDirectPO = awaitingDirect.find((po) => po.id === activeDirectPOId);
 
@@ -756,6 +777,8 @@ export function ChallanReceiveView({
             }}
           />
         ) : (
+          <>
+          {awaitingDirect.length > 1 && <SortMenu sort={directSort} />}
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {awaitingDirect.map((po) => {
               const lines = dbStore.getDirectReceiptLines(po.id).filter((line) => line.toReceive > 0);
@@ -802,6 +825,7 @@ export function ChallanReceiveView({
               );
             })}
           </ul>
+          </>
         )}
       </section>
     )}
@@ -828,6 +852,8 @@ export function ChallanReceiveView({
           No challans are waiting to be received.
         </p>
       ) : (
+        <>
+        {awaiting.length > 1 && <SortMenu sort={challanSort} />}
         <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {awaiting.map((challan) => (
             <li
@@ -873,6 +899,7 @@ export function ChallanReceiveView({
             </li>
           ))}
         </ul>
+        </>
       )}
     </section>
     </div>
