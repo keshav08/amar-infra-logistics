@@ -82,6 +82,25 @@ describe('Account approval and per-role visibility', () => {
     expect(resubmitted.pin).toBeUndefined();
   });
 
+  it('only the Director deletes an account, never their own, and the deletion is in the audit trail', async () => {
+    dbStore.resetToDefaults();
+    const person = dbStore.registerUser({ name: 'Kiran Patel', phone: '9826177777', role: 'site_engineer', pin: '4321' });
+    const director = dbStore.getUsers().find((u) => u.role === 'director')!;
+    const head = dbStore.getUsers().find((u) => u.role === 'purchase_head')!;
+
+    await expect(dbStore.deleteUser(person.id, head)).rejects.toThrow(/Only the Director/);
+    await expect(dbStore.deleteUser(director.id, director)).rejects.toThrow(/your own account/);
+    expect(dbStore.getUsers().some((u) => u.id === person.id)).toBe(true);
+
+    await dbStore.deleteUser(person.id, director);
+    expect(dbStore.getUsers().some((u) => u.id === person.id)).toBe(false);
+    expect(dbStore.getAuditLogs('user', person.id)[0]).toMatchObject({
+      action: 'USER_DELETED',
+      actor_id: director.id,
+    });
+    await expect(dbStore.deleteUser(person.id, director)).rejects.toThrow(/no longer exists/);
+  });
+
   it('segregates sites and materials per role while granting Admin full visibility', () => {
     const ph = dbStore.registerUser({
       name: 'Head Steel',

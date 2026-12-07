@@ -20,6 +20,7 @@ export interface UserProfile {
   reports_to_head_name?: string; // Purchase Head display name
   avatar?: string;
   updated_at?: string;
+  deleted_at?: string; // Set when the Director deletes the account
 }
 
 export type RequirementStatus = 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Query';
@@ -344,7 +345,7 @@ export interface PaymentRecord {
 
 export interface AuditLog {
   id: string;
-  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site';
+  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user';
   entity_id: string;
   action: string;
   from_status?: string;

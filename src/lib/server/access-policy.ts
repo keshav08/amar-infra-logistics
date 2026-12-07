@@ -72,6 +72,8 @@ function colleagueView(user: UserProfile) {
     reports_to_head_id: user.reports_to_head_id,
     reports_to_head_name: user.reports_to_head_name,
     updated_at: user.updated_at,
+    // A deleted colleague must leave the engineer's phone too
+    ...(user.deleted_at ? { deleted_at: user.deleted_at } : {}),
   };
 }
 
@@ -260,7 +262,10 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
   if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
   if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
   if (user.role === 'director') {
-    return item.collection === C.AUDIT ? insertOnly(existing) : ALLOW;
+    if (item.collection === C.AUDIT) return insertOnly(existing);
+    // A Director who deleted their own account would lock themselves out
+    if (item.collection === C.USERS && item.record.id === user.id && item.record.deleted_at) return DENY('You cannot delete your own account.');
+    return ALLOW;
   }
   if (user.role === 'site_engineer') return engineerWrite(user, item, existing);
   return purchaseTeamWrite(user, item, existing);

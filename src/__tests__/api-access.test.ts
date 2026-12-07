@@ -259,6 +259,22 @@ describe('the purchase team and the Director', () => {
     expect((await save('karan', 'siteprocure_audit', { id: 'AUD-3', entity_type: 'payment', entity_id: 'PAY-1', comment: 'edited' })).rejected).toHaveLength(1);
   });
 
+  it('the Director deletes an account: it is signed out, and leaves every phone, the engineers\' too; never their own', async () => {
+    expect((await download('alok')).res.status).toBe(200);
+    const when = '2026-12-09T00:00:00Z';
+    // Nobody else deletes an account, their own included
+    expect((await save('yogesh', 'siteprocure_users', { ...people.alok, deleted_at: when, updated_at: when })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_users', { ...people.alok, deleted_at: when, updated_at: when })).rejected).toHaveLength(1);
+    expect((await save('karan', 'siteprocure_users', { ...people.karan, deleted_at: when, updated_at: when })).rejected).toMatchObject([
+      { id: 'user-karan', reason: 'You cannot delete your own account.' },
+    ]);
+
+    expect((await save('karan', 'siteprocure_users', { ...people.alok, deleted_at: when, updated_at: when })).syncedCount).toBe(1);
+    expect((await download('alok')).res.status).toBe(401);
+    const engineer = await download('ravi');
+    expect(engineer.json.collections.siteprocure_users.find((u) => u.id === 'user-alok')).toMatchObject({ deleted_at: when });
+  });
+
   it('a user record sent with a PIN is stored without it', async () => {
     await save('karan', 'siteprocure_users', { id: 'user-new', name: 'New', phone: '9826100000', role: 'purchaser', pin: '4826', account_status: 'Approved' });
     expect(neon.current.payload('siteprocure_users', 'user-new')?.pin).toBeUndefined();

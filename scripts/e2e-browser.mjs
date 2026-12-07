@@ -262,6 +262,17 @@ try {
   await owner.tab('Users'); await sleep(1000);
   await owner.shot('6-users');
   check('the Director sees the pending sign-up', (await owner.text()).includes('Test Engineer Two'));
+  // The Director deletes the sign-up: the server keeps it as deleted, so it cannot sign in, and it leaves the list
+  const deleteOpened = await owner.clickSel('button[aria-label="Delete Test Engineer Two"]'); await sleep(500);
+  const ownDeleteOffered = await owner.ev(`!!document.querySelector('button[aria-label="Delete Karan"]')`);
+  await owner.shot('6b-delete-user');
+  await owner.click('Delete account', 'button[type="submit"]'); await sleep(2000);
+  const deletedRow = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_users' && r.payload.name === 'Test Engineer Two');
+  check('the Director deletes an account (never their own), and it is gone from the list and kept as deleted on the server',
+    deleteOpened && !ownDeleteOffered && !!deletedRow?.payload.deleted_at && !(await owner.ev(`!!document.querySelector('button[aria-label="Delete Test Engineer Two"]')`)),
+    JSON.stringify({ deleteOpened, ownDeleteOffered, deleted_at: deletedRow?.payload.deleted_at ?? null }));
+  await newbie.signIn('9811122233', 'Site Engineer', '3917');
+  check('a deleted account cannot sign in', (await newbie.ev('location.pathname')) === '/login', await newbie.alert());
   const resetOpened = await owner.clickSel('button[aria-label="Reset PIN for Alok Khandelwal"]');
   await sleep(600);
   await owner.ev(`document.querySelectorAll('input[autocomplete="new-password"]')[0].focus()`); await owner.s('Input.insertText', { text: '6402' });

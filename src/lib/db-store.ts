@@ -487,8 +487,9 @@ class DatabaseStore {
   private async pushViaApi(
     collectionKey: string,
     records: Array<{ id?: string }>
-  ): Promise<{ retry: Set<string> } | null> {
+  ): Promise<{ retry: Set<string>; rejected: Map<string, string> } | null> {
     const retry = new Set<string>();
+    const rejected = new Map<string, string>();
     try {
       const chunkSize = 100;
       for (let i = 0; i < records.length; i += chunkSize) {
@@ -502,11 +503,16 @@ class DatabaseStore {
           this.signedOut();
           return null;
         }
-        const body = (await res.json().catch(() => null)) as { success?: boolean; retry?: Array<{ id: string }> } | null;
+        const body = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          retry?: Array<{ id: string }>;
+          rejected?: Array<{ id: string; reason: string }>;
+        } | null;
         if (!res.ok || body?.success !== true) return null;
         body.retry?.forEach((r) => retry.add(String(r.id)));
+        body.rejected?.forEach((r) => rejected.set(String(r.id), r.reason));
       }
-      return { retry };
+      return { retry, rejected };
     } catch {
       return null;
     }
@@ -3377,6 +3383,44 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
+  }
+
+  /**
+   * Deletes an account: the Director only, never their own. It can no longer sign in, its signed-in phones are
+   * signed out, and it leaves every phone at its next sync; what the person entered stays, under their name.
+   * Sent to the server at once and kept only once the server has it, as no later save of the users would carry an
+   * account that has left the list.
+   */
+  public async deleteUser(userId: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): Promise<void> {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director deletes accounts.');
+    if (userId === actor.id) throw new Error('You cannot delete your own account.');
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) throw new Error('This account no longer exists.');
+
+    const now = new Date().toISOString();
+    const deleted: UserProfile = { ...user, deleted_at: now, updated_at: now };
+    if (this.enableRemoteSync && typeof window !== 'undefined') {
+      if (!navigator.onLine) throw new Error('Connect to the internet to delete an account.');
+      const result = await this.enqueuePush(() => this.pushViaApi(STORAGE_KEYS.USERS, [deleted]));
+      const refusal = result?.rejected.get(userId);
+      if (refusal) throw new Error(refusal);
+      if (!result || result.retry.size > 0) throw new Error('Could not delete the account. Please try again.');
+    }
+
+    this.users = this.users.filter((u) => u.id !== userId);
+    this.syncedJson[STORAGE_KEYS.USERS]?.delete(userId);
+    this.writeLocal(STORAGE_KEYS.USERS, this.users);
+    this.logAudit({
+      entity_type: 'user',
+      entity_id: userId,
+      action: 'USER_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} deleted the account of ${user.name} (${user.role.replace('_', ' ')}, ${user.phone}).`,
+    });
+    this.notify();
   }
 
   public updateUserDetails(

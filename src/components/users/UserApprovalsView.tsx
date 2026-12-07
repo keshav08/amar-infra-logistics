@@ -23,8 +23,10 @@ import {
   Check,
   X,
   KeyRound,
+  Trash2,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
+import { DeleteUserDialog } from '@/components/users/DeleteUserDialog';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
@@ -78,6 +80,7 @@ export function UserApprovalsView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [pinFor, setPinFor] = useState<UserProfile | null>(null);
+  const [deleteFor, setDeleteFor] = useState<UserProfile | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
 
@@ -187,6 +190,14 @@ export function UserApprovalsView() {
           mode={pinFor.id === currentUser.id ? 'change' : 'reset'}
           target={{ id: pinFor.id, name: pinFor.name }}
           onClose={() => setPinFor(null)}
+          onDone={(message) => showToast(message, 'success')}
+        />
+      )}
+      {deleteFor && (
+        <DeleteUserDialog
+          user={deleteFor}
+          actor={currentUser}
+          onClose={() => setDeleteFor(null)}
           onDone={(message) => showToast(message, 'success')}
         />
       )}
@@ -411,6 +422,17 @@ export function UserApprovalsView() {
                               <KeyRound className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {isDirector && !isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteFor(u)}
+                              aria-label={`Delete ${u.name}`}
+                              title="Delete account"
+                              className="p-1.5 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {!isSelf && status === 'Pending' && (
                             <button
                               type="button"
@@ -609,6 +631,17 @@ export function UserApprovalsView() {
                                   className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                                 >
                                   <KeyRound className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isDirector && !isSelf && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteFor(u)}
+                                  aria-label={`Delete ${u.name}`}
+                                  title="Delete account"
+                                  className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {!isSelf && status === 'Pending' && (
