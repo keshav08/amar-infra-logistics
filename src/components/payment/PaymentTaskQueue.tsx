@@ -41,7 +41,6 @@ import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
   selectedSiteId?: string;
-  onOpenAdvanceModal?: (req?: SiteRequirement) => void;
   onCreatePO?: (req?: SiteRequirement) => void;
   onOpenInvoiceUpload?: (poId?: string) => void;
   /** A payment task to open, from a notification: its row is expanded, scrolled to and highlighted. */

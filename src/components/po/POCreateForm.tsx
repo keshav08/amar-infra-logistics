@@ -10,6 +10,7 @@ import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
+import { advanceAmountFor, advanceRequestProblem } from '@/lib/finance';
 import { VehicleNumberField } from './VehicleNumberField';
 import { useLightbox } from '@/context/LightboxContext';
 import {
@@ -131,6 +132,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   );
   const [remarks, setRemarks] = useState<string>('Priority project milestone delivery.');
   const [challanRequired, setChallanRequired] = useState<boolean>(true);
+  // An advance to ask the Director for, with the PO: an amount or a percentage of its value
+  const [advanceWanted, setAdvanceWanted] = useState(false);
+  const [advanceBasis, setAdvanceBasis] = useState<'amount' | 'percent'>('percent');
+  const [advanceValue, setAdvanceValue] = useState('');
 
   // Helper to build line items matching a requirement (handles single and multi-category requirements)
   const buildLineItemsForReq = (req: SiteRequirement): POLineItem[] => {
@@ -354,10 +359,24 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       return;
     }
 
+    const advanceAsk = advanceBasis === 'percent' ? { percent: Number(advanceValue) } : { amount: Number(advanceValue) };
+    if (advanceWanted) {
+      const advanceProblem = advanceRequestProblem(
+        { id: 'new', po_number: 'This PO', status: 'Issued', grand_total: grandTotal },
+        advanceAmountFor({ grand_total: grandTotal }, advanceAsk),
+        linkedAdvance ? [linkedAdvance] : [],
+        advanceAsk.percent
+      );
+      if (advanceProblem) {
+        setErrorMsg(`Advance: ${advanceProblem}`);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     try {
-      dbStore.createPO(
+      const createdPO = dbStore.createPO(
         {
           requirement_id: poFlowMode === 'inhouse' ? '' : activeRequirement!.id,
           site_id: selectedSite.id,
@@ -390,6 +409,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         currentUser.name,
         currentUser.role
       );
+      if (advanceWanted) {
+        dbStore.requestPOAdvance(createdPO.id, advanceAsk, { id: currentUser.id, name: currentUser.name, role: currentUser.role });
+      }
 
       playChime('success');
       try {
@@ -1083,6 +1105,56 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Advance to the vendor, approved by the Director before it is paid */}
+        <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2" data-testid="po-advance-ask">
+          <label className="flex items-center gap-2 font-bold text-amber-400 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={advanceWanted}
+              onChange={(e) => setAdvanceWanted(e.target.checked)}
+              className="w-4 h-4 accent-amber-500"
+            />
+            This PO needs an advance to the vendor
+          </label>
+          {advanceWanted && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="flex gap-2 shrink-0" role="radiogroup" aria-label="Advance as">
+                {(['percent', 'amount'] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    role="radio"
+                    aria-checked={advanceBasis === b}
+                    onClick={() => setAdvanceBasis(b)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                      advanceBasis === b ? 'bg-teal-600 text-white border-teal-500' : 'bg-slate-900 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    {b === 'percent' ? '% of PO value' : 'Amount (₹)'}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="1"
+                value={advanceValue}
+                onChange={(e) => setAdvanceValue(e.target.value)}
+                placeholder={advanceBasis === 'percent' ? 'e.g. 20' : 'e.g. 100000'}
+                aria-label={advanceBasis === 'percent' ? 'Advance as a percentage of the PO value' : 'Advance amount in rupees'}
+                className="w-full sm:w-40 h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500"
+              />
+              <span className="text-xs text-slate-400">
+                {Number(advanceValue) > 0 &&
+                  `${formatINR(
+                    advanceAmountFor({ grand_total: grandTotal }, advanceBasis === 'percent' ? { percent: Number(advanceValue) } : { amount: Number(advanceValue) })
+                  )}. `}
+                The Director approves it before it is paid.
+              </span>
+            </div>
+          )}
         </div>
 
         {/* STEP 7: TERMS & CONDITIONS */}

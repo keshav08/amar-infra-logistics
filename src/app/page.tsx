@@ -93,10 +93,6 @@ const PaymentTaskQueue = dynamic(
   () => import('@/components/payment/PaymentTaskQueue').then((m) => m.PaymentTaskQueue),
   { ssr: false, loading: TabLoader }
 );
-const AdvancePaymentModal = dynamic(
-  () => import('@/components/payment/AdvancePaymentModal').then((m) => m.AdvancePaymentModal),
-  { ssr: false }
-);
 const AdminSettingsModal = dynamic(
   () => import('@/components/admin/AdminSettingsModal').then((m) => m.AdminSettingsModal),
   { ssr: false }
@@ -208,8 +204,6 @@ function AppContent() {
   // Cross-reference source selections
   const [sourceRequirementForPO, setSourceRequirementForPO] = useState<SiteRequirement | null>(null);
   const [preselectedPOForGRN, setPreselectedPOForGRN] = useState<PurchaseOrder | null>(null);
-  const [advanceModalReq, setAdvanceModalReq] = useState<SiteRequirement | null>(null);
-  const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
 
   // Invoice & Purchase Return Modals
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
@@ -312,16 +306,6 @@ function AppContent() {
       setPreselectedPOForReturn(undefined);
     },
     modalId: 'return-modal',
-    priority: 10,
-  });
-
-  useModalDismiss({
-    isOpen: isAdvanceModalOpen,
-    onDismiss: () => {
-      setIsAdvanceModalOpen(false);
-      setAdvanceModalReq(null);
-    },
-    modalId: 'advance-modal',
     priority: 10,
   });
 
@@ -459,11 +443,6 @@ function AppContent() {
     [onNotificationArrival, showToast]
   );
 
-  const handleOpenAdvanceModal = (req?: SiteRequirement) => {
-    setAdvanceModalReq(req || null);
-    setIsAdvanceModalOpen(true);
-  };
-
   const handleOpenInvoiceModal = (poId?: string) => {
     setPreselectedPOForInvoice(poId);
     setIsInvoiceModalOpen(true);
@@ -489,6 +468,7 @@ function AppContent() {
     grns: dbStore.getGRNs(),
     invoices: dbStore.getInvoices(),
     returns: dbStore.getPurchaseReturns(),
+    advances: dbStore.getAdvancePayments(),
   });
   const pendingReqsCount = tabBadges.requirements;
   const pendingPaysCount = tabBadges.payments;
@@ -622,7 +602,6 @@ function AppContent() {
               <RequirementList
                 onOpenAudit={handleOpenAudit}
                 onCreatePO={handleOpenCreatePO}
-                onOpenAdvanceModal={handleOpenAdvanceModal}
                 onSelectPOForGRN={handleOpenCreateGRN}
                 onNavigateToPO={handleNavigateToPO}
                 onOpenInvoiceUpload={handleOpenInvoiceModal}
@@ -916,7 +895,6 @@ function AppContent() {
             <PaymentTaskQueue
               onOpenAudit={handleOpenAudit}
               selectedSiteId={selectedSiteId}
-              onOpenAdvanceModal={handleOpenAdvanceModal}
               onCreatePO={handleOpenCreatePO}
               onOpenInvoiceUpload={handleOpenInvoiceModal}
               focusPaymentId={focusPaymentId}
@@ -1023,21 +1001,6 @@ function AppContent() {
           preselectedPOId={preselectedPOForReturn}
           preselectedChallanId={returnSource.challanId}
           preselectedGrnId={returnSource.grnId}
-        />
-      )}
-
-      {/* Advance Payment Modal */}
-      {isAdvanceModalOpen && (
-        <AdvancePaymentModal
-          requirement={advanceModalReq}
-          onClose={() => {
-            setIsAdvanceModalOpen(false);
-            setAdvanceModalReq(null);
-          }}
-          onSuccess={() => {
-            setIsAdvanceModalOpen(false);
-            setAdvanceModalReq(null);
-          }}
         />
       )}
 

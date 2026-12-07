@@ -27,6 +27,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
+import { POAdvanceSection } from './POAdvanceSection';
 
 interface POListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -448,6 +449,8 @@ export function POList({
                                     )}
                                   </div>
                                 </div>
+
+                                <POAdvanceSection po={po} />
 
                                 {net && net.returns.length > 0 && (
                                   <div>

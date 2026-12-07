@@ -18,7 +18,6 @@ import {
   CheckCircle2,
   XCircle,
   FileSpreadsheet,
-  Banknote,
   Search,
   History,
   ZoomIn,
@@ -33,7 +32,6 @@ import { requirementDateOf } from '@/lib/requirement-date';
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
   onCreatePO?: (req: SiteRequirement) => void;
-  onOpenAdvanceModal?: (req: SiteRequirement) => void;
   onSelectPOForGRN?: (po: PurchaseOrder) => void;
   onNavigateToPO?: (poId: string) => void;
   onOpenInvoiceUpload?: (poId?: string) => void;
@@ -47,7 +45,6 @@ interface RequirementListProps {
 export function RequirementList({
   onOpenAudit,
   onCreatePO,
-  onOpenAdvanceModal,
   onSelectPOForGRN,
   onNavigateToPO,
   onOpenInvoiceUpload,
@@ -264,11 +261,6 @@ export function RequirementList({
             )}
             {req.status === 'Approved' && !req.po_id && isDirectorOrPurchaser && (
               <>
-                {onOpenAdvanceModal && (
-                  <button onClick={() => onOpenAdvanceModal(req)} className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-700 dark:text-purple-400 border border-purple-500/30 text-xs font-bold flex items-center gap-1 active:scale-95">
-                    <Banknote className="w-3.5 h-3.5" /><span>Advance</span>
-                  </button>
-                )}
                 {onCreatePO && canCreatePOForRequirement(req, currentUser) && (
                   <button onClick={() => onCreatePO(req)} className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1 shadow active:scale-95">
                     <FileSpreadsheet className="w-3.5 h-3.5" /><span>{t('create_po')}</span>

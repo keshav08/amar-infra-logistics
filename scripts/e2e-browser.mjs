@@ -309,6 +309,9 @@ try {
   const blocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.name || e.id || e.placeholder || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
   // Material that comes straight to site: no challan, so the site receives it against the PO (step 6)
   await head.click('No, Not Required');
+  // The vendor wants 10% of the PO value in advance: asked for with the PO, approved by the Director
+  await head.click('This PO needs an advance', 'label'); await sleep(300);
+  await head.type('[data-testid="po-advance-ask"] input[type="number"]', '10');
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
   await sleep(3000);
   await head.shot('9-head-po-issued');
@@ -316,6 +319,32 @@ try {
   check('the Purchase Head issues the PO and it reaches the database as Issued',
     headPO?.payload.status === 'Issued' && headPO?.payload.created_by_id === 'user-yogesh', JSON.stringify(headPO?.payload ?? null).slice(0, 160) + ' | ' + (await head.alert()) + ' | blocking: ' + blocking);
   check('it is marked as having no challan', headPO?.payload.challan_required === false);
+
+  // ---- 5b. The advance: asked for with the PO, approved by the Director on the PO, paid by the purchase team ----
+  const advanceOf = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_advance' && r.payload.po_id === headPO?.payload.id)?.payload;
+  const asked = advanceOf();
+  const tenPercent = Math.round((headPO?.payload.grand_total ?? 0) / 10);
+  const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_REQUESTED' && r.payload.entity_id === asked?.id);
+  check('the advance asked for with the PO waits for the Director, who is told',
+    asked?.status === 'Requested' && asked?.amount === tenPercent && askNote?.payload.targetRoles?.includes('director'), JSON.stringify({ status: asked?.status, amount: asked?.amount, tenPercent, notice: askNote?.payload.title }));
+  const openPO = async (who) => {
+    await who.go('/'); await sleep(2000);
+    await who.tab('POs');
+    await who.clickSel(`#po-card-${headPO?.payload.id}`); await sleep(800);
+  };
+  await openPO(owner);
+  const ownerPOBadge = await owner.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes('Orders') || b.textContent.includes('POs'))?.textContent.trim()`);
+  await owner.shot('9a-director-advance-to-approve');
+  await owner.click('Approve advance'); await sleep(2500);
+  check('the Director approves the advance on the PO', advanceOf()?.status === 'Approved' && advanceOf()?.approved_by_name === 'Karan', `${advanceOf()?.status} | badge ${ownerPOBadge}`);
+  await openPO(head);
+  await head.click('Pay advance'); await sleep(500);
+  await head.type('[data-testid="po-advance"] input[aria-label="Bank UTR or reference"]', 'UTRADV0001');
+  await head.click('Record payment'); await sleep(2500);
+  await head.shot('9b-head-advance-paid');
+  const paidPO = fake.db.payload('siteprocure_pos', headPO?.payload.id);
+  check('the purchase team pays it with its UTR, and it is on the PO as advance paid',
+    advanceOf()?.status === 'Paid' && advanceOf()?.utr_reference === 'UTRADV0001' && paidPO?.advance_amount_paid === tenPercent, `${advanceOf()?.status} ${advanceOf()?.utr_reference} | PO advance ${paidPO?.advance_amount_paid} | ${await head.alert()}`);
 
   // ---- 6. No challan: the site receives it against the PO, and the purchase team is asked for the invoice ----
   const poId = headPO?.payload.id;
@@ -408,7 +437,9 @@ try {
     return { dashboard, payments };
   };
   const payId = pay?.payload.id;
-  const lotValue = pay?.payload.amount_to_pay ?? 0;
+  const lotValue = pay?.payload.amount_to_pay ?? 0; // what is left to pay on the lot once the advance is off
+  const lotBilled = lotValue + (pay?.payload.advance_adjusted ?? 0); // the vendor bills the whole lot
+  check('the advance comes off the payment task the receipt raised', (pay?.payload.advance_adjusted ?? 0) === tenPercent, `${pay?.payload.advance_adjusted} vs ${tenPercent}`);
   const afterGrn = await creditors();
   const unbilledRow = await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.innerText ?? ''`);
   // No vendor invoice yet: no made-up invoice number, and no Release Pay until the bill is in
@@ -436,7 +467,7 @@ try {
   const inv = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_invoices' && r.payload.po_id === poId);
   const billed = fake.db.payload('siteprocure_payments', payId);
   check('the invoice is filled in with what is left to invoice, and bills the payment task',
-    Boolean(inv) && amountField === lotValue && billed?.bill_amount === lotValue, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotValue} | bill ${billed?.bill_amount} | ${await head.alert()}`);
+    Boolean(inv) && amountField === lotBilled && billed?.bill_amount === lotBilled, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotBilled} | bill ${billed?.bill_amount} | ${await head.alert()}`);
   const notesFor = (type) => [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === type && r.payload.entity_id === payId).map((r) => r.payload);
   const ready = notesFor('PAYMENT_READY');
   const approve = notesFor('INVOICE_LOGGED');
@@ -444,7 +475,7 @@ try {
     ready.some((n) => n.targetRoles?.includes('purchase_head')) && ready.some((n) => n.targetRoles?.includes('purchaser')) && approve.some((n) => n.targetRoles?.includes('director')),
     JSON.stringify({ ready: ready.map((n) => n.targetRoles), approve: approve.map((n) => n.targetRoles) }));
   const afterInvoice = await creditors();
-  check('the invoice makes the vendor a creditor: what is owed rises by the bill, the same on both screens',
+  check('the invoice makes the vendor a creditor: what is owed rises by the bill less the advance, the same on both screens',
     afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard - afterGrn.dashboard === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
   check('once invoiced, the PO leaves the owner\'s "awaiting invoice" figure',
     lastAwaitingInvoice === awaitingAfterGrn - 1, JSON.stringify({ before: awaitingAfterGrn, after: lastAwaitingInvoice }));

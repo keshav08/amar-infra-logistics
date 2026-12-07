@@ -1,4 +1,4 @@
-import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement, UserProfile } from '@/types';
+import type { AdvancePaymentRecord, Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement, UserProfile } from '@/types';
 import {
   canCreatePO,
   canCreatePOForCategory,
@@ -38,6 +38,8 @@ interface BadgeData {
   /** Invoices logged and goods sent back: what is left to invoice on a received PO. */
   invoices?: Pick<Invoice, 'po_id' | 'amount'>[];
   returns?: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
+  /** Advances on POs: the Director approves those asked for, the purchase team pays those approved. */
+  advances?: Pick<AdvancePaymentRecord, 'po_id' | 'status'>[];
 }
 
 /** Whether a site has an approved Site Engineer: where it has none (Head Office), the Director receives its material. */
@@ -128,9 +130,19 @@ export function getTabBadges(
         ).length
       : 0;
 
+  // Advances, on the POs tab where they are approved and paid
+  const advanceWanted = user.role === 'director' ? 'Requested' : isPurchaseTeam ? 'Approved' : null;
+  const advances = advanceWanted
+    ? (data.advances ?? []).filter((a) => {
+        if (a.status !== advanceWanted) return false;
+        const po = data.pos.find((p) => p.id === a.po_id);
+        return Boolean(po && isPOVisibleToUser(po, user, data.users));
+      }).length
+    : 0;
+
   return {
     requirements: visibleRequirements.filter(wantsRequirement).length,
-    pos: toOrder + toApprove,
+    pos: toOrder + toApprove + advances,
     challan,
     grn,
     invoice,

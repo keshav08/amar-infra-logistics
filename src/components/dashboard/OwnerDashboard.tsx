@@ -153,6 +153,7 @@ export function OwnerDashboard({
   // Waiting for the Director: payments whose invoice is in and still to approve (approved ones wait on the purchase team)
   const pendingPayments = allPayments.filter(awaitsPaymentApproval);
   const pendingPOs = allPOs.filter((p) => p.status === 'Pending Approval');
+  const pendingAdvances = dbStore.getAdvancePayments().filter((a) => a.status === 'Requested');
   const pendingUsers = dbStore.getPendingUsersForRole('director');
 
   // 4. Executive KPIs (Period Responsive). Computed each render on purpose: dbStore edits
@@ -479,6 +480,7 @@ export function OwnerDashboard({
         pending={{
           payments: pendingPayments.length,
           pos: pendingPOs.length,
+          advances: pendingAdvances.length,
           users: pendingUsers.length,
           sites: pendingSites.length,
         }}

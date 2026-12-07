@@ -1015,3 +1015,94 @@ describe('receiving without the separate photos: one file, or none with a reason
     expect(dbStore.getPayments().filter((p) => p.po_id === po.id)).toEqual([]);
   });
 });
+
+describe('an advance on a PO: asked for by the purchase team, approved by the Director, then paid', () => {
+  const as = (who: UserProfile) => ({ id: who.id, name: who.name, role: who.role });
+  const owed = () => creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') }).total;
+
+  it('is asked for as an amount or a percentage, and the Director is asked to approve it', () => {
+    const po = raisePO('Issued');
+    const r = sent(() => dbStore.requestPOAdvance(po.id, { percent: 20, notes: 'Booking advance' }, as(cast.assocYogesh)));
+    const [advance] = dbStore.getAdvancesForPO(po.id);
+    expect(advance).toMatchObject({ amount: 141600, percent_of_po: 20, status: 'Requested', po_number: po.po_number, utr_reference: '' });
+    expect(r.to).toEqual(['director']);
+    expect(r.notes[0].title).toBe(`Approve advance: ${po.po_number}`);
+    // Tapping it opens that PO, where the advance is approved
+    expect(notificationTarget({ ...r.notes[0], entityId: r.notes[0].entity_id, poId: r.notes[0].po_id }, 'director', { pos: dbStore.getPOs(), payments: [], invoices: [] })).toEqual({ tab: 'pos', poId: po.id });
+    // Not yet paid: nothing comes off the PO
+    expect(dbStore.getPOs().find((p) => p.id === po.id)!.advance_amount_paid).toBe(0);
+  });
+
+  it('cannot be asked for beyond the PO value, twice at once, by a Site Engineer, or once the goods are all in', () => {
+    const po = raisePO('Issued');
+    expect(() => dbStore.requestPOAdvance(po.id, { amount: 708001 }, as(cast.assocYogesh))).toThrow(/more than its value/);
+    expect(() => dbStore.requestPOAdvance(po.id, { amount: 0 }, as(cast.assocYogesh))).toThrow(/amount/);
+    expect(() => dbStore.requestPOAdvance(po.id, { percent: 120 }, as(cast.assocYogesh))).toThrow(/percentage/);
+    expect(() => dbStore.requestPOAdvance(po.id, { amount: 1000 }, as(cast.engA))).toThrow(/purchase team/);
+    dbStore.requestPOAdvance(po.id, { amount: 100000 }, as(cast.assocYogesh));
+    expect(() => dbStore.requestPOAdvance(po.id, { amount: 1000 }, as(cast.assocYogesh))).toThrow(/already has an advance waiting/);
+    const received = raisePO('Issued');
+    receive(dispatch(received).id);
+    expect(() => dbStore.requestPOAdvance(received.id, { amount: 1000 }, as(cast.assocYogesh))).toThrow(/fully received/);
+  });
+
+  it('only the Director approves or rejects it, and it is paid only once approved, with its UTR', () => {
+    const po = raisePO('Issued');
+    const advance = dbStore.requestPOAdvance(po.id, { amount: 100000 }, as(cast.assocYogesh));
+    const pay = () => dbStore.payPOAdvance(advance.id, { payment_mode: 'NEFT/RTGS', utr_reference: 'UTR-ADV-1' }, as(cast.assocYogesh));
+    expect(pay).toThrow(/waiting for the Director/);
+    expect(() => dbStore.approvePOAdvance(advance.id, as(cast.yogesh))).toThrow(/Only the Director/);
+    const approved = sent(() => dbStore.approvePOAdvance(advance.id, as(cast.director)));
+    expect(approved.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(() => dbStore.payPOAdvance(advance.id, { payment_mode: 'NEFT/RTGS', utr_reference: ' ' }, as(cast.assocYogesh))).toThrow(/UTR/);
+    const paid = sent(pay);
+    expect(paid.to).toEqual(['director']);
+    expect(dbStore.getAdvancesForPO(po.id)[0]).toMatchObject({ status: 'Paid', utr_reference: 'UTR-ADV-1', paid_by: cast.assocYogesh.name });
+    expect(dbStore.getPOs().find((p) => p.id === po.id)).toMatchObject({ advance_amount_paid: 100000, balance_payable: 608000 });
+    const trail = dbStore.getAuditLogs('advance_payment', advance.id).map((a) => a.action);
+    expect(trail).toEqual(expect.arrayContaining(['ADVANCE_REQUESTED', 'APPROVED', 'PAID']));
+  });
+
+  it('a rejected advance needs a reason, tells whoever asked, and frees the PO for another', () => {
+    const po = raisePO('Issued');
+    const advance = dbStore.requestPOAdvance(po.id, { amount: 100000 }, as(cast.alok));
+    expect(() => dbStore.rejectPOAdvance(advance.id, '  ', as(cast.director))).toThrow(/why/);
+    const r = sent(() => dbStore.rejectPOAdvance(advance.id, 'Vendor has 30 days credit', as(cast.director)));
+    // Alok reports to no head: he is told directly, besides the Steel team
+    expect(r.to).toEqual(['alok', 'assocYogesh', 'yogesh']);
+    expect(() => dbStore.requestPOAdvance(po.id, { amount: 50000 }, as(cast.alok))).not.toThrow();
+  });
+
+  it('before any invoice, an advance is not a creditor; with the bill, it comes off what is owed and off the final payment', () => {
+    const start = owed();
+    const po = raisePO('Issued');
+    const advance = dbStore.requestPOAdvance(po.id, { amount: 200000 }, as(cast.assocYogesh));
+    dbStore.approvePOAdvance(advance.id, as(cast.director));
+    dbStore.payPOAdvance(advance.id, { payment_mode: 'NEFT/RTGS', utr_reference: 'UTR-ADV-2' }, as(cast.assocYogesh));
+    expect(owed() - start).toBe(0);
+
+    receive(dispatch(po).id);
+    const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    expect(task).toMatchObject({ advance_adjusted: 200000, amount_to_pay: 508000 });
+    expect(owed() - start).toBe(0); // no bill yet
+    invoice(po, 'JSPL/ADV', 708000);
+    expect(owed() - start).toBe(508000);
+    dbStore.approvePayment(task.id, 'Karan', 'director');
+    dbStore.markPaymentPaid(task.id, 508000, 'NEFT/RTGS', 'UTR-FINAL', '', false, 'Alok');
+    expect(owed() - start).toBe(0);
+  });
+
+  it('paid after the goods arrived, it comes off the payment task they raised', () => {
+    const po = raisePO('Issued');
+    receive(dispatch(po, 4).id); // 4 MT: ₹2,83,200
+    const advance = dbStore.requestPOAdvance(po.id, { amount: 300000 }, as(cast.assocYogesh));
+    dbStore.approvePOAdvance(advance.id, as(cast.director));
+    dbStore.payPOAdvance(advance.id, { payment_mode: 'NEFT/RTGS', utr_reference: 'UTR-ADV-3' }, as(cast.assocYogesh));
+    const first = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    expect(first).toMatchObject({ advance_adjusted: 283200, amount_to_pay: 0 });
+    // The rest of the advance (₹16,800) comes off the next lot
+    receive(dispatch(po, 6).id); // 6 MT: ₹4,24,800
+    const second = dbStore.getPayments().filter((p) => p.po_id === po.id).find((p) => p.id !== first.id)!;
+    expect(second).toMatchObject({ advance_adjusted: 16800, amount_to_pay: 408000 });
+  });
+});

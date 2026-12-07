@@ -32,6 +32,7 @@ import {
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
+import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { materialTypeFor } from './material-types';
 import {
@@ -55,6 +56,9 @@ import {
 } from './seed-data';
 import { offlineSyncManager } from './offline-sync';
 import {
+  advanceAmountFor,
+  advanceRequestProblem,
+  advanceToTakeOffTasks,
   allocateCredit,
   applyDebitNote,
   availableReturnCredit,
@@ -1419,6 +1423,232 @@ class DatabaseStore {
 
     this.notify();
     return newAdv;
+  }
+
+  /** Advances on one PO, newest first. */
+  public getAdvancesForPO(poId: string): AdvancePaymentRecord[] {
+    this.init();
+    return this.advancePayments.filter((a) => a.po_id === poId);
+  }
+
+  /**
+   * The purchase team asks for an advance on a PO, as an amount or a percentage of its value. Nothing is paid until
+   * the Director approves it; the Director is told it is waiting.
+   */
+  public requestPOAdvance(
+    poId: string,
+    ask: { amount?: number; percent?: number; notes?: string },
+    actor: { id: string; name: string; role: UserRole }
+  ): AdvancePaymentRecord {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('Advances are asked for by the purchase team.');
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    const amount = advanceAmountFor(po, ask);
+    const problem = advanceRequestProblem(po, amount, this.getAdvancesForPO(po.id), ask.percent);
+    if (problem) throw new Error(problem);
+
+    const now = new Date().toISOString();
+    const id = this.nextNumber('ADV-2026-', this.advancePayments.map((a) => a.id), 3, this.advancePayments.length + 1);
+    const advance: AdvancePaymentRecord = {
+      id,
+      requirement_id: po.requirement_id,
+      po_id: po.id,
+      po_number: po.po_number,
+      site_id: po.site_id,
+      site_name: po.site_name,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      amount,
+      ...(ask.percent !== undefined ? { percent_of_po: ask.percent } : {}),
+      payment_mode: 'NEFT/RTGS',
+      utr_reference: '',
+      status: 'Requested',
+      requested_by_id: actor.id,
+      requested_by_name: actor.name,
+      requested_at: now,
+      notes: ask.notes?.trim() || undefined,
+      created_at: now,
+      updated_at: now,
+    };
+    this.advancePayments = [advance, ...this.advancePayments];
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+
+    const share = ask.percent !== undefined ? ` (${ask.percent}% of the PO value)` : '';
+    this.logAudit({
+      entity_type: 'advance_payment',
+      entity_id: id,
+      action: 'ADVANCE_REQUESTED',
+      to_status: 'Requested',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} asked for an advance of ₹${amount.toLocaleString('en-IN')}${share} on ${po.po_number} to ${po.vendor_name}.${advance.notes ? ` Note: ${advance.notes}` : ''}`,
+    });
+    if (this.directorIsTold('advanceRequested')) {
+      this.broadcastNotification({
+        type: 'ADVANCE_REQUESTED',
+        title: `Approve advance: ${po.po_number}`,
+        message: `${actor.name} asks to pay ${po.vendor_name} an advance of ₹${amount.toLocaleString('en-IN')}${share} on ${po.po_number} (${po.site_name}, PO value ₹${po.grand_total.toLocaleString('en-IN')}).`,
+        data: advance,
+        targetRoles: ['director'],
+      });
+    }
+    this.notify();
+    return advance;
+  }
+
+  private openAdvance(advanceId: string, wanted: AdvancePaymentRecord['status']): AdvancePaymentRecord {
+    this.init();
+    const advance = this.advancePayments.find((a) => a.id === advanceId);
+    if (!advance) throw new Error('Advance not found.');
+    if (advance.status !== wanted) {
+      throw new Error(`${advance.id} is ${advance.status === 'Requested' ? 'waiting for the Director' : advance.status.toLowerCase()}.`);
+    }
+    return advance;
+  }
+
+  /** Tells whoever asked for the advance, and the purchase team for the PO's material. */
+  private notifyAdvanceTeam(advance: AdvancePaymentRecord, note: { type: NotificationType; title: string; message: string }): void {
+    const po = this.pos.find((p) => p.id === advance.po_id);
+    const headName = po ? this.purchaseHeadForPO(po) : undefined;
+    this.notifyPurchaseTeam({ ...note, data: advance }, headName);
+    // Whoever asked hears back, if the team above did not include them (another head's associate, say)
+    const asker = this.users.find((u) => u.id === advance.requested_by_id);
+    const toldAlready =
+      asker &&
+      (shouldDeliverNotification({ targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) }, asker) ||
+        shouldDeliverNotification({ targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) }, asker));
+    if (asker && asker.role !== 'director' && !toldAlready) {
+      this.broadcastNotification({ ...note, data: advance, targetUserIds: [asker.id] });
+    }
+  }
+
+  /** The Director approves an advance: the purchase team may now pay it. */
+  public approvePOAdvance(advanceId: string, actor: { id: string; name: string; role: UserRole }): AdvancePaymentRecord {
+    if (actor.role !== 'director') throw new Error('Only the Director approves an advance.');
+    const advance = this.openAdvance(advanceId, 'Requested');
+    const now = new Date().toISOString();
+    advance.status = 'Approved';
+    advance.approved_by_name = actor.name;
+    advance.approved_at = now;
+    advance.updated_at = now;
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+    this.logAudit({
+      entity_type: 'advance_payment',
+      entity_id: advance.id,
+      action: 'APPROVED',
+      from_status: 'Requested',
+      to_status: 'Approved',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} approved the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${advance.po_number}.`,
+    });
+    this.notifyAdvanceTeam(advance, {
+      type: 'ADVANCE_APPROVED',
+      title: `Pay advance: ${advance.po_number}`,
+      message: `${actor.name} approved the advance of ₹${advance.amount.toLocaleString('en-IN')} to ${advance.vendor_name} on ${advance.po_number}. Pay it and enter the UTR.`,
+    });
+    this.notify();
+    return advance;
+  }
+
+  /** The Director turns an advance down, saying why. */
+  public rejectPOAdvance(advanceId: string, reason: string, actor: { id: string; name: string; role: UserRole }): AdvancePaymentRecord {
+    if (actor.role !== 'director') throw new Error('Only the Director rejects an advance.');
+    if (!reason.trim()) throw new Error('Say why the advance is rejected.');
+    const advance = this.openAdvance(advanceId, 'Requested');
+    const now = new Date().toISOString();
+    advance.status = 'Rejected';
+    advance.rejected_by_name = actor.name;
+    advance.rejected_at = now;
+    advance.rejected_reason = reason.trim();
+    advance.updated_at = now;
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+    this.logAudit({
+      entity_type: 'advance_payment',
+      entity_id: advance.id,
+      action: 'REJECTED',
+      from_status: 'Requested',
+      to_status: 'Rejected',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} rejected the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${advance.po_number}: ${advance.rejected_reason}`,
+    });
+    this.notifyAdvanceTeam(advance, {
+      type: 'ADVANCE_REJECTED',
+      title: `Advance rejected: ${advance.po_number}`,
+      message: `${actor.name} rejected the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${advance.po_number}: ${advance.rejected_reason}`,
+    });
+    this.notify();
+    return advance;
+  }
+
+  /**
+   * The purchase team pays an approved advance. It is added to the PO's advance, which comes off its bills: off the
+   * payment tasks nothing has been paid from yet, and off the lots still to arrive.
+   */
+  public payPOAdvance(
+    advanceId: string,
+    payment: { payment_mode: PaymentMode; utr_reference: string; proof_url?: string },
+    actor: { id: string; name: string; role: UserRole }
+  ): AdvancePaymentRecord {
+    if (actor.role === 'site_engineer') throw new Error('Advances are paid by the purchase team.');
+    const utr = payment.utr_reference.trim();
+    if (!utr) throw new Error('Enter the bank UTR / reference of the payment.');
+    const advance = this.openAdvance(advanceId, 'Approved');
+    const po = this.pos.find((p) => p.id === advance.po_id);
+    if (!po) throw new Error('Purchase order not found.');
+
+    const now = new Date().toISOString();
+    advance.status = 'Paid';
+    advance.payment_mode = payment.payment_mode;
+    advance.utr_reference = utr;
+    advance.proof_url = payment.proof_url || undefined;
+    advance.paid_at = now;
+    advance.paid_by = actor.name;
+    advance.updated_at = now;
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+
+    po.advance_amount_paid = (po.advance_amount_paid || 0) + advance.amount;
+    po.balance_payable = Math.max(0, po.grand_total - po.advance_amount_paid);
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+
+    const takes = advanceToTakeOffTasks(this.payments.filter((p) => p.po_id === po.id), advance.amount);
+    for (const { id, take } of takes) {
+      const task = this.payments.find((p) => p.id === id)!;
+      task.advance_adjusted = (task.advance_adjusted || 0) + take;
+      task.amount_to_pay -= take;
+      task.net_payable -= take;
+      task.updated_at = now;
+    }
+    if (takes.length > 0) this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+
+    this.logAudit({
+      entity_type: 'advance_payment',
+      entity_id: advance.id,
+      action: 'PAID',
+      from_status: 'Approved',
+      to_status: 'Paid',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} paid the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${po.po_number} by ${payment.payment_mode} (UTR ${utr}).`,
+    });
+    if (this.directorIsTold('paymentMade')) {
+      this.broadcastNotification({
+        type: 'ADVANCE_PAID',
+        title: `Advance paid: ${po.po_number}`,
+        message: `${actor.name} paid ${po.vendor_name} the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${po.po_number} (UTR ${utr}). It comes off the PO's bills.`,
+        data: advance,
+        targetRoles: ['director'],
+      });
+    }
+    this.notify();
+    return advance;
   }
 
   // --- Purchase Orders ---

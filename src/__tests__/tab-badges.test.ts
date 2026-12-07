@@ -155,3 +155,18 @@ describe('getTabBadges', () => {
     expect(getTabBadges(user('purchaser'), { ...empty, pos }).pos).toBe(0);
   });
 });
+
+describe('advances on the POs badge', () => {
+  const pos = [{ id: 'po1', status: 'Issued', site_id: 'site-a', items: [{ id: 'l', item_name: 'Steel', quantity: 10, unit: 'MT' }] }] as never[];
+  const advances = [
+    { po_id: 'po1', status: 'Requested' },
+    { po_id: 'po1', status: 'Approved' },
+    { po_id: 'po1', status: 'Paid' },
+    { po_id: 'po-gone', status: 'Requested' },
+  ] as never[];
+  it('the Director counts the advances to approve; the purchase team, the approved ones to pay', () => {
+    expect(getTabBadges(user('director'), { ...empty, pos, advances }).pos).toBe(1);
+    expect(getTabBadges(user('purchaser'), { ...empty, pos, advances }).pos).toBe(1);
+    expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), { ...empty, pos, advances }).pos).toBe(0);
+  });
+});

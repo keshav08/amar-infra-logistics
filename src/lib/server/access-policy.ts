@@ -230,9 +230,26 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
     case C.AUDIT:
     case C.NOTIFICATIONS:
       return insertOnly(existing);
+    case C.ADVANCE:
+      return advanceWrite(item.record, existing);
     default:
       return ALLOW;
   }
+}
+
+/**
+ * The Director approves every advance. The purchase team asks for one and pays it once approved; they can neither
+ * approve or reject one, nor record one as paid that the Director has not approved.
+ */
+function advanceWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+  const before = str(existing?.status);
+  const after = str(record.status);
+  if (!existing) return after === 'Requested' ? ALLOW : DENY('An advance is asked for first, and paid once the Director approves it.');
+  if (Number(record.amount) !== Number(existing.amount)) return DENY('The amount of an advance cannot be changed once asked for.');
+  if (after === before) return ALLOW;
+  if (after === 'Approved' || after === 'Rejected') return DENY('Only the Director approves or rejects an advance.');
+  if (after === 'Paid' && before !== 'Approved') return DENY('An advance is paid only once the Director has approved it.');
+  return after === 'Paid' ? ALLOW : DENY('That change to an advance is not allowed.');
 }
 
 /**

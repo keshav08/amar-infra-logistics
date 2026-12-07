@@ -31,6 +31,12 @@ export function notificationTab(
     case 'PAYMENT_DUE':
     case 'PAYMENT_APPROVED':
       return 'payments';
+    case 'ADVANCE_REQUESTED':
+    case 'ADVANCE_APPROVED':
+    case 'ADVANCE_REJECTED':
+    case 'ADVANCE_PAID':
+      // Advances are approved and paid on the PO, under its Advance section
+      return 'pos';
     case 'PAYMENT_PAID':
       // The site cannot open Payments: it follows its requirement through to payment on Requirements
       return role === 'site_engineer' ? 'requirements' : 'payments';

@@ -19,8 +19,10 @@ export const DIRECTOR_NOTICES = {
   paymentDue: true,
   /** The vendor's invoice is in and the payment waits for the Director's approval. */
   approvePayment: true,
-  /** A payment, in full or in part, was made to a vendor. */
+  /** A payment, in full or in part, or an advance, was made to a vendor. */
   paymentMade: true,
+  /** The purchase team asked for an advance on a PO. The Director approves every advance before it is paid. */
+  advanceRequested: true,
   /** A site proposed by someone other than the Director. */
   newSite: true,
   /** A new account waiting for approval. */

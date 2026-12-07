@@ -14,6 +14,8 @@ import { formatDate, formatINR } from '@/lib/utils';
 interface PendingCounts {
   payments: number;
   pos: number;
+  /** Advances on POs asked for by the purchase team, approved on the PO. */
+  advances: number;
   users: number;
   sites: number;
 }
@@ -151,7 +153,7 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
   const paidPct = pct(paid, committed);
   const paidOfReceivedPct = Math.round(pct(paid, received));
   const yetToArrive = Math.max(0, committed - received);
-  const totalPending = pending.payments + pending.pos + pending.users + pending.sites;
+  const totalPending = pending.payments + pending.pos + pending.advances + pending.users + pending.sites;
 
   return (
     <section aria-labelledby="purchases-heading" className="bg-surface border border-line rounded-2xl shadow-card">
@@ -268,6 +270,11 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
               {pending.pos > 0 && (
                 <ActionChip tone="lane" onClick={props.onOpenPOs}>
                   {plural(pending.pos, 'PO', 'POs')}
+                </ActionChip>
+              )}
+              {pending.advances > 0 && (
+                <ActionChip tone="lane" onClick={props.onOpenPOs}>
+                  {plural(pending.advances, 'advance', 'advances')}
                 </ActionChip>
               )}
               {pending.users > 0 && (

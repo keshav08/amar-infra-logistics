@@ -264,6 +264,22 @@ describe('the purchase team and the Director', () => {
     expect(neon.current.payload('siteprocure_users', 'user-new')?.pin).toBeUndefined();
   });
 
+  it('the Director approves every advance: the purchase team asks for it, and pays it only once approved', async () => {
+    const asked = { id: 'ADV-9', po_id: 'PO-ODI', site_id: 'site-odi', amount: 50000, status: 'Requested', utr_reference: '', updated_at: '2026-12-09T00:00:00Z' };
+    // Recording an advance as paid, or approved, straight away is refused
+    expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Approved' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', asked)).syncedCount).toBe(1);
+    // Not paid, approved or made bigger while it waits for the Director
+    expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1', updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+    expect((await save('yogesh', 'siteprocure_advance', { ...asked, status: 'Approved', updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', { ...asked, amount: 90000, updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+    // The Director approves; then it can be paid
+    expect((await save('karan', 'siteprocure_advance', { ...asked, status: 'Approved', approved_by_name: 'Karan', updated_at: '2026-12-09T00:02:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1', updated_at: '2026-12-09T00:03:00Z' })).syncedCount).toBe(1);
+    expect(neon.current.payload('siteprocure_advance', 'ADV-9')).toMatchObject({ status: 'Paid', utr_reference: 'UTR1' });
+  });
+
   it('only the Director sees service status', async () => {
     expect((await status.GET(get('/api/neon/status', 'ravi'))).status).toBe(403);
     expect((await status.GET(get('/api/neon/status', 'alok'))).status).toBe(403);

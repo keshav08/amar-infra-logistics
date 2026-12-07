@@ -1,4 +1,5 @@
 import type {
+  AdvancePaymentRecord,
   GoodsReceiptNote,
   Invoice,
   POLineItem,
@@ -942,4 +943,66 @@ export function poSettlementSummary(
     invoiceBalance: settlements.reduce((sum, s) => sum + s.balance, 0),
     yetToInvoice: Math.max(0, po.grand_total - invoiced),
   };
+}
+
+// --- Advances on a PO ---
+
+type AdvanceLike = Pick<AdvancePaymentRecord, 'id' | 'amount' | 'status'> & Partial<Pick<AdvancePaymentRecord, 'po_id'>>;
+
+/** Asked for or approved, and not yet paid or turned down. */
+export function isAdvanceOpen(advance: Pick<AdvancePaymentRecord, 'status'>): boolean {
+  return advance.status === 'Requested' || advance.status === 'Approved';
+}
+
+/** A PO takes an advance before its goods have all arrived, and not once it is cancelled. */
+const ADVANCE_PO_STAGES: PurchaseOrder['status'][] = ['Pending Approval', 'Issued', 'Partially Received'];
+
+/** The advance asked for: the amount given, or that percentage of the PO value, to the rupee. */
+export function advanceAmountFor(po: Pick<PurchaseOrder, 'grand_total'>, ask: { amount?: number; percent?: number }): number {
+  if (ask.percent !== undefined) return Math.round((po.grand_total * ask.percent) / 100);
+  return Math.round(ask.amount ?? 0);
+}
+
+/** What stops this advance being asked for on this PO, or null. */
+export function advanceRequestProblem(
+  po: Pick<PurchaseOrder, 'id' | 'po_number' | 'status' | 'grand_total'>,
+  amount: number,
+  advancesOfPO: AdvanceLike[],
+  percent?: number
+): string | null {
+  if (!ADVANCE_PO_STAGES.includes(po.status)) {
+    return `An advance is paid before the goods arrive: ${po.po_number} is ${po.status === 'Received' ? 'fully received' : po.status}.`;
+  }
+  if (percent !== undefined && !(percent > 0 && percent <= 100)) return 'Enter a percentage between 1 and 100.';
+  if (!Number.isFinite(amount) || amount <= 0) return 'Enter the advance amount, or a percentage of the PO value.';
+  const open = advancesOfPO.find(isAdvanceOpen);
+  if (open) return `${po.po_number} already has an advance waiting (${open.id}): pay or reject it first.`;
+  const already = advancesOfPO.filter((a) => a.status !== 'Rejected').reduce((sum, a) => sum + a.amount, 0);
+  if (already + amount > po.grand_total) {
+    return `Advances on ${po.po_number} would come to more than its value of ₹${po.grand_total.toLocaleString('en-IN')} (₹${already.toLocaleString('en-IN')} already).`;
+  }
+  return null;
+}
+
+/**
+ * A newly paid advance comes off the PO's payment tasks that nothing has been paid from yet, oldest first: they were
+ * raised for their whole value because the advance was not paid when their goods arrived. Returns what to take off
+ * each; what is left over comes off lots still to arrive.
+ */
+export function advanceToTakeOffTasks(
+  tasks: (PaymentAmounts & Pick<PaymentRecord, 'id' | 'created_at'>)[],
+  amount: number
+): { id: string; take: number }[] {
+  let left = amount;
+  const takes: { id: string; take: number }[] = [];
+  const untouched = tasks
+    .filter((t) => (t.status === 'Pending' || t.status === 'Approved') && !(t.amount_paid > 0) && t.balance_outstanding === undefined)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const task of untouched) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.max(0, task.amount_to_pay));
+    if (take > 0) takes.push({ id: task.id, take });
+    left -= take;
+  }
+  return takes;
 }

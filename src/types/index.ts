@@ -247,23 +247,43 @@ export interface ThreeWayMatchResult {
   debit_note_amount?: number;
 }
 
+/**
+ * An advance to a vendor against a PO, before its goods arrive. The purchase team asks for it, the Director approves
+ * (or rejects) it, and the purchase team pays it. Once paid it comes off the PO's bills. Older records, made before
+ * advances were approved, are 'Paid' from the start ('Pending' was never used).
+ */
+export type AdvanceStatus = 'Requested' | 'Approved' | 'Rejected' | 'Pending' | 'Paid';
+
 export interface AdvancePaymentRecord {
   id: string;
   requirement_id: string;
   po_id?: string;
+  po_number?: string;
   site_id: string;
   site_name: string;
   vendor_id?: string;
   vendor_name?: string;
   amount: number;
+  /** Asked for as a percentage of the PO value; the amount is then that share of it. */
+  percent_of_po?: number;
   payment_mode: PaymentMode;
+  /** The bank reference, entered when it is paid; empty until then. */
   utr_reference: string;
   proof_url?: string;
-  status: 'Pending' | 'Paid';
+  status: AdvanceStatus;
+  requested_by_id?: string;
+  requested_by_name?: string;
+  requested_at?: string;
+  approved_by_name?: string;
+  approved_at?: string;
+  rejected_by_name?: string;
+  rejected_at?: string;
+  rejected_reason?: string;
   paid_at?: string;
   paid_by?: string;
   notes?: string;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface PaymentRecord {
@@ -625,6 +645,12 @@ export type NotificationType =
   | 'PAYMENT_DUE'
   | 'PAYMENT_APPROVED'
   | 'PAYMENT_PAID'
+  /** The purchase team asked for an advance on a PO: the Director approves or rejects it. */
+  | 'ADVANCE_REQUESTED'
+  /** The Director approved an advance: the purchase team pays it. */
+  | 'ADVANCE_APPROVED'
+  | 'ADVANCE_REJECTED'
+  | 'ADVANCE_PAID'
   | 'NEW_SITE_PROPOSAL';
 
 /**
