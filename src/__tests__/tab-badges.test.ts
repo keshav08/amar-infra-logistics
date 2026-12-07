@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { getTabBadges } from '@/lib/badges';
+import { DIRECTOR_NOTICES } from '@/lib/notice-routing';
 
 const user = (role: string, extra: Record<string, unknown> = {}) => ({ id: `u-${role}`, name: role, role, ...extra }) as never;
 
@@ -64,21 +65,76 @@ describe('getTabBadges', () => {
     expect(getTabBadges(user('purchaser'), { ...empty, pos }).challan).toBe(2);
   });
 
-  it('counts pending payments the user can see, and none for a Site Engineer', () => {
+  describe('Payments: nothing until the invoice is in, then only whoever acts next', () => {
+    const pay = (id: string, status: string, billed: boolean, extra: Record<string, unknown> = {}) => ({
+      id,
+      status,
+      site_id: 'site-a',
+      po_id: 'x',
+      amount_to_pay: 1000,
+      amount_paid: 0,
+      bill_amount: billed ? 1000 : 0,
+      ...extra,
+    });
     const payments = [
-      { id: 'p1', status: 'Pending', site_id: 'site-a', po_id: 'x' },
-      { id: 'p2', status: 'Paid', site_id: 'site-a', po_id: 'x' },
+      pay('awaiting-invoice', 'Pending', false),
+      pay('to-approve', 'Pending', true),
+      pay('to-release', 'Approved', true),
+      pay('part-paid', 'Partially Paid', true, { amount_paid: 400, balance_outstanding: 600 }),
+      pay('paid', 'Paid', true),
     ] as never[];
-    expect(getTabBadges(user('purchaser'), { ...empty, payments }).payments).toBe(1);
-    expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), { ...empty, payments }).payments).toBe(0);
+
+    it('a payment still waiting for its invoice counts for nobody', () => {
+      const only = [payments[0]] as never[];
+      for (const role of ['director', 'purchase_head', 'purchaser']) {
+        expect(getTabBadges(user(role), { ...empty, payments: only }).payments, role).toBe(0);
+      }
+    });
+
+    it('the Director counts the invoiced payments to approve', () => {
+      expect(getTabBadges(user('director'), { ...empty, payments }).payments).toBe(1);
+    });
+
+    it('the purchase team counts the approved payments still to release, part paid included', () => {
+      expect(getTabBadges(user('purchaser'), { ...empty, payments }).payments).toBe(2);
+      expect(getTabBadges(user('purchase_head'), { ...empty, payments }).payments).toBe(2);
+    });
+
+    it('a Site Engineer counts none', () => {
+      expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), { ...empty, payments }).payments).toBe(0);
+    });
   });
 
-  it('counts on the POs tab the approved requirements waiting for a PO, for whoever raises POs', () => {
+  it('counts on the POs tab the approved requirements waiting for a PO, for the purchase team who raise POs', () => {
     const ordered = { ...approvedReq, id: 'R6', po_id: 'PO-1' };
     const data = { ...empty, requirements: [steelReq, approvedReq, ordered] as never[] };
     expect(getTabBadges(user('purchaser'), data).pos).toBe(1);
-    expect(getTabBadges(user('director'), data).pos).toBe(1);
+    expect(getTabBadges(user('director'), data).pos).toBe(0);
     expect(getTabBadges(user('site_engineer', { assigned_site_ids: ['site-a'] }), data).pos).toBe(0);
+  });
+
+  it('the Director counts requirements to decide only when the notice table sends new requirements to them', () => {
+    const data = { ...empty, requirements: [steelReq, bitumenReq] as never[] };
+    expect(getTabBadges(user('director'), data).requirements).toBe(0);
+    const routed = { ...DIRECTOR_NOTICES, newRequirement: true };
+    expect(getTabBadges(user('director'), data, routed).requirements).toBe(2);
+  });
+
+  it('the Director counts receipts only at sites with no Site Engineer, and no challans to dispatch', () => {
+    const line = [{ id: 'l', item_name: 'Steel', quantity: 10, unit: 'MT' }];
+    const users = [user('site_engineer', { assigned_site_ids: ['site-a'] })] as never[];
+    const challans = [
+      { id: 'c1', po_id: 'po1', status: 'Dispatched', site_to_id: 'site-a', lines: [] },
+      { id: 'c2', po_id: 'po2', status: 'Dispatched', site_to_id: 'head-office', lines: [] },
+    ] as never[];
+    const pos = [
+      { id: 'po1', status: 'Issued', site_id: 'site-a', items: line },
+      { id: 'po2', status: 'Issued', site_id: 'head-office', items: line },
+    ] as never[];
+    const director = getTabBadges(user('director'), { ...empty, users, challans, pos });
+    expect(director.grn).toBe(1);
+    expect(director.challan).toBe(0);
+    expect(getTabBadges(user('purchaser'), { ...empty, users, challans, pos }).challan).toBe(2);
   });
 
   it('counts on the POs tab only a Purchase Head\'s own materials', () => {

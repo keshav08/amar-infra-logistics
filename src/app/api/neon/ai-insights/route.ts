@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { dbStore } from '@/lib/db-store';
 import { requireUser, serverError } from '@/lib/server/request-auth';
+import { awaitsPaymentApproval } from '@/lib/finance';
 
 const INSIGHT_ROLES = ['director', 'purchase_head', 'purchaser'] as const;
 
@@ -241,7 +242,7 @@ Recent POs: ${pos.slice(0, 5).map((p) => `${p.po_number}: ${p.vendor_name} for �
 
 Diesel Consumption: Total ${dieselLogs.reduce((acc, d) => acc + d.litres_filled, 0)} Litres across ${dieselLogs.length} entries.
 
-Payments: ${payments.filter((p) => p.status === 'Pending').length} pending director approval.
+Payments: ${payments.filter(awaitsPaymentApproval).length} pending director approval.
 `;
 
     const baseUrl = process.env.NEON_AI_GATEWAY_BASE_URL;
@@ -300,7 +301,7 @@ Payments: ${payments.filter((p) => p.status === 'Pending').length} pending direc
       fallbackAnswer = `Across active sites, **${totalDiesel.toLocaleString()} Litres** of diesel have been issued. The highest recorded consumption was **${topMachine?.litres_filled || 280} L** on **${topMachine?.vehicle_or_machine_id || 'EX-210 Excavator'}** at **${topMachine?.site_name || 'Kodwa'}**. Recommendation: review operating hours vs GPS telemetry to ensure fuel efficiency.`;
     } else if (qLower.includes('pending') || qLower.includes('approval') || qLower.includes('sla')) {
       const openReqsCount = requirements.filter((r) => (r.status === 'Approved' || r.status === 'Submitted') && !r.po_id);
-      const pendingPay = payments.filter((p) => p.status === 'Pending');
+      const pendingPay = payments.filter(awaitsPaymentApproval);
       fallbackAnswer = `There are currently **${openReqsCount.length} open requisitions ready for PO issuance** and **${pendingPay.length} payments awaiting Director release** across ${[...new Set(openReqsCount.map((p) => p.site_name))].join(', ') || 'sites'}. Tap the **Payments** tab to release vendor payouts or **Requirements** to issue POs.`;
     } else if (qLower.includes('steel') || qLower.includes('rate') || qLower.includes('price')) {
       fallbackAnswer = `TMT Steel procurement rates are currently averaging between **₹59,200 and ₹62,000 per MT** across JSPL and Jindal Steel. Recent deliveries to Rajnandgaon (RJN) achieved the lowest contracted rate (₹59,200/MT). Recommendation: leverage volume pooling across CG3 and Kodwa to negotiate at least ₹1,800/MT lower on upcoming orders.`;

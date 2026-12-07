@@ -149,6 +149,28 @@ export function isPaymentOpen(payment: Pick<PaymentRecord, 'status'>): boolean {
   return payment.status !== 'Paid';
 }
 
+/**
+ * A task raised when goods were received, with no vendor invoice yet. The payment stage starts with the invoice: until
+ * then nobody is asked to approve or release it, and it raises no badge or notice.
+ */
+export function isAwaitingInvoice(payment: Partial<Pick<PaymentRecord, 'bill_amount'>>): boolean {
+  return !((payment.bill_amount || 0) > 0);
+}
+
+/** Billed and waiting for the Director's approval. */
+export function awaitsPaymentApproval(payment: Pick<PaymentRecord, 'status'> & Partial<Pick<PaymentRecord, 'bill_amount'>>): boolean {
+  return payment.status === 'Pending' && !isAwaitingInvoice(payment);
+}
+
+/** Billed and approved (or part paid) with money still to release: the purchase team's next step. */
+export function awaitsPaymentRelease(payment: PaymentAmounts & Partial<Pick<PaymentRecord, 'bill_amount'>>): boolean {
+  return (
+    (payment.status === 'Approved' || payment.status === 'Partially Paid') &&
+    !isAwaitingInvoice(payment) &&
+    outstandingAmountOf(payment) > 0
+  );
+}
+
 /** The day a payment task belongs to for the period filter: the day it was paid, once it is. */
 export function paymentPeriodDate(payment: Pick<PaymentRecord, 'created_at'> & Partial<Pick<PaymentRecord, 'payment_date'>>): string {
   return payment.payment_date || payment.created_at;

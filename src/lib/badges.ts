@@ -3,13 +3,20 @@ import {
   canCreatePO,
   canCreatePOForCategory,
   canCreatePOForRequirement,
+  getEffectiveSiteScope,
   isChallanVisibleToUser,
   isPOVisibleToUser,
   isPaymentVisibleToUser,
   isRequirementVisibleToUser,
 } from './access-scope';
-import { isChallanPO, poDeliveryMatrix } from './finance';
+import { awaitsPaymentApproval, awaitsPaymentRelease, isChallanPO, poDeliveryMatrix } from './finance';
 import { invoiceQueueFor } from './invoice-queue';
+import { directorIsTold, type DirectorNotice } from './notice-routing';
+
+/** A counter's text: the true number up to 99, then 99+. */
+export function badgeText(count: number): string {
+  return count > 99 ? '99+' : String(count);
+}
 
 export interface TabBadges {
   requirements: number;
@@ -33,37 +40,57 @@ interface BadgeData {
   returns?: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
 }
 
-/**
- * What each tab's badge counts: the items waiting for this particular user to act, within the sites and
- * materials they are responsible for.
- */
-export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
-  const visibleRequirements = data.requirements.filter((req) => isRequirementVisibleToUser(req, user, data.users));
+/** Whether a site has an approved Site Engineer: where it has none (Head Office), the Director receives its material. */
+function siteHasEngineer(siteId: string, users: UserProfile[]): boolean {
+  return users.some(
+    (u) =>
+      u.role === 'site_engineer' &&
+      (u.account_status || 'Approved') === 'Approved' &&
+      (getEffectiveSiteScope(u) ?? []).includes(siteId)
+  );
+}
 
-  // Requirements: the head decides, the associate raises the PO, the engineer answers a query
+/**
+ * What each tab's badge counts: only the items waiting for this particular user to act on now, within the sites and
+ * materials they are responsible for. Items others act on (a payment still waiting for its invoice, a requirement the
+ * Purchase Head decides) are in the lists but not in the count.
+ */
+export function getTabBadges(
+  user: UserProfile,
+  data: BadgeData,
+  directorRouting?: Record<DirectorNotice, boolean>
+): TabBadges {
+  const visibleRequirements = data.requirements.filter((req) => isRequirementVisibleToUser(req, user, data.users));
+  const isPurchaseTeam = user.role === 'purchase_head' || user.role === 'purchaser';
+
+  // Requirements: the head decides, the associate raises the PO, the engineer answers a query. The Director sees
+  // every requirement, but decides one only where the notice table routes new requirements to them.
   const requirementStatusWanted: Record<string, (req: SiteRequirement) => boolean> = {
     purchase_head: (req) => req.status === 'Submitted',
-    director: (req) => req.status === 'Submitted',
+    director: (req) => req.status === 'Submitted' && directorIsTold('newRequirement', directorRouting),
     purchaser: (req) => req.status === 'Approved' && !req.po_id,
     site_engineer: (req) => req.status === 'Query',
   };
   const wantsRequirement = requirementStatusWanted[user.role] ?? (() => false);
 
-  // Challan tab: issued POs that take challans (not marked "Challan not required") with quantity left to dispatch
-  const canDispatch = user.role !== 'site_engineer';
-  const challan = canDispatch
+  // Challan tab: issued POs that take challans (not marked "Challan not required") with quantity left to dispatch,
+  // for the purchase team who follow dispatches up
+  const challan = isPurchaseTeam
     ? data.pos
         .filter((po) => isChallanPO(po) && isPOVisibleToUser(po, user, data.users))
         .filter((po) => poDeliveryMatrix(po, data.challans, []).some((row) => row.outstandingToSend > 0)).length
     : 0;
 
-  // GRN tab: challans dispatched to this user's sites, and POs without a challan whose material is still to arrive
+  // GRN tab: challans dispatched to this user's sites, and POs without a challan whose material is still to arrive.
+  // The Director receives only at sites with no Site Engineer.
+  const receivesAt = (siteId: string) => user.role === 'site_engineer' || !siteHasEngineer(siteId, data.users);
   const canReceive = user.role === 'site_engineer' || user.role === 'director';
   const grn = canReceive
-    ? data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user)).length +
+    ? data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user) && receivesAt(c.site_to_id)).length +
       data.pos.filter(
         (po) =>
           po.challan_required === false &&
+          receivesAt(po.site_id) &&
           !po.is_inhouse_store &&
           (po.status === 'Issued' || po.status === 'Partially Received') &&
           isPOVisibleToUser(po, user, data.users) &&
@@ -72,8 +99,7 @@ export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
     : 0;
 
   // Invoice tab: received POs still waiting for the vendor's invoice, for the purchase team who log invoices
-  const invoice =
-    user.role === 'purchase_head' || user.role === 'purchaser'
+  const invoice = isPurchaseTeam
       ? invoiceQueueFor(user, data.users, data.pos, {
           grns: data.grns ?? [],
           invoices: data.invoices ?? [],
@@ -81,12 +107,15 @@ export function getTabBadges(user: UserProfile, data: BadgeData): TabBadges {
         }).length
       : 0;
 
+  // Payments: nothing until the vendor's invoice is in. Then the Director approves, and the purchase team releases.
+  const paymentWanted =
+    user.role === 'director' ? awaitsPaymentApproval : isPurchaseTeam ? awaitsPaymentRelease : () => false;
   const payments = data.payments.filter(
-    (p) => (p.status === 'Pending' || p.status === 'Approved') && isPaymentVisibleToUser(p, user, data.users, data.pos)
+    (p) => paymentWanted(p) && isPaymentVisibleToUser(p, user, data.users, data.pos)
   ).length;
 
   // POs tab: approved requirements this user can order (the tab's "PO pending" list), and POs waiting for their approval
-  const toOrder = canCreatePO(user.role)
+  const toOrder = isPurchaseTeam && canCreatePO(user.role)
     ? visibleRequirements.filter((req) => req.status === 'Approved' && !req.po_id && canCreatePOForRequirement(req, user)).length
     : 0;
   const toApprove =

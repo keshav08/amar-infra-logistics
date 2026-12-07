@@ -26,6 +26,8 @@ interface PurchaseOverviewHeroProps {
   received: number;
   paid: number;
   owedToCreditors: number;
+  /** Received at site with the vendor's invoice still to come: not owed to creditors until it is in. */
+  awaitingInvoice: { count: number; value: number };
   poCount: number;
   siteCount: number;
   linesAwaitingChallan: number;
@@ -38,6 +40,7 @@ interface PurchaseOverviewHeroProps {
   onOpenUsers: () => void;
   onOpenSites: () => void;
   onOpenCreditors: () => void;
+  onOpenInvoices: () => void;
   onToggleApprovals: () => void;
   onToggleTracking: () => void;
 }
@@ -137,6 +140,7 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
     received,
     paid,
     owedToCreditors,
+    awaitingInvoice,
     poCount,
     siteCount,
     linesAwaitingChallan,
@@ -232,6 +236,17 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
             >
               {formatINR(owedToCreditors, true)}
             </p>
+            {awaitingInvoice.count > 0 && (
+              <button
+                type="button"
+                onClick={props.onOpenInvoices}
+                data-testid="awaiting-invoice"
+                data-count={awaitingInvoice.count}
+                className="mt-1 text-sm text-fg-muted text-left underline decoration-line underline-offset-4 hover:text-fg"
+              >
+                Received, awaiting invoice: {plural(awaitingInvoice.count, 'PO', 'POs')}, {formatINR(awaitingInvoice.value, true)}
+              </button>
+            )}
           </div>
           <ActionChip onClick={props.onOpenCreditors}>Open creditor ledger</ActionChip>
         </div>

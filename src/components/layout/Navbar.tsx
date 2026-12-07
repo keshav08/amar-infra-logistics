@@ -26,6 +26,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
+import { badgeText } from '@/lib/badges';
 import { useToast } from '@/context/ToastContext';
 import { formatDateTime, formatRelativeTime, getInitials } from '@/lib/utils';
 
@@ -249,7 +250,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               <Bell className="w-4 h-4" />
               {mounted && unreadCount > 0 && (
                 <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full leading-none bg-rose-500 text-white text-xs font-bold flex items-center justify-center shadow-md">
-                  {unreadCount > 9 ? '9+' : unreadCount}
+                  {badgeText(unreadCount)}
                 </span>
               )}
             </button>
@@ -498,7 +499,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
                     </span>
                     {pendingUsersCount > 0 && (
                       <span className="min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-xs font-bold leading-none flex items-center justify-center">
-                        {pendingUsersCount > 9 ? '9+' : pendingUsersCount}
+                        {badgeText(pendingUsersCount)}
                       </span>
                     )}
                   </button>

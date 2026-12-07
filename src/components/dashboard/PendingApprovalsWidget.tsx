@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
+import { awaitsPaymentApproval } from '@/lib/finance';
 
 interface PendingApprovalsWidgetProps {
   onOpenRequirement: (req: SiteRequirement) => void;
@@ -41,9 +42,8 @@ export function PendingApprovalsWidget({
       ? dbStore.getRequirements(selectedSiteId).filter((r) => r.status === 'Submitted')
       : [];
 
-  const pendingPayments = dbStore
-    .getPayments(selectedSiteId)
-    .filter((p) => p.status === 'Pending');
+  // Payments to approve: the vendor's invoice is in. One still waiting for its invoice is not up for approval yet.
+  const pendingPayments = dbStore.getPayments(selectedSiteId).filter(awaitsPaymentApproval);
 
   // Pending expandable sites (visible to Director for approval)
   const pendingSites = currentUser.role === 'director' ? dbStore.getPendingSites() : [];

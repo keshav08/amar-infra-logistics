@@ -29,9 +29,10 @@ describe('phone bottom bar', () => {
     expect(phoneGroupOf('payments', ROLE_VISIBLE_TABS.purchaser)?.tabs).toEqual(['invoice', 'payments']);
   });
 
-  it('caps counters at 9+', () => {
+  it('shows the true count up to 99, then 99+', () => {
     expect(badgeText(3)).toBe('3');
-    expect(badgeText(9)).toBe('9');
-    expect(badgeText(10)).toBe('9+');
+    expect(badgeText(10)).toBe('10');
+    expect(badgeText(99)).toBe('99');
+    expect(badgeText(100)).toBe('99+');
   });
 });

@@ -396,10 +396,12 @@ try {
 
   // ---- 7. The invoice moves it to payment and makes the vendor a creditor; both screens agree at each step ----
   /** The Director's two figures: the owner dashboard's "owed to creditors" and the Payments screen's balance. */
+  let lastAwaitingInvoice = 0;
   const creditors = async () => {
     await owner.go('/');
     await sleep(2500);
     const dashboard = Number(await owner.ev(`[...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN`));
+    lastAwaitingInvoice = Number(await owner.ev(`document.querySelector('[data-testid="awaiting-invoice"]')?.dataset.count ?? 0`));
     await owner.tab('Payments');
     await sleep(1000);
     const payments = Number(await owner.ev(`[...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN`));
@@ -413,6 +415,10 @@ try {
   const awaitingInvoice = /awaiting invoice/i.test(unbilledRow) && /no invoice yet/i.test(unbilledRow) && !/release pay/i.test(unbilledRow) && !/\bINV-/.test(unbilledRow);
   check('after the receipt, both screens show the same amount owed, and the lot waits for its invoice on Payments',
     afterGrn.dashboard === afterGrn.payments && lotValue > 0 && awaitingInvoice, JSON.stringify({ ...afterGrn, lotValue, awaitingInvoice, row: unbilledRow.replace(/\s+/g, ' ').slice(0, 160) }));
+  const awaitingAfterGrn = lastAwaitingInvoice;
+  const dueAtReceipt = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.entity_id === payId && ['PAYMENT_DUE', 'INVOICE_LOGGED'].includes(r.payload.type));
+  check('the receipt asks nobody to approve or pay yet; the owner dashboard shows it as received, awaiting invoice',
+    dueAtReceipt.length === 0 && awaitingAfterGrn > 0, JSON.stringify({ notices: dueAtReceipt.map((r) => r.payload.type), awaitingAfterGrn }));
 
   const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
@@ -440,6 +446,8 @@ try {
   const afterInvoice = await creditors();
   check('the invoice makes the vendor a creditor: what is owed rises by the bill, the same on both screens',
     afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard - afterGrn.dashboard === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
+  check('once invoiced, the PO leaves the owner\'s "awaiting invoice" figure',
+    lastAwaitingInvoice === awaitingAfterGrn - 1, JSON.stringify({ before: awaitingAfterGrn, after: lastAwaitingInvoice }));
 
   // A period long before this bill: the Payments list still shows it, with its age, because it is still owed
   await owner.go('/?from=2020-01-01&to=2020-01-31');

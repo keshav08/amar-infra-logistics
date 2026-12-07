@@ -16,6 +16,7 @@ import {
   Package,
   ReceiptIndianRupee,
 } from 'lucide-react';
+import { badgeText } from '@/lib/badges';
 
 export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'invoice' | 'payments' | 'users';
 
@@ -76,10 +77,7 @@ export function phoneGroupOf(tab: ActiveTab, allowedTabs: ActiveTab[]): PhoneNav
   return phoneNavEntries(allowedTabs).entries.find((e) => e.tabs.length > 1 && e.tabs.includes(tab));
 }
 
-/** A counter that stays small: 12 shows as 9+. */
-export function badgeText(count: number): string {
-  return count > 9 ? '9+' : String(count);
-}
+export { badgeText };
 
 interface BottomNavProps {
   activeTab: ActiveTab;

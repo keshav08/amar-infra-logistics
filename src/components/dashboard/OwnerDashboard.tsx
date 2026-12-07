@@ -24,10 +24,12 @@ import {
   isChallanPO,
   isCommittedPO,
   labelSite,
+  awaitsPaymentApproval,
   paidAmountOf,
   resolveMaterialCategory,
 } from '@/lib/finance';
 import { creditorsForOwner } from '@/lib/creditors-view';
+import { posAwaitingInvoice } from '@/lib/invoice-queue';
 import { isDieselLine } from '@/lib/diesel-po';
 import {
   Building2,
@@ -148,7 +150,8 @@ export function OwnerDashboard({
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
 
   // 3. Pending Approvals Calculations (payments, POs, users & sites)
-  const pendingPayments = allPayments.filter((p) => p.status === 'Pending' || p.status === 'Approved');
+  // Waiting for the Director: payments whose invoice is in and still to approve (approved ones wait on the purchase team)
+  const pendingPayments = allPayments.filter(awaitsPaymentApproval);
   const pendingPOs = allPOs.filter((p) => p.status === 'Pending Approval');
   const pendingUsers = dbStore.getPendingUsersForRole('director');
 
@@ -162,6 +165,12 @@ export function OwnerDashboard({
   // the Creditors tab, so the three always agree.
   const creditors = creditorsForOwner({ pos: allPOs, invoices: dbStore.getInvoices(), payments: allPayments });
   const totalOutstandingPayables = creditors.total;
+  // Received at site, not yet invoiced: not owed to creditors until the invoice is in, shown so the Director sees it
+  const awaitingInvoice = posAwaitingInvoice(dbStore.getPOs(), {
+    grns: dbStore.getGRNs(),
+    invoices: dbStore.getInvoices(),
+    returns: dbStore.getPurchaseReturns(),
+  });
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {
@@ -459,6 +468,11 @@ export function OwnerDashboard({
         received={totalDeliveredValue}
         paid={totalPaidAmount}
         owedToCreditors={totalOutstandingPayables}
+        awaitingInvoice={{
+          count: awaitingInvoice.length,
+          value: awaitingInvoice.reduce((sum, row) => sum + row.balanceToInvoice, 0),
+        }}
+        onOpenInvoices={() => onNavigateTab('invoice')}
         poCount={posInPeriod.length}
         siteCount={standardSites.length}
         linesAwaitingChallan={poOutstandingLines}

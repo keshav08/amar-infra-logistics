@@ -251,20 +251,36 @@ describe('challan and GRN notifications', () => {
     expect(r.to).toEqual(['assocYogesh', 'yogesh']);
   });
 
-  it('receiving a challan (the GRN) asks the purchase team for the invoice, and raises Payment Due for the Director', () => {
+  it('receiving a challan (the GRN) asks the purchase team for the invoice, and nothing more: payment waits for the invoice', () => {
     const challan = dispatch(raisePO('Issued'));
     const r = sent(() => receive(challan.id));
     expect(r.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
-    expect(r.toFor('Payment Due')).toEqual(['director']);
-    expect(r.to).not.toContain('engA');
+    expect(r.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.notes.some((n) => n.type === 'PAYMENT_DUE' || n.type === 'INVOICE_LOGGED')).toBe(false);
+  });
+
+  it('goods that arrive after their invoice was logged are due for approval at once', () => {
+    const po = raisePO('Issued');
+    invoice(po, 'JSPL/EARLY', 708000);
+    const r = sent(() => receive(dispatch(po).id));
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    expect(payment.bill_amount).toBe(708000);
+    expect(r.toFor('Approve payment')).toEqual(['director']);
+    expect(r.notes.find((n) => n.title.startsWith('Approve payment'))!.entity_id).toBe(payment.id);
   });
 });
 
 describe('payment notifications', () => {
-  it('Payment Due never reaches a Site Engineer, who has no access to payments', () => {
-    const challan = dispatch(raisePO('Issued'));
-    const r = sent(() => receive(challan.id));
-    for (const engineer of ['engA', 'engB', 'ramesh']) expect(r.toFor('Payment Due')).not.toContain(engineer);
+  it('the payment notices never reach a Site Engineer, who has no access to payments', () => {
+    const po = raisePO('Issued');
+    const r = sent(() => {
+      receive(dispatch(po).id);
+      invoice(po, 'JSPL/1', 708000);
+    });
+    for (const engineer of ['engA', 'engB', 'ramesh']) {
+      expect(r.toFor('Approve payment')).not.toContain(engineer);
+      expect(r.toFor('Ready to pay')).not.toContain(engineer);
+    }
   });
 
   it('an approved payment goes to the Purchase Head for the material and their associates', () => {
@@ -372,26 +388,39 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
     }
   });
 
-  it('Payment Due opens the Director\'s approval pop-up and is not shown twice as an alert', () => {
+  it('a receipt pops up "Upload invoice" for the purchase team and nothing for the Director', () => {
     const look = phones();
     const challan = dispatch(raisePO('Issued'));
     look();
     receive(challan.id);
     const now = look();
-    expect(now.director.paymentPopup).toMatch(/^Payment Due/);
-    expect(now.director.alerts.some((title) => title.startsWith('Payment Due'))).toBe(false);
+    expect(now.director.paymentPopup).toBeNull();
+    expect(now.director.alerts).toEqual([]);
     expect(now.head.paymentPopup).toBeNull();
     const ask = now.head.alerts.findIndex((title) => title.startsWith('Upload invoice'));
     expect(ask).toBeGreaterThanOrEqual(0);
     expect(now.head.tabs[ask]).toBe('invoice');
   });
 
-  it('a Payment Due that arrives before its payment waits for it, then opens the Director\'s pop-up', () => {
-    const challan = dispatch(raisePO('Issued'));
-    receive(challan.id);
-    const due = dbStore.getNotifications().find((n) => n.type === 'PAYMENT_DUE' && shouldDeliverNotification(n, cast.director))!;
+  it('the invoice opens the Director\'s approval pop-up, and it is not shown twice as an alert', () => {
+    const look = phones();
+    const po = raisePO('Issued');
+    receive(dispatch(po).id);
+    look();
+    invoice(po, 'JSPL/1', 708000);
+    const now = look();
+    expect(now.director.paymentPopup).toMatch(/^Approve payment/);
+    expect(now.director.alerts.some((title) => title.startsWith('Approve payment'))).toBe(false);
+    expect(now.head.paymentPopup).toBeNull();
+  });
+
+  it('an approval notice that arrives before its payment waits for it, then opens the Director\'s pop-up', () => {
+    const po = raisePO('Issued');
+    receive(dispatch(po).id);
+    invoice(po, 'JSPL/1', 708000);
+    const due = dbStore.getNotifications().find((n) => n.type === 'INVOICE_LOGGED' && shouldDeliverNotification(n, cast.director))!;
     const others = dbStore.getNotifications().filter((n) => n.id !== due.id && shouldDeliverNotification(n, cast.director));
-    // The engineer's phone sent the notice; the server's copy of the payment has not reached the Director yet
+    // The notice is here; the payment it names has not reached the Director's phone yet
     const early = arrivalsFor(new Set(others.map((n) => n.id)), [...others, due], 'director', () => false);
     expect(early.paymentPopup).toBeNull();
     expect(early.alerts).toEqual([]);
@@ -506,24 +535,23 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     expect(s.tabs('engA')).toEqual(['grn']);
   });
 
-  it('5a. challan received → "Upload invoice" for the purchase team (opens Invoice with that PO), Payment Due for the Director', () => {
+  it('5a. challan received → "Upload invoice" for the purchase team (opens Invoice with that PO), nothing for the Director yet', () => {
     const po = raisePO('Issued');
     const challan = dispatch(po);
     const s = step(() => receive(challan.id));
     expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
     expect(s.tabs('yogesh')).toEqual(['invoice']);
     expect(s.notes.find((n) => n.title.startsWith('Upload invoice'))!.entity_id).toBe(po.id);
-    expect(s.toFor('Payment Due')).toEqual(['director']);
-    expect(s.tabs('director')).toEqual(['payments']);
+    expect(s.to).not.toContain('director');
     expect(s.to).not.toContain('engA');
   });
 
-  it('5b. no-challan PO received at site → the same: invoice for the purchase team, Payment Due for the Director', () => {
+  it('5b. no-challan PO received at site → the same: invoice for the purchase team, nothing for the Director yet', () => {
     const po = raisePO('Issued', false);
     const s = step(() => receiveDirect(po, 10));
     expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
     expect(s.tabs('assocYogesh')).toEqual(['invoice']);
-    expect(s.toFor('Payment Due')).toEqual(['director']);
+    expect(s.to).not.toContain('director');
   });
 
   it('6. invoice logged → the purchase team (ready to pay) and the Director (approve it), both opening that payment', () => {
@@ -684,8 +712,7 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     // GRN for the first 4 MT: a payment task appears, waiting for the invoice, but the vendor is not yet a creditor
     const challan1 = dispatch(po, 4);
     const grn1 = sent(() => receive(challan1.id));
-    expect(grn1.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
-    expect(grn1.toFor('Payment Due')).toEqual(['director']);
+    expect(grn1.to).toEqual(['assocYogesh', 'yogesh']); // asked for the invoice; payment waits for it
     const lot1 = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(lot1.bill_amount || 0).toBe(0); // shown on Payments as "awaiting invoice"
     expect(owed()).toBe(0);

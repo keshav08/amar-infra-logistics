@@ -3,7 +3,7 @@
  * screens whatever this says; these flags only decide what they are told about as it happens.
  *
  * Today the Director is told about what waits on them (POs and payments to approve, new sites and accounts) and
- * about money (a receipt that raises a payment task, a payment made), and not about each new requirement, which
+ * about money (an invoice that makes a payment due, a payment made), and not about each new requirement, which
  * goes only to the Purchase Head responsible for its material. The client has yet to confirm this (December 2026),
  * so change a flag here, not the code that sends the notice.
  */
@@ -12,7 +12,10 @@ export const DIRECTOR_NOTICES = {
   newRequirement: false,
   /** A PO raised for approval before it is issued. */
   poAwaitingApproval: true,
-  /** Goods received at site, raising a payment task. */
+  /**
+   * Goods received against an invoice logged before they arrived, so the payment is due for approval at receipt.
+   * A receipt with no invoice yet tells the Director nothing: the payment stage starts with the invoice.
+   */
   paymentDue: true,
   /** The vendor's invoice is in and the payment waits for the Director's approval. */
   approvePayment: true,

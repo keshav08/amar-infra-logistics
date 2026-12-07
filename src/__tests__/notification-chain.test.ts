@@ -130,8 +130,9 @@ describe('one purchase, requirement to payment', () => {
         receivedByName: 'Ramesh Mohanty',
       })
     );
-    expect(received.to).toEqual(['alok', 'karan', 'yogesh']);
-    expect(received.notes.some((n) => n.type === 'PAYMENT_DUE' && shouldDeliverNotification(n, people.karan))).toBe(true);
+    // The purchase team is asked for the invoice; the payment stage, and the Director, wait for it
+    expect(received.to).toEqual(['alok', 'yogesh']);
+    expect(received.notes.some((n) => shouldDeliverNotification(n, people.karan))).toBe(false);
 
     const invoice = sent(() =>
       dbStore.addInvoice(
@@ -156,6 +157,7 @@ describe('one purchase, requirement to payment', () => {
     );
     // The Director approves the payment; the purchase team release it once approved
     expect(invoice.to).toEqual(['alok', 'karan', 'yogesh']);
+    expect(invoice.notes.some((n) => n.type === 'INVOICE_LOGGED' && shouldDeliverNotification(n, people.karan))).toBe(true);
 
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(sent(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['alok', 'yogesh']);

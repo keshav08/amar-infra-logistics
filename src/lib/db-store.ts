@@ -62,6 +62,7 @@ import {
   debitNoteLeftOutOfBill,
   findPOLine,
   invoiceSettlement,
+  isAwaitingInvoice,
   outstandingAmountOf,
   poDeliveryMatrix,
   poNetPosition,
@@ -1776,14 +1777,15 @@ class DatabaseStore {
       this.payments = [newPayment, ...this.payments];
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
 
-      // "Payment Due": the Director approves the release. The purchase team is told once per receipt to upload
-      // the invoice (see notifyInvoiceDue), which is what they act on next.
-      if (this.directorIsTold('paymentDue')) this.broadcastNotification({
+      // The payment stage starts with the vendor's invoice. A receipt asks the purchase team for the invoice (see
+      // notifyInvoiceDue) and nothing more; the Director is asked to approve when the invoice is logged. Only where
+      // the invoice was logged before the goods arrived is the task billed now, and so due for approval now.
+      if (!isAwaitingInvoice(newPayment) && this.directorIsTold('paymentDue')) this.broadcastNotification({
         type: 'PAYMENT_DUE',
-        title: `Payment Due: ${po.po_number}`,
+        title: `Approve payment: ${po.po_number}`,
         message: `${newGRN.qty_received} ${newGRN.unit} received${
           newGRN.challan_id ? ` via ${newGRN.vehicle_number}` : ' at site'
-        }. Payment 3-way match task generated.`,
+        } against invoice ${newPayment.bill_number} (₹${newPayment.bill_amount.toLocaleString('en-IN')}), logged earlier. Check it against the GRN and approve the payment.`,
         data: newPayment,
         targetRoles: ['director'],
       });
