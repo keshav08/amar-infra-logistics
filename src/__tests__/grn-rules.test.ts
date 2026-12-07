@@ -49,10 +49,10 @@ describe('receiptProofProblem', () => {
     expect(receiptProofProblem({ attachments: {} })).toMatch(/site_slip, bill, vehicle_photo_front/);
     expect(receiptProofProblem({ attachments: { site_slip: photo, bill: photo, vehicle_photo_front: photo } })).toBeNull();
   });
-  it("with the Director's setting off, the separate photos are optional; one file and no photo keep their rules", () => {
+  it("with the Director's setting off, the PDF (or older phones' separate photos) is optional; no document still needs a reason", () => {
+    expect(receiptProofProblem({ proof: 'one_file', attachments: {}, photosRequired: false })).toBeNull();
     expect(receiptProofProblem({ attachments: {}, photosRequired: false })).toBeNull();
     expect(receiptProofProblem({ attachments: { bill: photo }, photosRequired: false })).toBeNull();
-    expect(receiptProofProblem({ proof: 'one_file', attachments: {}, photosRequired: false })).toMatch(/one photo or PDF/);
     expect(receiptProofProblem({ proof: 'none', attachments: {}, photosRequired: false })).toMatch(/why/);
   });
   it('the setting is on unless the Director turned it off, including on settings saved before it existed', () => {
@@ -61,7 +61,7 @@ describe('receiptProofProblem', () => {
     expect(grnPhotosRequired({ grn_photos_required: false })).toBe(false);
   });
   it('one file needs that file, and no photos', () => {
-    expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toMatch(/one photo or PDF/);
+    expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toMatch(/one PDF/);
     expect(receiptProofProblem({ proof: 'one_file', attachments: {}, documentsFile: '/api/files/x.pdf' })).toBeNull();
   });
   it('no photo needs a reason of a few words', () => {
@@ -72,5 +72,16 @@ describe('receiptProofProblem', () => {
     expect(receiptProofFields({ proof: 'none', attachments: {}, documentsFile: 'x', noPhotoReason: ' Late night ' })).toEqual({ receipt_proof: 'none', no_photo_reason: 'Late night' });
     expect(receiptProofFields({ proof: 'one_file', attachments: {}, documentsFile: 'x', noPhotoReason: 'y' })).toEqual({ receipt_proof: 'one_file', documents_file: 'x' });
     expect(receiptProofFields({ attachments: {} })).toEqual({ receipt_proof: 'photos' });
+  });
+});
+
+describe('the PDF made on the phone from photos', () => {
+  it('stays within what the server accepts for one file', async () => {
+    const { MAX_RECEIPT_FILE_BYTES, isTooBigToUpload } = await import('@/lib/receipt-pdf');
+    const { MAX_UPLOAD_BYTES } = await import('@/lib/server/upload-policy');
+    expect(MAX_RECEIPT_FILE_BYTES).toBe(MAX_UPLOAD_BYTES);
+    const base64Of = (bytes: number) => 'A'.repeat(Math.ceil((bytes * 4) / 3));
+    expect(isTooBigToUpload(`data:application/pdf;base64,${base64Of(MAX_UPLOAD_BYTES - 1024)}`)).toBe(false);
+    expect(isTooBigToUpload(`data:application/pdf;base64,${base64Of(MAX_UPLOAD_BYTES + 1024)}`)).toBe(true);
   });
 });

@@ -951,7 +951,7 @@ describe('notices for a site reach only the people at that site', () => {
   });
 });
 
-describe('receiving without the separate photos: one file, or none with a reason', () => {
+describe('receiving with one PDF of the documents, or none with a reason', () => {
   const receiveWith = (challanId: string, proof: Record<string, unknown>) =>
     dbStore.receiveChallan(challanId, {
       lines: dbStore.getChallanById(challanId)!.lines.map((l) => ({ line_id: l.id, qty_received: l.qty_sent_site })),
@@ -962,22 +962,23 @@ describe('receiving without the separate photos: one file, or none with a reason
     });
   const audit = (action: string) => dbStore.getAuditLogs().filter((a) => a.action === action);
 
-  it('one photo or PDF of the documents stands in for the photos, and is kept on the receipt and its payment', () => {
+  it('one PDF of the documents is kept on the receipt and its payment, with no audit entry as it is the usual way', () => {
     const po = raisePO('Issued');
     const challan = dispatch(po);
     const file = '/api/files/grn-evidence/2026-12/documents.pdf';
     const { grns } = receiveWith(challan.id, { proof: 'one_file', documentsFile: file });
     expect(grns[0]).toMatchObject({ receipt_proof: 'one_file', documents_file: file, attachments: {} });
     expect(dbStore.getPayments().find((p) => p.po_id === po.id)!.bill_photo_url).toBe(file);
-    expect(audit('RECEIVED_WITH_ONE_FILE').map((a) => a.actor_name)).toEqual([cast.engA.name]);
+    expect(audit('RECEIVED_WITH_ONE_FILE')).toEqual([]);
+    expect(audit('RECEIVED_WITHOUT_PHOTO')).toEqual([]);
   });
 
-  it('cannot be saved with neither the photos, the one file, nor a reason', () => {
+  it('cannot be saved with neither the PDF nor a reason (nor, from an older phone, the separate photos)', () => {
     const challan = dispatch(raisePO('Issued'));
     expect(() => receiveWith(challan.id, {})).toThrow(/required photos/);
-    expect(() => receiveWith(challan.id, { proof: 'one_file' })).toThrow(/one photo or PDF/);
-    expect(() => receiveWith(challan.id, { proof: 'none' })).toThrow(/why there is no photo/);
-    expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: ' na ' })).toThrow(/why there is no photo/);
+    expect(() => receiveWith(challan.id, { proof: 'one_file' })).toThrow(/one PDF/);
+    expect(() => receiveWith(challan.id, { proof: 'none' })).toThrow(/why there is no document/);
+    expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: ' na ' })).toThrow(/why there is no document/);
     expect(dbStore.getChallanById(challan.id)!.status).toBe('Dispatched');
   });
 
@@ -992,7 +993,7 @@ describe('receiving without the separate photos: one file, or none with a reason
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(payment.receipt_without_photo).toBe('Driver had no bill copy');
     const told = sent(() => invoice(po, 'JSPL/NP', 708000));
-    expect(told.notes.find((n) => n.title.startsWith('Approve payment'))!.message).toContain('without photos: Driver had no bill copy');
+    expect(told.notes.find((n) => n.title.startsWith('Approve payment'))!.message).toContain('without documents: Driver had no bill copy');
   });
 
   it('a PO without a challan can be received without photos too', () => {
@@ -1009,7 +1010,7 @@ describe('receiving without the separate photos: one file, or none with a reason
     expect(audit('RECEIVED_WITHOUT_PHOTO')).toHaveLength(1);
   });
 
-  it("the Director's switch makes the separate photos optional, for challans and POs without one", () => {
+  it("the Director's switch makes the PDF optional, for challans and POs without one", () => {
     expect(dbStore.getAppSettings().grn_photos_required).toBe(true);
     for (const someone of [cast.engA, cast.yogesh]) {
       expect(() => dbStore.setGrnPhotosRequired(false, someone)).toThrow(/Only the Director/);
@@ -1017,20 +1018,22 @@ describe('receiving without the separate photos: one file, or none with a reason
     dbStore.setGrnPhotosRequired(false, cast.director);
 
     const po = raisePO('Issued');
-    const { grns } = receiveWith(dispatch(po).id, {});
-    expect(grns[0]).toMatchObject({ receipt_proof: 'photos', attachments: {} });
+    const { grns } = receiveWith(dispatch(po).id, { proof: 'one_file' });
+    expect(grns[0]).toMatchObject({ receipt_proof: 'one_file', attachments: {} });
+    expect(grns[0].documents_file).toBeUndefined();
     expect(dbStore.getPayments().find((p) => p.po_id === po.id)!.receipt_without_photo).toBeUndefined();
     const direct = dbStore.receivePODirect(raisePO('Issued', false).id, {
       lines: [{ line_id: 'steel', qty_received: 10 }],
       attachments: {},
+      proof: 'one_file',
       receivedById: cast.engA.id,
       receivedByName: cast.engA.name,
     });
     expect(direct).toHaveLength(1);
 
-    // Turned on again, the photos are needed again
+    // Turned on again, the PDF is needed again
     dbStore.setGrnPhotosRequired(true, cast.director);
-    expect(() => receiveWith(dispatch(raisePO('Issued')).id, {})).toThrow(/required photos/);
+    expect(() => receiveWith(dispatch(raisePO('Issued')).id, { proof: 'one_file' })).toThrow(/one PDF/);
   });
 
   it('payment still needs the receipt: an invoice alone raises no payment task', () => {

@@ -3,24 +3,15 @@
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
-import { grnPhotosRequired, isRequiredGrnPhoto, missingRequiredGrnPhotos, receiptProofProblem } from '@/lib/grn-rules';
+import { grnPhotosRequired, receiptProofProblem } from '@/lib/grn-rules';
+import { MAX_RECEIPT_PAGES, imageSize, isTooBigToUpload, photosToPdf, type ReceiptPage } from '@/lib/receipt-pdf';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
-import { useLanguage } from '@/context/LanguageContext';
 import { useToast } from '@/context/ToastContext';
-import type { AttachmentTimestamps, Challan, GRNAttachments, PurchaseOrder, ReceiptProof } from '@/types';
+import type { Challan, PurchaseOrder, ReceiptProof } from '@/types';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, PackageCheck, Truck, X } from 'lucide-react';
-
-const SLOT_KEYS: (keyof GRNAttachments)[] = [
-  'site_slip',
-  'bill',
-  'vehicle_photo_front',
-  'vehicle_photo_back',
-  'weighbridge_parchi',
-  'receipt_register',
-];
 
 /** Only the Site Engineer (and the Director) receive goods at site. */
 /** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
@@ -44,119 +35,147 @@ interface ReceivePanelProps {
   onCancel: () => void;
 }
 
-/** The receipt photos (site slip, bill, vehicle, ...): state and upload handling shared by both kinds of receipt. */
-function useReceiptPhotos(siteName: string) {
-  const { t } = useLanguage();
-  // The Director's setting: off makes the separate photos optional
-  const photosRequired = grnPhotosRequired(dbStore.getAppSettings());
-  const [attachments, setAttachments] = useState<GRNAttachments>({});
-  const [timestamps, setTimestamps] = useState<AttachmentTimestamps>({});
-  const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
+/**
+ * The receipt's documents, shared by both kinds of receipt: one PDF, uploaded as it is or made on the phone from
+ * photos of the challan or bill, the vehicle and any slip; or none, with the reason.
+ */
+function useReceiptDocuments(siteName: string) {
+  // The Director's setting: off makes the PDF optional
+  const documentsRequired = grnPhotosRequired(dbStore.getAppSettings());
+  const [proof, setProof] = useState<ReceiptProof>('one_file');
+  const [pdf, setPdf] = useState<{ url: string; name: string } | null>(null);
+  const [pages, setPages] = useState<ReceiptPage[]>([]);
+  const [busy, setBusy] = useState<'' | 'pdf' | 'photos'>('');
   const [photoError, setPhotoError] = useState('');
-  const slotLabels: Record<keyof GRNAttachments, string> = {
-    site_slip: t('grn_slip'),
-    bill: t('vendor_bill'),
-    vehicle_photo_front: t('vehicle_photo_front'),
-    vehicle_photo_back: t('vehicle_photo_back'),
-    weighbridge_parchi: t('weighbridge_parchi'),
-    receipt_register: t('receipt_register'),
-  };
-  const upload = async (slot: keyof GRNAttachments, e: React.ChangeEvent<HTMLInputElement>) => {
+  const [noPhotoReason, setNoPhotoReason] = useState('');
+  const hasDocuments = Boolean(pdf) || pages.length > 0;
+
+  const uploadPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (file.type !== 'application/pdf') {
+      setPhotoError('Choose a PDF file, or take photos instead.');
+      return;
+    }
     try {
-      setUploadingSlot(slot);
+      setBusy('pdf');
       setPhotoError('');
-      const compressed = await compressAndWatermarkImage(file, siteName || 'Amar Infra');
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      if (isTooBigToUpload(dataUrl)) {
+        setPhotoError('This PDF is larger than 8 MB. Choose a smaller one, or take photos instead.');
+        return;
+      }
       // Stored as a file, with only its link on the GRN; offline it stays on the phone until it can be uploaded
-      const photoUrl = await uploadDocumentToCloud(compressed, { fileName: `grn-${slot}-${Date.now()}.jpg`, folder: 'grn-evidence' });
-      const stamp = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'medium' });
-      setAttachments((prev) => ({ ...prev, [slot]: photoUrl }));
-      setTimestamps((prev) => ({ ...prev, [slot]: stamp }));
+      const url = await uploadDocumentToCloud(dataUrl, { fileName: `grn-documents-${Date.now()}.pdf`, folder: 'grn-evidence' });
+      setPdf({ url, name: file.name });
+      setPages([]);
+    } catch {
+      setPhotoError('Failed to read the PDF. Please try again.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const addPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    if (pages.length + files.length > MAX_RECEIPT_PAGES) {
+      setPhotoError(`Up to ${MAX_RECEIPT_PAGES} photos go in one PDF.`);
+      return;
+    }
+    try {
+      setBusy('photos');
+      setPhotoError('');
+      const added: ReceiptPage[] = [];
+      for (const file of files) {
+        const dataUrl = await compressAndWatermarkImage(file, siteName || 'Amar Infra');
+        added.push({ dataUrl, ...(await imageSize(dataUrl)) });
+      }
+      setPages((prev) => [...prev, ...added]);
+      setPdf(null);
     } catch {
       setPhotoError('Failed to process the photo. Please try again.');
     } finally {
-      setUploadingSlot(null);
+      setBusy('');
     }
   };
-  const remove = (slot: keyof GRNAttachments) => setAttachments((prev) => ({ ...prev, [slot]: undefined }));
+  const removePage = (index: number) => setPages((prev) => prev.filter((_, i) => i !== index));
 
-  // Instead of the separate photos: one photo or PDF of all the documents, or no photo with the reason
-  const [proof, setProof] = useState<ReceiptProof>('photos');
-  const [documents, setDocuments] = useState<{ url: string; name: string; isPdf: boolean } | null>(null);
-  const [noPhotoReason, setNoPhotoReason] = useState('');
-  const uploadDocuments = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const isPdf = file.type === 'application/pdf';
-    try {
-      setUploadingSlot('documents');
-      setPhotoError('');
-      const dataUrl = isPdf
-        ? await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          })
-        : await compressAndWatermarkImage(file, siteName || 'Amar Infra');
-      const url = await uploadDocumentToCloud(dataUrl, {
-        fileName: `grn-documents-${Date.now()}.${isPdf ? 'pdf' : 'jpg'}`,
-        folder: 'grn-evidence',
-      });
-      setDocuments({ url, name: file.name, isPdf });
-    } catch {
-      setPhotoError('Failed to read the file. Please try again.');
-    } finally {
-      setUploadingSlot(null);
-    }
-  };
   /** What stops the receipt being saved for want of its paperwork, or null. */
-  const problem = () => receiptProofProblem({ proof, attachments, documentsFile: documents?.url, noPhotoReason, photosRequired });
-  /** The paperwork to send with the receipt. */
-  const proofInput = () => ({ proof, documentsFile: documents?.url, noPhotoReason });
+  const problem = () =>
+    receiptProofProblem({
+      proof,
+      attachments: {},
+      documentsFile: hasDocuments ? 'attached' : undefined,
+      noPhotoReason,
+      photosRequired: documentsRequired,
+    });
+
+  /** The paperwork to send with the receipt: photos are joined into one PDF and uploaded here. */
+  const proofInput = async (): Promise<{ proof: ReceiptProof; documentsFile?: string; noPhotoReason?: string }> => {
+    if (proof !== 'one_file') return { proof, noPhotoReason };
+    if (pdf || pages.length === 0) return { proof, documentsFile: pdf?.url };
+    const dataUrl = await photosToPdf(pages);
+    if (isTooBigToUpload(dataUrl)) throw new Error('These photos make a PDF larger than 8 MB. Remove some and try again.');
+    const url = await uploadDocumentToCloud(dataUrl, { fileName: `grn-documents-${Date.now()}.pdf`, folder: 'grn-evidence' });
+    // Kept as the uploaded PDF, so trying again does not upload it twice
+    setPdf({ url, name: `${pages.length} ${pages.length === 1 ? 'photo' : 'photos'} as one PDF` });
+    setPages([]);
+    return { proof, documentsFile: url };
+  };
+
   return {
-    attachments,
-    timestamps,
-    photosRequired,
-    uploadingSlot,
-    photoError,
-    slotLabels,
-    upload,
-    remove,
+    documentsRequired,
     proof,
     setProof,
-    documents,
-    setDocuments,
-    uploadDocuments,
+    pdf,
+    setPdf,
+    pages,
+    removePage,
+    busy,
+    photoError,
+    uploadPdf,
+    addPhotos,
     noPhotoReason,
     setNoPhotoReason,
+    hasDocuments,
     problem,
     proofInput,
   };
 }
 
 const PROOF_OPTIONS: { value: ReceiptProof; label: string }[] = [
-  { value: 'photos', label: 'Separate photos' },
-  { value: 'one_file', label: 'One photo or PDF' },
-  { value: 'none', label: 'No photo available' },
+  { value: 'one_file', label: 'One PDF of the documents' },
+  { value: 'none', label: 'No document available' },
 ];
 
-/** How the paperwork is recorded: the separate photos, one file of them all, or none with the reason. */
-function ReceiptProofSection({ photos, showErrors, idPrefix }: { photos: ReturnType<typeof useReceiptPhotos>; showErrors: boolean; idPrefix: string }) {
-  const isUploading = photos.uploadingSlot === 'documents';
+/** How the paperwork is recorded: one PDF of the documents, or none with the reason. */
+function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<typeof useReceiptDocuments>; showErrors: boolean; idPrefix: string }) {
+  const missing = showErrors && docs.documentsRequired && !docs.hasDocuments;
   return (
     <div className="space-y-2">
       <fieldset>
         <legend className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
-          Receipt documents {photos.photosRequired && <span className="text-amber-500">*</span>}
+          Receipt documents{' '}
+          {docs.documentsRequired ? (
+            <span className="text-amber-500">*</span>
+          ) : (
+            <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+          )}
         </legend>
         <div className="flex flex-wrap gap-2" role="radiogroup">
           {PROOF_OPTIONS.map((option) => (
             <label
               key={option.value}
               className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer min-h-[40px] flex items-center gap-2 ${
-                photos.proof === option.value
+                docs.proof === option.value
                   ? 'border-teal-500 bg-teal-500/10 text-teal-800 dark:text-teal-300'
                   : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
               }`}
@@ -165,8 +184,8 @@ function ReceiptProofSection({ photos, showErrors, idPrefix }: { photos: ReturnT
                 type="radio"
                 name={`${idPrefix}-proof`}
                 value={option.value}
-                checked={photos.proof === option.value}
-                onChange={() => photos.setProof(option.value)}
+                checked={docs.proof === option.value}
+                onChange={() => docs.setProof(option.value)}
                 className="accent-teal-600"
               />
               {option.label}
@@ -175,57 +194,95 @@ function ReceiptProofSection({ photos, showErrors, idPrefix }: { photos: ReturnT
         </div>
       </fieldset>
 
-      {photos.proof === 'photos' && <ReceiptPhotoSlots photos={photos} showErrors={showErrors} />}
-
-      {photos.proof === 'one_file' && (
+      {docs.proof === 'one_file' && (
         <div
+          data-testid="receipt-documents"
           className={`p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 space-y-2 ${
-            showErrors && !photos.documents ? 'border-rose-500' : 'border-slate-200 dark:border-slate-800'
+            missing ? 'border-rose-500' : 'border-slate-200 dark:border-slate-800'
           }`}
         >
           <p className="text-xs text-slate-600 dark:text-slate-300">
-            One photo or PDF holding the challan or bill, the vehicle and any slip, in place of the separate photos.
+            One PDF with the challan or bill, the vehicle and any slip. Upload a PDF, or take photos and they are joined
+            into one PDF when you receive.
           </p>
-          {photos.documents ? (
+
+          {docs.pdf ? (
             <div className="flex items-center justify-between gap-2 text-xs">
-              <a href={photos.documents.url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-teal-700 dark:text-teal-300 min-w-0">
+              <a href={docs.pdf.url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-teal-700 dark:text-teal-300 min-w-0">
                 <FileText className="w-4 h-4 shrink-0" />
-                <span className="truncate">{photos.documents.name}</span>
+                <span className="truncate">{docs.pdf.name}</span>
               </a>
               <button
                 type="button"
-                aria-label="Remove the file"
-                onClick={() => photos.setDocuments(null)}
+                aria-label="Remove the PDF"
+                onClick={() => docs.setPdf(null)}
                 className="p-1 rounded text-rose-500 hover:bg-rose-500/10"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           ) : (
-            <label className="cursor-pointer block">
-              <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-xs text-slate-500 min-h-[80px]">
-                {isUploading ? <Loader2 className="w-5 h-5 animate-spin text-teal-500" /> : <FileText className="w-5 h-5 text-teal-600" />}
-                <span>{isUploading ? 'Uploading...' : 'Choose a photo or PDF'}</span>
+            <>
+              {docs.pages.length > 0 && (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {docs.pages.map((page, i) => (
+                    <div key={i} className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-20 bg-black">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={page.dataUrl} alt={`Page ${i + 1}`} className="w-full h-full object-cover" />
+                      <span className="absolute bottom-0 left-0 px-1 text-xs font-bold bg-black/70 text-white">{i + 1}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove page ${i + 1}`}
+                        onClick={() => docs.removePage(i)}
+                        className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-rose-400"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <label className="cursor-pointer block">
+                  <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-xs text-slate-500 min-h-[72px]">
+                    {docs.busy === 'photos' ? <Loader2 className="w-5 h-5 animate-spin text-teal-500" /> : <Camera className="w-5 h-5 text-teal-600" />}
+                    <span>{docs.busy === 'photos' ? 'Compressing...' : docs.pages.length > 0 ? 'Add more photos' : 'Take or choose photos'}</span>
+                  </div>
+                  <input type="file" accept="image/*" multiple onChange={docs.addPhotos} disabled={docs.busy !== ''} className="hidden" />
+                </label>
+                {docs.pages.length === 0 && (
+                  <label className="cursor-pointer block">
+                    <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-xs text-slate-500 min-h-[72px]">
+                      {docs.busy === 'pdf' ? <Loader2 className="w-5 h-5 animate-spin text-teal-500" /> : <FileText className="w-5 h-5 text-teal-600" />}
+                      <span>{docs.busy === 'pdf' ? 'Uploading...' : 'Upload a PDF'}</span>
+                    </div>
+                    <input type="file" accept="application/pdf" onChange={docs.uploadPdf} disabled={docs.busy !== ''} className="hidden" />
+                  </label>
+                )}
               </div>
-              <input type="file" accept="image/*,application/pdf" onChange={photos.uploadDocuments} className="hidden" />
-            </label>
+              {docs.pages.length > 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {docs.pages.length} {docs.pages.length === 1 ? 'photo' : 'photos'}, joined into one PDF when you receive.
+                </p>
+              )}
+            </>
           )}
         </div>
       )}
 
-      {photos.proof === 'none' && (
+      {docs.proof === 'none' && (
         <div className="space-y-1">
           <label htmlFor={`${idPrefix}-no-photo-reason`} className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-            Why is there no photo? <span className="text-amber-500">*</span>
+            Why is there no document? <span className="text-amber-500">*</span>
           </label>
           <input
             id={`${idPrefix}-no-photo-reason`}
             type="text"
-            value={photos.noPhotoReason}
-            onChange={(e) => photos.setNoPhotoReason(e.target.value)}
+            value={docs.noPhotoReason}
+            onChange={(e) => docs.setNoPhotoReason(e.target.value)}
             placeholder="e.g. Driver had no bill copy; phone camera not working"
             className={`w-full h-10 px-3 rounded-xl border bg-white dark:bg-slate-900 text-xs ${
-              showErrors && photos.problem() ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+              showErrors && docs.problem() ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
             }`}
           />
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -233,63 +290,6 @@ function ReceiptProofSection({ photos, showErrors, idPrefix }: { photos: ReturnT
           </p>
         </div>
       )}
-
-    </div>
-  );
-}
-
-function ReceiptPhotoSlots({ photos, showErrors }: { photos: ReturnType<typeof useReceiptPhotos>; showErrors: boolean }) {
-  const { t } = useLanguage();
-  const missingKeys = showErrors && photos.photosRequired ? missingRequiredGrnPhotos(photos.attachments) : [];
-  return (
-    <div className="space-y-2">
-      <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-        {t('attachments')}{' '}
-        {photos.photosRequired ? <span className="text-amber-500">*</span> : <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>}
-      </span>
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-        {SLOT_KEYS.map((slot) => {
-          const fileData = photos.attachments[slot];
-          const isUploading = photos.uploadingSlot === slot;
-          return (
-            <div
-              key={slot}
-              className={`p-2.5 rounded-xl border space-y-1.5 bg-slate-50 dark:bg-slate-900 ${
-                missingKeys.includes(slot) ? 'border-rose-500' : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
-                <span className="leading-tight">
-                  {photos.slotLabels[slot]} {photos.photosRequired && isRequiredGrnPhoto(slot) && <span className="text-amber-500">*</span>}
-                </span>
-                {fileData && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
-              </div>
-              {fileData ? (
-                <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-20 sm:h-24 bg-black">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={fileData} alt={photos.slotLabels[slot]} className="w-full h-full object-cover" />
-                  <button
-                    type="button"
-                    aria-label={`Remove ${photos.slotLabels[slot]}`}
-                    onClick={() => photos.remove(slot)}
-                    className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-rose-400"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ) : (
-                <label className="cursor-pointer block">
-                  <div className="border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-lg p-3 text-center flex flex-col items-center justify-center gap-1 text-xs text-slate-500 min-h-[80px] sm:min-h-[96px]">
-                    {isUploading ? <Loader2 className="w-5 h-5 animate-spin text-teal-500" /> : <Camera className="w-5 h-5 text-teal-600" />}
-                    <span>{isUploading ? 'Compressing...' : 'Capture / Upload'}</span>
-                  </div>
-                  <input type="file" accept="image/*" onChange={(e) => photos.upload(slot, e)} className="hidden" />
-                </label>
-              )}
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }
@@ -302,8 +302,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() =>
     Object.fromEntries(challan.lines.map((line) => [line.id, String(line.qty_sent_site)]))
   );
-  const photos = useReceiptPhotos(challan.site_to_name);
-  const { attachments, timestamps } = photos;
+  const docs = useReceiptDocuments(challan.site_to_name);
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
@@ -311,9 +310,9 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const [isRejecting, setIsRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
 
-  const handleReceive = () => {
+  const handleReceive = async () => {
     setErrorMsg('');
-    const proofProblem = photos.problem();
+    const proofProblem = docs.problem();
     if (proofProblem) {
       setShowPhotoErrors(true);
       setErrorMsg(proofProblem);
@@ -322,11 +321,11 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
 
     setIsSaving(true);
     try {
+      const proofFields = await docs.proofInput();
       dbStore.receiveChallan(challan.id, {
         lines: challan.lines.map((line) => ({ line_id: line.id, qty_received: Number(qtyByLine[line.id]) })),
-        attachments,
-        attachment_timestamps: timestamps,
-        ...photos.proofInput(),
+        attachments: {},
+        ...proofFields,
         remarks: remarks.trim() || undefined,
         receivedById: currentUser.id,
         receivedByName: currentUser.name,
@@ -380,10 +379,10 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         </button>
       </div>
 
-      {(errorMsg || photos.photoError) && (
+      {(errorMsg || docs.photoError) && (
         <div role="alert" className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{errorMsg || photos.photoError}</span>
+          <span>{errorMsg || docs.photoError}</span>
         </div>
       )}
 
@@ -444,7 +443,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         })}
       </ul>
 
-      <ReceiptProofSection photos={photos} showErrors={showPhotoErrors} idPrefix={`challan-${challan.id}`} />
+      <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`challan-${challan.id}`} />
 
       <div>
         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Receiving remarks (optional)</label>
@@ -495,7 +494,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         <button
           type="button"
           onClick={handleReceive}
-          disabled={isSaving}
+          disabled={isSaving || docs.busy !== ''}
           className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 shadow-md active:scale-95 flex items-center gap-1.5"
         >
           <CheckCircle2 className="w-4 h-4" />
@@ -509,7 +508,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
 
 /**
  * Receiving material for a PO that has no challan: the Site Engineer enters what arrived against what is still
- * outstanding on each line, with the same photos as a challan receipt. A part delivery leaves the rest on the PO.
+ * outstanding on each line, with the same documents as a challan receipt. A part delivery leaves the rest on the PO.
  */
 function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDone: () => void; onCancel: () => void }) {
   const { currentUser } = useAuth();
@@ -519,19 +518,19 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     Object.fromEntries(lines.map((line) => [line.lineId, String(line.toReceive)]))
   );
   const [vehicle, setVehicle] = useState('');
-  const photos = useReceiptPhotos(po.site_name);
+  const docs = useReceiptDocuments(po.site_name);
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  const handleReceive = () => {
+  const handleReceive = async () => {
     setErrorMsg('');
     if (vehicle.trim() && !validateIndianVehicleNumber(vehicle)) {
       setErrorMsg('Enter a valid vehicle number (like CG-04-JB-8821), or leave it empty.');
       return;
     }
-    const proofProblem = photos.problem();
+    const proofProblem = docs.problem();
     if (proofProblem) {
       setShowPhotoErrors(true);
       setErrorMsg(proofProblem);
@@ -539,11 +538,11 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     }
     setIsSaving(true);
     try {
+      const proofFields = await docs.proofInput();
       dbStore.receivePODirect(po.id, {
         lines: lines.map((line) => ({ line_id: line.lineId, qty_received: Number(qtyByLine[line.lineId]) })),
-        attachments: photos.attachments,
-        attachment_timestamps: photos.timestamps,
-        ...photos.proofInput(),
+        attachments: {},
+        ...proofFields,
         remarks: remarks.trim() || undefined,
         vehicleNumber: vehicle.trim() || undefined,
         receivedById: currentUser.id,
@@ -579,10 +578,10 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         </button>
       </div>
 
-      {(errorMsg || photos.photoError) && (
+      {(errorMsg || docs.photoError) && (
         <div role="alert" className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{errorMsg || photos.photoError}</span>
+          <span>{errorMsg || docs.photoError}</span>
         </div>
       )}
 
@@ -653,7 +652,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         />
       </div>
 
-      <ReceiptProofSection photos={photos} showErrors={showPhotoErrors} idPrefix={`direct-${po.id}`} />
+      <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`direct-${po.id}`} />
 
       <div>
         <label htmlFor={`direct-remarks-${po.id}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -676,7 +675,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         <button
           type="button"
           onClick={handleReceive}
-          disabled={isSaving}
+          disabled={isSaving || docs.busy !== ''}
           className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 shadow-md active:scale-95 flex items-center gap-1.5"
         >
           <CheckCircle2 className="w-4 h-4" />

@@ -386,6 +386,8 @@ try {
     if (nodeId) await site.s('DOM.setFileInputFiles', { nodeId, files: [photo] });
     for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.ev('document.body.innerText'))) break; }
   }
+  await site.ev(`document.querySelector('[data-testid="receipt-documents"]')?.scrollIntoView({ block: 'center' })`);
+  await site.shot('9d-site-receipt-pdf');
   await site.click('Mark as received');
   await sleep(3500);
   await site.shot('10-site-received-direct');
@@ -395,6 +397,13 @@ try {
   check('the receipt reaches the database: GRN without a challan, PO Received, payment task raised',
     grns.length === 1 && !grns[0].payload.challan_id && poAfter?.status === 'Received' && pay?.payload.status === 'Pending',
     `${grns.map((g) => g.payload.id)} | PO ${poAfter?.status} | ${pay?.payload.id} ${pay?.payload.status} | ${await site.alert()}`);
+  // The three photos go up as one PDF of three pages (kept inline when the test has no storage bucket)
+  const docFile = grns[0]?.payload.documents_file ?? '';
+  const pdfText = docFile.startsWith('data:application/pdf;base64,') ? Buffer.from(docFile.split(',')[1], 'base64').toString('latin1') : '';
+  const pdfPages = (pdfText.match(/\/Type \/Page\b/g) ?? []).length;
+  check('the receipt\'s photos are joined on the phone into one PDF, a page each',
+    grns[0]?.payload.receipt_proof === 'one_file' && (pdfText ? pdfText.startsWith('%PDF') && pdfPages === 3 : /^\/api\/files\//.test(docFile)),
+    `${grns[0]?.payload.receipt_proof} ${docFile.slice(0, 40)} pages=${pdfPages}`);
   check('the payment raised on the engineer\'s phone is numbered after another site\'s it cannot see', /^PAY-2026-0151-/.test(pay?.payload.id ?? ''), pay?.payload.id);
 
   // The Purchase Head opens the app: the bell has "Upload invoice", which opens the upload for that PO
@@ -552,6 +561,7 @@ try {
   check('the Director opens a purchase and sees its whole trail, with who did each step',
     rowOpened && ['Requirement raised', 'PO raised', 'Received at site', 'without a challan', 'Vendor invoice uploaded', 'Paid in full'].every((t) => trailText.includes(t)),
     trailText.replace(/\s+/g, ' ').slice(0, 400));
+
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

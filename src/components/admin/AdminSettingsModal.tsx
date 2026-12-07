@@ -91,8 +91,8 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       setErrorMsg('');
       setSaveMsg(
         !photosRequired
-          ? 'Receipts now need the site slip, bill and vehicle photos.'
-          : 'GRN photos are now optional.'
+          ? 'Receipts now need the PDF of their documents, or a reason for having none.'
+          : 'The GRN document is now optional.'
       );
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
@@ -629,17 +629,17 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
           </div>
         )}
 
-        {/* GRN photos: required or optional when goods are received (Director only) */}
+        {/* The GRN document (one PDF): required or optional when goods are received (Director only) */}
         {currentUser.role === 'director' && (
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
             <div className="space-y-1">
               <span id="grn-photos-required-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
-                GRN photos required
+                GRN document required
               </span>
               <p id="grn-photos-required-help" className="text-xs text-slate-500 dark:text-slate-400">
                 {photosRequired
-                  ? 'On: goods can be received only with the site slip, vendor bill and vehicle photos, one file of them all, or a reason for having none.'
-                  : 'Off: the site slip, vendor bill and vehicle photos are optional when goods are received.'}{' '}
+                  ? 'On: goods can be received only with one PDF of the challan or bill, the vehicle and any slip, or a reason for having none.'
+                  : 'Off: the PDF is optional when goods are received.'}{' '}
                 Applies to everyone who receives goods.
               </p>
             </div>

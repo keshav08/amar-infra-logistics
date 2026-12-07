@@ -291,7 +291,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                           <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded-full text-xs font-bold capitalize border ${discrepancyClass}`}>
                             {grn.discrepancy_flag}
                           </span>
-                          {grn.receipt_proof === 'none' && <span className="block mt-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">No photo</span>}
+                          {grn.receipt_proof === 'none' && <span className="block mt-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">No document</span>}
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           {validationStatus === 'Validated' ? (
@@ -377,7 +377,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                                 ) : grn.documents_file ? (
                                   <a href={grn.documents_file} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold inline-flex items-center gap-1.5">
                                     <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
-                                    <span>View documents (one file)</span>
+                                    <span>View documents (PDF)</span>
                                   </a>
                                 ) : hasAttachments ? (
                                   <button onClick={() => setViewingAttachments(grn)} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold flex items-center gap-1.5 transition-all active:scale-95">
@@ -385,7 +385,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                                     <span>View Photos ({Object.values(grn.attachments).filter(Boolean).length})</span>
                                   </button>
                                 ) : (
-                                  <span className="text-slate-400 italic">No photos attached</span>
+                                  <span className="text-slate-400 italic">No documents attached</span>
                                 )}
                               </div>
 

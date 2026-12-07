@@ -2734,7 +2734,7 @@ class DatabaseStore {
     return grns;
   }
 
-  /** A receipt saved with one file, or with no photo, is recorded in the audit log with who did it and why. */
+  /** A receipt saved with no document is recorded in the audit log with who did it and why. */
   private logReceiptProof(
     entityId: string,
     what: string,
@@ -2743,18 +2743,16 @@ class DatabaseStore {
     actorName: string,
     actorRole: UserRole
   ): void {
-    if (proof.receipt_proof === 'photos') return;
+    // One PDF of the documents is the usual way now; only a receipt with none is recorded as an exception
+    if (proof.receipt_proof !== 'none') return;
     this.logAudit({
       entity_type: 'grn',
       entity_id: entityId,
-      action: proof.receipt_proof === 'none' ? 'RECEIVED_WITHOUT_PHOTO' : 'RECEIVED_WITH_ONE_FILE',
+      action: 'RECEIVED_WITHOUT_PHOTO',
       actor_id: actorId,
       actor_name: actorName,
       actor_role: actorRole,
-      comment:
-        proof.receipt_proof === 'none'
-          ? `${actorName} received ${what} without photos. Reason: ${proof.no_photo_reason}`
-          : `${actorName} received ${what} with one photo or PDF of the documents in place of the separate photos.`,
+      comment: `${actorName} received ${what} without documents. Reason: ${proof.no_photo_reason}`,
     });
   }
 
@@ -2817,7 +2815,7 @@ class DatabaseStore {
         type: 'INVOICE_LOGGED',
         title: `Approve payment: ${invoice.po_number}`,
         message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. Check it against the GRN and approve the payment.${
-          payment?.receipt_without_photo ? ` The goods were received without photos: ${payment.receipt_without_photo}.` : ''
+          payment?.receipt_without_photo ? ` The goods were received without documents: ${payment.receipt_without_photo}.` : ''
         }`,
         data: subject,
         targetRoles: ['director'],

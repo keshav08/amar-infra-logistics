@@ -12,7 +12,7 @@ export function isRequiredGrnPhoto(slot: keyof GRNAttachments): boolean {
   return (REQUIRED_GRN_PHOTO_SLOTS as readonly (keyof GRNAttachments)[]).includes(slot);
 }
 
-/** Whether the Director's setting requires the separate GRN photos: on unless turned off. */
+/** Whether the Director's setting requires the receipt documents (the PDF, or a reason for none): on unless turned off. */
 export function grnPhotosRequired(settings: Pick<AppSettings, 'grn_photos_required'>): boolean {
   return settings.grn_photos_required !== false;
 }
@@ -33,18 +33,20 @@ export interface ReceiptProofInput {
 }
 
 /**
- * What stops a receipt being saved for want of its paperwork, or null. The separate photos need the required three;
- * one file needs that file; no photo needs a reason. With the Director's setting off, the separate photos are optional.
+ * What stops a receipt being saved for want of its paperwork, or null. One file (the PDF of the documents, as the
+ * app asks for now) needs that file; no document needs a reason; the separate photos, which older versions of the
+ * app send, need the required three. With the Director's setting off, the file or the photos are optional.
  */
 export function receiptProofProblem(input: ReceiptProofInput): string | null {
   const proof = input.proof ?? 'photos';
   if (proof === 'one_file') {
-    return input.documentsFile ? null : 'Attach one photo or PDF of the documents, or choose another option.';
+    if (input.documentsFile || input.photosRequired === false) return null;
+    return 'Add the documents as one PDF (or photos), or choose "No document available".';
   }
   if (proof === 'none') {
     return (input.noPhotoReason ?? '').trim().length >= MIN_NO_PHOTO_REASON_LENGTH
       ? null
-      : 'Say why there is no photo (a few words) before receiving without one.';
+      : 'Say why there is no document (a few words) before receiving without one.';
   }
   if (input.photosRequired === false) return null;
   const missing = missingRequiredGrnPhotos(input.attachments);

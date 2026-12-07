@@ -188,7 +188,7 @@ export interface AttachmentTimestamps {
 
 /**
  * How a receipt's paperwork was recorded: the separate photos (site slip, bill, vehicle front and the optional ones),
- * one photo or PDF of all the documents, or no photo at all, with the reason.
+ * one file of all the documents (a PDF, as the app asks for now), or none at all, with the reason.
  */
 export type ReceiptProof = 'photos' | 'one_file' | 'none';
 
@@ -598,8 +598,8 @@ export interface AppSettings {
   /** On: a requirement may be dated any day up to today. Off: only from the 1st of the current month. */
   allow_past_requirement_dates: boolean;
   /**
-   * On (or unset, as on records saved before it existed): a receipt with the separate photos needs the site slip,
-   * the vendor bill and the vehicle front. Off: those photos are optional.
+   * On (or unset, as on records saved before it existed): a receipt needs the PDF of its documents, or a reason for
+   * having none. Off: the PDF is optional. (Named for the separate photos it first controlled.)
    */
   grn_photos_required?: boolean;
   updated_by?: string;
