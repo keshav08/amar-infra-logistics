@@ -1,4 +1,4 @@
-import type { GRNAttachments } from '@/types';
+import type { GRNAttachments, ReceiptProof } from '@/types';
 
 /** Photo proofs a GRN cannot be saved without: the site slip, the vendor bill and the vehicle front. */
 export const REQUIRED_GRN_PHOTO_SLOTS = ['site_slip', 'bill', 'vehicle_photo_front'] as const satisfies readonly (keyof GRNAttachments)[];
@@ -10,4 +10,47 @@ export function missingRequiredGrnPhotos(attachments: GRNAttachments): (keyof GR
 
 export function isRequiredGrnPhoto(slot: keyof GRNAttachments): boolean {
   return (REQUIRED_GRN_PHOTO_SLOTS as readonly (keyof GRNAttachments)[]).includes(slot);
+}
+
+/** A reason shorter than this says nothing ("na", "-"). */
+export const MIN_NO_PHOTO_REASON_LENGTH = 5;
+
+export interface ReceiptProofInput {
+  /** Defaults to the separate photos. */
+  proof?: ReceiptProof;
+  attachments: GRNAttachments;
+  /** With 'one_file': the photo or PDF of all the documents. */
+  documentsFile?: string;
+  /** With 'none': why there is no photo. */
+  noPhotoReason?: string;
+}
+
+/**
+ * What stops a receipt being saved for want of its paperwork, or null. The separate photos need the required three;
+ * one file needs that file; no photo needs a reason. A receipt is always needed before payment, whichever is used.
+ */
+export function receiptProofProblem(input: ReceiptProofInput): string | null {
+  const proof = input.proof ?? 'photos';
+  if (proof === 'one_file') {
+    return input.documentsFile ? null : 'Attach one photo or PDF of the documents, or choose another option.';
+  }
+  if (proof === 'none') {
+    return (input.noPhotoReason ?? '').trim().length >= MIN_NO_PHOTO_REASON_LENGTH
+      ? null
+      : 'Say why there is no photo (a few words) before receiving without one.';
+  }
+  const missing = missingRequiredGrnPhotos(input.attachments);
+  return missing.length > 0 ? `Upload the required photos before receiving: ${missing.join(', ')}.` : null;
+}
+
+/** The fields a receipt stores about its paperwork: only those of the option chosen. */
+export function receiptProofFields(input: ReceiptProofInput): {
+  receipt_proof: ReceiptProof;
+  documents_file?: string;
+  no_photo_reason?: string;
+} {
+  const proof = input.proof ?? 'photos';
+  if (proof === 'one_file') return { receipt_proof: proof, documents_file: input.documentsFile };
+  if (proof === 'none') return { receipt_proof: proof, no_photo_reason: input.noPhotoReason?.trim() };
+  return { receipt_proof: proof };
 }

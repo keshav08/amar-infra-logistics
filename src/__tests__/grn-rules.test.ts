@@ -40,3 +40,26 @@ describe('isRequiredGrnPhoto', () => {
     expect(isRequiredGrnPhoto('receipt_register')).toBe(false);
   });
 });
+
+import { receiptProofFields, receiptProofProblem } from '@/lib/grn-rules';
+
+describe('receiptProofProblem', () => {
+  const photo = 'data:image/jpeg;base64,AAA';
+  it('the separate photos (the default) need the three required ones', () => {
+    expect(receiptProofProblem({ attachments: {} })).toMatch(/site_slip, bill, vehicle_photo_front/);
+    expect(receiptProofProblem({ attachments: { site_slip: photo, bill: photo, vehicle_photo_front: photo } })).toBeNull();
+  });
+  it('one file needs that file, and no photos', () => {
+    expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toMatch(/one photo or PDF/);
+    expect(receiptProofProblem({ proof: 'one_file', attachments: {}, documentsFile: '/api/files/x.pdf' })).toBeNull();
+  });
+  it('no photo needs a reason of a few words', () => {
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: '  ' })).toMatch(/why/);
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: 'Driver had no bill copy' })).toBeNull();
+  });
+  it('keeps only the fields of the option chosen', () => {
+    expect(receiptProofFields({ proof: 'none', attachments: {}, documentsFile: 'x', noPhotoReason: ' Late night ' })).toEqual({ receipt_proof: 'none', no_photo_reason: 'Late night' });
+    expect(receiptProofFields({ proof: 'one_file', attachments: {}, documentsFile: 'x', noPhotoReason: 'y' })).toEqual({ receipt_proof: 'one_file', documents_file: 'x' });
+    expect(receiptProofFields({ attachments: {} })).toEqual({ receipt_proof: 'photos' });
+  });
+});

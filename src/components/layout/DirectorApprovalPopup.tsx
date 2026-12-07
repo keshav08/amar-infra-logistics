@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
+import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
 
 interface DirectorApprovalPopupProps {
   item: SiteRequirement | PaymentRecord | null;
@@ -412,6 +413,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <span className="font-semibold text-emerald-400">0% Variance (Exact)</span>
                   </div>
                 </div>
+                {pay.receipt_without_photo && <NoPhotoTag reason={pay.receipt_without_photo} />}
               </div>
             )}
 

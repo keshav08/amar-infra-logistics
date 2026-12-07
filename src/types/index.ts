@@ -186,6 +186,12 @@ export interface AttachmentTimestamps {
   receipt_register?: string;
 }
 
+/**
+ * How a receipt's paperwork was recorded: the separate photos (site slip, bill, vehicle front and the optional ones),
+ * one photo or PDF of all the documents, or no photo at all, with the reason.
+ */
+export type ReceiptProof = 'photos' | 'one_file' | 'none';
+
 export interface GoodsReceiptNote {
   id: string;
   po_id: string;
@@ -210,6 +216,12 @@ export interface GoodsReceiptNote {
   kata_weight_net?: number;
   attachments: GRNAttachments;
   attachment_timestamps: AttachmentTimestamps;
+  /** How the paperwork was recorded; unset on older receipts, which all had the separate photos. */
+  receipt_proof?: ReceiptProof;
+  /** With 'one_file': one photo or PDF of all the documents, in place of the separate photos. */
+  documents_file?: string;
+  /** With 'none': why there is no photo, as the receiver wrote it. */
+  no_photo_reason?: string;
   remarks?: string;
   received_by_name: string;
   received_by_id: string;
@@ -272,6 +284,8 @@ export interface PaymentRecord {
   bill_number: string;
   bill_amount: number;
   bill_photo_url?: string;
+  /** The receipt had no photo: the receiver's reason, shown to the Director before approving. */
+  receipt_without_photo?: string;
   three_way_match: ThreeWayMatchResult;
   status: PaymentStatus;
   approval_requested_at?: string;

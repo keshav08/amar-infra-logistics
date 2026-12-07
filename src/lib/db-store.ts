@@ -16,6 +16,7 @@ import {
   UserRole,
   Challan,
   GRNAttachments,
+  ReceiptProof,
   AttachmentTimestamps,
   GRNDiscrepancy,
   Invoice,
@@ -70,7 +71,7 @@ import {
   type DeliveryMatrixLine,
   type PONetPosition,
 } from './finance';
-import { missingRequiredGrnPhotos } from './grn-rules';
+import { receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
@@ -2222,6 +2223,10 @@ class DatabaseStore {
       lines: { line_id: string; qty_received: number }[];
       attachments: GRNAttachments;
       attachment_timestamps?: AttachmentTimestamps;
+      /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
+      proof?: ReceiptProof;
+      documentsFile?: string;
+      noPhotoReason?: string;
       remarks?: string;
       receivedById: string;
       receivedByName: string;
@@ -2235,10 +2240,9 @@ class DatabaseStore {
 
     this.assertCanReceiveAtSite(challan, input.receivedById);
 
-    const missingPhotos = missingRequiredGrnPhotos(input.attachments);
-    if (missingPhotos.length > 0) {
-      throw new Error(`Upload the required photos before receiving: ${missingPhotos.join(', ')}.`);
-    }
+    const proofProblem = receiptProofProblem(input);
+    if (proofProblem) throw new Error(proofProblem);
+    const proof = receiptProofFields(input);
 
     const receivedByLine = new Map<string, number>();
     for (const line of challan.lines) {
@@ -2290,8 +2294,10 @@ class DatabaseStore {
               flag === 'exact'
                 ? `Received in full against challan ${challan.challan_number}.`
                 : `${flag === 'short' ? 'Short' : 'Excess'} against challan ${challan.challan_number}: sent ${line.qty_sent_site}, received ${qtyReceived}.`,
-            attachments: input.attachments,
-            attachment_timestamps: input.attachment_timestamps ?? {},
+            // Only the paperwork of the option chosen is kept
+            attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
+            attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
+            ...proof,
             remarks: input.remarks,
             received_by_name: input.receivedByName,
             received_by_id: input.receivedById,
@@ -2324,6 +2330,7 @@ class DatabaseStore {
         hasDiscrepancy ? ' with a quantity discrepancy' : ' in full'
       }.`,
     });
+    this.logReceiptProof(challan.id, `challan ${challan.challan_number}`, proof, input.receivedById, input.receivedByName, actorRole);
 
     // Tell the Purchase Head responsible for the material and their associates that the goods have arrived.
     const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
@@ -2384,6 +2391,10 @@ class DatabaseStore {
       lines: { line_id: string; qty_received: number }[];
       attachments: GRNAttachments;
       attachment_timestamps?: AttachmentTimestamps;
+      /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
+      proof?: ReceiptProof;
+      documentsFile?: string;
+      noPhotoReason?: string;
       remarks?: string;
       vehicleNumber?: string;
       receivedById: string;
@@ -2400,10 +2411,9 @@ class DatabaseStore {
     }
     this.assertCanReceiveAt(po.site_id, po.site_name, input.receivedById);
 
-    const missingPhotos = missingRequiredGrnPhotos(input.attachments);
-    if (missingPhotos.length > 0) {
-      throw new Error(`Upload the required photos before receiving: ${missingPhotos.join(', ')}.`);
-    }
+    const proofProblem = receiptProofProblem(input);
+    if (proofProblem) throw new Error(proofProblem);
+    const proof = receiptProofFields(input);
 
     const lines = this.getDirectReceiptLines(po.id);
     const entered = new Map<string, number>();
@@ -2448,8 +2458,10 @@ class DatabaseStore {
                 : flag === 'short'
                   ? `Part delivery: ${line.toReceive - qtyReceived} ${line.unit} still to come.`
                   : `Excess: ${difference} ${line.unit} more than was outstanding.`,
-            attachments: input.attachments,
-            attachment_timestamps: input.attachment_timestamps ?? {},
+            // Only the paperwork of the option chosen is kept
+            attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
+            attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
+            ...proof,
             remarks: input.remarks,
             received_by_name: input.receivedByName,
             received_by_id: input.receivedById,
@@ -2472,11 +2484,36 @@ class DatabaseStore {
       actor_role: actorRole,
       comment: `Material for ${po.po_number} received at ${po.site_name} without a challan (${grns.length} line(s)).`,
     });
+    this.logReceiptProof(po.id, po.po_number, proof, input.receivedById, input.receivedByName, actorRole);
 
     this.notifyInvoiceDue(po, `${grns.map((g) => `${g.qty_received} ${g.unit} ${g.item_name}`).join(', ')} received at ${po.site_name} by ${input.receivedByName}.`, this.purchaseHeadForPO(po));
 
     this.notify();
     return grns;
+  }
+
+  /** A receipt saved with one file, or with no photo, is recorded in the audit log with who did it and why. */
+  private logReceiptProof(
+    entityId: string,
+    what: string,
+    proof: ReturnType<typeof receiptProofFields>,
+    actorId: string,
+    actorName: string,
+    actorRole: UserRole
+  ): void {
+    if (proof.receipt_proof === 'photos') return;
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: entityId,
+      action: proof.receipt_proof === 'none' ? 'RECEIVED_WITHOUT_PHOTO' : 'RECEIVED_WITH_ONE_FILE',
+      actor_id: actorId,
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment:
+        proof.receipt_proof === 'none'
+          ? `${actorName} received ${what} without photos. Reason: ${proof.no_photo_reason}`
+          : `${actorName} received ${what} with one photo or PDF of the documents in place of the separate photos.`,
+    });
   }
 
   // --- Invoices ---
@@ -2537,7 +2574,9 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'INVOICE_LOGGED',
         title: `Approve payment: ${invoice.po_number}`,
-        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. Check it against the GRN and approve the payment.`,
+        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. Check it against the GRN and approve the payment.${
+          payment?.receipt_without_photo ? ` The goods were received without photos: ${payment.receipt_without_photo}.` : ''
+        }`,
         data: subject,
         targetRoles: ['director'],
       });

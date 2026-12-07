@@ -36,6 +36,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -778,6 +779,7 @@ export function PaymentTaskQueue({
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0 font-bold text-slate-900 dark:text-slate-100">
                           <span className="block max-md:truncate">{p.vendor_name}</span>
+                          {p.receipt_without_photo && <NoPhotoTag reason={p.receipt_without_photo} className="mt-0.5 font-normal" />}
                           <span className="block text-xs text-slate-500 dark:text-slate-400 font-normal max-md:truncate">
                             {p.site_name}
                             {(() => {

@@ -7,7 +7,8 @@ export interface ReceiptPaymentInput {
   grn: Pick<
     GoodsReceiptNote,
     'id' | 'item_name' | 'qty_received' | 'site_id' | 'site_name' | 'vehicle_number' | 'attachments' | 'balance_remaining'
-  >;
+  > &
+    Partial<Pick<GoodsReceiptNote, 'receipt_proof' | 'documents_file' | 'no_photo_reason'>>;
   /** Payments already raised on this PO (not including this one). */
   paymentsOfPO: PaymentRecord[];
   /** Invoices on this PO, newest first as stored. */
@@ -67,7 +68,9 @@ export function buildReceiptPayment({ id, po, grn, paymentsOfPO, invoicesOfPO, r
     grn_quantity_verified: grn.qty_received,
     bill_number: invoice?.invoice_number ?? '', // filled in when the vendor's invoice is uploaded
     bill_amount: invoice?.amount ?? 0,
-    bill_photo_url: grn.attachments.bill,
+    // The vendor bill photo, or the one file that holds all the documents
+    bill_photo_url: grn.attachments.bill ?? grn.documents_file,
+    ...(grn.receipt_proof === 'none' ? { receipt_without_photo: grn.no_photo_reason || 'No reason given' } : {}),
     three_way_match: match,
     status: 'Pending',
     approval_requested_at: now,

@@ -950,3 +950,68 @@ describe('notices for a site reach only the people at that site', () => {
     expect(s.notes.some((n) => shouldDeliverNotification(n, cast.engA))).toBe(true);
   });
 });
+
+describe('receiving without the separate photos: one file, or none with a reason', () => {
+  const receiveWith = (challanId: string, proof: Record<string, unknown>) =>
+    dbStore.receiveChallan(challanId, {
+      lines: dbStore.getChallanById(challanId)!.lines.map((l) => ({ line_id: l.id, qty_received: l.qty_sent_site })),
+      attachments: {},
+      ...proof,
+      receivedById: cast.engA.id,
+      receivedByName: cast.engA.name,
+    });
+  const audit = (action: string) => dbStore.getAuditLogs().filter((a) => a.action === action);
+
+  it('one photo or PDF of the documents stands in for the photos, and is kept on the receipt and its payment', () => {
+    const po = raisePO('Issued');
+    const challan = dispatch(po);
+    const file = '/api/files/grn-evidence/2026-12/documents.pdf';
+    const { grns } = receiveWith(challan.id, { proof: 'one_file', documentsFile: file });
+    expect(grns[0]).toMatchObject({ receipt_proof: 'one_file', documents_file: file, attachments: {} });
+    expect(dbStore.getPayments().find((p) => p.po_id === po.id)!.bill_photo_url).toBe(file);
+    expect(audit('RECEIVED_WITH_ONE_FILE').map((a) => a.actor_name)).toEqual([cast.engA.name]);
+  });
+
+  it('cannot be saved with neither the photos, the one file, nor a reason', () => {
+    const challan = dispatch(raisePO('Issued'));
+    expect(() => receiveWith(challan.id, {})).toThrow(/required photos/);
+    expect(() => receiveWith(challan.id, { proof: 'one_file' })).toThrow(/one photo or PDF/);
+    expect(() => receiveWith(challan.id, { proof: 'none' })).toThrow(/why there is no photo/);
+    expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: ' na ' })).toThrow(/why there is no photo/);
+    expect(dbStore.getChallanById(challan.id)!.status).toBe('Dispatched');
+  });
+
+  it('no photo: the reason is recorded in the audit log, kept on the payment, and put to the Director with the invoice', () => {
+    const po = raisePO('Issued');
+    const challan = dispatch(po);
+    const { grns } = receiveWith(challan.id, { proof: 'none', noPhotoReason: 'Driver had no bill copy' });
+    expect(grns[0]).toMatchObject({ receipt_proof: 'none', no_photo_reason: 'Driver had no bill copy', attachments: {} });
+    const [logged] = audit('RECEIVED_WITHOUT_PHOTO');
+    expect(logged.actor_name).toBe(cast.engA.name);
+    expect(logged.comment).toContain('Driver had no bill copy');
+    const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    expect(payment.receipt_without_photo).toBe('Driver had no bill copy');
+    const told = sent(() => invoice(po, 'JSPL/NP', 708000));
+    expect(told.notes.find((n) => n.title.startsWith('Approve payment'))!.message).toContain('without photos: Driver had no bill copy');
+  });
+
+  it('a PO without a challan can be received without photos too', () => {
+    const po = raisePO('Issued', false);
+    const grns = dbStore.receivePODirect(po.id, {
+      lines: [{ line_id: 'steel', qty_received: 10 }],
+      attachments: {},
+      proof: 'none',
+      noPhotoReason: 'Camera not working at site',
+      receivedById: cast.engA.id,
+      receivedByName: cast.engA.name,
+    });
+    expect(grns[0].no_photo_reason).toBe('Camera not working at site');
+    expect(audit('RECEIVED_WITHOUT_PHOTO')).toHaveLength(1);
+  });
+
+  it('payment still needs the receipt: an invoice alone raises no payment task', () => {
+    const po = raisePO('Issued');
+    invoice(po, 'JSPL/ONLY', 708000);
+    expect(dbStore.getPayments().filter((p) => p.po_id === po.id)).toEqual([]);
+  });
+});
