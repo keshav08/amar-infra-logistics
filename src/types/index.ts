@@ -597,6 +597,11 @@ export interface AppSettings {
   id: string;
   /** On: a requirement may be dated any day up to today. Off: only from the 1st of the current month. */
   allow_past_requirement_dates: boolean;
+  /**
+   * On (or unset, as on records saved before it existed): a receipt with the separate photos needs the site slip,
+   * the vendor bill and the vehicle front. Off: those photos are optional.
+   */
+  grn_photos_required?: boolean;
   updated_by?: string;
   updated_at: string;
 }

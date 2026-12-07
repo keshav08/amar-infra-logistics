@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { grnPhotosRequired } from '@/lib/grn-rules';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
@@ -76,6 +77,22 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
         !allowPastDates
           ? 'Requirements can now be dated any day up to today.'
           : 'Requirements can now be dated only from the 1st of this month.'
+      );
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
+  const photosRequired = grnPhotosRequired(pastDatesSetting);
+  const togglePhotosRequired = () => {
+    try {
+      dbStore.setGrnPhotosRequired(!photosRequired, currentUser);
+      setErrorMsg('');
+      setSaveMsg(
+        !photosRequired
+          ? 'Receipts now need the site slip, bill and vehicle photos.'
+          : 'GRN photos are now optional.'
       );
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
@@ -589,7 +606,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               </p>
               {pastDatesSetting.updated_by && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Last changed by {pastDatesSetting.updated_by}, {formatDate(pastDatesSetting.updated_at)}
+                  Settings last changed by {pastDatesSetting.updated_by}, {formatDate(pastDatesSetting.updated_at)}
                 </p>
               )}
             </div>
@@ -607,6 +624,40 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <span
                 aria-hidden="true"
                 className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${allowPastDates ? 'translate-x-5' : ''}`}
+              />
+            </button>
+          </div>
+        )}
+
+        {/* GRN photos: required or optional when goods are received (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <span id="grn-photos-required-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                GRN photos required
+              </span>
+              <p id="grn-photos-required-help" className="text-xs text-slate-500 dark:text-slate-400">
+                {photosRequired
+                  ? 'On: goods can be received only with the site slip, vendor bill and vehicle photos, one file of them all, or a reason for having none.'
+                  : 'Off: the site slip, vendor bill and vehicle photos are optional when goods are received.'}{' '}
+                Applies to everyone who receives goods.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={photosRequired}
+              aria-labelledby="grn-photos-required-label"
+              aria-describedby="grn-photos-required-help"
+              data-testid="grn-photos-required"
+              onClick={togglePhotosRequired}
+              className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                photosRequired ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${photosRequired ? 'translate-x-5' : ''}`}
               />
             </button>
           </div>

@@ -7,6 +7,7 @@ export const APP_SETTINGS_ID = 'app-settings';
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   id: APP_SETTINGS_ID,
   allow_past_requirement_dates: false,
+  grn_photos_required: true,
   updated_at: '1970-01-01T00:00:00.000Z',
 };
 

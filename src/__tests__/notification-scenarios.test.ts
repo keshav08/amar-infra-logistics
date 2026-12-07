@@ -1009,6 +1009,30 @@ describe('receiving without the separate photos: one file, or none with a reason
     expect(audit('RECEIVED_WITHOUT_PHOTO')).toHaveLength(1);
   });
 
+  it("the Director's switch makes the separate photos optional, for challans and POs without one", () => {
+    expect(dbStore.getAppSettings().grn_photos_required).toBe(true);
+    for (const someone of [cast.engA, cast.yogesh]) {
+      expect(() => dbStore.setGrnPhotosRequired(false, someone)).toThrow(/Only the Director/);
+    }
+    dbStore.setGrnPhotosRequired(false, cast.director);
+
+    const po = raisePO('Issued');
+    const { grns } = receiveWith(dispatch(po).id, {});
+    expect(grns[0]).toMatchObject({ receipt_proof: 'photos', attachments: {} });
+    expect(dbStore.getPayments().find((p) => p.po_id === po.id)!.receipt_without_photo).toBeUndefined();
+    const direct = dbStore.receivePODirect(raisePO('Issued', false).id, {
+      lines: [{ line_id: 'steel', qty_received: 10 }],
+      attachments: {},
+      receivedById: cast.engA.id,
+      receivedByName: cast.engA.name,
+    });
+    expect(direct).toHaveLength(1);
+
+    // Turned on again, the photos are needed again
+    dbStore.setGrnPhotosRequired(true, cast.director);
+    expect(() => receiveWith(dispatch(raisePO('Issued')).id, {})).toThrow(/required photos/);
+  });
+
   it('payment still needs the receipt: an invoice alone raises no payment task', () => {
     const po = raisePO('Issued');
     invoice(po, 'JSPL/ONLY', 708000);

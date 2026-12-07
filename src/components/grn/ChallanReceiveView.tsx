@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
-import { isRequiredGrnPhoto, missingRequiredGrnPhotos, receiptProofProblem } from '@/lib/grn-rules';
+import { grnPhotosRequired, isRequiredGrnPhoto, missingRequiredGrnPhotos, receiptProofProblem } from '@/lib/grn-rules';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
@@ -47,6 +47,8 @@ interface ReceivePanelProps {
 /** The receipt photos (site slip, bill, vehicle, ...): state and upload handling shared by both kinds of receipt. */
 function useReceiptPhotos(siteName: string) {
   const { t } = useLanguage();
+  // The Director's setting: off makes the separate photos optional
+  const photosRequired = grnPhotosRequired(dbStore.getAppSettings());
   const [attachments, setAttachments] = useState<GRNAttachments>({});
   const [timestamps, setTimestamps] = useState<AttachmentTimestamps>({});
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
@@ -110,12 +112,13 @@ function useReceiptPhotos(siteName: string) {
     }
   };
   /** What stops the receipt being saved for want of its paperwork, or null. */
-  const problem = () => receiptProofProblem({ proof, attachments, documentsFile: documents?.url, noPhotoReason });
+  const problem = () => receiptProofProblem({ proof, attachments, documentsFile: documents?.url, noPhotoReason, photosRequired });
   /** The paperwork to send with the receipt. */
   const proofInput = () => ({ proof, documentsFile: documents?.url, noPhotoReason });
   return {
     attachments,
     timestamps,
+    photosRequired,
     uploadingSlot,
     photoError,
     slotLabels,
@@ -146,7 +149,7 @@ function ReceiptProofSection({ photos, showErrors, idPrefix }: { photos: ReturnT
     <div className="space-y-2">
       <fieldset>
         <legend className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
-          Receipt documents <span className="text-amber-500">*</span>
+          Receipt documents {photos.photosRequired && <span className="text-amber-500">*</span>}
         </legend>
         <div className="flex flex-wrap gap-2" role="radiogroup">
           {PROOF_OPTIONS.map((option) => (
@@ -237,11 +240,12 @@ function ReceiptProofSection({ photos, showErrors, idPrefix }: { photos: ReturnT
 
 function ReceiptPhotoSlots({ photos, showErrors }: { photos: ReturnType<typeof useReceiptPhotos>; showErrors: boolean }) {
   const { t } = useLanguage();
-  const missingKeys = showErrors ? missingRequiredGrnPhotos(photos.attachments) : [];
+  const missingKeys = showErrors && photos.photosRequired ? missingRequiredGrnPhotos(photos.attachments) : [];
   return (
     <div className="space-y-2">
       <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-        {t('attachments')} <span className="text-amber-500">*</span>
+        {t('attachments')}{' '}
+        {photos.photosRequired ? <span className="text-amber-500">*</span> : <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>}
       </span>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
         {SLOT_KEYS.map((slot) => {
@@ -256,7 +260,7 @@ function ReceiptPhotoSlots({ photos, showErrors }: { photos: ReturnType<typeof u
             >
               <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                 <span className="leading-tight">
-                  {photos.slotLabels[slot]} {isRequiredGrnPhoto(slot) && <span className="text-amber-500">*</span>}
+                  {photos.slotLabels[slot]} {photos.photosRequired && isRequiredGrnPhoto(slot) && <span className="text-amber-500">*</span>}
                 </span>
                 {fileData && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
               </div>

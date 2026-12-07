@@ -41,13 +41,24 @@ describe('isRequiredGrnPhoto', () => {
   });
 });
 
-import { receiptProofFields, receiptProofProblem } from '@/lib/grn-rules';
+import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from '@/lib/grn-rules';
 
 describe('receiptProofProblem', () => {
   const photo = 'data:image/jpeg;base64,AAA';
   it('the separate photos (the default) need the three required ones', () => {
     expect(receiptProofProblem({ attachments: {} })).toMatch(/site_slip, bill, vehicle_photo_front/);
     expect(receiptProofProblem({ attachments: { site_slip: photo, bill: photo, vehicle_photo_front: photo } })).toBeNull();
+  });
+  it("with the Director's setting off, the separate photos are optional; one file and no photo keep their rules", () => {
+    expect(receiptProofProblem({ attachments: {}, photosRequired: false })).toBeNull();
+    expect(receiptProofProblem({ attachments: { bill: photo }, photosRequired: false })).toBeNull();
+    expect(receiptProofProblem({ proof: 'one_file', attachments: {}, photosRequired: false })).toMatch(/one photo or PDF/);
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, photosRequired: false })).toMatch(/why/);
+  });
+  it('the setting is on unless the Director turned it off, including on settings saved before it existed', () => {
+    expect(grnPhotosRequired({})).toBe(true);
+    expect(grnPhotosRequired({ grn_photos_required: true })).toBe(true);
+    expect(grnPhotosRequired({ grn_photos_required: false })).toBe(false);
   });
   it('one file needs that file, and no photos', () => {
     expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toMatch(/one photo or PDF/);

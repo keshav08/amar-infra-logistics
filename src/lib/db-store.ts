@@ -75,7 +75,7 @@ import {
   type DeliveryMatrixLine,
   type PONetPosition,
 } from './finance';
-import { receiptProofFields, receiptProofProblem } from './grn-rules';
+import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
@@ -1163,11 +1163,23 @@ class DatabaseStore {
 
   /** Lets requirements be dated before the current month, or not. The Director's switch, for every phone. */
   public setAllowPastRequirementDates(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ allow_past_requirement_dates: allow }, actor);
+  }
+
+  /** Makes the separate GRN photos required, or optional. The Director's switch, for every phone. */
+  public setGrnPhotosRequired(required: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ grn_photos_required: required }, actor);
+  }
+
+  private changeAppSettings(
+    change: Partial<Pick<AppSettings, 'allow_past_requirement_dates' | 'grn_photos_required'>>,
+    actor: Pick<UserProfile, 'name' | 'role'>
+  ): AppSettings {
     this.init();
     if (actor.role !== 'director') throw new Error('Only the Director changes this setting.');
     const updated: AppSettings = {
       ...this.getAppSettings(),
-      allow_past_requirement_dates: allow,
+      ...change,
       updated_by: actor.name,
       updated_at: new Date().toISOString(),
     };
@@ -2470,7 +2482,7 @@ class DatabaseStore {
 
     this.assertCanReceiveAtSite(challan, input.receivedById);
 
-    const proofProblem = receiptProofProblem(input);
+    const proofProblem = receiptProofProblem({ ...input, photosRequired: grnPhotosRequired(this.getAppSettings()) });
     if (proofProblem) throw new Error(proofProblem);
     const proof = receiptProofFields(input);
 
@@ -2641,7 +2653,7 @@ class DatabaseStore {
     }
     this.assertCanReceiveAt(po.site_id, po.site_name, input.receivedById);
 
-    const proofProblem = receiptProofProblem(input);
+    const proofProblem = receiptProofProblem({ ...input, photosRequired: grnPhotosRequired(this.getAppSettings()) });
     if (proofProblem) throw new Error(proofProblem);
     const proof = receiptProofFields(input);
 

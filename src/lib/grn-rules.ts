@@ -1,4 +1,4 @@
-import type { GRNAttachments, ReceiptProof } from '@/types';
+import type { AppSettings, GRNAttachments, ReceiptProof } from '@/types';
 
 /** Photo proofs a GRN cannot be saved without: the site slip, the vendor bill and the vehicle front. */
 export const REQUIRED_GRN_PHOTO_SLOTS = ['site_slip', 'bill', 'vehicle_photo_front'] as const satisfies readonly (keyof GRNAttachments)[];
@@ -12,6 +12,11 @@ export function isRequiredGrnPhoto(slot: keyof GRNAttachments): boolean {
   return (REQUIRED_GRN_PHOTO_SLOTS as readonly (keyof GRNAttachments)[]).includes(slot);
 }
 
+/** Whether the Director's setting requires the separate GRN photos: on unless turned off. */
+export function grnPhotosRequired(settings: Pick<AppSettings, 'grn_photos_required'>): boolean {
+  return settings.grn_photos_required !== false;
+}
+
 /** A reason shorter than this says nothing ("na", "-"). */
 export const MIN_NO_PHOTO_REASON_LENGTH = 5;
 
@@ -23,11 +28,13 @@ export interface ReceiptProofInput {
   documentsFile?: string;
   /** With 'none': why there is no photo. */
   noPhotoReason?: string;
+  /** The Director's setting: false makes the separate photos optional. Defaults to required. */
+  photosRequired?: boolean;
 }
 
 /**
  * What stops a receipt being saved for want of its paperwork, or null. The separate photos need the required three;
- * one file needs that file; no photo needs a reason. A receipt is always needed before payment, whichever is used.
+ * one file needs that file; no photo needs a reason. With the Director's setting off, the separate photos are optional.
  */
 export function receiptProofProblem(input: ReceiptProofInput): string | null {
   const proof = input.proof ?? 'photos';
@@ -39,6 +46,7 @@ export function receiptProofProblem(input: ReceiptProofInput): string | null {
       ? null
       : 'Say why there is no photo (a few words) before receiving without one.';
   }
+  if (input.photosRequired === false) return null;
   const missing = missingRequiredGrnPhotos(input.attachments);
   return missing.length > 0 ? `Upload the required photos before receiving: ${missing.join(', ')}.` : null;
 }
