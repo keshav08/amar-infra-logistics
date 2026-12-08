@@ -144,7 +144,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
     {isChangingPin && (
       <PinDialog mode="change" onClose={() => setIsChangingPin(false)} onDone={(message) => showToast(message, 'success')} />
     )}
-    <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md text-slate-900 dark:text-slate-100 transition-colors">
+    <header className="relative z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md text-slate-900 dark:text-slate-100 transition-colors">
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">

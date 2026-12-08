@@ -26,7 +26,9 @@ import {
   ImageOff,
   Maximize2,
   Mic,
+  Columns2,
 } from 'lucide-react';
+import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import confetti from 'canvas-confetti';
 import { requirementDateOf } from '@/lib/requirement-date';
 
@@ -60,6 +62,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
     sourceRequirement ? 'requirement' : approvedRequirements.length === 0 ? 'inhouse' : 'requirement'
   );
   const [inhouseCategory, setInhouseCategory] = useState<string>(inhouseCategories[0] ?? '');
+  // The requirement photo beside the form (on a phone, pinned above it), to type the PO while reading the slip
+  const [photoBeside, setPhotoBeside] = useState(false);
 
   // Active requirement selection state (only Purchase Head–approved requirements are eligible for PO)
   const [selectedReqId, setSelectedReqId] = useState<string>(
@@ -573,7 +577,51 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         )}
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      {(() => {
+        const photoUrl = poFlowMode === 'requirement' && activeRequirement ? requirementReference(activeRequirement)?.photoUrl : undefined;
+        const besideUrl = photoBeside && photoUrl ? photoUrl : undefined;
+        const enlarge = (url: string) =>
+          activeRequirement &&
+          openLightbox({
+            url,
+            title: `Requirement photo: ${activeRequirement.id}`,
+            subtitle: `${activeRequirement.item_category} at ${activeRequirement.site_name}, from ${activeRequirement.requested_by_name}`,
+            timestamp: activeRequirement.created_at,
+          });
+        return (
+      <div className={besideUrl ? 'lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start' : undefined}>
+        {besideUrl && activeRequirement && (
+          <aside
+            aria-label="Requirement photo beside the form"
+            className="sticky top-0 lg:top-4 z-30 -mx-4 sm:mx-0 mb-4 lg:mb-0 bg-slate-950 border-y sm:border border-slate-700 sm:rounded-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800">
+              <span className="text-xs font-bold text-slate-200 truncate">
+                {activeRequirement.id}: {activeRequirement.item_category}
+              </span>
+              <span className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => enlarge(besideUrl)}
+                  className="px-2 py-1 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Full screen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPhotoBeside(false)}
+                  className="px-2 py-1 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  Close
+                </button>
+              </span>
+            </div>
+            <ZoomPanImage key={besideUrl} src={besideUrl} alt={`Requirement slip for ${activeRequirement.id}`} className="h-[38vh] lg:h-[calc(100vh-12rem)]" />
+          </aside>
+        )}
+      <form onSubmit={handleSubmit} className="space-y-4 text-xs min-w-0">
         {errorMsg && (
           <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -581,18 +629,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           </div>
         )}
 
-        {poFlowMode === 'requirement' && activeRequirement && (
-          <RequirementPhotoPanel
-            requirement={activeRequirement}
-            onEnlarge={(url) =>
-              openLightbox({
-                url,
-                title: `Requirement photo: ${activeRequirement.id}`,
-                subtitle: `${activeRequirement.item_category} at ${activeRequirement.site_name}, from ${activeRequirement.requested_by_name}`,
-                timestamp: activeRequirement.created_at,
-              })
-            }
-          />
+        {poFlowMode === 'requirement' && activeRequirement && !besideUrl && (
+          <RequirementPhotoPanel requirement={activeRequirement} onEnlarge={enlarge} onShowBeside={() => setPhotoBeside(true)} />
         )}
 
         {/* STEP 1: PO FLOW MODE & SOURCE REQUIREMENT / IN-HOUSE STORE */}
@@ -1193,6 +1231,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           )}
         </button>
       </form>
+      </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1201,9 +1242,12 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 function RequirementPhotoPanel({
   requirement,
   onEnlarge,
+  onShowBeside,
 }: {
   requirement: SiteRequirement;
   onEnlarge: (url: string) => void;
+  /** Keeps the photo on screen beside the form (pinned above it on a phone), zoomable, while the PO is typed. */
+  onShowBeside: () => void;
 }) {
   const reference = requirementReference(requirement);
   if (!reference) return null;
@@ -1237,6 +1281,16 @@ function RequirementPhotoPanel({
           {requirement.id}: {requirement.item_category} at {requirement.site_name}, raised by {requirement.requested_by_name} on{' '}
           {formatDate(requirementDateOf(requirement))}
         </p>
+        {photoUrl && (
+          <button
+            type="button"
+            onClick={onShowBeside}
+            className="mt-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold hover:bg-amber-500/25"
+          >
+            <Columns2 className="w-4 h-4" aria-hidden="true" />
+            Keep photo beside the form
+          </button>
+        )}
         {!photoUrl && (
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400">
             <ImageOff className="w-3.5 h-3.5" aria-hidden="true" />

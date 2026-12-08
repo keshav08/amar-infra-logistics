@@ -306,6 +306,28 @@ try {
   const formOpened = await head.click('New PO'); // the phone's add button
   await sleep(1500);
   await head.shot('8-head-create-po');
+  // The requirement's photo can stay beside the form: pinned above it on a phone, zoomable, while the PO is typed
+  const besideOpened = await head.click('Keep photo beside the form'); await sleep(600);
+  await head.shot('8a-head-photo-beside-phone');
+  await head.ev(`window.scrollBy(0, 900); true`); await sleep(500);
+  const pinned = await head.ev(`(() => { const a = document.querySelector('aside[aria-label="Requirement photo beside the form"]'); if (!a) return null; const r = a.getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), scrolled: Math.round(window.scrollY) }; })()`);
+  await head.shot('8b-head-photo-pinned-while-scrolling');
+  await head.clickSel('aside[aria-label="Requirement photo beside the form"] button[aria-label="Zoom in"]'); await sleep(300);
+  const zoomed = Number(await head.ev(`document.querySelector('[data-testid="zoom-pan-frame"]')?.dataset.scale ?? 0`));
+  check('the requirement photo stays pinned above the PO form on a phone while the form scrolls, and zooms in place',
+    besideOpened && pinned && pinned.scrolled > 300 && pinned.top >= 0 && pinned.top < 140 && pinned.height < 844 * 0.6 && zoomed > 1, JSON.stringify({ besideOpened, pinned, zoomed }));
+  await head.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await head.ev(`window.scrollTo(0, 0); true`); await sleep(800);
+  await head.clickSel('aside[aria-label="Requirement photo beside the form"] button[aria-label="Fit the photo"]'); await sleep(300);
+  await head.shot('8c-head-photo-beside-desktop');
+  const sideBySide = await head.ev(`(() => { const a = document.querySelector('aside[aria-label="Requirement photo beside the form"]')?.getBoundingClientRect(); const f = document.querySelector('aside[aria-label="Requirement photo beside the form"] ~ form')?.getBoundingClientRect(); return a && f ? { photoRight: Math.round(a.right), formLeft: Math.round(f.left), photoWidth: Math.round(a.width), formWidth: Math.round(f.width) } : null; })()`);
+  check('on a desktop screen the photo and the PO form sit side by side, half each', sideBySide && sideBySide.photoRight <= sideBySide.formLeft && Math.abs(sideBySide.photoWidth - sideBySide.formWidth) < 40, JSON.stringify(sideBySide));
+  await head.ev(`window.scrollBy(0, 300); true`); await sleep(500);
+  const deskPinned = await head.ev(`Math.round(document.querySelector('aside[aria-label="Requirement photo beside the form"]').getBoundingClientRect().top)`);
+  check('on a desktop screen the photo stays in view while the form scrolls', deskPinned >= 0 && deskPinned <= 40, `top=${deskPinned}`);
+  await head.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await head.click('Close', 'aside[aria-label="Requirement photo beside the form"] button'); await sleep(400);
+  await head.ev(`window.scrollTo(0, 0); true`); await sleep(300);
   const reqOptions = (await head.ev(`[...document.querySelectorAll('select option')].map(o => o.textContent.trim())`)).filter((o) => o.startsWith('REQ-'));
   check('the Purchase Head can open Create PO', formOpened && reqOptions.length > 0, reqOptions.join(' / '));
   check('the Purchase Head\'s PO form lists only their materials (Steel, not Diesel)',
