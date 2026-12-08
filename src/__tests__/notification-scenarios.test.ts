@@ -252,11 +252,12 @@ describe('challan and GRN notifications', () => {
     expect(r.to).toEqual(['assocYogesh', 'yogesh']);
   });
 
-  it('receiving a challan (the GRN) asks the purchase team for the invoice, and nothing more: payment waits for the invoice', () => {
+  it('receiving a challan (the GRN) asks the purchase team for the invoice and tells the Director it is due: payment waits for the invoice', () => {
     const challan = dispatch(raisePO('Issued'));
     const r = sent(() => receive(challan.id));
     expect(r.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
-    expect(r.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.toFor('Invoice due')).toEqual(['director']);
+    expect(r.to).toEqual(['assocYogesh', 'director', 'yogesh']);
     expect(r.notes.some((n) => n.type === 'PAYMENT_DUE' || n.type === 'INVOICE_LOGGED')).toBe(false);
   });
 
@@ -389,14 +390,14 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
     }
   });
 
-  it('a receipt pops up "Upload invoice" for the purchase team and nothing for the Director', () => {
+  it('a receipt pops up "Upload invoice" for the purchase team and "Invoice due" for the Director', () => {
     const look = phones();
     const challan = dispatch(raisePO('Issued'));
     look();
     receive(challan.id);
     const now = look();
     expect(now.director.paymentPopup).toBeNull();
-    expect(now.director.alerts).toEqual([]);
+    expect(now.director.alerts).toEqual([expect.stringMatching(/^Invoice due: /)]);
     expect(now.head.paymentPopup).toBeNull();
     const ask = now.head.alerts.findIndex((title) => title.startsWith('Upload invoice'));
     expect(ask).toBeGreaterThanOrEqual(0);
@@ -536,23 +537,25 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     expect(s.tabs('engA')).toEqual(['grn']);
   });
 
-  it('5a. challan received → "Upload invoice" for the purchase team (opens Invoice with that PO), nothing for the Director yet', () => {
+  it('5a. challan received → "Upload invoice" for the purchase team (opens Invoice with that PO), "Invoice due" for the Director', () => {
     const po = raisePO('Issued');
     const challan = dispatch(po);
     const s = step(() => receive(challan.id));
     expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
     expect(s.tabs('yogesh')).toEqual(['invoice']);
     expect(s.notes.find((n) => n.title.startsWith('Upload invoice'))!.entity_id).toBe(po.id);
-    expect(s.to).not.toContain('director');
+    expect(s.toFor('Invoice due')).toEqual(['director']);
+    expect(s.tabs('director')).toEqual(['invoice']);
     expect(s.to).not.toContain('engA');
   });
 
-  it('5b. no-challan PO received at site → the same: invoice for the purchase team, nothing for the Director yet', () => {
+  it('5b. no-challan PO received at site → the same: invoice for the purchase team, "Invoice due" for the Director', () => {
     const po = raisePO('Issued', false);
     const s = step(() => receiveDirect(po, 10));
     expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
     expect(s.tabs('assocYogesh')).toEqual(['invoice']);
-    expect(s.to).not.toContain('director');
+    expect(s.toFor('Invoice due')).toEqual(['director']);
+    expect(s.tabs('director')).toEqual(['invoice']);
   });
 
   it('6. invoice logged → the purchase team (ready to pay) and the Director (approve it), both opening that payment', () => {
@@ -713,7 +716,7 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     // GRN for the first 4 MT: a payment task appears, waiting for the invoice, but the vendor is not yet a creditor
     const challan1 = dispatch(po, 4);
     const grn1 = sent(() => receive(challan1.id));
-    expect(grn1.to).toEqual(['assocYogesh', 'yogesh']); // asked for the invoice; payment waits for it
+    expect(grn1.to).toEqual(['assocYogesh', 'director', 'yogesh']); // asked for the invoice; payment waits for it
     const lot1 = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(lot1.bill_amount || 0).toBe(0); // shown on Payments as "awaiting invoice"
     expect(owed()).toBe(0);

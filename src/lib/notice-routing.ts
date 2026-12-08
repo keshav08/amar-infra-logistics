@@ -17,6 +17,11 @@ export const DIRECTOR_NOTICES = {
    * A receipt with no invoice yet tells the Director nothing: the payment stage starts with the invoice.
    */
   paymentDue: true,
+  /**
+   * Goods were received and the vendor's invoice is now awaited from the purchase team. The client asked for this
+   * (December 2026) so the Director sees the invoice stage start, not only when the invoice is logged.
+   */
+  invoiceDue: true,
   /** The vendor's invoice is in and the payment waits for the Director's approval. */
   approvePayment: true,
   /** A payment, in full or in part, or an advance, was made to a vendor. */

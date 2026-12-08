@@ -130,9 +130,10 @@ describe('one purchase, requirement to payment', () => {
         receivedByName: 'Ramesh Mohanty',
       })
     );
-    // The purchase team is asked for the invoice; the payment stage, and the Director, wait for it
-    expect(received.to).toEqual(['alok', 'yogesh']);
-    expect(received.notes.some((n) => shouldDeliverNotification(n, people.karan))).toBe(false);
+    // The purchase team is asked for the invoice, and the Director is told it is awaited; the payment stage waits for it
+    expect(received.to).toEqual(['alok', 'karan', 'yogesh']);
+    const toDirector = received.notes.filter((n) => shouldDeliverNotification(n, people.karan));
+    expect(toDirector.map((n) => n.type)).toEqual(['INVOICE_DUE']);
 
     const invoice = sent(() =>
       dbStore.addInvoice(

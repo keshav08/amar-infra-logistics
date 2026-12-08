@@ -426,6 +426,10 @@ try {
     `${grns[0]?.payload.receipt_proof} ${docFile.slice(0, 40)} pages=${pdfPages}`);
   check('the payment raised on the engineer\'s phone is numbered after another site\'s it cannot see', /^PAY-2026-0151-/.test(pay?.payload.id ?? ''), pay?.payload.id);
 
+  // The Director is told the invoice is due
+  const invoiceDueNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.title === `Invoice due: ${poNumber}`);
+  check('the Director is told the invoice is now due', JSON.stringify(invoiceDueNote?.payload.targetRoles ?? invoiceDueNote?.payload.target_roles ?? '').includes('director'), JSON.stringify(invoiceDueNote?.payload ?? null).slice(0, 200));
+
   // The Purchase Head opens the app: the bell has "Upload invoice", which opens the upload for that PO
   await head.go('/');
   await sleep(2500);

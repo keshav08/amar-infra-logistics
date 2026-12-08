@@ -1888,7 +1888,10 @@ class DatabaseStore {
     });
   }
 
-  /** Goods have arrived at site: the purchase team for the material uploads the vendor's invoice for the PO. */
+  /**
+   * Goods have arrived at site: the purchase team for the material uploads the vendor's invoice for the PO, and the
+   * Director is told the invoice is now awaited.
+   */
   private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined): void {
     if (!po) return;
     this.notifyPurchaseTeam(
@@ -1900,6 +1903,15 @@ class DatabaseStore {
       },
       headName
     );
+    if (this.directorIsTold('invoiceDue')) {
+      this.broadcastNotification({
+        type: 'INVOICE_DUE',
+        title: `Invoice due: ${po.po_number}`,
+        message: `${received} ${po.vendor_name}'s invoice is now awaited from the purchase team.`,
+        data: po,
+        targetRoles: ['director'],
+      });
+    }
   }
 
   public updatePOStatus(id: string, status: POStatus, comment?: string): PurchaseOrder | undefined {
