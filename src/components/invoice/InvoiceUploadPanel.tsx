@@ -7,7 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
-import { invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
@@ -733,6 +733,15 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
                         {formatINR(settlement.settled)}
+                        {(() => {
+                          // Goods sent back count towards settling the bill: say how much of it they are
+                          const returned = allPayments
+                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+                            .reduce((sum, p) => sum + debitNoteAgainstBill(p), 0);
+                          return returned > 0 ? (
+                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400">incl. {formatINR(returned)} returned</span>
+                          ) : null;
+                        })()}
                       </td>
                       <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
                         {formatINR(settlement.balance)}

@@ -2151,6 +2151,11 @@ class DatabaseStore {
     return payment;
   }
 
+  /**
+   * Records money paid against a bill. The bill stays open (Partially Paid) while anything is left to pay, and is
+   * Paid only once nothing is: `isPartial` is what the payer meant, kept for the audit entry, and does not close a
+   * bill that still has a balance (a ₹1 rounding difference aside).
+   */
   public markPaymentPaid(
     id: string,
     amount: number,
@@ -2178,7 +2183,6 @@ class DatabaseStore {
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
     const settledCredit = amount + tdsAmount + retentionAmount;
 
-    payment.status = isPartial ? 'Partially Paid' : 'Paid';
     payment.amount_paid = (payment.amount_paid || 0) + amount;
     payment.paid_amount = payment.amount_paid;
     payment.tds_rate = tdsRate;
@@ -2188,13 +2192,15 @@ class DatabaseStore {
       0,
       payment.amount_to_pay - (payment.amount_paid + (payment.tds_amount || 0) + (payment.retention_amount || 0))
     );
+    const leftOpen = payment.balance_outstanding > 1;
+    payment.status = leftOpen ? 'Partially Paid' : 'Paid';
     payment.payment_mode = mode;
     payment.utr_number = utr;
     payment.reference_number = utr;
     payment.payment_proof_url = proofUrl;
     payment.paid_by = paidBy;
     payment.payment_date = todayDateKey();
-    payment.is_partial = isPartial;
+    payment.is_partial = leftOpen;
     if (remarks) payment.remarks = remarks;
     payment.updated_at = new Date().toISOString();
 
@@ -2211,13 +2217,15 @@ class DatabaseStore {
     this.logAudit({
       entity_type: 'payment',
       entity_id: payment.id,
-      action: isPartial ? 'PARTIAL_PAYMENT' : 'STATUS_CHANGED',
+      action: leftOpen ? 'PARTIAL_PAYMENT' : 'STATUS_CHANGED',
       from_status: 'Approved',
       to_status: payment.status,
       actor_id: 'purchaser',
       actor_name: paidBy,
       actor_role: 'purchaser',
-      comment: `Disbursed ₹${amount.toLocaleString('en-IN')} via ${mode} (UTR: ${utr}). Remaining: ₹${payment.balance_outstanding.toLocaleString('en-IN')}`,
+      comment: `Disbursed ₹${amount.toLocaleString('en-IN')} via ${mode} (UTR: ${utr}). Remaining: ₹${payment.balance_outstanding.toLocaleString('en-IN')}${
+        leftOpen && !isPartial ? ' (recorded as full payment; the balance stays open)' : ''
+      }`,
     });
     this.notifyPaymentPaid(payment, amount, paidBy);
 

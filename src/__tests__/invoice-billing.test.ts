@@ -153,3 +153,106 @@ describe('an invoice covering several deliveries', () => {
     expect(tasksOf(po).find((p) => p.id === paidEarly.id)).toMatchObject({ bill_amount: 0, amount_paid: 1000 });
   });
 });
+
+/** Records the return of some cement bags, as the Return to vendor dialog does. */
+function returnCement(po: PurchaseOrder, bags: number) {
+  return dbStore.addPurchaseReturn(
+    {
+      return_number: `RET-TEST-${bags}`,
+      po_id: po.id,
+      po_number: po.po_number,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      site_id: po.site_id,
+      site_name: po.site_name,
+      date: '2026-12-08',
+      reason: 'damaged',
+      status: 'Raised',
+      photos: [],
+      debit_note_amount: Math.round(bags * CEMENT_BAG),
+      lines: [{ id: 'rl-1', return_id: '', item_name: 'OPC 53 Cement', qty_returned: bags, unit: 'Bags', unit_rate: 400, total_deduction: Math.round(bags * CEMENT_BAG) }],
+      created_by_id: 'user-pur-1',
+      created_by_name: 'Purchaser',
+    },
+    'Purchaser',
+    'purchaser'
+  );
+}
+
+const owedOnPO = (po: PurchaseOrder) =>
+  creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments() }).balanceOfPO(po.id);
+
+describe('a payment short of the bill', () => {
+  it('keeps the bill open for the balance, even when not ticked as partial', () => {
+    const po = createTwoLinePO();
+    receiveAll(dispatch(po, [{ lineId: 'steel', qty: 5 }]));
+    invoice(po, 'NAYAK/1', 5 * STEEL_MT);
+    const [task] = tasksOf(po);
+    dbStore.approvePayment(task.id, 'Karan', 'director');
+
+    dbStore.markPaymentPaid(task.id, 100000, 'NEFT/RTGS', 'UTR-1', '', false, 'Purchaser');
+    const part = tasksOf(po)[0];
+    expect(part).toMatchObject({ status: 'Partially Paid', balance_outstanding: 5 * STEEL_MT - 100000, is_partial: true });
+    expect(outstandingAmountOf(part)).toBe(5 * STEEL_MT - 100000);
+
+    // Paying the rest closes it
+    dbStore.markPaymentPaid(task.id, 5 * STEEL_MT - 100000, 'NEFT/RTGS', 'UTR-2', '', false, 'Purchaser');
+    expect(tasksOf(po)[0]).toMatchObject({ status: 'Paid', balance_outstanding: 0 });
+  });
+
+  it('a rupee of rounding does not keep a bill open', () => {
+    const po = createTwoLinePO();
+    receiveAll(dispatch(po, [{ lineId: 'steel', qty: 5 }]));
+    invoice(po, 'ROUND/1', 5 * STEEL_MT);
+    const [task] = tasksOf(po);
+    dbStore.markPaymentPaid(task.id, 5 * STEEL_MT - 0.6, 'NEFT/RTGS', 'UTR-R', '', false, 'Purchaser');
+    expect(tasksOf(po)[0].status).toBe('Paid');
+  });
+});
+
+describe('goods sent back reduce what is owed', () => {
+  it('after the invoice and a short payment: the return comes off the balance', () => {
+    const po = createTwoLinePO();
+    receiveAll(dispatch(po, [{ lineId: 'cement', qty: 1000 }]));
+    invoice(po, 'NAYAK/2', 1000 * CEMENT_BAG);
+    const [task] = tasksOf(po);
+    dbStore.approvePayment(task.id, 'Karan', 'director');
+    dbStore.markPaymentPaid(task.id, 200000, 'NEFT/RTGS', 'UTR-1', '', false, 'Purchaser');
+    const owedBefore = 1000 * CEMENT_BAG - 200000;
+    expect(owedOnPO(po)).toBe(owedBefore);
+
+    const ret = returnCement(po, 100);
+    expect(ret.credit_applied).toBe(100 * CEMENT_BAG);
+    expect(ret.credit_unapplied).toBe(0);
+    const after = tasksOf(po)[0];
+    expect(outstandingAmountOf(after)).toBe(owedBefore - 100 * CEMENT_BAG);
+    expect(after.debit_note_numbers).toEqual([ret.debit_note_number]);
+    expect(owedOnPO(po)).toBe(owedBefore - 100 * CEMENT_BAG);
+  });
+
+  it('before the invoice: the return comes off the deliveries, and the invoice for what was kept is owed in full', () => {
+    const { po } = threeDeliveries();
+    const delivered = 4 * STEEL_MT + 500 * CEMENT_BAG + 6 * STEEL_MT;
+    const ret = returnCement(po, 100);
+    expect(ret.credit_applied).toBe(100 * CEMENT_BAG);
+
+    // The vendor bills only what was kept
+    const kept = delivered - 100 * CEMENT_BAG;
+    invoice(po, 'BPG/NET', kept);
+    const [task] = tasksOf(po);
+    expect(tasksOf(po)).toHaveLength(1);
+    expect(task).toMatchObject({ amount_to_pay: kept, bill_amount: kept, debit_note_adjusted: 100 * CEMENT_BAG });
+    expect(outstandingAmountOf(task)).toBe(kept);
+    expect(owedOnPO(po)).toBe(kept);
+  });
+
+  it('before the invoice, when the vendor bills everything delivered: the return still comes off', () => {
+    const { po } = threeDeliveries();
+    const delivered = 4 * STEEL_MT + 500 * CEMENT_BAG + 6 * STEEL_MT;
+    returnCement(po, 100);
+    invoice(po, 'BPG/GROSS', delivered);
+    const [task] = tasksOf(po);
+    expect(outstandingAmountOf(task)).toBe(delivered - 100 * CEMENT_BAG);
+    expect(owedOnPO(po)).toBe(delivered - 100 * CEMENT_BAG);
+  });
+});

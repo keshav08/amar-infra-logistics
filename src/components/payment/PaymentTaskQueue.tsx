@@ -15,7 +15,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
-import { ageingBucket, billRefOf, outstandingAmountOf, paymentAgeDays, paymentShownInPeriod } from '@/lib/finance';
+import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentShownInPeriod } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -130,7 +130,6 @@ export function PaymentTaskQueue({
   const [payMode, setPayMode] = useState<PaymentMode>('NEFT/RTGS');
   const [utrNumber, setUtrNumber] = useState<string>('');
   const [proofUrl, setProofUrl] = useState<string>('');
-  const [isPartial, setIsPartial] = useState<boolean>(false);
   const [tdsRate, setTdsRate] = useState<number>(0);
   const [retentionAmount, setRetentionAmount] = useState<number>(0);
   const [remarks] = useState<string>('Disbursed via bank transfer post QC clearance.');
@@ -333,6 +332,13 @@ export function PaymentTaskQueue({
     }
   };
 
+  // What this payment leaves to pay on the bill (TDS and retention count towards it): kept open until it is paid
+  const payLeavesOpen = (payment: PaymentRecord) => {
+    const tds = tdsRate > 0 ? Math.round((payAmount * tdsRate) / 100) : 0;
+    const left = outstandingAmountOf(payment) - (payAmount + tds + Math.max(0, retentionAmount));
+    return left > 1 ? Math.round(left) : 0;
+  };
+
   const handleDisbursePayment = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -359,7 +365,7 @@ export function PaymentTaskQueue({
         payMode,
         utrNumber.trim(),
         proofUrl,
-        isPartial,
+        payLeavesOpen(activePaymentForModal) > 0,
         currentUser.name,
         remarks,
         { tdsRate, retentionAmount }
@@ -911,6 +917,12 @@ export function PaymentTaskQueue({
                           )}
                           <span className="hidden max-md:inline" aria-hidden="true"> • </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400">{p.po_number}</span>
+                          {debitNoteAgainstBill(p) > 0 && (
+                            <span className="block font-sans text-xs text-rose-600 dark:text-rose-400" data-testid={`debit-note-${p.id}`}>
+                              Returned: -{formatINR(debitNoteAgainstBill(p))}
+                              {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-3 max-md:hidden">
@@ -1214,18 +1226,11 @@ export function PaymentTaskQueue({
                 {isCompressing && <span className="text-xs text-teal-500 mt-1 block">Compressing &amp; watermarking...</span>}
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="isPartialCheck"
-                  checked={isPartial}
-                  onChange={(e) => setIsPartial(e.target.checked)}
-                  className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                />
-                <label htmlFor="isPartialCheck" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Partial Payment (Remaining balance will remain open on ledger)
-                </label>
-              </div>
+              {activePaymentForModal && payLeavesOpen(activePaymentForModal) > 0 && (
+                <p className="text-xs font-semibold text-amber-700 dark:text-amber-300" data-testid="pay-leaves-open">
+                  {formatINR(payLeavesOpen(activePaymentForModal))} stays open on this bill as a part payment.
+                </p>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
                 <button
