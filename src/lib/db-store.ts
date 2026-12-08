@@ -32,6 +32,7 @@ import {
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
+import { deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDeliveries } from './invoice-billing';
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { materialTypeFor } from './material-types';
@@ -144,6 +145,9 @@ const DEVICE_OWNER_KEY = 'siteprocure_device_owner';
 /** Newest notifications kept on a device; older ones stay in Neon but are not loaded. */
 const MAX_NOTIFICATIONS = 150;
 
+/** Records removed on this device that Neon has not been told about yet (see removeRecords). */
+const PENDING_REMOVALS_KEY = 'siteprocure_pending_removals';
+
 function newestNotifications(list: NotificationRecord[]): NotificationRecord[] {
   return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, MAX_NOTIFICATIONS);
 }
@@ -178,6 +182,8 @@ class DatabaseStore {
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
   private notifications: NotificationRecord[] = [];
+  /** By collection: records removed here, sent to Neon marked deleted with the collection's next push. */
+  private pendingRemovals: Record<string, Array<{ id: string; deleted_at: string; updated_at: string }>> = {};
   /** The Director's settings for everyone: a list of one record, synced like any other collection. */
   private appSettings: AppSettings[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
@@ -214,6 +220,7 @@ class DatabaseStore {
         this.pos = this.load(STORAGE_KEYS.POS, sample(INITIAL_POS));
         this.grns = this.load(STORAGE_KEYS.GRNS, sample(INITIAL_GRNS));
         this.payments = this.load(STORAGE_KEYS.PAYMENTS, sample(INITIAL_PAYMENTS));
+        this.pendingRemovals = this.load(PENDING_REMOVALS_KEY, {});
         this.advancePayments = this.load(STORAGE_KEYS.ADVANCE, sample(INITIAL_ADVANCE_PAYMENTS));
         this.stockLedger = this.load(STORAGE_KEYS.STOCK, sample(INITIAL_STOCK_LEDGER));
         this.dieselLogs = this.load(STORAGE_KEYS.DIESEL, sample(INITIAL_DIESEL_LOGS));
@@ -392,6 +399,22 @@ class DatabaseStore {
     }
   }
 
+  /**
+   * Removes records for good: kept here until Neon has been told (marked deleted, with the collection's next push),
+   * so a device offline at the time still reports it, and a download meanwhile does not bring them back.
+   */
+  private removeRecords(collectionKey: string, records: Array<{ id: string }>): void {
+    if (records.length === 0) return;
+    const now = new Date().toISOString();
+    const list = (this.pendingRemovals[collectionKey] ??= []);
+    for (const record of records) list.push({ ...record, deleted_at: now, updated_at: now });
+    this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
+  }
+
+  private isPendingRemoval(collectionKey: string, id: string): boolean {
+    return (this.pendingRemovals[collectionKey] ?? []).some((r) => r.id === id);
+  }
+
   private scheduleRemoteSync(collectionKey: string, data: unknown) {
     if (this.syncTimers[collectionKey]) {
       clearTimeout(this.syncTimers[collectionKey]);
@@ -402,11 +425,12 @@ class DatabaseStore {
   }
 
   public async pushCollectionToNeon(collectionKey: string, data: unknown): Promise<boolean> {
-    if (typeof window === 'undefined' || !navigator.onLine || !Array.isArray(data) || data.length === 0) {
+    const removals = this.pendingRemovals[collectionKey] ?? [];
+    if (typeof window === 'undefined' || !navigator.onLine || !Array.isArray(data) || (data.length === 0 && removals.length === 0)) {
       return false;
     }
     const synced = (this.syncedJson[collectionKey] ??= new Map());
-    const changed = (data as Array<{ id?: string }>)
+    const changed = ([...data, ...removals] as Array<{ id?: string }>)
       .filter((record) => record?.id)
       .map((record) => ({ record, json: JSON.stringify(record) }))
       .filter(({ record, json }) => synced.get(String(record.id)) !== json);
@@ -420,6 +444,12 @@ class DatabaseStore {
     changed
       .filter(({ record }) => !result.retry.has(String(record.id)))
       .forEach(({ record, json }) => synced.set(String(record.id), json));
+    if (removals.length > 0) {
+      // Reported (or refused for good): Neon has been told, so they are no longer kept here
+      const sentIds = new Set(removals.map((r) => r.id).filter((id) => !result.retry.has(id)));
+      this.pendingRemovals[collectionKey] = (this.pendingRemovals[collectionKey] ?? []).filter((r) => !sentIds.has(r.id));
+      this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
+    }
     return result.retry.size === 0;
   }
 
@@ -443,6 +473,8 @@ class DatabaseStore {
   }
 
   private clearLocalData(): void {
+    this.pendingRemovals = {};
+    this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
     this.sites = [...INITIAL_SITES];
     this.items = [...INITIAL_ITEMS];
     this.vendors = [];
@@ -707,7 +739,10 @@ class DatabaseStore {
           this.writeLocal(STORAGE_KEYS.INVOICES, this.invoices);
         }
         if (collections[STORAGE_KEYS.PAYMENTS]) {
-          this.payments = mergeById(this.payments, collections[STORAGE_KEYS.PAYMENTS] as PaymentRecord[]);
+          // A task removed here and not yet reported to Neon stays removed
+          this.payments = mergeById(this.payments, collections[STORAGE_KEYS.PAYMENTS] as PaymentRecord[]).filter(
+            (p) => !this.isPendingRemoval(STORAGE_KEYS.PAYMENTS, p.id)
+          );
           this.writeLocal(STORAGE_KEYS.PAYMENTS, this.payments);
         }
         if (collections[STORAGE_KEYS.ADVANCE]) {
@@ -790,8 +825,10 @@ class DatabaseStore {
     this.checklistOverrides = {};
     this.notifications = [];
     this.appSettings = [];
+    this.pendingRemovals = {};
 
     if (typeof window !== 'undefined') {
+      localStorage.setItem(PENDING_REMOVALS_KEY, JSON.stringify(this.pendingRemovals));
       Object.keys(STORAGE_KEYS).forEach((k) => {
         const val = this[k.toLowerCase() as keyof DatabaseStore];
         localStorage.setItem((STORAGE_KEYS as Record<string, string>)[k], JSON.stringify(val));
@@ -2804,7 +2841,7 @@ class DatabaseStore {
 
     this.invoices = [newInvoice, ...this.invoices];
     this.save(STORAGE_KEYS.INVOICES, this.invoices);
-    const billedPayment = this.attachInvoiceToOldestUnbilledPayment(newInvoice);
+    const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
 
     this.logAudit({
       entity_type: 'payment',
@@ -2813,7 +2850,9 @@ class DatabaseStore {
       actor_id: entry.uploaded_by_id,
       actor_name: actorName,
       actor_role: actorRole,
-      comment: `Vendor Invoice ${entry.invoice_number} uploaded for ₹${entry.amount.toLocaleString('en-IN')}`,
+      comment: `Vendor Invoice ${entry.invoice_number} uploaded for ₹${entry.amount.toLocaleString('en-IN')}${
+        billedPayment && billedPayment.grn_ids.length > 1 ? `, covering ${billedPayment.grn_ids.join(', ')} as one payment` : ''
+      }`,
     });
 
     this.notifyPaymentStage(newInvoice, billedPayment, actorName);
@@ -2873,12 +2912,24 @@ class DatabaseStore {
   }
 
 
-  /** Bills the oldest payment task on the PO that is still waiting for an invoice and re-runs its 3-way match. */
-  private attachInvoiceToOldestUnbilledPayment(invoice: Invoice): PaymentRecord | undefined {
-    const payment = [...this.payments]
-      .reverse()
-      .find((p) => p.po_id === invoice.po_id && !(p.bill_amount > 0));
-    if (!payment) return undefined;
+  /** A PO's deliveries still waiting for the vendor's invoice, oldest first: what an invoice can cover. */
+  public getDeliveriesAwaitingInvoice(poId: string): PaymentRecord[] {
+    this.init();
+    return deliveriesAwaitingInvoice(poId, this.payments);
+  }
+
+  /**
+   * Bills the deliveries the invoice covers (see deliveriesCoveredBy) as one payment task: their tasks are folded
+   * into the oldest, which takes the bill and re-runs its 3-way match; the others are removed.
+   */
+  private billDeliveriesWithInvoice(invoice: Invoice): PaymentRecord | undefined {
+    const covered = deliveriesCoveredBy(invoice, this.payments);
+    if (covered.length === 0) return undefined;
+    const payment = foldDeliveries(covered, new Date().toISOString());
+    const folded = covered.filter((p) => p.id !== payment.id);
+    const foldedIds = new Set(folded.map((p) => p.id));
+    this.payments = this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p));
+    this.removeRecords(STORAGE_KEYS.PAYMENTS, folded);
 
     payment.bill_number = invoice.invoice_number;
     payment.invoice_number = invoice.invoice_number;

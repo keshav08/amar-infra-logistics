@@ -280,7 +280,7 @@ export function storable(collection: string, record: Rec, existing?: Rec): Rec {
   return rest;
 }
 
-/** What a vendor's invoice writes onto the payment task it bills (see dbStore.attachInvoiceToOldestUnbilledPayment). */
+/** What a vendor's invoice writes onto the payment task it bills (see dbStore.billDeliveriesWithInvoice). */
 const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_date', 'three_way_match', 'debit_note_in_bill'] as const;
 
 /**

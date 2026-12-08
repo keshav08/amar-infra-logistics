@@ -537,6 +537,11 @@ export interface Invoice {
   challan_date?: string;
   amount: number;
   status: 'Pending' | 'Payment Ready' | 'Paid' | 'Partially Paid';
+  /**
+   * The deliveries (GRNs) this invoice covers, ticked when it was logged; their payment tasks become one Payments row
+   * for it. Unset on older invoices, and where no delivery was waiting: then it covers every delivery still waiting.
+   */
+  grn_ids?: string[];
   files: InvoiceFile[];
   uploaded_by_id: string;
   uploaded_by_name: string;

@@ -10,6 +10,7 @@ import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '
 import { invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
+import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
@@ -80,6 +81,17 @@ export function InvoiceUploadPanel({
   // An invoice can be tied to one of the challans that has been received at site
   const receivedChallans = activeChallans.filter((c) => c.status !== 'Dispatched' && c.status !== 'Rejected');
   const [invoiceChallanId, setInvoiceChallanId] = useState('');
+  // The PO's deliveries still waiting for an invoice: all ticked unless the person unticks some (see addInvoice)
+  const waitingDeliveries = activePO ? dbStore.getDeliveriesAwaitingInvoice(activePO.id) : [];
+  const grnsById = new Map(dbStore.getGRNs().map((g) => [g.id, g]));
+  const [untickedDeliveries, setUntickedDeliveries] = useState<ReadonlySet<string>>(new Set());
+  const tickedValue = (unticked: ReadonlySet<string>) =>
+    Math.round(waitingDeliveries.filter((d) => !unticked.has(d.id)).reduce((sum, d) => sum + deliveryValue(d), 0));
+  const setUnticked = (unticked: ReadonlySet<string>) => {
+    setUntickedDeliveries(unticked);
+    // The amount follows the deliveries ticked; the person corrects it to the vendor's figure
+    if (waitingDeliveries.length > 0) setInvoiceAmount(tickedValue(unticked));
+  };
   const settlementSummary = activePO ? poSettlementSummary(activePO, dbStore.getInvoices(), allPayments) : null;
 
   // Form Fields
@@ -96,7 +108,7 @@ export function InvoiceUploadPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [successBanner, setSuccessBanner] = useState('');
 
-  // The receipts a bill was matched to (see attachInvoiceToOldestUnbilledPayment)
+  // The receipts a bill was matched to (see billDeliveriesWithInvoice)
   const grnIdsOfInvoice = (inv: Invoice) =>
     allPayments
       .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
@@ -159,6 +171,7 @@ export function InvoiceUploadPanel({
   const handleSelectPO = (row: InvoiceQueueRow) => {
     setSelectedPOId(row.po.id);
     setInvoiceChallanId('');
+    setUntickedDeliveries(new Set());
     setInvoiceAmount(row.balanceToInvoice);
     setErrorMsg('');
     setSuccessBanner('');
@@ -198,6 +211,12 @@ export function InvoiceUploadPanel({
       return;
     }
 
+    const coveredDeliveries = waitingDeliveries.filter((d) => !untickedDeliveries.has(d.id));
+    if (waitingDeliveries.length > 0 && coveredDeliveries.length === 0) {
+      setErrorMsg('Tick the deliveries this invoice covers.');
+      return;
+    }
+
     if (uploadedFiles.length === 0) {
       setErrorMsg('Please attach at least one invoice document/scan.');
       return;
@@ -227,6 +246,7 @@ export function InvoiceUploadPanel({
           date: invoiceDate,
           amount: invoiceAmount,
           status: 'Payment Ready',
+          ...(waitingDeliveries.length > 0 ? { grn_ids: coveredDeliveries.flatMap((d) => d.grn_ids) } : {}),
           files: filesPayload,
           uploaded_by_id: currentUser.id,
           uploaded_by_name: currentUser.name,
@@ -242,6 +262,7 @@ export function InvoiceUploadPanel({
       setIsSubmitting(false);
       setInvoiceNumber('');
       setInvoiceChallanId('');
+      setUntickedDeliveries(new Set());
       setUploadedFiles([]);
       setSelectedPOId('');
       setInvoiceAmount(0);
@@ -385,7 +406,18 @@ export function InvoiceUploadPanel({
                 </label>
                 <select
                   value={invoiceChallanId}
-                  onChange={(e) => setInvoiceChallanId(e.target.value)}
+                  onChange={(e) => {
+                    const challanId = e.target.value;
+                    setInvoiceChallanId(challanId);
+                    // A bill for one challan covers that challan's deliveries; the whole PO, every one waiting
+                    setUnticked(
+                      new Set(
+                        challanId
+                          ? waitingDeliveries.filter((d) => !d.grn_ids.some((id) => grnsById.get(id)?.challan_id === challanId)).map((d) => d.id)
+                          : []
+                      )
+                    );
+                  }}
                   className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
                 >
                   <option value="">Whole PO</option>
@@ -396,6 +428,20 @@ export function InvoiceUploadPanel({
                   ))}
                 </select>
               </div>
+
+              {waitingDeliveries.length > 0 && (
+                <InvoiceDeliveriesPicker
+                  deliveries={waitingDeliveries}
+                  grnsById={grnsById}
+                  unticked={untickedDeliveries}
+                  onToggle={(id) => {
+                    const next = new Set(untickedDeliveries);
+                    if (next.has(id)) next.delete(id);
+                    else next.add(id);
+                    setUnticked(next);
+                  }}
+                />
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -670,7 +716,7 @@ export function InvoiceUploadPanel({
                         {inv.po_number}
                       </td>
                       <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
-                        {/* The receipts this bill was matched to (see attachInvoiceToOldestUnbilledPayment) */}
+                        {/* The receipts this bill was matched to (see billDeliveriesWithInvoice) */}
                         {grnIdsOfInvoice(inv) || '—'}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">

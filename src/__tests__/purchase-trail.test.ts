@@ -103,7 +103,7 @@ describe("the Owner's list of purchases", () => {
 describe('the trail of one purchase', () => {
   it('shows every step of every PO raised for the requirement, oldest first, with who did it', () => {
     const po = createTwoLinePO();
-    receiveAll(dispatch(po, [{ lineId: 'steel', qty: 10 }]));
+    const steel = receiveAll(dispatch(po, [{ lineId: 'steel', qty: 10 }])).grns;
     // A second PO for the same requirement, delivered straight to site without a challan
     const second = dbStore.createPO({ ...po, po_number: undefined as never, items: [po.items[1]], grand_total: 472000, challan_required: false, created_by_name: 'Alok' } as never);
     dbStore.receivePODirect(second.id, {
@@ -113,7 +113,7 @@ describe('the trail of one purchase', () => {
       receivedByName: 'Raju Goyal',
     });
     dbStore.addInvoice(
-      { invoice_number: 'JSPL/9', po_id: po.id, po_number: po.po_number, site_id: po.site_id, site_name: po.site_name, vendor_id: po.vendor_id, vendor_name: po.vendor_name, date: '2026-12-06', amount: 708000, status: 'Payment Ready', uploaded_by_id: 'user-pur-1', uploaded_by_name: 'Alok' } as never,
+      { invoice_number: 'JSPL/9', po_id: po.id, po_number: po.po_number, site_id: po.site_id, site_name: po.site_name, vendor_id: po.vendor_id, vendor_name: po.vendor_name, date: '2026-12-06', amount: 708000, status: 'Payment Ready', grn_ids: steel.map((g) => g.id), uploaded_by_id: 'user-pur-1', uploaded_by_name: 'Alok' } as never,
       'Alok',
       'purchaser'
     );

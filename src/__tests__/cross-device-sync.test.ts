@@ -251,6 +251,63 @@ describe('devices syncing through the API', () => {
     expect((await res.json()).numbering).toBeUndefined();
   });
 
+  it('an invoice logged offline folds its deliveries into one row, and the server and other devices end up with one', async () => {
+    const delivery = (id: string, grn: string, value: number, at: string) => ({
+      id,
+      po_id: 'PO-BPG',
+      po_number: 'PO-2026-0084-6H',
+      grn_ids: [grn],
+      site_id: 'site-odi',
+      site_name: 'OD-01 Narbhangpur Odisha',
+      vendor_id: 'vendor-x',
+      vendor_name: 'Vendor X',
+      po_value: 3100,
+      advance_adjusted: 0,
+      net_payable: value,
+      grn_quantity_verified: 1,
+      bill_number: '',
+      bill_amount: 0,
+      three_way_match: { po_amount: 3100, grn_calculated_value: value, bill_amount: 0, variance_percentage: 0, is_matched: false, warnings: [] },
+      status: 'Pending',
+      amount_to_pay: value,
+      amount_paid: 0,
+      is_partial: false,
+      created_at: at,
+      updated_at: at,
+    });
+    server.db.put('siteprocure_payments', delivery('PAY-BPG-1', 'GRN-1', 600, '2026-12-01T11:18:24.800Z'));
+    server.db.put('siteprocure_payments', delivery('PAY-BPG-2', 'GRN-2', 1500, '2026-12-01T11:18:24.831Z'));
+    server.db.put('siteprocure_payments', delivery('PAY-BPG-3', 'GRN-3', 1000, '2026-12-01T11:19:15.295Z'));
+
+    const ipad = await openApp('user-yogesh');
+    await on(ipad, (s) => s.hydrateFromNeon());
+    server.offline = true;
+    await on(ipad, (s) =>
+      s.addInvoice(
+        { invoice_number: '54654', po_id: 'PO-BPG', po_number: 'PO-2026-0084-6H', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', vendor_id: 'vendor-x', vendor_name: 'Vendor X', date: '2026-12-08', amount: 3100, status: 'Payment Ready', files: [], uploaded_by_id: 'user-yogesh', uploaded_by_name: 'Yogesh' },
+        'Yogesh',
+        'purchase_head'
+      )
+    );
+    const onIpad = () => ipad.store.getPayments().filter((p) => p.po_id === 'PO-BPG');
+    expect(onIpad().map((p) => [p.id, p.amount_to_pay, p.bill_amount])).toEqual([['PAY-BPG-1', 3100, 3100]]);
+    expect(server.db.payload('siteprocure_payments', 'PAY-BPG-2')?.deleted_at).toBeUndefined();
+
+    // Back online, the app opens again: the removed tasks are not brought back, and the server is told
+    server.offline = false;
+    const reopened = await openApp('user-yogesh', ipad.storage);
+    await on(reopened, (s) => s.hydrateFromNeon());
+    expect(reopened.store.getPayments().filter((p) => p.po_id === 'PO-BPG').map((p) => p.id)).toEqual(['PAY-BPG-1']);
+    expect(server.db.payload('siteprocure_payments', 'PAY-BPG-1')).toMatchObject({ amount_to_pay: 3100, bill_amount: 3100 });
+    expect(server.db.payload('siteprocure_payments', 'PAY-BPG-2')?.deleted_at).toBeTruthy();
+    expect(server.db.payload('siteprocure_payments', 'PAY-BPG-3')?.deleted_at).toBeTruthy();
+    expect(JSON.parse(reopened.storage.get('siteprocure_pending_removals') ?? '{}').siteprocure_payments).toEqual([]);
+
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    expect(owner.store.getPayments().filter((p) => p.po_id === 'PO-BPG').map((p) => [p.id, p.amount_to_pay])).toEqual([['PAY-BPG-1', 3100]]);
+  });
+
   it('another account signing in on a device does not see the previous account’s data', async () => {
     const shared = new Map<string, string>();
     const owner = await openApp('user-karan', shared);

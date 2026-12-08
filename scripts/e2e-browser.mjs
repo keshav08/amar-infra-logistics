@@ -485,6 +485,10 @@ try {
 
   const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
+  // The deliveries waiting for an invoice are listed, ticked: the invoice covers them as one payment
+  await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-deliveries"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400);
+  await head.shot('11c-head-invoice-deliveries');
+  const deliveries = await head.ev(`[...document.querySelectorAll('#invoice-form [data-testid="invoice-deliveries"] input[type=checkbox]')].map((c) => c.checked)`);
   const invoiceScan = path.join(OUT, 'invoice-scan.png');
   fs.copyFileSync(photo, invoiceScan);
   {
@@ -498,6 +502,8 @@ try {
   await head.shot('12-head-invoice-uploaded');
   const inv = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_invoices' && r.payload.po_id === poId);
   const billed = fake.db.payload('siteprocure_payments', payId);
+  check('the invoice form lists the delivery waiting for it, ticked, and the invoice records it',
+    JSON.stringify(deliveries) === '[true]' && JSON.stringify(inv?.payload.grn_ids ?? []) === JSON.stringify(billed?.grn_ids ?? ['?']), JSON.stringify({ deliveries, invoiceGrns: inv?.payload.grn_ids, taskGrns: billed?.grn_ids }));
   check('the invoice is filled in with what is left to invoice, and bills the payment task',
     Boolean(inv) && amountField === lotBilled && billed?.bill_amount === lotBilled, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotBilled} | bill ${billed?.bill_amount} | ${await head.alert()}`);
   const notesFor = (type) => [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === type && r.payload.entity_id === payId).map((r) => r.payload);
