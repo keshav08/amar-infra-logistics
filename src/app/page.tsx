@@ -559,6 +559,14 @@ function AppContent() {
             onOpenRequirementPopup={handleOpenRequirement}
             onOpenPaymentPopup={openPopupForPayment}
             onNavigateToPO={handleNavigateToPO}
+            onOpenInvoiceFor={(poId) => {
+              setPreselectedPOForInvoice(poId);
+              navigateToTab('invoice');
+            }}
+            onOpenPaymentRow={(paymentId) => {
+              setFocusPaymentId(paymentId);
+              navigateToTab('payments');
+            }}
           />
         )}
 

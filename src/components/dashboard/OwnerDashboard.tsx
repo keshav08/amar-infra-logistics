@@ -60,6 +60,9 @@ const OwnerPurchasesTab = dynamic(
   () => import('./OwnerPurchasesTab').then((m) => m.OwnerPurchasesTab),
   { ssr: false }
 );
+import { PendingWorkChecklist } from './PendingWorkChecklist';
+import { pendingWork } from '@/lib/pending-work';
+
 const PendingApprovalsWidget = dynamic(
   () => import('./PendingApprovalsWidget').then((m) => m.PendingApprovalsWidget),
   { ssr: false }
@@ -74,6 +77,10 @@ interface OwnerDashboardProps {
   onOpenPaymentPopup: (pay: PaymentRecord) => void;
   /** Opens a PO on the POs tab (for purchases raised without a requirement). */
   onNavigateToPO?: (poId: string) => void;
+  /** Opens the Invoice tab with this PO chosen, to upload its invoice. */
+  onOpenInvoiceFor?: (poId: string) => void;
+  /** Opens the Payments tab on this payment. */
+  onOpenPaymentRow?: (paymentId: string) => void;
 }
 
 export function OwnerDashboard({
@@ -84,6 +91,8 @@ export function OwnerDashboard({
   onOpenRequirementPopup: _onOpenRequirementPopup,
   onOpenPaymentPopup: _onOpenPaymentPopup,
   onNavigateToPO,
+  onOpenInvoiceFor,
+  onOpenPaymentRow,
 }: OwnerDashboardProps) {
   const { t } = useLanguage();
   const { theme } = useTheme();
@@ -550,6 +559,25 @@ export function OwnerDashboard({
         onOpenCreditors={() => setActiveTab('creditors')}
         onToggleApprovals={() => setShowApprovalsDrawer((v) => !v)}
         onToggleTracking={() => setShowPOOutstandingView((v) => !v)}
+      />
+
+      <PendingWorkChecklist
+        work={(period) =>
+          pendingWork(
+            {
+              pos: dbStore.getPOs(),
+              grns: dbStore.getGRNs(),
+              invoices: dbStore.getInvoices(),
+              returns: dbStore.getPurchaseReturns(),
+              payments: dbStore.getPayments(),
+            },
+            period
+          )
+        }
+        onOpenInvoices={() => onNavigateTab('invoice')}
+        onOpenInvoiceFor={(poId) => (onOpenInvoiceFor ? onOpenInvoiceFor(poId) : onNavigateTab('invoice'))}
+        onOpenPayments={() => onNavigateTab('payments')}
+        onOpenPayment={(id) => (onOpenPaymentRow ? onOpenPaymentRow(id) : onNavigateTab('payments'))}
       />
 
       {/* Inline Pending Approvals Drawer */}

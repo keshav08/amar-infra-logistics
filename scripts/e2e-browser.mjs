@@ -448,9 +448,19 @@ try {
     `${grns[0]?.payload.receipt_proof} ${docFile.slice(0, 40)} pages=${pdfPages}`);
   check('the payment raised on the engineer\'s phone is numbered after another site\'s it cannot see', /^PAY-2026-0151-/.test(pay?.payload.id ?? ''), pay?.payload.id);
 
-  // The Director is told the invoice is due
+  // The Director is told the invoice is due, and their home lists the receipt under "Invoices not uploaded"
   const invoiceDueNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.title === `Invoice due: ${poNumber}`);
   check('the Director is told the invoice is now due', JSON.stringify(invoiceDueNote?.payload.targetRoles ?? invoiceDueNote?.payload.target_roles ?? '').includes('director'), JSON.stringify(invoiceDueNote?.payload ?? null).slice(0, 200));
+  await owner.go('/');
+  await sleep(2500);
+  await owner.ev(`document.querySelector('[data-testid="pending-work"]')?.scrollIntoView({ block: 'start' }); true`); await sleep(400);
+  await owner.shot('10b-director-pending-work');
+  const pendingText = await owner.ev(`document.querySelector('[data-testid="pending-invoices"]')?.innerText ?? ''`);
+  const pendingOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('[data-testid="pending-invoices"] button')].find(e => e.textContent.includes(${JSON.stringify(poNumber)})); b?.click(); return !!b; })()`);
+  await sleep(1500);
+  const ownerChosen = await owner.ev(`document.querySelector('[data-testid="invoice-po"]')?.dataset.poId ?? ''`);
+  check('the Director\'s home lists the receipt under "Invoices not uploaded", and it opens that PO\'s invoice upload',
+    pendingText.includes(poNumber) && pendingOpened && ownerChosen === poId, JSON.stringify({ pendingText: pendingText.replace(/\s+/g, ' ').slice(0, 160), pendingOpened, ownerChosen }));
 
   // The Purchase Head opens the app: the bell has "Upload invoice", which opens the upload for that PO
   await head.go('/');
