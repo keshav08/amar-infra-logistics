@@ -205,6 +205,11 @@ export interface GoodsReceiptNote {
   lot_number: number;
   /** Challan this receipt was recorded against; unset for GRNs raised without a challan. */
   challan_id?: string;
+  /**
+   * The PO line received. A PO can list the same material on two lines (two rates, two sizes), so the item name
+   * alone does not say which; unset on older receipts, which are matched by name.
+   */
+  po_line_id?: string;
   vehicle_number: string;
   qty_ordered: number;
   qty_received: number;

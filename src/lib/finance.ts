@@ -42,9 +42,11 @@ export function findPOLine(items: POLineItem[], itemName: string): POLineItem | 
 export function computeGrnValue(
   po: PriceablePO,
   itemName: string,
-  qtyReceived: number
+  qtyReceived: number,
+  /** The line received, where the receipt recorded it; else the line is found by the item's name. */
+  poLineId?: string
 ): { value: number; matched: boolean } {
-  const poLine = findPOLine(po.items, itemName);
+  const poLine = (poLineId ? po.items.find((it) => it.id === poLineId) : undefined) ?? findPOLine(po.items, itemName);
   if (!poLine) return { value: 0, matched: false };
 
   const taxedValue = qtyReceived * poLine.rate * (1 + poLine.gst_percent / 100);
@@ -454,7 +456,7 @@ export function resolveMaterialCategory(item: { category?: string; item_name: st
  */
 export function deliveredValueOfPO(
   po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'>,
-  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[],
+  grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[],
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[] = []
 ): number {
   const returnedValue = returns.filter((r) => r.po_id === po.id).reduce((sum, r) => sum + (r.debit_note_amount || 0), 0);
@@ -463,7 +465,7 @@ export function deliveredValueOfPO(
 
   const receivedValue = grns
     .filter((grn) => grn.po_id === po.id)
-    .reduce((sum, grn) => sum + computeGrnValue(po, grn.item_name, grn.qty_received).value, 0);
+    .reduce((sum, grn) => sum + computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id).value, 0);
   return Math.max(0, Math.min(receivedValue, po.grand_total) - returnedValue);
 }
 
@@ -574,7 +576,7 @@ export function poNetPosition(
     returns,
   }: {
     challans: DeliveryChallan[];
-    grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[];
+    grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[];
     returns: ReturnRecord[];
   }
 ): PONetPosition {
@@ -583,7 +585,7 @@ export function poNetPosition(
   const sum = (entries: { lineId?: string; qty: number }[], lineId: string) =>
     entries.filter((e) => e.lineId === lineId).reduce((total, e) => total + e.qty, 0);
 
-  const viaGrn = grns.filter((g) => g.po_id === po.id).map((g) => ({ lineId: lineIdFor(g.item_name), qty: g.qty_received }));
+  const viaGrn = grns.filter((g) => g.po_id === po.id).map((g) => ({ lineId: lineIdFor(g.item_name, g.po_line_id), qty: g.qty_received }));
   const viaChallan = challans
     .filter((c) => c.po_id === po.id && isDeliveredChallan(c))
     .flatMap((c) => c.lines)
@@ -825,7 +827,7 @@ export function poDeliveryMatrix(
     status?: string;
     lines: { po_line_id?: string; item_name: string; qty_sent_site: number }[];
   }[],
-  grns: Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'>[]
+  grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[]
 ): DeliveryMatrixLine[] {
   const rows = po.items.map((item) => ({
     lineId: item.id,
@@ -859,7 +861,7 @@ export function poDeliveryMatrix(
   grns
     .filter((grn) => grn.po_id === po.id)
     .forEach((grn) => {
-      const row = rowFor(undefined, grn.item_name);
+      const row = rowFor(grn.po_line_id, grn.item_name);
       if (row) row.received += grn.qty_received;
     });
 

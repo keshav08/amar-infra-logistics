@@ -2511,12 +2511,13 @@ class DatabaseStore {
       line.qty_received_site = qtyReceived;
       if (qtyReceived <= 0) return;
 
-      const poLine = po ? findPOLine(po.items, line.item_name) : undefined;
+      // The challan line names its PO line; older challans are matched by the item's name
+      const poLine = po ? po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name) : undefined;
       const matrixLine = po ? poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
       const ordered = poLine?.quantity ?? line.qty_required_po;
       const receivedBefore = matrixLine?.received ?? 0;
       const poRef = challan.po_id || 'IN-HOUSE-STORE';
-      const lotNumber = this.grns.filter((g) => g.po_id === poRef && g.item_name === line.item_name).length + 1;
+      const lotNumber = this.grns.filter((g) => g.po_id === poRef && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1;
       const difference = qtyReceived - line.qty_sent_site;
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
 
@@ -2532,6 +2533,7 @@ class DatabaseStore {
             unit: poLine?.unit ?? 'Nos',
             lot_number: lotNumber,
             challan_id: challan.id,
+            ...(poLine ? { po_line_id: poLine.id } : {}),
             vehicle_number: challan.vehicle_number,
             qty_ordered: ordered,
             qty_received: qtyReceived,
@@ -2682,7 +2684,7 @@ class DatabaseStore {
       if (qtyReceived <= 0) continue;
       const difference = qtyReceived - line.toReceive;
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
-      const lotNumber = this.grns.filter((g) => g.po_id === po.id && g.item_name === line.itemName).length + 1;
+      const lotNumber = this.grns.filter((g) => g.po_id === po.id && (g.po_line_id ? g.po_line_id === line.lineId : g.item_name === line.itemName)).length + 1;
       grns.push(
         this.createGRN(
           {
@@ -2692,6 +2694,7 @@ class DatabaseStore {
             site_id: po.site_id,
             site_name: po.site_name,
             item_name: line.itemName,
+            po_line_id: line.lineId,
             unit: line.unit,
             lot_number: lotNumber,
             vehicle_number: vehicle,

@@ -8,7 +8,7 @@ export interface ReceiptPaymentInput {
     GoodsReceiptNote,
     'id' | 'item_name' | 'qty_received' | 'site_id' | 'site_name' | 'vehicle_number' | 'attachments' | 'balance_remaining'
   > &
-    Partial<Pick<GoodsReceiptNote, 'receipt_proof' | 'documents_file' | 'no_photo_reason'>>;
+    Partial<Pick<GoodsReceiptNote, 'receipt_proof' | 'documents_file' | 'no_photo_reason' | 'po_line_id'>>;
   /** Payments already raised on this PO (not including this one). */
   paymentsOfPO: PaymentRecord[];
   /** Invoices on this PO, newest first as stored. */
@@ -34,7 +34,7 @@ export function unbilledInvoice(paymentsOfPO: PaymentRecord[], invoicesOfPO: Inv
  * when a Site Engineer (who cannot see payments, invoices or vendor bank details) records the receipt.
  */
 export function buildReceiptPayment({ id, po, grn, paymentsOfPO, invoicesOfPO, returnsOfPO = [], vendor, now }: ReceiptPaymentInput): PaymentRecord {
-  const { value: lotValue, matched: poLineFound } = computeGrnValue(po, grn.item_name, grn.qty_received);
+  const { value: lotValue, matched: poLineFound } = computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id);
   const advanceApplied = allocateAdvance({
     advanceTotal: po.advance_amount_paid,
     alreadyApplied: paymentsOfPO.reduce((sum, p) => sum + (p.advance_adjusted || 0), 0),
