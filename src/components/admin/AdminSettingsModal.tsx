@@ -20,6 +20,7 @@ import {
   Check,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { NumberField } from '@/components/common/NumberField';
 
 interface AdminSettingsModalProps {
   isOpen: boolean;
@@ -549,11 +550,11 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
                     Allocated Budget (₹)
                   </label>
-                  <input
-                    type="number"
-                    step="1000000"
+                  <NumberField
+                    decimals={2}
                     value={budget}
-                    onChange={(e) => setBudget(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setBudget(v ?? 0)}
+                    aria-label="Allocated budget in rupees"
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 font-mono"
                   />
                 </div>

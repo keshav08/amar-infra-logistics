@@ -14,6 +14,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Challan, PurchaseOrder, ReceiptProof } from '@/types';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, PackageCheck, Truck, X } from 'lucide-react';
+import { NumberField } from '@/components/common/NumberField';
+import { parseNumberInput } from '@/lib/amounts';
 
 /** Only the Site Engineer (and the Director) receive goods at site. */
 /** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
@@ -325,7 +327,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
     try {
       const proofFields = await docs.proofInput();
       dbStore.receiveChallan(challan.id, {
-        lines: challan.lines.map((line) => ({ line_id: line.id, qty_received: Number(qtyByLine[line.id]) })),
+        lines: challan.lines.map((line) => ({ line_id: line.id, qty_received: (parseNumberInput(qtyByLine[line.id]) ?? 0) })),
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
@@ -392,7 +394,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
         {challan.lines.map((line) => {
           const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
-          const entered = Number(qtyByLine[line.id]);
+          const entered = (parseNumberInput(qtyByLine[line.id]) ?? 0);
           const difference = entered - line.qty_sent_site;
           const isInvalid = !Number.isFinite(entered) || entered < 0;
           return (
@@ -420,15 +422,12 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                   Received now
                 </label>
                 <div className="text-right">
-                  <input
+                  <NumberField
                     id={`received-${line.id}`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
+                    decimals={3}
                     aria-label={`Received quantity for ${line.item_name}`}
-                    value={qtyByLine[line.id]}
-                    onChange={(e) => setQtyByLine((prev) => ({ ...prev, [line.id]: e.target.value }))}
+                    value={parseNumberInput(qtyByLine[line.id])}
+                    onValueChange={(v) => setQtyByLine((prev) => ({ ...prev, [line.id]: v === undefined ? '' : String(v) }))}
                     className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
                       isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
                     }`}
@@ -542,7 +541,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     try {
       const proofFields = await docs.proofInput();
       dbStore.receivePODirect(po.id, {
-        lines: lines.map((line) => ({ line_id: line.lineId, qty_received: Number(qtyByLine[line.lineId]) })),
+        lines: lines.map((line) => ({ line_id: line.lineId, qty_received: (parseNumberInput(qtyByLine[line.lineId]) ?? 0) })),
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
@@ -589,7 +588,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
         {lines.map((line) => {
-          const entered = Number(qtyByLine[line.lineId]);
+          const entered = (parseNumberInput(qtyByLine[line.lineId]) ?? 0);
           const isInvalid = !Number.isFinite(entered) || entered < 0;
           const stillToCome = line.toReceive - entered;
           return (
@@ -614,15 +613,12 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
                   Arrived now
                 </label>
                 <div className="text-right">
-                  <input
+                  <NumberField
                     id={`direct-received-${line.lineId}`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
+                    decimals={3}
                     aria-label={`Received quantity for ${line.itemName}`}
-                    value={qtyByLine[line.lineId]}
-                    onChange={(e) => setQtyByLine((prev) => ({ ...prev, [line.lineId]: e.target.value }))}
+                    value={parseNumberInput(qtyByLine[line.lineId])}
+                    onValueChange={(v) => setQtyByLine((prev) => ({ ...prev, [line.lineId]: v === undefined ? '' : String(v) }))}
                     className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
                       isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
                     }`}

@@ -1,5 +1,6 @@
 import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
-import { allocateAdvance, applyDebitNote, availableReturnCredit, computeGrnValue, computeThreeWayMatch } from './finance';
+import { allocateAdvance, applyDebitNote, availableReturnCredit, computeGrnValue, computeThreeWayMatch, receivedBeforeOnLine } from './finance';
+import { subtractMoney, sumMoney } from './amounts';
 
 export interface ReceiptPaymentInput {
   id: string;
@@ -8,7 +9,9 @@ export interface ReceiptPaymentInput {
     GoodsReceiptNote,
     'id' | 'item_name' | 'qty_received' | 'site_id' | 'site_name' | 'vehicle_number' | 'attachments' | 'balance_remaining'
   > &
-    Partial<Pick<GoodsReceiptNote, 'receipt_proof' | 'documents_file' | 'no_photo_reason' | 'po_line_id'>>;
+    Partial<Pick<GoodsReceiptNote, 'receipt_proof' | 'documents_file' | 'no_photo_reason' | 'po_line_id' | 'created_at'>>;
+  /** The PO's receipts (this one may be among them): what its line received before this lot sets the lot's value. */
+  grnsOfPO?: (Pick<GoodsReceiptNote, 'id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'created_at'>>)[];
   /** Payments already raised on this PO (not including this one). */
   paymentsOfPO: PaymentRecord[];
   /** Invoices on this PO, newest first as stored. */
@@ -33,11 +36,12 @@ export function unbilledInvoice(paymentsOfPO: PaymentRecord[], invoicesOfPO: Inv
  * Shared by the device that records the receipt and by the server, which rebuilds it from its own records
  * when a Site Engineer (who cannot see payments, invoices or vendor bank details) records the receipt.
  */
-export function buildReceiptPayment({ id, po, grn, paymentsOfPO, invoicesOfPO, returnsOfPO = [], vendor, now }: ReceiptPaymentInput): PaymentRecord {
-  const { value: lotValue, matched: poLineFound } = computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id);
+export function buildReceiptPayment({ id, po, grn, grnsOfPO = [], paymentsOfPO, invoicesOfPO, returnsOfPO = [], vendor, now }: ReceiptPaymentInput): PaymentRecord {
+  const receivedBefore = receivedBeforeOnLine(po, grn, grnsOfPO);
+  const { value: lotValue, matched: poLineFound } = computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id, receivedBefore);
   const advanceApplied = allocateAdvance({
     advanceTotal: po.advance_amount_paid,
-    alreadyApplied: paymentsOfPO.reduce((sum, p) => sum + (p.advance_adjusted || 0), 0),
+    alreadyApplied: sumMoney(paymentsOfPO.map((p) => p.advance_adjusted)),
     lotValue,
   });
   const invoice = unbilledInvoice(paymentsOfPO, invoicesOfPO);
@@ -49,7 +53,7 @@ export function buildReceiptPayment({ id, po, grn, paymentsOfPO, invoicesOfPO, r
   if (!poLineFound) {
     match.warnings.push(`"${grn.item_name}" is not a line on ${po.po_number}; delivered value could not be priced`);
   }
-  const netPayable = lotValue - advanceApplied;
+  const netPayable = subtractMoney(lotValue, advanceApplied);
 
   const payment: PaymentRecord = {
     id,

@@ -9,7 +9,8 @@ import type {
   PurchaseReturnLine,
   ThreeWayMatchResult,
 } from '@/types';
-import { toLocalDateKey } from './utils';
+import { lineAmount, lineTax, lineValueAt, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
+import { formatINR, toLocalDateKey } from './utils';
 
 /** Allowed difference between the vendor bill and the delivered (GRN) value, in percent. */
 export const THREE_WAY_MATCH_TOLERANCE_PCT = 2;
@@ -32,9 +33,15 @@ export function findPOLine(items: POLineItem[], itemName: string): POLineItem | 
   });
 }
 
+/** The PO line a receipt was recorded against, else the one its item's name matches. */
+export function poLineOf(po: PriceablePO, itemName: string, poLineId?: string): POLineItem | undefined {
+  return (poLineId ? po.items.find((it) => it.id === poLineId) : undefined) ?? findPOLine(po.items, itemName);
+}
+
 /**
- * Values a goods receipt against its own PO line: qty × rate × (1 + GST) plus the share of the line's
- * freight that the received quantity represents.
+ * Values a goods receipt against its own PO line, to the paisa: quantity × rate, its GST, and the share of the line's
+ * freight that the quantity represents. Given what the line had already received, the lot is valued as the step
+ * from that quantity to the new one, so the lots of a line always add up to exactly the line's value on the PO.
  *
  * Returns `matched: false` (value 0) when the item cannot be tied to a PO line, so callers can flag it
  * instead of silently pricing it against an unrelated line.
@@ -44,15 +51,33 @@ export function computeGrnValue(
   itemName: string,
   qtyReceived: number,
   /** The line received, where the receipt recorded it; else the line is found by the item's name. */
-  poLineId?: string
+  poLineId?: string,
+  /** What this line had received before this lot. */
+  receivedBefore = 0
 ): { value: number; matched: boolean } {
-  const poLine = (poLineId ? po.items.find((it) => it.id === poLineId) : undefined) ?? findPOLine(po.items, itemName);
+  const poLine = poLineOf(po, itemName, poLineId);
   if (!poLine) return { value: 0, matched: false };
+  const before = Math.max(0, receivedBefore);
+  return { value: subtractMoney(lineValueAt(poLine, sumQty([before, qtyReceived])), lineValueAt(poLine, before)), matched: true };
+}
 
-  const taxedValue = qtyReceived * poLine.rate * (1 + poLine.gst_percent / 100);
-  const proratedFreight =
-    poLine.quantity > 0 ? ((poLine.freight_amount || 0) * qtyReceived) / poLine.quantity : 0;
-  return { value: Math.round(taxedValue + proratedFreight), matched: true };
+/**
+ * What a PO line had received before a given receipt: the receipts on the same line recorded earlier (by time, then
+ * number). The device that records a receipt and the server that rebuilds its payment both use this, so they agree.
+ */
+export function receivedBeforeOnLine(
+  po: PriceablePO,
+  grn: Pick<GoodsReceiptNote, 'id' | 'item_name'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'created_at'>>,
+  grnsOfPO: (Pick<GoodsReceiptNote, 'id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'created_at'>>)[]
+): number {
+  const line = poLineOf(po, grn.item_name, grn.po_line_id);
+  if (!line) return 0;
+  const key = (g: { id: string; created_at?: string }) => `${g.created_at ?? ''}|${g.id}`;
+  return sumQty(
+    grnsOfPO
+      .filter((g) => g.id !== grn.id && key(g) < key(grn) && poLineOf(po, g.item_name, g.po_line_id)?.id === line.id)
+      .map((g) => g.qty_received)
+  );
 }
 
 interface ThreeWayMatchInput {
@@ -143,8 +168,8 @@ export function outstandingAmountOf(payment: PaymentAmounts): number {
   const isOpen =
     payment.status === 'Pending' || payment.status === 'Approved' || payment.status === 'Partially Paid';
   if (!isOpen) return 0;
-  const balance = payment.balance_outstanding ?? payment.amount_to_pay - (payment.amount_paid || 0);
-  return Math.max(0, balance);
+  const balance = payment.balance_outstanding ?? subtractMoney(payment.amount_to_pay, payment.amount_paid || 0);
+  return Math.max(0, roundMoney(balance));
 }
 
 /** Anything not yet paid in full (awaiting the bill, pending, approved or part paid) is still open. */
@@ -201,7 +226,7 @@ export function paymentAgeDays(
 
 /** Total owed to creditors across payment tasks: the Owner dashboard and the Payments screen both use this. */
 export function totalOutstanding(payments: PaymentAmounts[]): number {
-  return payments.reduce((sum, payment) => sum + outstandingAmountOf(payment), 0);
+  return sumMoney(payments.map(outstandingAmountOf));
 }
 
 type CreditorPayment = PaymentAmounts & Partial<Pick<PaymentRecord, 'bill_date' | 'created_at'>>;
@@ -217,7 +242,7 @@ export function creditorsPosition(
 ): { total: number; buckets: Record<AgeingBucket, number>; oldestDays: number } {
   const items = payments.map((p) => ({ date: p.bill_date || p.created_at || '', balance: outstandingAmountOf(p) }));
   return {
-    total: items.reduce((sum, item) => sum + item.balance, 0),
+    total: sumMoney(items.map((item) => item.balance)),
     buckets: bucketOutstanding(items, now),
     oldestDays: oldestOpenAgeingDays(items, now),
   };
@@ -352,19 +377,17 @@ export function creditorsLedger({
   for (const [poId, raw] of billsByPO) {
     const poPayments = payments.filter((p) => p.po_id === poId);
     const po = poById.get(poId);
-    const advance = po ? po.advance_amount_paid || 0 : poPayments.reduce((sum, p) => sum + (p.advance_adjusted || 0), 0);
-    let pool =
-      advance +
-      poPayments.reduce(
-        (sum, p) => sum + paidAmountOf(p) + (p.tds_amount || 0) + (p.retention_amount || 0) + debitNoteAgainstBill(p),
-        0
-      );
+    const advance = po ? po.advance_amount_paid || 0 : sumMoney(poPayments.map((p) => p.advance_adjusted));
+    let pool = sumMoney([
+      advance,
+      ...poPayments.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, debitNoteAgainstBill(p)]),
+    ]);
     let poBalance = 0;
     for (const bill of [...raw].sort((a, b) => a.date.localeCompare(b.date))) {
       const applied = Math.min(pool, bill.amount);
-      pool -= applied;
-      const balance = Math.round(bill.amount - applied);
-      poBalance += balance;
+      pool = subtractMoney(pool, applied);
+      const balance = subtractMoney(bill.amount, applied);
+      poBalance = sumMoney([poBalance, balance]);
       bills.push({ ...bill, balance });
     }
     poBalances.set(poId, poBalance);
@@ -459,14 +482,18 @@ export function deliveredValueOfPO(
   grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[],
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[] = []
 ): number {
-  const returnedValue = returns.filter((r) => r.po_id === po.id).reduce((sum, r) => sum + (r.debit_note_amount || 0), 0);
-  if (po.status === 'Received') return Math.max(0, po.grand_total - returnedValue);
+  const returnedValue = sumMoney(returns.filter((r) => r.po_id === po.id).map((r) => r.debit_note_amount));
+  if (po.status === 'Received') return Math.max(0, subtractMoney(po.grand_total, returnedValue));
   if (po.status !== 'Partially Received') return 0;
 
-  const receivedValue = grns
-    .filter((grn) => grn.po_id === po.id)
-    .reduce((sum, grn) => sum + computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id).value, 0);
-  return Math.max(0, Math.min(receivedValue, po.grand_total) - returnedValue);
+  // Each line valued at what it received in all, so the figure is exactly the sum of its lots
+  const receivedOnLine = new Map<string, number>();
+  for (const grn of grns.filter((g) => g.po_id === po.id)) {
+    const line = poLineOf(po, grn.item_name, grn.po_line_id);
+    if (line) receivedOnLine.set(line.id, sumQty([receivedOnLine.get(line.id), grn.qty_received]));
+  }
+  const receivedValue = sumMoney(po.items.map((line) => lineValueAt(line, receivedOnLine.get(line.id) ?? 0)));
+  return Math.max(0, subtractMoney(Math.min(receivedValue, po.grand_total), returnedValue));
 }
 
 function isSameItem(a: string, b: string): boolean {
@@ -479,7 +506,7 @@ function isSameItem(a: string, b: string): boolean {
 export function computeReturnCredit(po: PriceablePO, itemName: string, qtyReturned: number): number {
   const poLine = findPOLine(po.items, itemName);
   if (!poLine) return 0;
-  return Math.round(qtyReturned * poLine.rate * (1 + poLine.gst_percent / 100));
+  return sumMoney([lineAmount(qtyReturned, poLine.rate), lineTax(qtyReturned, poLine.rate, poLine.gst_percent)]);
 }
 
 type DeliveryChallan = {
@@ -516,21 +543,23 @@ export function returnableQty({
   challans: DeliveryChallan[];
   priorReturns: { po_id: string; lines: { item_name: string; qty_returned: number }[] }[];
 }): number {
-  const viaGrn = grns
-    .filter((g) => g.po_id === poId && isSameItem(g.item_name, itemName))
-    .reduce((sum, g) => sum + g.qty_received, 0);
-  const viaChallan = challans
-    .filter((c) => c.po_id === poId && isDeliveredChallan(c))
-    .flatMap((c) => c.lines)
-    .filter((l) => isSameItem(l.item_name, itemName))
-    .reduce((sum, l) => sum + deliveredOnLine(l), 0);
-  const alreadyReturned = priorReturns
-    .filter((r) => r.po_id === poId)
-    .flatMap((r) => r.lines)
-    .filter((l) => isSameItem(l.item_name, itemName))
-    .reduce((sum, l) => sum + l.qty_returned, 0);
+  const viaGrn = sumQty(grns.filter((g) => g.po_id === poId && isSameItem(g.item_name, itemName)).map((g) => g.qty_received));
+  const viaChallan = sumQty(
+    challans
+      .filter((c) => c.po_id === poId && isDeliveredChallan(c))
+      .flatMap((c) => c.lines)
+      .filter((l) => isSameItem(l.item_name, itemName))
+      .map(deliveredOnLine)
+  );
+  const alreadyReturned = sumQty(
+    priorReturns
+      .filter((r) => r.po_id === poId)
+      .flatMap((r) => r.lines)
+      .filter((l) => isSameItem(l.item_name, itemName))
+      .map((l) => l.qty_returned)
+  );
 
-  return Math.max(0, Math.max(viaGrn, viaChallan) - alreadyReturned);
+  return Math.max(0, subtractQty(Math.max(viaGrn, viaChallan), alreadyReturned));
 }
 
 type ReturnRecord = Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'> & {
@@ -583,7 +612,7 @@ export function poNetPosition(
   const lineIdFor = (itemName: string, poLineId?: string) =>
     po.items.find((it) => it.id === poLineId)?.id ?? findPOLine(po.items, itemName)?.id;
   const sum = (entries: { lineId?: string; qty: number }[], lineId: string) =>
-    entries.filter((e) => e.lineId === lineId).reduce((total, e) => total + e.qty, 0);
+    sumQty(entries.filter((e) => e.lineId === lineId).map((e) => e.qty));
 
   const viaGrn = grns.filter((g) => g.po_id === po.id).map((g) => ({ lineId: lineIdFor(g.item_name, g.po_line_id), qty: g.qty_received }));
   const viaChallan = challans
@@ -596,9 +625,9 @@ export function poNetPosition(
   const lines = po.items.map((item): NetPositionLine => {
     const delivered = Math.max(sum(viaGrn, item.id), sum(viaChallan, item.id));
     const returned = Math.min(delivered, sum(returnedLines, item.id));
-    const orderedValue = computeGrnValue(po, item.item_name, item.quantity).value;
-    const deliveredValue = computeGrnValue(po, item.item_name, delivered).value;
-    const returnedValue = returnedLines.filter((l) => l.lineId === item.id).reduce((total, l) => total + (l.value || 0), 0);
+    const orderedValue = lineValueAt(item, item.quantity);
+    const deliveredValue = lineValueAt(item, delivered);
+    const returnedValue = sumMoney(returnedLines.filter((l) => l.lineId === item.id).map((l) => l.value));
     return {
       lineId: item.id,
       itemName: item.item_name,
@@ -606,23 +635,23 @@ export function poNetPosition(
       ordered: item.quantity,
       delivered,
       returned,
-      net: delivered - returned,
+      net: subtractQty(delivered, returned),
       orderedValue,
       deliveredValue,
       returnedValue,
-      netValue: Math.max(0, deliveredValue - returnedValue),
+      netValue: Math.max(0, subtractMoney(deliveredValue, returnedValue)),
     };
   });
 
-  const total = (key: 'orderedValue' | 'deliveredValue') => lines.reduce((t, l) => t + l[key], 0);
-  const returnedValue = poReturns.reduce((t, r) => t + (r.debit_note_amount || 0), 0);
+  const total = (key: 'orderedValue' | 'deliveredValue') => sumMoney(lines.map((l) => l[key]));
+  const returnedValue = sumMoney(poReturns.map((r) => r.debit_note_amount));
   const deliveredValue = total('deliveredValue');
   return {
     lines,
     orderedValue: total('orderedValue'),
     deliveredValue,
     returnedValue,
-    netValue: Math.max(0, deliveredValue - returnedValue),
+    netValue: Math.max(0, subtractMoney(deliveredValue, returnedValue)),
     returnCount: poReturns.length,
   };
 }
@@ -635,9 +664,9 @@ export function availableReturnCredit(
   returnsOfPO: Pick<PurchaseReturn, 'debit_note_amount'>[],
   paymentsOfPO: Pick<PaymentRecord, 'debit_note_adjusted'>[]
 ): number {
-  const raised = returnsOfPO.reduce((t, r) => t + (r.debit_note_amount || 0), 0);
-  const absorbed = paymentsOfPO.reduce((t, p) => t + (p.debit_note_adjusted || 0), 0);
-  return Math.max(0, Math.round(raised - absorbed));
+  const raised = sumMoney(returnsOfPO.map((r) => r.debit_note_amount));
+  const absorbed = sumMoney(paymentsOfPO.map((p) => p.debit_note_adjusted));
+  return Math.max(0, subtractMoney(raised, absorbed));
 }
 
 /**
@@ -650,22 +679,24 @@ export function applyDebitNote<
 >(payment: P, credit: number, debitNoteNumbers?: string | string[]): P {
   if (credit <= 0) return payment;
   const match = payment.three_way_match;
-  const totalDebit = (match?.debit_note_amount || 0) + credit;
-  const grossDelivered = (match?.grn_calculated_value || 0) + (match?.debit_note_amount || 0);
+  const totalDebit = sumMoney([match?.debit_note_amount, credit]);
+  const grossDelivered = sumMoney([match?.grn_calculated_value, match?.debit_note_amount]);
   const billAmount = match?.bill_amount || 0;
   const netMatch = computeThreeWayMatch({
     poAmount: match?.po_amount ?? 0,
-    grnValue: Math.max(0, grossDelivered - totalDebit),
-    billAmount: billAmount > 0 ? Math.max(0, billAmount - totalDebit) : 0,
+    grnValue: Math.max(0, subtractMoney(grossDelivered, totalDebit)),
+    billAmount: billAmount > 0 ? Math.max(0, subtractMoney(billAmount, totalDebit)) : 0,
   });
   const numbers = [...(payment.debit_note_numbers ?? [])];
   for (const n of [debitNoteNumbers ?? []].flat()) if (n && !numbers.includes(n)) numbers.push(n);
   return {
     ...payment,
-    amount_to_pay: Math.max(0, payment.amount_to_pay - credit),
-    net_payable: Math.max(0, payment.net_payable - credit),
-    ...(payment.balance_outstanding !== undefined ? { balance_outstanding: Math.max(0, payment.balance_outstanding - credit) } : {}),
-    debit_note_adjusted: (payment.debit_note_adjusted || 0) + credit,
+    amount_to_pay: Math.max(0, subtractMoney(payment.amount_to_pay, credit)),
+    net_payable: Math.max(0, subtractMoney(payment.net_payable, credit)),
+    ...(payment.balance_outstanding !== undefined
+      ? { balance_outstanding: Math.max(0, subtractMoney(payment.balance_outstanding, credit)) }
+      : {}),
+    debit_note_adjusted: sumMoney([payment.debit_note_adjusted, credit]),
     debit_note_numbers: numbers,
     three_way_match: {
       ...netMatch,
@@ -673,7 +704,7 @@ export function applyDebitNote<
       debit_note_amount: totalDebit,
       warnings: [
         ...netMatch.warnings,
-        `Net of ${numbers.length ? `debit note${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}` : 'debit notes'} for returned goods (₹${totalDebit.toLocaleString('en-IN')})`,
+        `Net of ${numbers.length ? `debit note${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}` : 'debit notes'} for returned goods (${formatINR(totalDebit)})`,
       ],
     },
   };
@@ -684,10 +715,10 @@ export function allocateCredit(
   openBalances: number[],
   credit: number
 ): { allocations: number[]; unapplied: number } {
-  let remaining = Math.max(0, credit);
+  let remaining = Math.max(0, roundMoney(credit));
   const allocations = openBalances.map((balance) => {
-    const applied = Math.min(Math.max(0, balance), remaining);
-    remaining -= applied;
+    const applied = Math.min(Math.max(0, roundMoney(balance)), remaining);
+    remaining = subtractMoney(remaining, applied);
     return applied;
   });
   return { allocations, unapplied: remaining };
@@ -797,7 +828,7 @@ export function dieselSiteSplit(
     siteId,
     ...labelSite(siteId, sites, savedName),
     qty: litres,
-    spend: Math.round(litres * ratePerLitre),
+    spend: roundMoney(litres * ratePerLitre),
   }));
 }
 
@@ -853,8 +884,8 @@ export function poDeliveryMatrix(
       challan.lines.forEach((line) => {
         const row = rowFor(line.po_line_id, line.item_name);
         if (!row) return;
-        row.sent += line.qty_sent_site;
-        if (challan.status === 'Dispatched') row.inTransit += line.qty_sent_site;
+        row.sent = sumQty([row.sent, line.qty_sent_site]);
+        if (challan.status === 'Dispatched') row.inTransit = sumQty([row.inTransit, line.qty_sent_site]);
       })
     );
 
@@ -862,10 +893,10 @@ export function poDeliveryMatrix(
     .filter((grn) => grn.po_id === po.id)
     .forEach((grn) => {
       const row = rowFor(grn.po_line_id, grn.item_name);
-      if (row) row.received += grn.qty_received;
+      if (row) row.received = sumQty([row.received, grn.qty_received]);
     });
 
-  return rows.map((row) => ({ ...row, outstandingToSend: Math.max(0, row.ordered - row.sent) }));
+  return rows.map((row) => ({ ...row, outstandingToSend: Math.max(0, subtractQty(row.ordered, row.sent)) }));
 }
 
 /** PO status implied by what has been received: every line in full, some of it, or nothing yet. */
@@ -918,7 +949,7 @@ export function defaultChallanLines(
 }[] {
   return po.items.map((item) => {
     const alreadySent = matrix.find((row) => row.lineId === item.id)?.sent ?? 0;
-    const remaining = Math.max(0, item.quantity - alreadySent);
+    const remaining = Math.max(0, subtractQty(item.quantity, alreadySent));
     return {
       po_line_id: item.id,
       item_name: item.item_name,
@@ -937,13 +968,13 @@ export function poSettlementSummary(
 ): { poValue: number; invoiced: number; settled: number; invoiceBalance: number; yetToInvoice: number } {
   const poInvoices = invoices.filter((inv) => inv.po_id === po.id);
   const settlements = poInvoices.map((inv) => invoiceSettlement(inv, payments));
-  const invoiced = poInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+  const invoiced = sumMoney(poInvoices.map((inv) => inv.amount));
   return {
     poValue: po.grand_total,
     invoiced,
-    settled: settlements.reduce((sum, s) => sum + s.settled, 0),
-    invoiceBalance: settlements.reduce((sum, s) => sum + s.balance, 0),
-    yetToInvoice: Math.max(0, po.grand_total - invoiced),
+    settled: sumMoney(settlements.map((s) => s.settled)),
+    invoiceBalance: sumMoney(settlements.map((s) => s.balance)),
+    yetToInvoice: Math.max(0, subtractMoney(po.grand_total, invoiced)),
   };
 }
 
@@ -961,8 +992,8 @@ const ADVANCE_PO_STAGES: PurchaseOrder['status'][] = ['Pending Approval', 'Issue
 
 /** The advance asked for: the amount given, or that percentage of the PO value, to the rupee. */
 export function advanceAmountFor(po: Pick<PurchaseOrder, 'grand_total'>, ask: { amount?: number; percent?: number }): number {
-  if (ask.percent !== undefined) return Math.round((po.grand_total * ask.percent) / 100);
-  return Math.round(ask.amount ?? 0);
+  if (ask.percent !== undefined) return roundMoney((po.grand_total * ask.percent) / 100);
+  return roundMoney(ask.amount ?? 0);
 }
 
 /** What stops this advance being asked for on this PO, or null. */
@@ -979,9 +1010,9 @@ export function advanceRequestProblem(
   if (!Number.isFinite(amount) || amount <= 0) return 'Enter the advance amount, or a percentage of the PO value.';
   const open = advancesOfPO.find(isAdvanceOpen);
   if (open) return `${po.po_number} already has an advance waiting (${open.id}): pay or reject it first.`;
-  const already = advancesOfPO.filter((a) => a.status !== 'Rejected').reduce((sum, a) => sum + a.amount, 0);
-  if (already + amount > po.grand_total) {
-    return `Advances on ${po.po_number} would come to more than its value of ₹${po.grand_total.toLocaleString('en-IN')} (₹${already.toLocaleString('en-IN')} already).`;
+  const already = sumMoney(advancesOfPO.filter((a) => a.status !== 'Rejected').map((a) => a.amount));
+  if (sumMoney([already, amount]) > po.grand_total) {
+    return `Advances on ${po.po_number} would come to more than its value of ${formatINR(po.grand_total)} (${formatINR(already)} already).`;
   }
   return null;
 }

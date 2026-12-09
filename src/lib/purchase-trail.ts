@@ -2,7 +2,8 @@ import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, 
 import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
-import { formatDate, toLocalDateKey } from './utils';
+import { formatDate, formatINR, toLocalDateKey } from './utils';
+import { sumMoney } from './amounts';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -69,11 +70,11 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   const ids = new Set(pos.map((po) => po.id));
   const payments = data.payments.filter((p) => ids.has(p.po_id));
   return {
-    ordered: pos.filter(isCommittedPO).reduce((sum, po) => sum + po.grand_total, 0),
-    received: pos.reduce((sum, po) => sum + deliveredValueOfPO(po, data.grns, data.returns), 0),
-    invoiced: data.invoices.filter((inv) => ids.has(inv.po_id)).reduce((sum, inv) => sum + inv.amount, 0),
-    paid: payments.reduce((sum, p) => sum + paidAmountOf(p), 0),
-    outstanding: payments.reduce((sum, p) => sum + outstandingAmountOf(p), 0),
+    ordered: sumMoney(pos.filter(isCommittedPO).map((po) => po.grand_total)),
+    received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns))),
+    invoiced: sumMoney(data.invoices.filter((inv) => ids.has(inv.po_id)).map((inv) => inv.amount)),
+    paid: sumMoney(payments.map(paidAmountOf)),
+    outstanding: sumMoney(payments.map(outstandingAmountOf)),
   };
 }
 
@@ -162,11 +163,11 @@ export function totalsOf(rows: PurchaseRow[]): PurchaseTotals {
   return rows.reduce<PurchaseTotals>(
     (t, r) => ({
       count: t.count + 1,
-      ordered: t.ordered + r.ordered,
-      received: t.received + r.received,
-      invoiced: t.invoiced + r.invoiced,
-      paid: t.paid + r.paid,
-      outstanding: t.outstanding + r.outstanding,
+      ordered: sumMoney([t.ordered, r.ordered]),
+      received: sumMoney([t.received, r.received]),
+      invoiced: sumMoney([t.invoiced, r.invoiced]),
+      paid: sumMoney([t.paid, r.paid]),
+      outstanding: sumMoney([t.outstanding, r.outstanding]),
     }),
     { count: 0, ordered: 0, received: 0, invoiced: 0, paid: 0, outstanding: 0 }
   );
@@ -241,7 +242,7 @@ export interface TrailEvent {
   failed?: boolean;
 }
 
-const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const rupees = (n: number) => formatINR(n);
 
 /**
  * Everything that happened to one purchase, oldest first, each with who did it and when: the requirement and its

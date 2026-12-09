@@ -7,10 +7,12 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
 import { fuelEfficiency } from '@/lib/finance';
+import { formatQty } from '@/lib/amounts';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { StockLedgerEntry, DieselConsumptionEntry } from '@/types';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { NumberField } from '@/components/common/NumberField';
 import {
   Fuel,
   PackageCheck,
@@ -221,24 +223,22 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-slate-400 mb-1">Litres Dispensed *</label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="1"
+                  <NumberField
+                    decimals={3}
                     value={litresFilled}
-                    onChange={(e) => setLitresFilled(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setLitresFilled(v ?? 0)}
+                    aria-label="Litres dispensed"
                     className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-3 text-amber-400 font-extrabold"
                     required
                   />
                 </div>
                 <div>
                   <label className="block text-slate-400 mb-1">Hours Run / KM *</label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.1"
+                  <NumberField
+                    decimals={3}
                     value={hoursOrKm}
-                    onChange={(e) => setHoursOrKm(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setHoursOrKm(v ?? 0)}
+                    aria-label="Hours run or kilometres"
                     className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 font-bold"
                     required
                   />
@@ -646,19 +646,19 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                     <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
                       <span className="text-xs text-slate-400 block">Received Pool</span>
                       <span className="font-bold text-slate-200">
-                        {totalAvailable.toFixed(1)} {entry.unit}
+                        {formatQty(totalAvailable)} {entry.unit}
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
                       <span className="text-xs text-slate-400 block">Issued to Works</span>
                       <span className="font-bold text-amber-400">
-                        {entry.issued_qty.toFixed(1)} {entry.unit}
+                        {formatQty(entry.issued_qty)} {entry.unit}
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
                       <span className="text-xs text-slate-400 block">Closing Stock</span>
                       <span className="font-bold text-teal-400">
-                        {entry.closing_stock.toFixed(1)} {entry.unit}
+                        {formatQty(entry.closing_stock)} {entry.unit}
                       </span>
                     </div>
                   </div>

@@ -70,6 +70,7 @@ import {
   Boxes,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { NumberField } from '@/components/common/NumberField';
 
 interface RequirementFormProps {
   onSuccess?: () => void;
@@ -1303,12 +1304,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
                         {/* Quantity */}
                         <td className="py-2.5 px-3 align-middle">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.01"
-                            value={item.quantity === 0 ? '' : item.quantity}
-                            onChange={(e) => handleUpdateLineItem(item.id, { quantity: parseFloat(e.target.value) || 0 })}
+                          <NumberField
+                            decimals={3}
+                            value={item.quantity}
+                            onValueChange={(v) => handleUpdateLineItem(item.id, { quantity: v ?? 0 })}
+                            aria-label={`${item.item_name || 'Item'} quantity`}
                             placeholder="0.00"
                             className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs font-bold text-slate-900 dark:text-slate-100 text-right focus:outline-none focus:border-teal-500 placeholder-slate-400 dark:placeholder-slate-600 transition-colors"
                             required
@@ -1715,10 +1715,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Estimated Budget (₹)
                   </label>
-                  <input
-                    type="number"
+                  <NumberField
+                    decimals={2}
                     value={propBudget}
-                    onChange={(e) => setPropBudget(Number(e.target.value))}
+                    onValueChange={(v) => setPropBudget(v ?? 0)}
+                    aria-label="Estimated budget in rupees"
                     className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
                   />
                 </div>

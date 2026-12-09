@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
+import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
+import { NumberField } from '@/components/common/NumberField';
 
 /** The challans already recorded on the PO, newest first: the challan's date, then the moment it was entered. */
 const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
@@ -156,14 +158,34 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   // One delivery matrix per PO drives every "already sent" figure on this form
   const deliveryMatrix = activePO ? dbStore.getPODeliveryMatrix(activePO.id) : [];
   const sentKey = deliveryMatrix.map((row) => `${row.lineId}:${row.sent}`).join('|');
-  const previousTotals = (itemName: string) => ({
-    prevSent: deliveryMatrix.find((row) => row.itemName === itemName)?.sent ?? 0,
-    prevReceived: existingChallansForPO
-      .filter((c) => c.status !== 'Rejected')
-      .flatMap((c) => c.lines)
-      .filter((l) => l.item_name.toLowerCase().includes(itemName.toLowerCase()))
-      .reduce((sum, l) => sum + l.qty_received_shop, 0),
-  });
+  // Earlier challans' totals for a line: by its PO line, so two lines of the same material keep their own counts
+  const previousTotals = (line: { po_line_id?: string; item_name: string }) => {
+    const sameLine = (l: { po_line_id?: string; item_name: string }) =>
+      line.po_line_id && l.po_line_id ? l.po_line_id === line.po_line_id : l.item_name.toLowerCase().includes(line.item_name.toLowerCase());
+    return {
+      prevSent:
+        deliveryMatrix.find((row) => (line.po_line_id ? row.lineId === line.po_line_id : row.itemName === line.item_name))?.sent ?? 0,
+      prevReceived: sumQty(
+        existingChallansForPO
+          .filter((c) => c.status !== 'Rejected')
+          .flatMap((c) => c.lines)
+          .filter(sameLine)
+          .map((l) => l.qty_received_shop)
+      ),
+    };
+  };
+  /** A line's running totals with this challan: exact to 3 decimals, so 111.72 of 111.72 leaves 0 outstanding. */
+  const runningTotals = (line: { po_line_id?: string; item_name: string; qty_required_po: number; qty_sent_site: number; qty_received_shop: number }) => {
+    const { prevSent, prevReceived } = previousTotals(line);
+    const cumulativeSent = sumQty([prevSent, line.qty_sent_site]);
+    const cumulativeRec = sumQty([prevReceived, line.qty_received_shop]);
+    return {
+      cumulativeSent,
+      cumulativeRec,
+      outstanding: Math.max(0, subtractQty(line.qty_required_po, cumulativeSent)),
+      stock: Math.max(0, subtractQty(cumulativeRec, cumulativeSent)),
+    };
+  };
 
   // Editable Lot Inputs for this current Challan
   const initialLineState = activePO ? defaultChallanLines(activePO, deliveryMatrix) : [];
@@ -247,6 +269,12 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       setErrorMsg('Please enter Particular (material / item description).');
       return;
     }
+    // Quantities are kept to 3 decimals: a 4th is refused with a message, never rounded away
+    const tooPrecise = currentLines.find((l) => roundQty(l.qty_received_shop) !== l.qty_received_shop || roundQty(l.qty_sent_site) !== l.qty_sent_site);
+    if (tooPrecise) {
+      setErrorMsg(`${tooPrecise.item_name}: quantities can have up to 3 decimals.`);
+      return;
+    }
 
     setIsSubmitting(true);
 
@@ -259,12 +287,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       const challanLines: ChallanLine[] =
         currentLines.length > 0
           ? currentLines.map((line, idx) => {
-              const { prevSent, prevReceived } = previousTotals(line.item_name);
-
-              const cumSent = prevSent + line.qty_sent_site;
-              const cumReceived = prevReceived + line.qty_received_shop;
-              const outstanding = Math.max(0, line.qty_required_po - cumSent);
-              const stock = Math.max(0, cumReceived - cumSent);
+              const { outstanding, stock } = runningTotals(line);
 
               return {
                 id: `cl-${Date.now()}-${idx}`,
@@ -292,7 +315,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               },
             ];
 
-      const dispatchedSum = challanLines.reduce((sum, l) => sum + (l.qty_sent_site || 0), 0);
+      const dispatchedSum = sumQty(challanLines.map((l) => l.qty_sent_site));
 
       const challanPayload = {
         challan_number: challanNumber,
@@ -617,11 +640,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           {/* Mobile Friendly Lot Cards */}
           <div className="sm:hidden space-y-2.5">
             {currentLines.map((line, idx) => {
-              const { prevSent, prevReceived } = previousTotals(line.item_name);
-              const cumulativeSent = prevSent + (line.qty_sent_site || 0);
-              const cumulativeRec = prevReceived + (line.qty_received_shop || 0);
-              const outstanding = Math.max(0, line.qty_required_po - cumulativeSent);
-              const stock = Math.max(0, cumulativeRec - cumulativeSent);
+              const { outstanding, stock } = runningTotals(line);
 
               return (
                 <div
@@ -631,42 +650,36 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-slate-100">{line.item_name}</span>
                     <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-300">
-                      PO: {line.qty_required_po}
+                      PO: {formatQty(line.qty_required_po)}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-xs font-bold text-slate-500 mb-1">Rec. From Shop</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
+                      <NumberField
+                        decimals={3}
                         value={line.qty_received_shop}
-                        onChange={(e) =>
-                          handleLineChange(idx, 'qty_received_shop', parseFloat(e.target.value) || 0)
-                        }
+                        onValueChange={(v) => handleLineChange(idx, 'qty_received_shop', v ?? 0)}
+                        aria-label={`${line.item_name} received from shop`}
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-500 mb-1">Sent to Site</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
+                      <NumberField
+                        decimals={3}
                         value={line.qty_sent_site}
-                        onChange={(e) =>
-                          handleLineChange(idx, 'qty_sent_site', parseFloat(e.target.value) || 0)
-                        }
+                        onValueChange={(v) => handleLineChange(idx, 'qty_sent_site', v ?? 0)}
+                        aria-label={`${line.item_name} sent to site`}
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-blue-600 dark:text-blue-400"
                       />
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-xs font-mono pt-1 border-t border-slate-200 dark:border-slate-800">
                     <span className={outstanding > 0 ? 'text-amber-500 font-bold' : 'text-emerald-500 font-bold'}>
-                      Outstanding: {outstanding.toFixed(1)}
+                      Outstanding: {formatQty(outstanding)}
                     </span>
-                    <span className="text-teal-500 font-bold">Stock: {stock.toFixed(1)}</span>
+                    <span className="text-teal-500 font-bold">Stock: {formatQty(stock)}</span>
                   </div>
                 </div>
               );
@@ -687,12 +700,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {currentLines.map((line, idx) => {
-                  const { prevSent, prevReceived } = previousTotals(line.item_name);
-
-                  const cumulativeSent = prevSent + (line.qty_sent_site || 0);
-                  const cumulativeRec = prevReceived + (line.qty_received_shop || 0);
-                  const outstanding = Math.max(0, line.qty_required_po - cumulativeSent);
-                  const stock = Math.max(0, cumulativeRec - cumulativeSent);
+                  const { outstanding, stock } = runningTotals(line);
 
                   return (
                     <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
@@ -700,39 +708,33 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                         {line.item_name}
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
-                        {line.qty_required_po}
+                        {formatQty(line.qty_required_po)}
                       </td>
                       <td className="p-2.5 text-right">
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
+                        <NumberField
+                          decimals={3}
                           value={line.qty_received_shop}
-                          onChange={(e) =>
-                            handleLineChange(idx, 'qty_received_shop', parseFloat(e.target.value) || 0)
-                          }
+                          onValueChange={(v) => handleLineChange(idx, 'qty_received_shop', v ?? 0)}
+                          aria-label={`${line.item_name} received from shop`}
                           className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-teal-600 dark:text-teal-400"
                         />
                       </td>
                       <td className="p-2.5 text-right">
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
+                        <NumberField
+                          decimals={3}
                           value={line.qty_sent_site}
-                          onChange={(e) =>
-                            handleLineChange(idx, 'qty_sent_site', parseFloat(e.target.value) || 0)
-                          }
+                          onValueChange={(v) => handleLineChange(idx, 'qty_sent_site', v ?? 0)}
+                          aria-label={`${line.item_name} sent to site`}
                           className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-blue-600 dark:text-blue-400"
                         />
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold">
                         <span className={outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'}>
-                          {outstanding.toFixed(1)}
+                          {formatQty(outstanding)}
                         </span>
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold text-teal-500">
-                        {stock.toFixed(1)}
+                        {formatQty(stock)}
                       </td>
                     </tr>
                   );

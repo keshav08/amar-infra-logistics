@@ -8,6 +8,7 @@ import { formatDate, formatINR, playChime } from '@/lib/utils';
 import type { AdvancePaymentRecord, PurchaseOrder } from '@/types';
 import { Banknote, CheckCircle2, XCircle } from 'lucide-react';
 import { AdvancePayForm } from './AdvancePayForm';
+import { NumberField } from '@/components/common/NumberField';
 
 const STAGES_TAKING_ADVANCE: PurchaseOrder['status'][] = ['Pending Approval', 'Issued', 'Partially Received'];
 
@@ -140,13 +141,11 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
                 </label>
               ))}
             </div>
-            <input
-              type="number"
-              inputMode="decimal"
-              min="1"
+            <NumberField
+              decimals={2}
               max={basis === 'percent' ? 100 : po.grand_total}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
+              value={Number(value) || undefined}
+              onValueChange={(v) => setValue(v === undefined ? '' : String(v))}
               placeholder={basis === 'percent' ? 'e.g. 20' : 'e.g. 100000'}
               aria-label={basis === 'percent' ? 'Advance as a percentage of the PO value' : 'Advance amount in rupees'}
               className={inputClass}

@@ -1,5 +1,6 @@
 import type { Invoice, PaymentRecord } from '@/types';
 import { isAwaitingInvoice } from './finance';
+import { sumMoney, sumQty } from './amounts';
 
 /**
  * How a vendor's invoice reaches the Payments tab. Every delivery (GRN) raises its own payment task, priced at its
@@ -30,7 +31,7 @@ export function deliveriesCoveredBy(invoice: Pick<Invoice, 'po_id'> & Partial<Pi
   return waiting.filter((p) => (p.grn_ids ?? []).some((id) => named.has(id)));
 }
 
-const sum = (tasks: PaymentRecord[], pick: (p: PaymentRecord) => number | undefined) => tasks.reduce((total, p) => total + (pick(p) || 0), 0);
+const sum = (tasks: PaymentRecord[], pick: (p: PaymentRecord) => number | undefined) => sumMoney(tasks.map(pick));
 
 /**
  * Several deliveries' tasks folded into the oldest of them: its receipts, value, advance and debit notes are theirs
@@ -47,7 +48,7 @@ export function foldDeliveries(tasks: PaymentRecord[], now: string): PaymentReco
   return {
     ...first,
     grn_ids: all.flatMap((p) => p.grn_ids ?? []),
-    grn_quantity_verified: sum(all, (p) => p.grn_quantity_verified),
+    grn_quantity_verified: sumQty(all.map((p) => p.grn_quantity_verified)),
     advance_adjusted: sum(all, (p) => p.advance_adjusted),
     net_payable: sum(all, (p) => p.net_payable),
     amount_to_pay: sum(all, (p) => p.amount_to_pay),

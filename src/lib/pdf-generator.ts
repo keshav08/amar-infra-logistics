@@ -10,10 +10,14 @@ import {
 import { formatDate, formatDateTime } from './utils';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
+import { formatQty, roundMoney } from './amounts';
+
+/** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
+const pdfMoney = (amount: number | undefined | null): string =>
+  roundMoney(Number(amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function formatPdfINR(amount: number | undefined | null): string {
-  const num = Number(amount || 0);
-  return `Rs. ${num.toLocaleString('en-IN')}`;
+  return `Rs. ${pdfMoney(amount)}`;
 }
 
 export function generatePOPDF(po: PurchaseOrder): jsPDF {
@@ -165,12 +169,12 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     const truncated = doc.splitTextToSize(nameStr, 62)[0];
     doc.text(truncated, 24, y + 6);
 
-    doc.text(String(item.quantity), 96, y + 6, { align: 'right' });
+    doc.text(formatQty(item.quantity), 96, y + 6, { align: 'right' });
     doc.text(item.unit, 102, y + 6);
-    doc.text(item.rate.toLocaleString('en-IN'), 134, y + 6, { align: 'right' });
+    doc.text(pdfMoney(item.rate), 134, y + 6, { align: 'right' });
     doc.text(`${item.gst_percent}%`, 150, y + 6, { align: 'right' });
-    doc.text(item.freight_amount.toLocaleString('en-IN'), 168, y + 6, { align: 'right' });
-    doc.text(item.amount.toLocaleString('en-IN'), pageWidth - 16, y + 6, { align: 'right' });
+    doc.text(pdfMoney(item.freight_amount), 168, y + 6, { align: 'right' });
+    doc.text(pdfMoney(item.amount), pageWidth - 16, y + 6, { align: 'right' });
 
     y += 9;
   });
@@ -431,7 +435,7 @@ export function generateDebitNotePDF(
     for (const line of lines) {
       y += 7;
       doc.text(String(line.item_name).slice(0, 60), 14, y);
-      doc.text(`${line.qty_returned} ${line.unit}`, pageWidth - 80, y, { align: 'right' });
+      doc.text(`${formatQty(line.qty_returned)} ${line.unit}`, pageWidth - 80, y, { align: 'right' });
       doc.text(formatPdfINR(line.unit_rate), pageWidth - 50, y, { align: 'right' });
       doc.text(formatPdfINR(line.total_deduction), pageWidth - 14, y, { align: 'right' });
     }
@@ -520,7 +524,7 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
       doc.text(`${idx + 1}`, 18, y + 4);
       doc.text(`${it.item_name}${it.specs_or_description ? ` (${it.specs_or_description})` : ''}`, 28, y + 4);
       doc.setFont('helvetica', 'bold');
-      doc.text(`${it.quantity} ${it.unit}`, pageWidth - 18, y + 4, { align: 'right' });
+      doc.text(`${formatQty(it.quantity)} ${it.unit}`, pageWidth - 18, y + 4, { align: 'right' });
       doc.setFont('helvetica', 'normal');
       y += 7;
     });
@@ -534,7 +538,7 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
     grades.forEach(([label, qty], idx) => {
       doc.text(`${idx + 1}`, 18, y + 4);
       doc.text(label, 28, y + 4);
-      doc.text(`${qty} MT`, pageWidth - 18, y + 4, { align: 'right' });
+      doc.text(`${formatQty(qty)} MT`, pageWidth - 18, y + 4, { align: 'right' });
       y += 7;
     });
   } else {
@@ -608,7 +612,7 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
   doc.text(`Dispatch Origin: ${challan.site_from_name}`, 18, y + 20);
   doc.text(`Destination Site: ${challan.site_to_name}`, 18, y + 26);
   doc.text(`Vehicle No: ${challan.vehicle_number}${challan.eway_bill_number ? `  |  E-Way Bill: ${challan.eway_bill_number}` : ''}`, 18, y + 32);
-  doc.text(`Received By: ${challan.created_by_name}  |  Net Weighbridge Qty: ${challan.actual_qty}`, 18, y + 38);
+  doc.text(`Received By: ${challan.created_by_name}  |  Net Weighbridge Qty: ${formatQty(challan.actual_qty)}`, 18, y + 38);
 
   y += 50;
   doc.setFillColor(30, 41, 59);
@@ -627,12 +631,12 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
   doc.setFont('helvetica', 'normal');
   challan.lines.forEach((line) => {
     doc.text(line.item_name, 18, y + 4);
-    doc.text(`${line.qty_required_po}`, 98, y + 4, { align: 'right' });
-    doc.text(`${line.qty_received_shop}`, 124, y + 4, { align: 'right' });
+    doc.text(formatQty(line.qty_required_po), 98, y + 4, { align: 'right' });
+    doc.text(formatQty(line.qty_received_shop), 124, y + 4, { align: 'right' });
     doc.setFont('helvetica', 'bold');
-    doc.text(`${line.qty_sent_site}`, 154, y + 4, { align: 'right' });
+    doc.text(formatQty(line.qty_sent_site), 154, y + 4, { align: 'right' });
     doc.setFont('helvetica', 'normal');
-    doc.text(`${line.outstanding_qty}`, pageWidth - 18, y + 4, { align: 'right' });
+    doc.text(formatQty(line.outstanding_qty), pageWidth - 18, y + 4, { align: 'right' });
     y += 7;
   });
 

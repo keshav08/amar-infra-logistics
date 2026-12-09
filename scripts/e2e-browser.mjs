@@ -344,7 +344,7 @@ try {
   await head.click('No, Not Required');
   // The vendor wants 10% of the PO value in advance: asked for with the PO, approved by the Director
   await head.click('This PO needs an advance', 'label'); await sleep(300);
-  await head.type('[data-testid="po-advance-ask"] input[type="number"]', '10');
+  await head.type('[data-testid="po-advance-ask"] input[data-number-field]', '10');
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
   await sleep(3000);
   await head.shot('9-head-po-issued');
@@ -515,7 +515,7 @@ try {
   check('the receipt asks nobody to approve or pay yet; the owner dashboard shows it as received, awaiting invoice',
     dueAtReceipt.length === 0 && awaitingAfterGrn > 0, JSON.stringify({ notices: dueAtReceipt.map((r) => r.payload.type), awaitingAfterGrn }));
 
-  const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
+  const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[data-number-field]')?.value)`);
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
   // The deliveries waiting for an invoice are listed, ticked: the invoice covers them as one payment
   await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-deliveries"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400);

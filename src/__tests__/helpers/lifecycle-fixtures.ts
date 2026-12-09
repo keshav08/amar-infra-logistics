@@ -1,5 +1,6 @@
 import { dbStore } from '@/lib/db-store';
-import type { Challan, GRNAttachments, PurchaseOrder, UserProfile } from '@/types';
+import type { Challan, GRNAttachments, POLineItem, PurchaseOrder, UserProfile } from '@/types';
+import { lineAmount, poTotals, sumQty } from '@/lib/amounts';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
 export const PHOTO = 'data:image/jpeg;base64,AAA';
@@ -121,3 +122,108 @@ export function receiveAll(
     receivedByName: who.name,
   });
 }
+
+/** A PO at site-odi with the given lines, priced to the paisa, approved and issued (with or without a challan). */
+export const ENGINEER = { id: 'user-engineer', name: 'Ramesh Mohanty' };
+
+export function line(id: string, name: string, unit: string, quantity: number, rate: number, gst = 18, freight = 0): POLineItem {
+  return { id, item_name: name, category: 'Aggregates', specifications: '', unit, quantity, rate, gst_percent: gst, amount: lineAmount(quantity, rate), freight_amount: freight };
+}
+
+export function raisePOWith(items: POLineItem[], challanRequired = true): PurchaseOrder {
+  const site = dbStore.getSites().find((s) => s.id === 'site-odi')!;
+  const vendor = dbStore.getVendors()[0];
+  const req = dbStore.createRequirement({
+    site_id: site.id,
+    site_name: site.name,
+    item_category: 'Aggregates',
+    input_mode: 'photo',
+    item_details: { item_name: items[0].item_name, quantity: items[0].quantity, unit: items[0].unit },
+    priority: 'normal',
+    required_by_date: dateKeyDaysFromToday(14),
+    requested_by_id: ENGINEER.id,
+    requested_by_name: ENGINEER.name,
+    requested_by_phone: '9826100099',
+    status: 'Submitted',
+  });
+  dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Karan', 'director', DIRECTOR);
+  const totals = poTotals(items);
+  return dbStore.createPO(
+    {
+      requirement_id: req.id,
+      site_id: site.id,
+      site_name: site.name,
+      site_address: site.address,
+      site_incharge_name: site.incharge_name || 'Store keeper',
+      site_incharge_mobile: site.incharge_phone || '9000000000',
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items,
+      total_base_amount: totals.base,
+      total_tax_amount: totals.tax,
+      total_freight: totals.freight,
+      grand_total: totals.grandTotal,
+      advance_amount_paid: 0,
+      balance_payable: totals.grandTotal,
+      delivery_date: '2026-12-10',
+      terms_and_conditions: '30 days net',
+      status: 'Issued',
+      challan_required: challanRequired,
+      created_by_id: 'user-purchaser',
+      created_by_name: 'Alok Khandelwal',
+    },
+    'Alok Khandelwal',
+    'purchaser'
+  );
+}
+
+export function dispatchLines(po: PurchaseOrder, sent: { lineId: string; qty: number }[]): Challan {
+  return dbStore.addChallan(
+    {
+      challan_number: `CHAL/${po.po_number}/${dbStore.getChallans().length + 1}`,
+      po_id: po.id,
+      po_number: po.po_number,
+      requirement_id: po.requirement_id,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      site_from_id: 'shop-vendor',
+      site_from_name: po.vendor_name,
+      site_to_id: po.site_id,
+      site_to_name: po.site_name,
+      date: '2026-12-05',
+      vehicle_number: 'OD-02-AB-1234',
+      actual_qty: sumQty(sent.map((s) => s.qty)),
+      lines: sent.map((s, i) => {
+        const item = po.items.find((it) => it.id === s.lineId)!;
+        return {
+          id: `cl-${dbStore.getChallans().length}-${i}-${s.lineId}`,
+          challan_id: '',
+          po_line_id: s.lineId,
+          item_name: item.item_name,
+          qty_received_shop: s.qty,
+          qty_required_po: item.quantity,
+          qty_sent_site: s.qty,
+          outstanding_qty: 0,
+          stock_qty: 0,
+        };
+      }),
+      attachments: {},
+      created_by_id: 'user-purchaser',
+      created_by_name: 'Alok Khandelwal',
+    },
+    'Alok Khandelwal',
+    'purchaser'
+  );
+}
+
+export const receiveLines = (challan: Challan) =>
+  dbStore.receiveChallan(challan.id, {
+    lines: challan.lines.map((l) => ({ line_id: l.id, qty_received: l.qty_sent_site })),
+    attachments: REQUIRED_PHOTOS,
+    receivedById: ENGINEER.id,
+    receivedByName: ENGINEER.name,
+  });
+

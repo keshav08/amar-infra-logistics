@@ -9,6 +9,8 @@ import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils'
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
 import { computeReturnCredit, findPOLine, isDeliveredChallan, returnableQty } from '@/lib/finance';
+import { formatQty, roundQty, subtractQty, sumMoney, sumQty } from '@/lib/amounts';
+import { NumberField } from '@/components/common/NumberField';
 import {
   RotateCcw,
   X,
@@ -68,12 +70,12 @@ function buildReturnLines(po: PurchaseOrder | undefined, source: ReturnSource): 
       .filter((r) => (kind === 'challan' ? r.challan_id === sourceId : kind === 'grn' ? r.grn_id === sourceId : false))
       .flatMap((r) => r.lines)
       .filter((l) => sameItem(l.item_name, itemName))
-      .reduce((sum, l) => sum + l.qty_returned, 0);
+      .reduce((sum, l) => sumQty([sum, l.qty_returned]), 0);
 
   return po.items.map((it) => {
     const overall = returnableQty({ poId: po.id, itemName: it.item_name, grns, challans, priorReturns });
     const brought = broughtBySource(it.item_name);
-    const fromSource = brought === undefined ? overall : Math.max(0, brought - returnedFromSource(it.item_name));
+    const fromSource = brought === undefined ? overall : Math.max(0, subtractQty(brought, returnedFromSource(it.item_name)));
     return {
       item_name: it.item_name,
       unit: it.unit,
@@ -148,7 +150,7 @@ export function PurchaseReturnModal({
   const handleQtyChange = (index: number, val: number) => {
     setReturnLines((prev) => {
       const copy = [...prev];
-      copy[index] = { ...copy[index], qty_returned: Math.min(copy[index].max_qty, Math.max(0, val)) };
+      copy[index] = { ...copy[index], qty_returned: Math.max(0, val) };
       return copy;
     });
   };
@@ -177,7 +179,7 @@ export function PurchaseReturnModal({
   // Debit note per line = goods value + GST, rounded per line so the lines add up to the total.
   const lineCredit = (line: ReturnLineDraft): number =>
     activePO ? computeReturnCredit(activePO, line.item_name, line.qty_returned) : 0;
-  const totalDeduction = returnLines.reduce((sum, line) => sum + lineCredit(line), 0);
+  const totalDeduction = sumMoney(returnLines.map(lineCredit));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -186,6 +188,16 @@ export function PurchaseReturnModal({
     const linesToReturn = returnLines.filter((l) => l.qty_returned > 0);
     if (linesToReturn.length === 0) {
       setErrorMsg('Please specify return quantity for at least one item line.');
+      return;
+    }
+    const tooMuch = linesToReturn.find((l) => l.qty_returned > l.max_qty);
+    if (tooMuch) {
+      setErrorMsg(`${tooMuch.item_name}: only ${formatQty(tooMuch.max_qty)} ${tooMuch.unit} can be returned.`);
+      return;
+    }
+    const tooPrecise = linesToReturn.find((l) => roundQty(l.qty_returned) !== l.qty_returned);
+    if (tooPrecise) {
+      setErrorMsg(`${tooPrecise.item_name}: the quantity can have up to 3 decimals.`);
       return;
     }
 
@@ -399,19 +411,18 @@ export function PurchaseReturnModal({
                   <div className="sm:col-span-2">
                     <span className="font-bold block truncate">{line.item_name}</span>
                     <span className="text-xs text-slate-400">
-                      Rate: ₹{line.unit_rate}/{line.unit} • Returnable (received − returned): {line.max_qty} {line.unit}
+                      Rate: {formatINR(line.unit_rate)}/{line.unit} • Returnable (received − returned): {formatQty(line.max_qty)} {line.unit}
                     </span>
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Return Qty ({line.unit})</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
+                    <NumberField
+                      decimals={3}
                       max={line.max_qty}
                       disabled={line.max_qty <= 0}
                       value={line.qty_returned}
-                      onChange={(e) => handleQtyChange(idx, parseFloat(e.target.value) || 0)}
+                      onValueChange={(v) => handleQtyChange(idx, v ?? 0)}
+                      aria-label={`${line.item_name} quantity to return`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-rose-500"
                     />
                   </div>

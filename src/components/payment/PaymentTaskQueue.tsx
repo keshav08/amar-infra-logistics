@@ -40,6 +40,8 @@ import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
+import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
+import { NumberField } from '@/components/common/NumberField';
 import {
   advanceInPaymentsLedger,
   advanceLedgerDate,
@@ -334,9 +336,10 @@ export function PaymentTaskQueue({
 
   // What this payment leaves to pay on the bill (TDS and retention count towards it): kept open until it is paid
   const payLeavesOpen = (payment: PaymentRecord) => {
-    const tds = tdsRate > 0 ? Math.round((payAmount * tdsRate) / 100) : 0;
-    const left = outstandingAmountOf(payment) - (payAmount + tds + Math.max(0, retentionAmount));
-    return left > 1 ? Math.round(left) : 0;
+    // The same sums the store does when the payment is saved (markPaymentPaid), to the paisa
+    const tds = tdsRate > 0 ? roundMoney((payAmount * tdsRate) / 100) : 0;
+    const left = subtractMoney(outstandingAmountOf(payment), sumMoney([payAmount, tds, Math.max(0, retentionAmount)]));
+    return left > 1 ? left : 0;
   };
 
   const handleDisbursePayment = (e: React.FormEvent) => {
@@ -1142,10 +1145,11 @@ export function PaymentTaskQueue({
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Disbursal Amount (₹) *
                   </label>
-                  <input
-                    type="number"
+                  <NumberField
+                    decimals={2}
                     value={payAmount}
-                    onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setPayAmount(v ?? 0)}
+                    aria-label="Disbursal amount in rupees"
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
                   />
@@ -1189,11 +1193,11 @@ export function PaymentTaskQueue({
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
                     DLP / Security Retention (₹)
                   </label>
-                  <input
-                    type="number"
-                    min={0}
+                  <NumberField
+                    decimals={2}
                     value={retentionAmount}
-                    onChange={(e) => setRetentionAmount(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setRetentionAmount(v ?? 0)}
+                    aria-label="Retention amount in rupees"
                     className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-xs"
                   />
                 </div>

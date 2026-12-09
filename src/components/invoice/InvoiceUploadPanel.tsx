@@ -30,6 +30,8 @@ import {
   Eye,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { sumMoney } from '@/lib/amounts';
+import { NumberField } from '@/components/common/NumberField';
 
 interface InvoiceUploadPanelProps {
   mode?: 'modal' | 'tab';
@@ -86,7 +88,7 @@ export function InvoiceUploadPanel({
   const grnsById = new Map(dbStore.getGRNs().map((g) => [g.id, g]));
   const [untickedDeliveries, setUntickedDeliveries] = useState<ReadonlySet<string>>(new Set());
   const tickedValue = (unticked: ReadonlySet<string>) =>
-    Math.round(waitingDeliveries.filter((d) => !unticked.has(d.id)).reduce((sum, d) => sum + deliveryValue(d), 0));
+    sumMoney(waitingDeliveries.filter((d) => !unticked.has(d.id)).map(deliveryValue));
   const setUnticked = (unticked: ReadonlySet<string>) => {
     setUntickedDeliveries(unticked);
     // The amount follows the deliveries ticked; the person corrects it to the vendor's figure
@@ -475,10 +477,11 @@ export function InvoiceUploadPanel({
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Amount (₹) *
                   </label>
-                  <input
-                    type="number"
+                  <NumberField
+                    decimals={2}
                     value={invoiceAmount}
-                    onChange={(e) => setInvoiceAmount(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setInvoiceAmount(v ?? 0)}
+                    aria-label="Invoice amount in rupees"
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
                   />

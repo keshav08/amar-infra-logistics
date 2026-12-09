@@ -48,6 +48,7 @@ import {
   Award,
 } from 'lucide-react';
 import { requirementDateOf } from '@/lib/requirement-date';
+import { formatQty } from '@/lib/amounts';
 
 interface RequirementLifecycleModalProps {
   isOpen: boolean;
@@ -191,7 +192,7 @@ export function RequirementLifecycleModal({
   // The PO's own unit (MT, Bags, kg, litres...); "units" when its lines differ
   const poUnits = Array.from(new Set((linkedPO?.items ?? []).map((it) => it.unit).filter(Boolean)));
   const unitLabel = poUnits.length === 1 ? poUnits[0] : 'units';
-  const qty = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} ${unitLabel}`;
+  const qty = (n: number) => `${formatQty(n)} ${unitLabel}`;
   // The bill against the receipt, as the payment tasks' 3-way match found it
   const billedPayments = linkedPayments.filter((p) => (p.bill_amount || 0) > 0);
   const matchLabel =

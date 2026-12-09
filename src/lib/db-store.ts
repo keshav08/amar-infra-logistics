@@ -76,9 +76,10 @@ import {
   type DeliveryMatrixLine,
   type PONetPosition,
 } from './finance';
+import { formatQty, roundMoney, roundQty, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
-import { formatVehicleNumber, todayDateKey } from './utils';
+import { formatINR, formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { mergeHighestNumbers } from './record-numbers';
@@ -1667,17 +1668,17 @@ class DatabaseStore {
     advance.updated_at = now;
     this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
 
-    po.advance_amount_paid = (po.advance_amount_paid || 0) + advance.amount;
-    po.balance_payable = Math.max(0, po.grand_total - po.advance_amount_paid);
+    po.advance_amount_paid = sumMoney([po.advance_amount_paid, advance.amount]);
+    po.balance_payable = Math.max(0, subtractMoney(po.grand_total, po.advance_amount_paid));
     po.updated_at = now;
     this.save(STORAGE_KEYS.POS, this.pos);
 
     const takes = advanceToTakeOffTasks(this.payments.filter((p) => p.po_id === po.id), advance.amount);
     for (const { id, take } of takes) {
       const task = this.payments.find((p) => p.id === id)!;
-      task.advance_adjusted = (task.advance_adjusted || 0) + take;
-      task.amount_to_pay -= take;
-      task.net_payable -= take;
+      task.advance_adjusted = sumMoney([task.advance_adjusted, take]);
+      task.amount_to_pay = subtractMoney(task.amount_to_pay, take);
+      task.net_payable = subtractMoney(task.net_payable, take);
       task.updated_at = now;
     }
     if (takes.length > 0) this.save(STORAGE_KEYS.PAYMENTS, this.payments);
@@ -2053,7 +2054,7 @@ class DatabaseStore {
       (s) => s.site_id === newGRN.site_id && (s.item_name.includes(newGRN.item_name) || newGRN.item_name.includes(s.item_name))
     );
     if (stock) {
-      stock.received_qty += newGRN.qty_received;
+      stock.received_qty = sumQty([stock.received_qty, newGRN.qty_received]);
       this.recomputeClosingStock(stock);
       this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     }
@@ -2065,6 +2066,7 @@ class DatabaseStore {
         id: payId,
         po,
         grn: newGRN,
+        grnsOfPO: this.grns.filter((g) => g.po_id === po.id),
         paymentsOfPO: this.payments.filter((p) => p.po_id === po.id),
         invoicesOfPO: this.invoices.filter((inv) => inv.po_id === po.id),
         returnsOfPO: this.purchaseReturns.filter((r) => r.po_id === po.id),
@@ -2179,18 +2181,18 @@ class DatabaseStore {
     }
 
     const tdsRate = deductions?.tdsRate ?? 0;
-    const tdsAmount = tdsRate > 0 ? Math.round((amount * tdsRate) / 100) : 0;
+    const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
-    const settledCredit = amount + tdsAmount + retentionAmount;
+    const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
 
-    payment.amount_paid = (payment.amount_paid || 0) + amount;
+    payment.amount_paid = sumMoney([payment.amount_paid, amount]);
     payment.paid_amount = payment.amount_paid;
     payment.tds_rate = tdsRate;
-    payment.tds_amount = (payment.tds_amount || 0) + tdsAmount;
-    payment.retention_amount = (payment.retention_amount || 0) + retentionAmount;
+    payment.tds_amount = sumMoney([payment.tds_amount, tdsAmount]);
+    payment.retention_amount = sumMoney([payment.retention_amount, retentionAmount]);
     payment.balance_outstanding = Math.max(
       0,
-      payment.amount_to_pay - (payment.amount_paid + (payment.tds_amount || 0) + (payment.retention_amount || 0))
+      subtractMoney(payment.amount_to_pay, sumMoney([payment.amount_paid, payment.tds_amount, payment.retention_amount]))
     );
     const leftOpen = payment.balance_outstanding > 1;
     payment.status = leftOpen ? 'Partially Paid' : 'Paid';
@@ -2207,7 +2209,7 @@ class DatabaseStore {
     // Update site spent amount with gross settled value
     const site = this.sites.find((s) => s.id === payment.site_id);
     if (site) {
-      site.spent_amount += settledCredit;
+      site.spent_amount = sumMoney([site.spent_amount, settledCredit]);
       this.save(STORAGE_KEYS.SITES, this.sites);
     }
 
@@ -2223,7 +2225,7 @@ class DatabaseStore {
       actor_id: 'purchaser',
       actor_name: paidBy,
       actor_role: 'purchaser',
-      comment: `Disbursed ₹${amount.toLocaleString('en-IN')} via ${mode} (UTR: ${utr}). Remaining: ₹${payment.balance_outstanding.toLocaleString('en-IN')}${
+      comment: `Disbursed ${formatINR(amount)} via ${mode} (UTR: ${utr}). Remaining: ${formatINR(payment.balance_outstanding)}${
         leftOpen && !isPartial ? ' (recorded as full payment; the balance stays open)' : ''
       }`,
     });
@@ -2283,7 +2285,7 @@ class DatabaseStore {
     // Update site spent amount
     const site = this.sites.find((s) => s.id === payment.site_id);
     if (site) {
-      site.spent_amount += details.amountPaid;
+      site.spent_amount = sumMoney([site.spent_amount, details.amountPaid]);
       this.save(STORAGE_KEYS.SITES, this.sites);
     }
 
@@ -2307,7 +2309,7 @@ class DatabaseStore {
   // --- Stock & Diesel ---
   /** Keeps the ledger identity Opening + Received - Issued = Closing true after any movement. */
   private recomputeClosingStock(stock: StockLedgerEntry): void {
-    stock.closing_stock = stock.opening_stock + stock.received_qty - stock.issued_qty;
+    stock.closing_stock = subtractQty(sumQty([stock.opening_stock, stock.received_qty]), stock.issued_qty);
     stock.updated_at = new Date().toISOString();
   }
 
@@ -2337,7 +2339,7 @@ class DatabaseStore {
       (s) => s.site_id === entry.site_id && s.item_category === 'Diesel'
     );
     if (dieselStock) {
-      dieselStock.issued_qty += entry.litres_filled;
+      dieselStock.issued_qty = sumQty([dieselStock.issued_qty, entry.litres_filled]);
       this.recomputeClosingStock(dieselStock);
       this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     }
@@ -2555,6 +2557,7 @@ class DatabaseStore {
       if (entered === undefined || !Number.isFinite(entered) || entered < 0) {
         throw new Error('Enter the received quantity (zero or more) for every challan line.');
       }
+      if (roundQty(entered) !== entered) throw new Error(`${line.item_name}: the quantity can have up to 3 decimals.`);
       receivedByLine.set(line.id, entered);
     }
 
@@ -2575,7 +2578,7 @@ class DatabaseStore {
       const receivedBefore = matrixLine?.received ?? 0;
       const poRef = challan.po_id || 'IN-HOUSE-STORE';
       const lotNumber = this.grns.filter((g) => g.po_id === poRef && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1;
-      const difference = qtyReceived - line.qty_sent_site;
+      const difference = subtractQty(qtyReceived, line.qty_sent_site);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
 
       grns.push(
@@ -2594,8 +2597,8 @@ class DatabaseStore {
             vehicle_number: challan.vehicle_number,
             qty_ordered: ordered,
             qty_received: qtyReceived,
-            cumulative_received_so_far: receivedBefore + qtyReceived,
-            balance_remaining: ordered - (receivedBefore + qtyReceived),
+            cumulative_received_so_far: sumQty([receivedBefore, qtyReceived]),
+            balance_remaining: subtractQty(ordered, sumQty([receivedBefore, qtyReceived])),
             discrepancy_flag: flag,
             discrepancy_notes:
               flag === 'exact'
@@ -2672,7 +2675,7 @@ class DatabaseStore {
       unit: row.unit,
       ordered: row.ordered,
       received: row.received,
-      toReceive: Math.max(0, row.ordered - row.received),
+      toReceive: Math.max(0, subtractQty(row.ordered, row.received)),
     }));
   }
 
@@ -2728,6 +2731,7 @@ class DatabaseStore {
       if (!Number.isFinite(line.qty_received) || line.qty_received < 0) {
         throw new Error('Enter the received quantity (zero or more) for every line.');
       }
+      if (roundQty(line.qty_received) !== line.qty_received) throw new Error('A received quantity can have up to 3 decimals.');
       entered.set(line.line_id, line.qty_received);
     }
     if (![...entered.values()].some((qty) => qty > 0)) throw new Error('Enter the quantity that arrived.');
@@ -2739,7 +2743,7 @@ class DatabaseStore {
     for (const line of lines) {
       const qtyReceived = entered.get(line.lineId) ?? 0;
       if (qtyReceived <= 0) continue;
-      const difference = qtyReceived - line.toReceive;
+      const difference = subtractQty(qtyReceived, line.toReceive);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
       const lotNumber = this.grns.filter((g) => g.po_id === po.id && (g.po_line_id ? g.po_line_id === line.lineId : g.item_name === line.itemName)).length + 1;
       grns.push(
@@ -2757,15 +2761,15 @@ class DatabaseStore {
             vehicle_number: vehicle,
             qty_ordered: line.ordered,
             qty_received: qtyReceived,
-            cumulative_received_so_far: line.received + qtyReceived,
-            balance_remaining: line.ordered - (line.received + qtyReceived),
+            cumulative_received_so_far: sumQty([line.received, qtyReceived]),
+            balance_remaining: subtractQty(line.ordered, sumQty([line.received, qtyReceived])),
             discrepancy_flag: flag,
             discrepancy_notes:
               flag === 'exact'
                 ? 'Received in full at site (PO without challan).'
                 : flag === 'short'
-                  ? `Part delivery: ${line.toReceive - qtyReceived} ${line.unit} still to come.`
-                  : `Excess: ${difference} ${line.unit} more than was outstanding.`,
+                  ? `Part delivery: ${formatQty(subtractQty(line.toReceive, qtyReceived))} ${line.unit} still to come.`
+                  : `Excess: ${formatQty(difference)} ${line.unit} more than was outstanding.`,
             // Only the paperwork of the option chosen is kept
             attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
             attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
@@ -3007,7 +3011,7 @@ class DatabaseStore {
       Object.assign(payment, applyDebitNote(payment, credit, debitNoteNumber), { updated_at: new Date().toISOString() });
     });
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
-    newReturn.credit_applied = entry.debit_note_amount - unapplied;
+    newReturn.credit_applied = subtractMoney(entry.debit_note_amount, unapplied);
     newReturn.credit_unapplied = unapplied;
 
     this.purchaseReturns = [newReturn, ...this.purchaseReturns];
@@ -3021,7 +3025,7 @@ class DatabaseStore {
         return s.site_id === entry.site_id && (held.includes(returned) || returned.includes(held));
       });
       if (stock) {
-        stock.received_qty = Math.max(0, stock.received_qty - line.qty_returned);
+        stock.received_qty = Math.max(0, subtractQty(stock.received_qty, line.qty_returned));
         this.recomputeClosingStock(stock);
       }
     });

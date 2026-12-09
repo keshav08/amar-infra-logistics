@@ -153,7 +153,8 @@ async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: 
   const [po] = (await storedRecords(sql, C.POS, [poId])).values() as unknown as PurchaseOrder[];
   const [grn] = (await storedRecords(sql, C.GRNS, [grnId])).values() as unknown as GoodsReceiptNote[];
   if (!po || !grn || grn.po_id !== po.id) return null;
-  const [payments, invoices, returns, vendors] = await Promise.all([
+  const [grns, payments, invoices, returns, vendors] = await Promise.all([
+    payloadsWhere(sql, C.GRNS, 'po_id', po.id),
     payloadsWhere(sql, C.PAYMENTS, 'po_id', po.id),
     payloadsWhere(sql, C.INVOICES, 'po_id', po.id),
     payloadsWhere(sql, C.RETURNS, 'po_id', po.id),
@@ -164,6 +165,7 @@ async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: 
     id: String(sent.id),
     po,
     grn,
+    grnsOfPO: grns as unknown as GoodsReceiptNote[],
     paymentsOfPO: (payments as unknown as PaymentRecord[]).filter((p) => p.id !== sent.id),
     invoicesOfPO: (invoices as unknown as Invoice[]).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))),
     returnsOfPO: returns as unknown as PurchaseReturn[],

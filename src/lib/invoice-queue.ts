@@ -1,6 +1,7 @@
 import type { GoodsReceiptNote, Invoice, PurchaseOrder, PurchaseReturn, UserProfile } from '@/types';
 import { isPOVisibleToUser } from './access-scope';
 import { deliveredValueOfPO, THREE_WAY_MATCH_TOLERANCE_PCT } from './finance';
+import { formatQty, subtractMoney, sumMoney, sumQty } from './amounts';
 
 /** One PO on the Invoice tab: what has arrived at site and been kept, against what the vendor has billed so far. */
 export interface InvoiceQueueRow {
@@ -34,16 +35,16 @@ export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): Invoi
     .map((po): InvoiceQueueRow => {
       const grns = data.grns.filter((g) => g.po_id === po.id);
       const receivedValue = deliveredValueOfPO(po, grns, data.returns);
-      const invoicedSoFar = data.invoices.filter((inv) => inv.po_id === po.id).reduce((sum, inv) => sum + (inv.amount || 0), 0);
+      const invoicedSoFar = sumMoney(data.invoices.filter((inv) => inv.po_id === po.id).map((inv) => inv.amount));
       const totals = new Map<string, { qty: number; unit: string; name: string }>();
       for (const g of grns) {
         const key = `${g.item_name}|${g.unit}`;
         const entry = totals.get(key) ?? { qty: 0, unit: g.unit, name: g.item_name };
-        entry.qty += g.qty_received;
+        entry.qty = sumQty([entry.qty, g.qty_received]);
         totals.set(key, entry);
       }
       const material =
-        [...totals.values()].map((t) => `${t.qty} ${t.unit} ${t.name}`).join(', ') || po.items.map((it) => it.item_name).join(', ');
+        [...totals.values()].map((t) => `${formatQty(t.qty)} ${t.unit} ${t.name}`).join(', ') || po.items.map((it) => it.item_name).join(', ');
       const lastReceivedAt = grns.map((g) => g.created_at).filter(Boolean).sort().pop();
       return {
         po,
@@ -51,7 +52,7 @@ export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): Invoi
         poValue: po.grand_total,
         receivedValue,
         invoicedSoFar,
-        balanceToInvoice: Math.max(0, Math.round(receivedValue - invoicedSoFar)),
+        balanceToInvoice: Math.max(0, subtractMoney(receivedValue, invoicedSoFar)),
         lastReceivedAt,
         grnIds: grns.map((g) => g.id),
       };
