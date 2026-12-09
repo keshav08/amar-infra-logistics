@@ -1,12 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
-import { formatINR, formatDate } from '@/lib/utils';
+import { formatINR, formatDate, toLocalDateKey } from '@/lib/utils';
 import { ageingBucket, oldestOpenAgeingDays, type CreditorsLedger } from '@/lib/finance';
+import { sumMoney, subtractMoney } from '@/lib/amounts';
+import { creditorBillStatus, creditorTotals, creditorsCsv, creditorsPdf } from '@/lib/creditors-list';
+import { PAYMENT_STATUS_FILTERS, paymentStatusFilterLabel } from '@/lib/payment-ledger';
+import { downloadCsv } from '@/lib/csv-export';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { PaymentRecord, PurchaseOrder, VendorMaster, CompanySettings } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
-import { Search, ChevronRight, ChevronDown, Download } from 'lucide-react';
+import { Search, ChevronRight, ChevronDown, Download, FileText } from 'lucide-react';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
@@ -14,6 +18,8 @@ interface CreditorBalanceRow {
   partyId: string;
   partyName: string;
   gstin: string;
+  /** The vendor's creditor owner, if it has one. */
+  owner?: string;
   material: string;
   destinationSites: string[];
   billedAmount: number;
@@ -94,36 +100,45 @@ export function OwnerCreditorsTab({
   const [creditorSearch, setCreditorSearch] = useState<string>('');
   const [creditorAgeingFilter, setCreditorAgeingFilter] = useState<'all' | '0-30' | '31-60' | '61+'>('all');
   const [expandedCreditorId, setExpandedCreditorId] = useState<string | null>(null);
+  // The filters of the Payments list (Changes.pdf 7.2): vendor, creditor owner, and the status of the bills
+  const [selectedVendor, setSelectedVendor] = useState<string>('all');
+  const [selectedOwner, setSelectedOwner] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const creditorSort = useListSort(CREDITOR_SORT_COLUMNS, 'date');
   const paidBillSort = useListSort(PAID_BILL_SORT_COLUMNS, 'date');
 
   // One row per vendor from the creditors ledger, the rule the dashboard and the Payments screen use: a vendor is
   // owed what they have invoiced less what is settled, and only from their first invoice. Worked out on every render
   // (the store edits records in place, so a memo would keep showing a balance after it was paid).
-  const creditorRows: CreditorBalanceRow[] = creditors.vendors.map((vendor) => {
+  // With a status picked, a vendor's row adds up only the bills in that status, and a vendor with none drops out.
+  const creditorRows: CreditorBalanceRow[] = creditors.vendors.flatMap((vendor) => {
+    const bills = statusFilter === 'all' ? vendor.bills : vendor.bills.filter((b) => creditorBillStatus(b, allPayments) === statusFilter);
+    if (statusFilter !== 'all' && bills.length === 0) return [];
     const vendorObj = allVendors.find(
       (v) => v.id === vendor.vendorKey || v.name.trim().toLowerCase() === vendor.vendorName.trim().toLowerCase()
     );
-    const firstPO = allPOs.find((po) => po.id === vendor.bills[0]?.poId);
-    const ageingDays = oldestOpenAgeingDays(vendor.bills.map((b) => ({ date: b.date, balance: b.balance })));
-    const billDates = vendor.bills.map((b) => b.date).filter(Boolean).sort();
-    const openBillDates = vendor.bills.filter((b) => b.balance > 0).map((b) => b.date).filter(Boolean).sort();
+    const firstPO = allPOs.find((po) => po.id === bills[0]?.poId);
+    const ageingDays = oldestOpenAgeingDays(bills.map((b) => ({ date: b.date, balance: b.balance })));
+    const billDates = bills.map((b) => b.date).filter(Boolean).sort();
+    const openBillDates = bills.filter((b) => b.balance > 0).map((b) => b.date).filter(Boolean).sort();
+    const owner = vendorObj?.assigned_owner && vendorObj.assigned_owner !== 'General' ? vendorObj.assigned_owner : undefined;
     return {
       partyId: vendor.vendorKey,
       partyName: vendor.vendorName,
       gstin: vendorObj?.gstin || firstPO?.vendor_gstin || '',
+      owner,
       material: vendorObj?.category || firstPO?.items[0]?.category || firstPO?.items[0]?.item_name || 'General Materials',
-      destinationSites: [...new Set(vendor.bills.map((b) => b.siteName).filter(Boolean))],
-      billedAmount: vendor.invoiced,
-      paidAmount: vendor.settled,
-      balanceOS: vendor.balance,
+      destinationSites: [...new Set(bills.map((b) => b.siteName).filter(Boolean))],
+      billedAmount: statusFilter === 'all' ? vendor.invoiced : sumMoney(bills.map((b) => b.amount)),
+      paidAmount: statusFilter === 'all' ? vendor.settled : sumMoney(bills.map((b) => subtractMoney(b.amount, b.balance))),
+      balanceOS: statusFilter === 'all' ? vendor.balance : sumMoney(bills.map((b) => b.balance)),
       credit: vendor.credit,
       creditNotes: vendor.creditNotes,
       ageingDays,
       ageingCategory: ageingBucket(ageingDays),
       latestBillDate: billDates[billDates.length - 1],
       oldestOpenBillDate: openBillDates[0],
-      invoices: vendor.bills.map((bill) => ({
+      invoices: bills.map((bill) => ({
         id: `${bill.poId}|${bill.invoiceNumber}`,
         invoiceNumber: bill.invoiceNumber,
         date: bill.date,
@@ -142,6 +157,8 @@ export function OwnerCreditorsTab({
   const filteredCreditors = (() => {
     return creditorSort.apply(creditorRows).filter((row) => {
       if (creditorAgeingFilter !== 'all' && row.ageingCategory !== creditorAgeingFilter) return false;
+      if (selectedVendor !== 'all' && row.partyName !== selectedVendor) return false;
+      if (selectedOwner !== 'all' && (row.owner ?? '').toLowerCase() !== selectedOwner.toLowerCase()) return false;
       if (
         creditorSearch.trim() &&
         !row.partyName.toLowerCase().includes(creditorSearch.toLowerCase()) &&
@@ -154,6 +171,47 @@ export function OwnerCreditorsTab({
     });
   })();
 
+  // The Total row, and what the tile says matches the filters: the sums of the vendor rows shown
+  const totals = creditorTotals(filteredCreditors);
+  const filtersActive = filteredCreditors.length !== creditors.vendors.length || statusFilter !== 'all';
+  const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+  const vendorNames = [...new Set(creditors.vendors.map((v) => v.vendorName))].sort(byName);
+  const ownerNames = [
+    ...new Set(
+      creditors.vendors.flatMap((vendor) => {
+        const owner = allVendors.find(
+          (v) => v.id === vendor.vendorKey || v.name.trim().toLowerCase() === vendor.vendorName.trim().toLowerCase()
+        )?.assigned_owner;
+        return owner && owner !== 'General' ? [owner] : [];
+      })
+    ),
+  ].sort(byName);
+
+  /** The filters the list was taken with, as the PDF heading states them. */
+  const filterLabels = () =>
+    [
+      selectedVendor !== 'all' && `Vendor: ${selectedVendor}`,
+      selectedOwner !== 'all' && `Creditor owner: ${selectedOwner}`,
+      statusFilter !== 'all' && `Status: ${paymentStatusFilterLabel(statusFilter)}`,
+      creditorAgeingFilter !== 'all' && `Ageing: ${creditorAgeingFilter} days`,
+      creditorSearch.trim() && `Search: "${creditorSearch.trim()}"`,
+    ].filter((label): label is string => Boolean(label));
+  const exportFileName = (extension: string) =>
+    `AmarInfra_Creditors${selectedOwner !== 'all' ? `_${selectedOwner.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}_${toLocalDateKey(new Date().toISOString())}.${extension}`;
+  const handleExportCSV = () => {
+    if (filteredCreditors.length === 0) return;
+    const { headers, rows } = creditorsCsv(filteredCreditors);
+    downloadCsv(exportFileName('csv'), headers, rows);
+  };
+  const handleExportPDF = () => {
+    if (filteredCreditors.length === 0) return;
+    try {
+      creditorsPdf(filteredCreditors, { filters: filterLabels() }).save(exportFileName('pdf'));
+    } catch (err) {
+      console.error('Creditors PDF error:', err);
+    }
+  };
+
   const creditorsByMaterial = (() => {
     const matMap: Record<
       string,
@@ -165,7 +223,7 @@ export function OwnerCreditorsTab({
       }
     > = {};
 
-    creditorRows.forEach((row) => {
+    filteredCreditors.forEach((row) => {
       const mat = row.material.split(' ')[0] || 'General';
       if (!matMap[mat]) {
         matMap[mat] = {
@@ -286,6 +344,53 @@ export function OwnerCreditorsTab({
       {/* Outstanding (Creditors) Content */}
       {creditorsSubTab === 'outstanding' ? (
         <div className="space-y-4">
+          {/* The Payments list's filters and exports (Changes.pdf 7.2) */}
+          <div className="bg-surface border border-line rounded-2xl p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-end" data-testid="creditor-filters">
+            <label className="block">
+              <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Vendor</span>
+              <select value={selectedVendor} onChange={(e) => setSelectedVendor(e.target.value)} className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-xs font-medium text-slate-900 dark:text-slate-100">
+                <option value="all">All vendors</option>
+                {vendorNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Creditor owner</span>
+              <select value={selectedOwner} onChange={(e) => setSelectedOwner(e.target.value)} className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-xs font-medium text-slate-900 dark:text-slate-100">
+                <option value="all">All owners</option>
+                {ownerNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Status of the bills</span>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-xs font-medium text-slate-900 dark:text-slate-100">
+                <option value="all">All statuses</option>
+                {PAYMENT_STATUS_FILTERS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex gap-2">
+              <button type="button" onClick={handleExportCSV} disabled={filteredCreditors.length === 0} className="h-10 sm:h-9 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all disabled:opacity-50" title="The list as filtered, with its totals (CSV, opens in Excel)">
+                <Download className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                <span>CSV</span>
+              </button>
+              <button type="button" onClick={handleExportPDF} disabled={filteredCreditors.length === 0} className="h-10 sm:h-9 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all disabled:opacity-50" data-testid="creditors-pdf" title="The list as filtered, with its totals (PDF)">
+                <FileText className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
+                <span>PDF</span>
+              </button>
+            </div>
+          </div>
+
           {/* Ageing Summary KPIs */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="p-4 rounded-xl bg-surface border border-line">
@@ -293,7 +398,9 @@ export function OwnerCreditorsTab({
               <div className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
                 {formatINR(totalOutstandingPayables, true)}
               </div>
-              <span className="text-xs text-slate-400">All vendors ledger balance</span>
+              <span className="text-xs text-slate-400 block" data-testid="creditors-filter-note">
+                {filtersActive ? `${formatINR(totals.balance)} matches your filters` : 'All vendors ledger balance'}
+              </span>
             </div>
             <div className="p-4 rounded-xl bg-surface border border-line">
               <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
@@ -505,12 +612,38 @@ export function OwnerCreditorsTab({
                         })
                       )}
                     </tbody>
+                    {/* The Total row: the sums of the vendors above, the same as the tile and the exports */}
+                    {filteredCreditors.length > 0 && (
+                      <tfoot className="border-t-2 border-slate-300 dark:border-slate-600 bg-amber-50/70 dark:bg-amber-500/5 font-bold" data-testid="creditors-total-row">
+                        <tr>
+                          <td colSpan={3} className="p-3.5 text-slate-900 dark:text-slate-100">
+                            Total <span className="font-normal text-slate-500 dark:text-slate-400">({totals.rows === 1 ? '1 vendor' : `${totals.rows} vendors`})</span>
+                          </td>
+                          <td className="p-3.5 font-mono tabular-nums text-slate-800 dark:text-slate-200" data-testid="creditors-total-billed" data-value={totals.billed}>
+                            {formatINR(totals.billed)}
+                          </td>
+                          <td className="p-3.5 font-mono tabular-nums text-emerald-700 dark:text-emerald-400" data-testid="creditors-total-paid" data-value={totals.paid}>
+                            {formatINR(totals.paid)}
+                          </td>
+                          <td className="p-3.5 tabular-nums text-amber-700 dark:text-amber-400" data-testid="creditors-total-balance" data-value={totals.balance}>
+                            {formatINR(totals.balance)}
+                            {totals.credit > 0 && (
+                              <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Vendors owe back {formatINR(totals.credit)}</div>
+                            )}
+                          </td>
+                          <td colSpan={2} />
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <p className="md:col-span-2 text-xs font-semibold text-slate-600 dark:text-slate-300" data-testid="creditors-material-total">
+                Total: {formatINR(totals.balance)} owed to {totals.rows === 1 ? '1 vendor' : `${totals.rows} vendors`}
+              </p>
               {creditorsByMaterial.map((m, idx) => (
                 <div
                   key={idx}

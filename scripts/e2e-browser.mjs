@@ -585,6 +585,27 @@ try {
   check('the Payments list ends with a Total row whose balance is the amount owed on the tile',
     totalRow?.balance === afterInvoice.payments && totalRow.bill >= lotBilled && /Total/.test(totalRow.text), JSON.stringify({ totalRow, tile: afterInvoice.payments }));
 
+  // Changes.pdf 7.2: the Creditors tab has the Payments filters and a Total row equal to what is owed; the bill is
+  // awaiting the Director's approval, so it shows under "Pending approval" and not under "Approved"
+  await owner.go('/');
+  await sleep(2500);
+  await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim() === 'Creditors')?.click(); true`);
+  await sleep(1200);
+  const creditorTotal = () => owner.ev(`Number(document.querySelector('[data-testid="creditors-total-balance"]')?.dataset.value ?? 0)`);
+  const statusSelect = `[...document.querySelectorAll('[data-testid="creditor-filters"] select')][2]`;
+  const creditorsTab = await owner.ev(`({ filters: document.querySelectorAll('[data-testid="creditor-filters"] select').length, pdf: Boolean(document.querySelector('[data-testid="creditors-pdf"]')) })`);
+  const creditorsAll = await creditorTotal();
+  await owner.shot('12d-owner-creditors-filters');
+  await owner.set(statusSelect, 'Pending'); await sleep(500);
+  const creditorsPending = await creditorTotal();
+  const pendingNote = await owner.ev(`document.querySelector('[data-testid="creditors-filter-note"]')?.textContent ?? ''`);
+  await owner.set(statusSelect, 'Approved'); await sleep(500);
+  const creditorsApproved = await creditorTotal();
+  await owner.set(statusSelect, 'all'); await sleep(300);
+  check('the Creditors tab has vendor, creditor-owner and status filters, a PDF export, and a Total row equal to what is owed',
+    creditorsTab.filters === 3 && creditorsTab.pdf && creditorsAll === afterInvoice.dashboard && creditorsPending === creditorsAll && creditorsApproved === 0 && /matches your filters/.test(pendingNote),
+    JSON.stringify({ ...creditorsTab, creditorsAll, creditorsPending, creditorsApproved, pendingNote, owed: afterInvoice.dashboard }));
+
   // The same long-ago period on the dashboard: "All purchases" still lists this purchase, because it is still open
   await owner.go('/?from=2020-01-01&to=2020-01-31');
   await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim().startsWith('All'))?.click(); true`);
