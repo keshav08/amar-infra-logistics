@@ -14,7 +14,6 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
-import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
@@ -534,15 +533,6 @@ export function PaymentTaskQueue({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadPaymentAdvice = (pay: PaymentRecord) => {
-    try {
-      const doc = generatePaymentAdvicePDF(pay);
-      doc.save(`PaymentAdvice_${pay.id}.pdf`);
-    } catch (err) {
-      console.error('Payment advice PDF error:', err);
-    }
-  };
-
   return (
     <div className="space-y-4 max-w-7xl mx-auto text-slate-800 dark:text-slate-100">
       {/* Workflow Stepper */}
@@ -1055,13 +1045,6 @@ export function PaymentTaskQueue({
                               </div>
 
                               <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
-                                <button
-                                  onClick={() => handleDownloadPaymentAdvice(p)}
-                                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  <span>Payment Advice PDF</span>
-                                </button>
                                 {p.payment_proof_url && (
                                   <button
                                     onClick={() => openLightbox({ url: p.payment_proof_url!, title: `Bank Proof - ${p.id}` })}

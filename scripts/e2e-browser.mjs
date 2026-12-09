@@ -598,6 +598,8 @@ try {
   await sleep(2000);
   const focused = await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.getAttribute('aria-current') === 'true'`);
   await head.shot('13-head-payment-focused');
+  const adviceButton = await head.ev(`[...document.querySelectorAll('button')].some((b) => b.offsetParent && /Payment Advice PDF/.test(b.textContent))`);
+  check('the opened payment row has no "Payment Advice PDF" button (Changes.pdf 6.4)', adviceButton === false, String(adviceButton));
   check('"Ready to pay" opens the Payments tab on that payment', readyTapped && focused, `${readyTapped} ${focused}`);
   // Until the Director approves the bill, the purchase team sees it waiting, with no Release Pay
   const rowAction = (who) => who.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { waiting: !!r.querySelector('[data-testid="awaiting-approval"]'), approve: !!r.querySelector('[data-testid="approve-payment"]'), release: [...r.querySelectorAll('button')].some((b) => b.textContent.includes('Release Pay')) } : null; })()`);
