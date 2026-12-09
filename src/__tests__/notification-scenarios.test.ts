@@ -846,6 +846,7 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     receiveDirect(po, 10);
     invoice(po, 'JSPL/E9', 708000);
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(payment.id, 'Karan', 'director');
     const r = sent(() => dbStore.markPaymentPaid(payment.id, 708000, 'NEFT/RTGS', 'UTR-E9', '', false, 'Alok'));
     const note = r.notes.find((n) => shouldDeliverNotification(n, cast.engA))!;
     expect(notificationTab(note, 'site_engineer')).toBe('requirements');
@@ -892,6 +893,7 @@ describe('tapping a notice opens the record it is about', () => {
     receiveDirect(po, 10);
     invoice(po, 'JSPL/T1', 708000);
     const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     const paid = sent(() => dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-T1', '', false, 'Alok'));
     const siteNote = paid.notes.find((n) => shouldDeliverNotification(n, cast.engA))!;
     expect(siteNote).toMatchObject({ entity_id: task.id, po_id: po.id, requirement_id: po.requirement_id });
@@ -941,6 +943,7 @@ describe('notices for a site reach only the people at that site', () => {
     receiveDirect(directPO, 10, cast.director); // the Director receives at Head Office
     invoice(directPO, 'HO/1', 708000);
     const task = dbStore.getPayments().find((p) => p.po_id === directPO.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     const paid = sent(() => dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-HO', '', false, 'Alok'));
     for (const engineer of others) {
       expect(paid.notes.some((n) => shouldDeliverNotification(n, engineer))).toBe(false); // amounts stay with the people paying

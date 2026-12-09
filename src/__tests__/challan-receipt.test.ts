@@ -302,6 +302,7 @@ describe('invoice settlement follows the payments', () => {
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(payment.bill_number).toBe('INV-STEEL-1');
 
+    dbStore.approvePayment(payment.id, 'Karan', 'director');
     dbStore.markPaymentPaid(payment.id, 150000, 'NEFT/RTGS', 'UTR-1', '', true, 'Purchaser');
     expect(dbStore.getInvoices().find((i) => i.invoice_number === 'INV-STEEL-1')?.status).toBe('Partially Paid');
 
@@ -383,6 +384,7 @@ describe('goods sent back to the vendor after delivery', () => {
     const first = dispatch(po, [{ lineId: 'cement', qty: 500 }]);
     receiveAll(first);
     const firstBill = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(firstBill.id, 'Karan', 'director');
     dbStore.markPaymentPaid(firstBill.id, firstBill.amount_to_pay, 'NEFT/RTGS', 'UTR-1', '', false, 'Purchaser');
 
     const ret = returnCement(po, 100, first.id);

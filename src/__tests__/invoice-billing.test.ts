@@ -148,6 +148,7 @@ describe('an invoice covering several deliveries', () => {
   it('a delivery already paid something is not folded into a new invoice', () => {
     const { po, second } = threeDeliveries();
     const paidEarly = tasksOf(po).find((p) => p.grn_ids.includes(second[0].id))!;
+    dbStore.approvePayment(paidEarly.id, 'Karan', 'director');
     dbStore.markPaymentPaid(paidEarly.id, 1000, 'NEFT/RTGS', 'UTR-EARLY', '', true, 'Purchaser');
     invoice(po, 'BPG/X', 4 * STEEL_MT + 500 * CEMENT_BAG);
     expect(tasksOf(po).find((p) => p.id === paidEarly.id)).toMatchObject({ bill_amount: 0, amount_paid: 1000 });
@@ -200,11 +201,28 @@ describe('a payment short of the bill', () => {
     expect(tasksOf(po)[0]).toMatchObject({ status: 'Paid', balance_outstanding: 0 });
   });
 
+  it('is released only once the Director approves the bill; the rest of a part-paid bill follows without asking again', () => {
+    const po = createTwoLinePO();
+    receiveAll(dispatch(po, [{ lineId: 'steel', qty: 5 }]));
+    invoice(po, 'WAIT/1', 5 * STEEL_MT);
+    const [task] = tasksOf(po);
+    expect(() => dbStore.markPaymentPaid(task.id, 1000, 'NEFT/RTGS', 'UTR-W0', '', true, 'Purchaser')).toThrow(/Director has not approved/);
+    expect(tasksOf(po)[0].status).toBe('Pending');
+    expect(tasksOf(po)[0].amount_paid ?? 0).toBe(0);
+
+    dbStore.approvePayment(task.id, 'Karan', 'director');
+    dbStore.markPaymentPaid(task.id, 1000, 'NEFT/RTGS', 'UTR-W1', '', true, 'Purchaser');
+    expect(tasksOf(po)[0].status).toBe('Partially Paid');
+    dbStore.markPaymentPaid(task.id, 5 * STEEL_MT - 1000, 'NEFT/RTGS', 'UTR-W2', '', false, 'Purchaser');
+    expect(tasksOf(po)[0].status).toBe('Paid');
+  });
+
   it('a rupee of rounding does not keep a bill open', () => {
     const po = createTwoLinePO();
     receiveAll(dispatch(po, [{ lineId: 'steel', qty: 5 }]));
     invoice(po, 'ROUND/1', 5 * STEEL_MT);
     const [task] = tasksOf(po);
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     dbStore.markPaymentPaid(task.id, 5 * STEEL_MT - 0.6, 'NEFT/RTGS', 'UTR-R', '', false, 'Purchaser');
     expect(tasksOf(po)[0].status).toBe('Paid');
   });

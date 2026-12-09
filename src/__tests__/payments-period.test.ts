@@ -87,6 +87,7 @@ describe('the Director sees one figure owed to creditors, whatever the period', 
     const before = figures().dashboard;
     const task = dbStore.getPayments('all').find((p) => isPaymentOpen(p) && outstandingAmountOf(p) > 100000)!;
 
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     dbStore.markPaymentPaid(task.id, 100000, 'NEFT/RTGS', 'UTR-PART', '', true, 'Purchaser');
     const part = dbStore.getPayments('all').find((p) => p.id === task.id)!;
     expect(part.status).toBe('Partially Paid');

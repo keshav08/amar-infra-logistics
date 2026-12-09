@@ -190,10 +190,18 @@ export function awaitsPaymentApproval(payment: Pick<PaymentRecord, 'status'> & P
   return payment.status === 'Pending' && !isAwaitingInvoice(payment);
 }
 
+/**
+ * Whether money can be released against a bill: only once the Director has approved it. A bill already part paid
+ * was approved before its first payment (or paid before approval was asked for), so the rest can follow.
+ */
+export function paymentReleaseAllowed(payment: Pick<PaymentRecord, 'status'>): boolean {
+  return payment.status === 'Approved' || payment.status === 'Partially Paid';
+}
+
 /** Billed and approved (or part paid) with money still to release: the purchase team's next step. */
 export function awaitsPaymentRelease(payment: PaymentAmounts & Partial<Pick<PaymentRecord, 'bill_amount'>>): boolean {
   return (
-    (payment.status === 'Approved' || payment.status === 'Partially Paid') &&
+    paymentReleaseAllowed(payment) &&
     !isAwaitingInvoice(payment) &&
     outstandingAmountOf(payment) > 0
   );

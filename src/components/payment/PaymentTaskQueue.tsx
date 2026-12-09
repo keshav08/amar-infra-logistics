@@ -15,7 +15,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
-import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentShownInPeriod } from '@/lib/finance';
+import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -65,6 +65,7 @@ interface PaymentTaskQueueProps {
 function paymentStatusText(p: PaymentRecord): string {
   if (p.status === 'Paid') return 'Paid & Closed';
   if (outstandingAmountOf(p) <= 0) return 'Nothing due';
+  if (!paymentReleaseAllowed(p)) return 'Awaiting approval';
   return 'Release Pay';
 }
 
@@ -971,6 +972,25 @@ export function PaymentTaskQueue({
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-line">
                               Nothing due
                             </span>
+                          ) : !paymentReleaseAllowed(p) ? (
+                            // Money goes out only once the Director has approved the bill
+                            currentUser.role === 'director' ? (
+                              <button
+                                onClick={() => dbStore.approvePayment(p.id, currentUser.name, currentUser.role)}
+                                data-testid="approve-payment"
+                                className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1 mx-auto transition-all active:scale-95"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Approve</span>
+                              </button>
+                            ) : (
+                              <span
+                                data-testid="awaiting-approval"
+                                className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap"
+                              >
+                                Awaiting approval
+                              </span>
+                            )
                           ) : (
                             <button
                               onClick={() => handleOpenChecklistOrPay(p)}

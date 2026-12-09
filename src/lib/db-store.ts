@@ -67,6 +67,7 @@ import {
   invoiceSettlement,
   isAwaitingInvoice,
   outstandingAmountOf,
+  paymentReleaseAllowed,
   poDeliveryMatrix,
   poNetPosition,
   poReceiptStatus,
@@ -2212,6 +2213,14 @@ class DatabaseStore {
     return payment;
   }
 
+  /** Money goes to a vendor only against a bill the Director has approved. */
+  private assertPaymentApproved(payment: PaymentRecord): void {
+    if (paymentReleaseAllowed(payment)) return;
+    throw new Error(
+      `The Director has not approved this payment yet (${payment.po_number ?? payment.id}). Release it once it is approved.`
+    );
+  }
+
   /**
    * Records money paid against a bill. The bill stays open (Partially Paid) while anything is left to pay, and is
    * Paid only once nothing is: `isPartial` is what the payer meant, kept for the audit entry, and does not close a
@@ -2232,6 +2241,7 @@ class DatabaseStore {
     const payment = this.payments.find((p) => p.id === id);
     if (!payment) return undefined;
 
+    this.assertPaymentApproved(payment);
     const linkedPO = this.pos.find((p) => p.id === payment.po_id);
     if (linkedPO?.requires_director_reapproval) {
       throw new Error(
@@ -2328,6 +2338,7 @@ class DatabaseStore {
   ): PaymentRecord | undefined {
     const payment = this.payments.find((p) => p.id === id);
     if (!payment) return undefined;
+    this.assertPaymentApproved(payment);
 
     payment.status = 'Paid';
     payment.amount_paid = details.amountPaid;

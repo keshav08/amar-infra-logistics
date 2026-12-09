@@ -387,6 +387,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     );
     expect(dbStore.getPOById(po.id)?.requires_director_reapproval).toBe(true);
 
+    dbStore.approvePayment(pay!.id, 'Karan', 'director');
     expect(() =>
       dbStore.markPaymentPaid(
         pay!.id,
@@ -429,6 +430,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     const existingPay = dbStore.getPayments().find((p) => p.status !== 'Paid');
     expect(existingPay).toBeDefined();
     const netTransfer = 50000;
+    dbStore.approvePayment(existingPay!.id, 'Karan', 'director');
     const settled = dbStore.markPaymentPaid(
       existingPay!.id,
       netTransfer,

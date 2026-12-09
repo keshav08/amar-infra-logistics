@@ -219,7 +219,8 @@ describe('the purchase team and the Director', () => {
   });
 
   it('a Purchase Associate can settle a payment but cannot edit sites, permissions or anyone’s role', async () => {
-    expect((await save('alok', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    expect((await save('karan', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:01Z' })).syncedCount).toBe(1);
     const site = neon.current.payload('siteprocure_sites', 'site-odi')!;
     expect((await save('alok', 'siteprocure_sites', { ...site, spent_amount: 9000 })).syncedCount).toBe(1);
     expect((await save('alok', 'siteprocure_sites', { ...site, name: 'Renamed' })).rejected).toHaveLength(1);
@@ -294,6 +295,21 @@ describe('the purchase team and the Director', () => {
     expect((await save('karan', 'siteprocure_advance', { ...asked, status: 'Approved', approved_by_name: 'Karan', updated_at: '2026-12-09T00:02:00Z' })).syncedCount).toBe(1);
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1', updated_at: '2026-12-09T00:03:00Z' })).syncedCount).toBe(1);
     expect(neon.current.payload('siteprocure_advance', 'ADV-9')).toMatchObject({ status: 'Paid', utr_reference: 'UTR1' });
+  });
+
+  it('the Director approves every bill: the purchase team cannot approve one, or pay one before it is approved', async () => {
+    const bill = { ...neon.current.payload('siteprocure_payments', 'PAY-1')!, bill_amount: 13000, status: 'Pending' };
+    for (const who of ['alok', 'yogesh'] as const) {
+      expect((await save(who, 'siteprocure_payments', { ...bill, status: 'Approved', approved_by: 'Yogesh', updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+      expect((await save(who, 'siteprocure_payments', { ...bill, status: 'Paid', amount_paid: 9000, updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+      expect((await save(who, 'siteprocure_payments', { ...bill, status: 'Partially Paid', amount_paid: 100, updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+    }
+    expect(neon.current.payload('siteprocure_payments', 'PAY-1')?.status).toBe('Pending');
+    // Approved by the Director: paid in part, then the rest
+    expect((await save('karan', 'siteprocure_payments', { ...bill, status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:02:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_payments', { ...bill, status: 'Partially Paid', amount_paid: 4000, approved_by: 'Karan', updated_at: '2026-12-09T00:03:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_payments', { ...bill, status: 'Paid', amount_paid: 9000, approved_by: 'Karan', updated_at: '2026-12-09T00:04:00Z' })).syncedCount).toBe(1);
+    expect(neon.current.payload('siteprocure_payments', 'PAY-1')).toMatchObject({ status: 'Paid', amount_paid: 9000 });
   });
 
   it('only the Director sees service status', async () => {

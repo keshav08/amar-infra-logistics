@@ -234,9 +234,25 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return insertOnly(existing);
     case C.ADVANCE:
       return advanceWrite(item.record, existing);
+    case C.PAYMENTS:
+      return paymentWrite(item.record, existing);
     default:
       return ALLOW;
   }
+}
+
+/**
+ * The Director approves every bill before it is paid. The purchase team raise and bill payment tasks and release the
+ * money, but cannot approve one themselves or record money paid on one the Director has not approved.
+ */
+function paymentWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+  const before = str(existing?.status);
+  const after = str(record.status);
+  const released = (s: string | undefined) => s === 'Paid' || s === 'Partially Paid';
+  if (after === before) return ALLOW;
+  if (after === 'Approved') return DENY('Only the Director approves a payment.');
+  if (released(after) && before !== 'Approved' && !released(before)) return DENY('A payment is released only once the Director has approved it.');
+  return ALLOW;
 }
 
 /**

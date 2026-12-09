@@ -599,6 +599,25 @@ try {
   const focused = await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.getAttribute('aria-current') === 'true'`);
   await head.shot('13-head-payment-focused');
   check('"Ready to pay" opens the Payments tab on that payment', readyTapped && focused, `${readyTapped} ${focused}`);
+  // Until the Director approves the bill, the purchase team sees it waiting, with no Release Pay
+  const rowAction = (who) => who.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { waiting: !!r.querySelector('[data-testid="awaiting-approval"]'), approve: !!r.querySelector('[data-testid="approve-payment"]'), release: [...r.querySelectorAll('button')].some((b) => b.textContent.includes('Release Pay')) } : null; })()`);
+  const beforeApproval = await rowAction(head);
+  check('before the Director approves the bill, the purchase team sees "Awaiting approval" and no Release Pay',
+    beforeApproval?.waiting && !beforeApproval.release && !beforeApproval.approve, JSON.stringify(beforeApproval));
+  // The Director approves it from the same row on their Payments tab
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Payments'); await sleep(1000);
+  const ownerRow = await rowAction(owner);
+  await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.querySelector('[data-testid="approve-payment"]')?.click(); true`);
+  await sleep(2500);
+  await owner.shot('13a-director-approves-bill');
+  const approvedPay = fake.db.payload('siteprocure_payments', payId);
+  check('the Director approves the bill on the Payments tab', ownerRow?.approve && !ownerRow.release && approvedPay?.status === 'Approved' && approvedPay?.approved_by === 'Karan',
+    JSON.stringify({ ownerRow, status: approvedPay?.status, by: approvedPay?.approved_by }));
+  await head.go('/'); await sleep(2500);
+  await head.tab('Payments'); await sleep(1200);
+  const afterApproval = await rowAction(head);
+  check('once approved, the purchase team gets Release Pay', afterApproval?.release && !afterApproval.waiting, JSON.stringify(afterApproval));
   await head.ev(`[...document.getElementById(${JSON.stringify('payment-row-' + payId)}).querySelectorAll('button')].find((b) => b.textContent.includes('Release Pay'))?.click(); true`);
   await sleep(1200);
   const gate = await head.ev(`(() => { const shown = (t) => [...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes(t)); return { checklist: shown('Final Pre-Payment Checklist'), form: shown('Release Vendor Disbursal') }; })()`);
