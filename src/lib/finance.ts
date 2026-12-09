@@ -427,18 +427,35 @@ export function debitNoteAgainstBill(payment: Partial<Pick<PaymentRecord, 'debit
  * amount to pay plus those debit notes before the goods went back, and a bill below that left the difference out.
  */
 export function debitNoteLeftOutOfBill(
-  payment: Pick<PaymentRecord, 'amount_to_pay'> & Partial<Pick<PaymentRecord, 'debit_note_adjusted'>>,
+  payment: Pick<PaymentRecord, 'amount_to_pay'> & Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'advance_adjusted'>>,
   billAmount: number
 ): number {
   const debit = payment.debit_note_adjusted || 0;
   if (debit <= 0) return 0;
-  const valueBeforeReturns = payment.amount_to_pay + debit;
-  return Math.round(Math.min(debit, Math.max(0, valueBeforeReturns - billAmount)));
+  // What the goods were worth before any went back: the advance taken off the task counts, as the vendor bills it
+  const valueBeforeReturns = sumMoney([payment.amount_to_pay, debit, payment.advance_adjusted]);
+  return Math.min(debit, Math.max(0, subtractMoney(valueBeforeReturns, billAmount)));
+}
+
+/**
+ * What a billed Payments row owes in all: the vendor's invoice, less the advance taken off these deliveries and the
+ * debit notes for goods sent back that the invoice still includes. The same figure is the row's amount to pay, the
+ * pay form's balance and (bill by bill) the Creditors ledger, so they cannot disagree.
+ */
+export function owedOnBill(
+  payment: Pick<PaymentRecord, 'bill_amount'> & Partial<Pick<PaymentRecord, 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill'>>
+): number {
+  return Math.max(0, subtractMoney(payment.bill_amount, sumMoney([payment.advance_adjusted, debitNoteAgainstBill(payment)])));
+}
+
+/** What a row's deliveries were worth at their PO prices, before any goods went back. */
+export function deliveredValueOfRow(payment: Partial<Pick<PaymentRecord, 'three_way_match'>>): number {
+  return sumMoney([payment.three_way_match?.grn_calculated_value, payment.three_way_match?.debit_note_amount]);
 }
 
 type SettlingPayment = PaymentAmounts &
   Pick<PaymentRecord, 'po_id'> &
-  Partial<Pick<PaymentRecord, 'tds_amount' | 'retention_amount' | 'debit_note_adjusted'>>;
+  Partial<Pick<PaymentRecord, 'tds_amount' | 'retention_amount' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'bill_amount' | 'three_way_match'>>;
 
 /**
  * What is still to be paid on a PO: its value, less the advance, less everything its payments have settled (cash,
@@ -449,13 +466,13 @@ export function poBalancePayable(
   po: Pick<PurchaseOrder, 'id' | 'grand_total' | 'advance_amount_paid'>,
   payments: SettlingPayment[]
 ): number {
-  const settled = payments
-    .filter((p) => p.po_id === po.id)
-    .reduce(
-      (sum, p) => sum + paidAmountOf(p) + (p.tds_amount || 0) + (p.retention_amount || 0) + (p.debit_note_adjusted || 0),
-      0
-    );
-  return Math.max(0, Math.round(po.grand_total - (po.advance_amount_paid || 0) - settled));
+  const ofPO = payments.filter((p) => p.po_id === po.id);
+  const settled = sumMoney(ofPO.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, debitNoteAgainstBill(p)]));
+  // Deliveries the vendor has billed are owed at the invoice, not at their PO prices
+  const invoiceDifference = sumMoney(
+    ofPO.filter((p) => (p.bill_amount ?? 0) > 0 && p.three_way_match).map((p) => subtractMoney(p.bill_amount ?? 0, deliveredValueOfRow(p)))
+  );
+  return Math.max(0, subtractMoney(sumMoney([po.grand_total, invoiceDifference]), sumMoney([po.advance_amount_paid, settled])));
 }
 
 /**

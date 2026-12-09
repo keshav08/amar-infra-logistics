@@ -32,7 +32,7 @@ import {
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
-import { deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDeliveries } from './invoice-billing';
+import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDeliveries } from './invoice-billing';
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { materialTypeFor } from './material-types';
@@ -63,9 +63,6 @@ import {
   allocateCredit,
   applyDebitNote,
   availableReturnCredit,
-  computeThreeWayMatch,
-  debitNoteAgainstBill,
-  debitNoteLeftOutOfBill,
   findPOLine,
   invoiceSettlement,
   isAwaitingInvoice,
@@ -2937,29 +2934,13 @@ class DatabaseStore {
   private billDeliveriesWithInvoice(invoice: Invoice): PaymentRecord | undefined {
     const covered = deliveriesCoveredBy(invoice, this.payments);
     if (covered.length === 0) return undefined;
-    const payment = foldDeliveries(covered, new Date().toISOString());
+    const now = new Date().toISOString();
+    // The row owes the invoice, not the goods at PO prices (client item 40)
+    const payment = billPayment(foldDeliveries(covered, now), invoice, now);
     const folded = covered.filter((p) => p.id !== payment.id);
     const foldedIds = new Set(folded.map((p) => p.id));
     this.payments = this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p));
     this.removeRecords(STORAGE_KEYS.PAYMENTS, folded);
-
-    payment.bill_number = invoice.invoice_number;
-    payment.invoice_number = invoice.invoice_number;
-    payment.bill_amount = invoice.amount;
-    // Goods sent back before the bill were already taken off this task. A bill that leaves them out must not have
-    // their debit note taken off again; a bill that still includes them does.
-    const leftOut = debitNoteLeftOutOfBill(payment, invoice.amount);
-    if (leftOut > 0) payment.debit_note_in_bill = leftOut;
-    const stillOff = debitNoteAgainstBill(payment);
-    const match = computeThreeWayMatch({
-      poAmount: payment.three_way_match.po_amount,
-      grnValue: payment.three_way_match.grn_calculated_value,
-      billAmount: Math.max(0, invoice.amount - stillOff),
-    });
-    payment.three_way_match = payment.debit_note_adjusted
-      ? { ...match, bill_amount: invoice.amount, debit_note_amount: payment.three_way_match.debit_note_amount }
-      : match;
-    payment.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
     this.syncInvoiceSettlement(invoice.po_id);
     return payment;

@@ -1,6 +1,7 @@
 import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { allocateAdvance, applyDebitNote, availableReturnCredit, computeGrnValue, computeThreeWayMatch, receivedBeforeOnLine } from './finance';
 import { subtractMoney, sumMoney } from './amounts';
+import { billPayment } from './invoice-billing';
 
 export interface ReceiptPaymentInput {
   id: string;
@@ -45,14 +46,7 @@ export function buildReceiptPayment({ id, po, grn, grnsOfPO = [], paymentsOfPO, 
     lotValue,
   });
   const invoice = unbilledInvoice(paymentsOfPO, invoicesOfPO);
-  const match = computeThreeWayMatch({
-    poAmount: po.grand_total,
-    grnValue: lotValue,
-    billAmount: invoice?.amount,
-  });
-  if (!poLineFound) {
-    match.warnings.push(`"${grn.item_name}" is not a line on ${po.po_number}; delivered value could not be priced`);
-  }
+  const match = computeThreeWayMatch({ poAmount: po.grand_total, grnValue: lotValue });
   const netPayable = subtractMoney(lotValue, advanceApplied);
 
   const payment: PaymentRecord = {
@@ -70,8 +64,8 @@ export function buildReceiptPayment({ id, po, grn, grnsOfPO = [], paymentsOfPO, 
     advance_adjusted: advanceApplied,
     net_payable: netPayable,
     grn_quantity_verified: grn.qty_received,
-    bill_number: invoice?.invoice_number ?? '', // filled in when the vendor's invoice is uploaded
-    bill_amount: invoice?.amount ?? 0,
+    bill_number: '', // filled in when the vendor's invoice is uploaded (or below, by one already logged)
+    bill_amount: 0,
     // The vendor bill photo, or the one file that holds all the documents
     bill_photo_url: grn.attachments.bill ?? grn.documents_file,
     ...(grn.receipt_proof === 'none' ? { receipt_without_photo: grn.no_photo_reason || 'No reason given' } : {}),
@@ -86,7 +80,15 @@ export function buildReceiptPayment({ id, po, grn, grnsOfPO = [], paymentsOfPO, 
   };
 
   const carriedCredit = Math.min(availableReturnCredit(returnsOfPO, paymentsOfPO), payment.amount_to_pay);
-  if (carriedCredit <= 0) return payment;
   const debitNotes = returnsOfPO.map((r) => r.debit_note_number).filter((n): n is string => Boolean(n));
-  return applyDebitNote(payment, carriedCredit, debitNotes);
+  const credited = carriedCredit > 0 ? applyDebitNote(payment, carriedCredit, debitNotes) : payment;
+  // An invoice logged before the goods arrived bills them now: the row owes the invoice, as one logged after would
+  const result = invoice ? billPayment(credited, invoice, now) : credited;
+  if (!poLineFound) {
+    result.three_way_match = {
+      ...result.three_way_match,
+      warnings: [...result.three_way_match.warnings, `"${grn.item_name}" is not a line on ${po.po_number}; delivered value could not be priced`],
+    };
+  }
+  return result;
 }

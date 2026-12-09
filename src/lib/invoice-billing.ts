@@ -1,6 +1,6 @@
 import type { Invoice, PaymentRecord } from '@/types';
-import { isAwaitingInvoice } from './finance';
-import { sumMoney, sumQty } from './amounts';
+import { computeThreeWayMatch, debitNoteAgainstBill, debitNoteLeftOutOfBill, isAwaitingInvoice, owedOnBill } from './finance';
+import { subtractMoney, sumMoney, sumQty } from './amounts';
 
 /**
  * How a vendor's invoice reaches the Payments tab. Every delivery (GRN) raises its own payment task, priced at its
@@ -65,4 +65,37 @@ export function foldDeliveries(tasks: PaymentRecord[], now: string): PaymentReco
     },
     updated_at: now,
   };
+}
+
+/**
+ * A delivery's payment row billed with the vendor's invoice: it owes what the invoice says (less the advance and the
+ * debit notes for goods the invoice still includes), not what the goods were worth at PO prices. A bill that leaves
+ * out goods already sent back does not have their debit note taken off again. The 3-way match compares the net bill
+ * with the delivered value, so a difference shows as a variance.
+ */
+export function billPayment(payment: PaymentRecord, invoice: Pick<Invoice, 'invoice_number' | 'amount'>, now: string): PaymentRecord {
+  const billed: PaymentRecord = {
+    ...payment,
+    bill_number: invoice.invoice_number,
+    invoice_number: invoice.invoice_number,
+    bill_amount: invoice.amount,
+    updated_at: now,
+  };
+  const leftOut = debitNoteLeftOutOfBill(payment, invoice.amount);
+  if (leftOut > 0) billed.debit_note_in_bill = leftOut;
+  const match = computeThreeWayMatch({
+    poAmount: payment.three_way_match.po_amount,
+    grnValue: payment.three_way_match.grn_calculated_value,
+    billAmount: Math.max(0, subtractMoney(invoice.amount, debitNoteAgainstBill(billed))),
+  });
+  billed.three_way_match = payment.debit_note_adjusted
+    ? { ...match, bill_amount: invoice.amount, debit_note_amount: payment.three_way_match.debit_note_amount }
+    : match;
+  const owed = owedOnBill(billed);
+  billed.amount_to_pay = owed;
+  billed.net_payable = owed;
+  if (billed.balance_outstanding !== undefined) {
+    billed.balance_outstanding = Math.max(0, subtractMoney(owed, sumMoney([billed.amount_paid, billed.tds_amount, billed.retention_amount])));
+  }
+  return billed;
 }
