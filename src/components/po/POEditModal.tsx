@@ -9,6 +9,9 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
+import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
+import { poLinesProblem } from '@/lib/po-lines';
+import { NumberField } from '@/components/common/NumberField';
 import {
   X,
   ArrowLeft,
@@ -52,18 +55,16 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
     setItems((prev) => {
       const next = [...prev];
       const target = { ...next[index], [field]: value };
-      target.amount = Math.round(target.quantity * target.rate * (1 + target.gst_percent / 100) + (target.freight_amount || 0));
+      // A line's amount is quantity × rate, as when the PO was raised; GST and freight are totalled below
+      target.amount = lineAmount(target.quantity, target.rate);
       next[index] = target;
       return next;
     });
   };
 
   // Recalculate totals
-  const totalBase = items.reduce((sum, it) => sum + it.quantity * it.rate, 0);
-  const totalTax = items.reduce((sum, it) => sum + (it.quantity * it.rate * it.gst_percent) / 100, 0);
-  const totalFreight = items.reduce((sum, it) => sum + (it.freight_amount || 0), 0);
-  const newGrandTotal = Math.round(totalBase + totalTax + totalFreight);
-  const newBalancePayable = Math.max(0, newGrandTotal - (po.advance_amount_paid || 0));
+  const { base: totalBase, tax: totalTax, freight: totalFreight, grandTotal: newGrandTotal } = poTotals(items);
+  const newBalancePayable = Math.max(0, subtractMoney(newGrandTotal, po.advance_amount_paid || 0));
 
   const threshold = companySettings.reapproval_threshold_percentage ?? DEFAULT_REAPPROVAL_THRESHOLD_PCT;
   const approvedBaseline = po.approved_grand_total ?? po.grand_total;
@@ -77,6 +78,13 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
 
     if (!reason.trim()) {
       setErrorMsg('Please specify a mandatory reason for this revision.');
+      return;
+    }
+
+    // A revised line still needs its quantity and rate; the message says which line
+    const lineProblem = poLinesProblem(items);
+    if (lineProblem) {
+      setErrorMsg(lineProblem);
       return;
     }
 
@@ -183,22 +191,22 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
-                    <input
-                      type="number"
+                    <NumberField
+                      decimals={2}
                       value={item.rate}
-                      onChange={(e) => handleItemChange(idx, 'rate', parseFloat(e.target.value) || 0)}
+                      onValueChange={(v) => handleItemChange(idx, 'rate', v ?? 0)}
+                      aria-label={`${item.item_name} rate`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-                      min="0"
                     />
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Quantity ({item.unit})</label>
-                    <input
-                      type="number"
+                    <NumberField
+                      decimals={3}
                       value={item.quantity}
-                      onChange={(e) => handleItemChange(idx, 'quantity', parseFloat(e.target.value) || 0)}
+                      onValueChange={(v) => handleItemChange(idx, 'quantity', v ?? 0)}
+                      aria-label={`${item.item_name} quantity`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-                      min="0"
                     />
                   </div>
                 </div>

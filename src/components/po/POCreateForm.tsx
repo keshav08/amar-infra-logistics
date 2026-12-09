@@ -31,6 +31,10 @@ import {
 import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import confetti from 'canvas-confetti';
 import { requirementDateOf } from '@/lib/requirement-date';
+import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
+import { emptyPOLine, poLinesProblem } from '@/lib/po-lines';
+import { pastRateFor } from '@/lib/past-rate';
+import { NumberField } from '@/components/common/NumberField';
 
 interface POCreateFormProps {
   sourceRequirement?: SiteRequirement | null;
@@ -45,6 +49,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
   const sites = dbStore.getSites();
   const vendors = dbStore.getVendors();
+  const allPOs = dbStore.getPOs();
   const itemsMaster = dbStore.getItems();
   const allRequirements = dbStore.getRequirements();
   // A Purchase Head orders only the materials they look after; everyone else who raises POs orders any material
@@ -141,71 +146,43 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [advanceBasis, setAdvanceBasis] = useState<'amount' | 'percent'>('percent');
   const [advanceValue, setAdvanceValue] = useState('');
 
-  // Helper to build line items matching a requirement (handles single and multi-category requirements)
+  // An empty line; GST until the item master supplies it (client item 49): diesel is outside GST, the rest 18%
+  const emptyLine = (id: string, category?: string) => emptyPOLine(id, category === 'Diesel' ? 0 : 18);
+
+  /**
+   * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. Rate and
+   * freight are left empty for the purchaser (the vendor's last rate for the item shows beside the rate box); a
+   * photo or voice requirement gives an empty name and quantity.
+   */
   const buildLineItemsForReq = (req: SiteRequirement): POLineItem[] => {
     if (!req) return [];
     if (req.items && req.items.length > 0) {
       return req.items.map((it, idx) => {
         const isSteel = it.category === 'Steel' && !!it.steel_details;
-        const qty = isSteel ? it.steel_details!.total_ton : it.quantity || 10;
-        const unit = isSteel ? 'MT' : it.unit || 'Nos';
-        const rate = isSteel ? 57800 : it.category === 'Diesel' ? 92.1 : it.category === 'Cement' ? 385 : it.category === 'Gitti' ? 850 : 550;
-        const gst = it.category === 'Diesel' ? 0 : 18;
         return {
-          id: `item-${idx + 1}`,
-          item_name: it.item_name || it.category,
-          specifications: isSteel
-            ? `TMT Steel Grid (${it.steel_details!.total_ton} Tons)`
-            : it.specs_or_description || `${it.category} Standard Spec`,
-          quantity: qty,
-          unit,
-          rate,
-          gst_percent: gst,
-          amount: Math.round(qty * rate),
-          freight_amount: isSteel ? 15000 : 8000,
-          steel_breakdown: it.steel_details,
+          ...emptyLine(`item-${idx + 1}`, it.category),
+          item_name: it.item_name?.trim() || '',
+          specifications: it.specs_or_description?.trim() || '',
+          quantity: isSteel ? it.steel_details!.total_ton : it.quantity || 0,
+          unit: isSteel ? 'MT' : it.unit || '',
+          ...(it.steel_details ? { steel_breakdown: it.steel_details } : {}),
         };
       });
     }
-
     return [
       {
-        id: 'item-1',
-        item_name: req.item_category,
-        specifications: req.steel_details
-          ? `TMT Steel Grid (${req.steel_details.total_ton} Tons)`
-          : req.item_details?.description || `${req.item_category} Standard Spec`,
-        quantity: req.steel_details
-          ? req.steel_details.total_ton
-          : req.item_details?.quantity || 10,
-        unit: req.steel_details ? 'MT' : req.item_details?.unit || 'Nos',
-        rate: req.steel_details ? 57800 : req.item_category === 'Diesel' ? 92.1 : 385,
-        gst_percent: req.item_category === 'Diesel' ? 0 : 18,
-        amount: req.steel_details
-          ? Math.round(req.steel_details.total_ton * 57800)
-          : req.item_category === 'Diesel'
-          ? Math.round((req.item_details?.quantity || 10) * 92.1)
-          : Math.round((req.item_details?.quantity || 10) * 385),
-        freight_amount: req.steel_details ? 15000 : 8000,
-        steel_breakdown: req.steel_details,
+        ...emptyLine('item-1', req.item_category),
+        item_name: req.item_details?.item_name?.trim() || '',
+        specifications: req.item_details?.description?.trim() || '',
+        quantity: req.steel_details ? req.steel_details.total_ton : req.item_details?.quantity || 0,
+        unit: req.steel_details ? 'MT' : req.item_details?.unit || '',
+        ...(req.steel_details ? { steel_breakdown: req.steel_details } : {}),
       },
     ];
   };
 
-  const buildInHouseLineItems = (cat: string): POLineItem[] => [
-    {
-      id: 'item-1',
-      item_name: cat,
-      category: cat,
-      specifications: `${cat} (In-House Store Stock)`,
-      quantity: 10,
-      unit: 'Nos',
-      rate: 2500,
-      gst_percent: 18,
-      amount: 25000,
-      freight_amount: 0,
-    },
-  ];
+  // An in-house store purchase starts with one empty line under the chosen category
+  const buildInHouseLineItems = (cat: string): POLineItem[] => [{ ...emptyLine('item-1', cat), category: cat }];
 
   const [lineItems, setLineItems] = useState<POLineItem[]>(
     activeRequirement
@@ -266,39 +243,28 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
   // Calculations
   const needsVehicleNumber = poNeedsVehicleNumber({ items: lineItems });
-  const totalBaseAmount = lineItems.reduce((acc, item) => acc + item.quantity * item.rate, 0);
-  const totalTaxAmount = lineItems.reduce(
-    (acc, item) => acc + (item.quantity * item.rate * item.gst_percent) / 100,
-    0
-  );
-  const totalFreight = lineItems.reduce((acc, item) => acc + (item.freight_amount || 0), 0);
-  const grandTotal = Math.round(totalBaseAmount + totalTaxAmount + totalFreight);
-  const balancePayable = Math.max(0, grandTotal - advanceAmount);
+  // Kept to the paisa: the grand total is exactly items + GST + freight, as saved and as printed
+  const {
+    base: totalBaseAmount,
+    tax: totalTaxAmount,
+    freight: totalFreight,
+    grandTotal,
+  } = poTotals(lineItems);
+  const balancePayable = Math.max(0, subtractMoney(grandTotal, advanceAmount));
 
   // Line item changes
   const updateLineItem = (index: number, field: keyof POLineItem, val: unknown) => {
     setLineItems((prev) => {
       const updated = [...prev];
       const item = { ...updated[index], [field]: val };
-      item.amount = Math.round(item.quantity * item.rate);
+      item.amount = lineAmount(item.quantity, item.rate);
       updated[index] = item;
       return updated;
     });
   };
 
   const addLineItem = () => {
-    const newItem: POLineItem = {
-      id: `item-${Date.now()}`,
-      item_name: 'Crushed Aggregate 20mm',
-      specifications: 'Machine Crushed Basalt',
-      quantity: 50,
-      unit: 'Brass',
-      rate: 3200,
-      gst_percent: 5,
-      amount: 160000,
-      freight_amount: 5000,
-    };
-    setLineItems((prev) => [...prev, newItem]);
+    setLineItems((prev) => [...prev, emptyLine(`item-${Date.now()}`, poFlowMode === 'inhouse' ? inhouseCategory : undefined)]);
   };
 
   const removeLineItem = (index: number) => {
@@ -353,6 +319,12 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
     if (lineItems.length === 0) {
       setErrorMsg('Please add at least one material line item.');
+      return;
+    }
+    const lineProblem = poLinesProblem(lineItems);
+    if (lineProblem) {
+      setTriedSubmit(true);
+      setErrorMsg(lineProblem);
       return;
     }
 
@@ -907,17 +879,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             </div>
           </div>
 
-          {/* Last Rates Reference Pill */}
-          {selectedVendor?.last_rates && selectedVendor.last_rates.length > 0 && (
-            <div className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-400 flex items-center gap-2">
-              <span className="font-bold text-amber-400">Past Rate History:</span>
-              <span>
-                {selectedVendor.last_rates[0].item_name}: ₹
-                {selectedVendor.last_rates[0].rate.toLocaleString('en-IN')}/
-                {selectedVendor.last_rates[0].unit} (as of {selectedVendor.last_rates[0].date})
-              </span>
-            </div>
-          )}
         </div>
 
         {/* STEP 4: MATERIAL ITEMS CART */}
@@ -935,7 +896,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           </div>
 
           <div className="space-y-2.5">
-            {lineItems.map((item, idx) => (
+            {lineItems.map((item, idx) => {
+              // What this vendor last charged for this item: a hint only, never filled in
+              const pastRate = pastRateFor(allPOs, vendorId, item.item_name);
+              return (
               <div
                 key={item.id}
                 className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2"
@@ -965,14 +929,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
                   <div>
                     <label className="text-xs text-slate-500 block">Quantity</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.1"
+                    <NumberField
+                      decimals={3}
                       value={item.quantity}
-                      onChange={(e) =>
-                        updateLineItem(idx, 'quantity', parseFloat(e.target.value) || 0)
-                      }
+                      onValueChange={(v) => updateLineItem(idx, 'quantity', v ?? 0)}
+                      aria-label={`Line ${idx + 1} quantity`}
                       className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-slate-100 font-bold"
                       required
                     />
@@ -983,22 +944,26 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                       type="text"
                       value={item.unit}
                       onChange={(e) => updateLineItem(idx, 'unit', e.target.value)}
+                      aria-label={`Line ${idx + 1} unit`}
                       className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-slate-100"
                       required
                     />
                   </div>
                   <div>
                     <label className="text-xs text-slate-500 block">{t('base_rate')}</label>
-                    <input
-                      type="number"
-                      step="any"
+                    <NumberField
+                      decimals={2}
                       value={item.rate}
-                      onChange={(e) =>
-                        updateLineItem(idx, 'rate', parseFloat(e.target.value) || 0)
-                      }
+                      onValueChange={(v) => updateLineItem(idx, 'rate', v ?? 0)}
+                      aria-label={`Line ${idx + 1} rate`}
                       className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-amber-400 font-bold"
                       required
                     />
+                    {pastRate && (
+                      <p className="mt-0.5 text-xs text-slate-400" data-testid="past-rate">
+                        Last {formatINR(pastRate.rate)}/{pastRate.unit || 'unit'} on {formatDate(pastRate.date)}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="text-xs text-slate-500 block">{t('gst_percent')}</label>
@@ -1018,12 +983,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   </div>
                   <div>
                     <label className="text-xs text-slate-500 block">{t('freight')}</label>
-                    <input
-                      type="number"
+                    <NumberField
+                      decimals={2}
                       value={item.freight_amount}
-                      onChange={(e) =>
-                        updateLineItem(idx, 'freight_amount', parseFloat(e.target.value) || 0)
-                      }
+                      onValueChange={(v) => updateLineItem(idx, 'freight_amount', v ?? 0)}
+                      aria-label={`Line ${idx + 1} freight`}
                       className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-slate-100"
                     />
                   </div>
@@ -1033,20 +997,21 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                     item.item_name.toLowerCase().includes(m.name.toLowerCase()) ||
                     item.item_name.toLowerCase().includes(m.category.toLowerCase())
                   );
-                  const baseline = matchedMaster?.typical_rate || selectedVendor?.last_rates?.[0]?.rate || 0;
+                  const baseline = matchedMaster?.typical_rate || pastRate?.rate || 0;
                   const variance = calculateRateVariance(item.rate, baseline, 10);
                   if (!variance.isHighVariance) return null;
                   return (
                     <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-1.5 font-semibold">
                       <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span>
-                        Rate Variance Alert: Quoted rate ₹{item.rate.toLocaleString('en-IN')} is +{variance.variancePct}% above typical baseline (₹{baseline.toLocaleString('en-IN')}).
+                        Rate Variance Alert: Quoted rate {formatINR(item.rate)} is +{variance.variancePct}% above typical baseline ({formatINR(baseline)}).
                       </span>
                     </div>
                   );
                 })()}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Pricing Totals Box */}
@@ -1174,12 +1139,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   </button>
                 ))}
               </div>
-              <input
-                type="number"
-                inputMode="decimal"
-                min="1"
-                value={advanceValue}
-                onChange={(e) => setAdvanceValue(e.target.value)}
+              <NumberField
+                decimals={2}
+                max={advanceBasis === 'percent' ? 100 : undefined}
+                value={Number(advanceValue) || undefined}
+                onValueChange={(v) => setAdvanceValue(v === undefined ? '' : String(v))}
                 placeholder={advanceBasis === 'percent' ? 'e.g. 20' : 'e.g. 100000'}
                 aria-label={advanceBasis === 'percent' ? 'Advance as a percentage of the PO value' : 'Advance amount in rupees'}
                 className="w-full sm:w-40 h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500"

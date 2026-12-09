@@ -334,6 +334,11 @@ try {
     reqOptions.some((o) => o.includes('REQ-2026-003')) && !reqOptions.some((o) => o.includes('REQ-2026-004')), reqOptions.join(' / '));
   const inHouseOff = await head.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('In-House Store'))?.disabled === true`);
   check('in-house store categories outside their materials are not offered', inHouseOff);
+  // The line comes from the requirement with its name, quantity and unit only: no rate or freight is made up
+  const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate'), freight: v('freight') }; })()`);
+  check('a PO line from the requirement keeps its quantity and unit, with the rate and freight left empty',
+    lineStart?.qty === '10' && lineStart?.unit === 'MT' && lineStart?.rate === '' && lineStart?.freight === '', JSON.stringify(lineStart));
+  await head.type('input[aria-label="Line 1 rate"]', '57800.50');
   // The test site has no incharge on record, so fill them in as the head would
   for (const value of ['Site Incharge', '9826100099']) {
     await head.ev(`document.querySelector('form :invalid')?.focus()`);
@@ -352,11 +357,15 @@ try {
   check('the Purchase Head issues the PO and it reaches the database as Issued',
     headPO?.payload.status === 'Issued' && headPO?.payload.created_by_id === 'user-yogesh', JSON.stringify(headPO?.payload ?? null).slice(0, 160) + ' | ' + (await head.alert()) + ' | blocking: ' + blocking);
   check('it is marked as having no challan', headPO?.payload.challan_required === false);
+  check('a rate with paise is kept: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, not rounded to the rupee',
+    headPO?.payload.items?.[0]?.rate === 57800.5 && headPO?.payload.grand_total === 682045.9, JSON.stringify({ rate: headPO?.payload.items?.[0]?.rate, total: headPO?.payload.grand_total }));
 
   // ---- 5b. The advance: asked for with the PO, approved by the Director on the PO, paid by the purchase team from Payments ----
   const advanceOf = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_advance' && r.payload.po_id === headPO?.payload.id)?.payload;
   const asked = advanceOf();
-  const tenPercent = Math.round((headPO?.payload.grand_total ?? 0) / 10);
+  // 10% to the paisa: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, so ₹68,204.59
+  const paise = (n) => Math.round(n * 100) / 100;
+  const tenPercent = paise((headPO?.payload.grand_total ?? 0) / 10);
   const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_REQUESTED' && r.payload.entity_id === asked?.id);
   check('the advance asked for with the PO waits for the Director, who is told',
     asked?.status === 'Requested' && asked?.amount === tenPercent && askNote?.payload.targetRoles?.includes('director'), JSON.stringify({ status: asked?.status, amount: asked?.amount, tenPercent, notice: askNote?.payload.title }));
@@ -503,7 +512,7 @@ try {
   };
   const payId = pay?.payload.id;
   const lotValue = pay?.payload.amount_to_pay ?? 0; // what is left to pay on the lot once the advance is off
-  const lotBilled = lotValue + (pay?.payload.advance_adjusted ?? 0); // the vendor bills the whole lot
+  const lotBilled = paise(lotValue + (pay?.payload.advance_adjusted ?? 0)); // the vendor bills the whole lot
   check('the advance comes off the payment task the receipt raised', (pay?.payload.advance_adjusted ?? 0) === tenPercent, `${pay?.payload.advance_adjusted} vs ${tenPercent}`);
   const afterGrn = await creditors();
   // No vendor invoice yet: the lot waits on the Invoice tab, and is not on Payments
@@ -546,7 +555,7 @@ try {
     JSON.stringify({ ready: ready.map((n) => n.targetRoles), approve: approve.map((n) => n.targetRoles) }));
   const afterInvoice = await creditors();
   check('the invoice makes the vendor a creditor: what is owed rises by the bill less the advance, the same on both screens',
-    afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard - afterGrn.dashboard === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
+    afterInvoice.dashboard === afterInvoice.payments && paise(afterInvoice.dashboard - afterGrn.dashboard) === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
   check('once invoiced, the PO leaves the owner\'s "awaiting invoice" figure',
     lastAwaitingInvoice === awaitingAfterGrn - 1, JSON.stringify({ before: awaitingAfterGrn, after: lastAwaitingInvoice }));
 
@@ -594,7 +603,7 @@ try {
   const paidPay = fake.db.payload('siteprocure_payments', payId);
   check('the payment is recorded as paid', paidPay?.status === 'Paid' && paidPay?.amount_paid === lotValue, `${paidPay?.status} ${paidPay?.amount_paid} | ${await head.alert()}`);
   const afterPayment = await creditors();
-  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && afterInvoice.dashboard - afterPayment.dashboard === lotValue,
+  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && paise(afterInvoice.dashboard - afterPayment.dashboard) === lotValue,
     JSON.stringify({ before: afterInvoice.dashboard, after: afterPayment, lotValue }));
 
   // A phone that signs in now gets the app's built-in vendors from the server first (the Director's phone sent them
