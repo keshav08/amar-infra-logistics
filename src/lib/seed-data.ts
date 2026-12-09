@@ -19,6 +19,7 @@ import {
 } from '@/types';
 import { AMAR_CREDITOR_CATEGORIES, AMAR_CREDITOR_VENDORS } from './amar-creditors-master';
 import { INHOUSE_STORE_CATEGORIES } from './inhouse-store';
+import { CG03_SITE, SITES_SWITCHED_OFF, TRANSPORT_DEPT_SITE } from './site-changes';
 
 export const INITIAL_SITES: SiteMaster[] = [
   {
@@ -300,13 +301,17 @@ export const INITIAL_SITES: SiteMaster[] = [
     // Not a road project: no construction budget, so budget views leave it out
     allocated_budget: 0,
     spent_amount: 0,
-    active: true,
+    // Switched off at the client's request (Changes.pdf point 5): it leaves the pickers; past records stay readable
+    active: false,
     approval_status: 'Approved',
-    remarks: 'Household purchases',
+    remarks: SITES_SWITCHED_OFF.find((s) => s.id === 'site-home-requirement')?.remarks,
     open_requirements_count: 0,
     pending_pos_count: 0,
     pending_payments_count: 0,
   },
+  // Added at the client's request on 9 Dec 2026 (Changes.pdf 1.4 and point 5)
+  TRANSPORT_DEPT_SITE,
+  CG03_SITE,
   {
     id: 'site-bilaspur',
     code: 'BIL',

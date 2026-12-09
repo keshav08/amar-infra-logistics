@@ -29,6 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import { INITIAL_SITES } from '@/lib/seed-data';
+import { CG03_SITE, TRANSPORT_DEPT_SITE } from '@/lib/site-changes';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { billRefOf, isCommittedPO } from '@/lib/finance';
 import { creditorsForOwner } from '@/lib/creditors-view';
@@ -38,11 +39,11 @@ import type { POLineItem, PurchaseOrder, UserProfile } from '@/types';
 import { DIRECTOR, REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
+// Home Requirement was the fourth; the client had it removed on 9 Dec 2026 (see "the site changes of 9 Dec" below)
 const NEW_SITES = {
   'site-bhilai-factory': 'Bhilai Factory',
   'site-head-office': 'Head Office',
   'site-shree-ram-rasoi': 'Shree Ram Rasoi',
-  'site-home-requirement': 'Home Requirement',
 } as const;
 
 const line = (over: Partial<POLineItem>): POLineItem => ({
@@ -118,7 +119,7 @@ beforeEach(() => {
   dbStore.resetToDefaults();
 });
 
-describe('four new sites that are not road projects', () => {
+describe('the new sites that are not road projects', () => {
   it('are on the official list and offered wherever a site is picked', () => {
     for (const [id, name] of Object.entries(NEW_SITES)) {
       expect(INITIAL_SITES.find((s) => s.id === id)?.name).toBe(name);
@@ -153,16 +154,16 @@ describe('four new sites that are not road projects', () => {
 
   it('take requirements and POs, and count in the dashboard totals and creditors', () => {
     const baseCommitted = dbStore.getPOs().filter(isCommittedPO).reduce((sum, p) => sum + p.grand_total, 0);
-    const home = raisePO('site-home-requirement', 'Miscellaneous', [line({ item_name: 'Water purifier', category: 'Miscellaneous', unit: 'Nos', quantity: 1, rate: 18000, amount: 18000 })]);
+    const home = raisePO('site-shree-ram-rasoi', 'Miscellaneous', [line({ item_name: 'Water purifier', category: 'Miscellaneous', unit: 'Nos', quantity: 1, rate: 18000, amount: 18000 })]);
     const factory = raisePO('site-bhilai-factory', 'Steel', [line({})]);
-    expect(home.site_name).toBe('Home Requirement');
+    expect(home.site_name).toBe('Shree Ram Rasoi');
     const committed = dbStore.getPOs().filter(isCommittedPO).reduce((sum, p) => sum + p.grand_total, 0);
     expect(committed - baseCommitted).toBe(18000 + 70800);
 
-    // Received and billed, the household purchase is owed to its vendor like any other
+    // Received and billed, the purchase is owed to its vendor like any other
     const owedBefore = creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') }).total;
     // Received by the engineer assigned to that site (Ramesh, at OD-01, may not)
-    const homeEngineer = addApprovedUser({ name: 'Home Store', phone: '9100000010', role: 'site_engineer', pin: '1111', assigned_site_ids: ['site-home-requirement'] });
+    const homeEngineer = addApprovedUser({ name: 'Rasoi Store', phone: '9100000010', role: 'site_engineer', pin: '1111', assigned_site_ids: ['site-shree-ram-rasoi'] });
     expect(() =>
       dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
     ).toThrow(/not assigned to this site/);
@@ -200,6 +201,38 @@ describe('four new sites that are not road projects', () => {
     expect(req.site_name).toBe('Shree Ram Rasoi');
     const restock = raisePO('site-shree-ram-rasoi', 'Mess Item', [line({ item_name: 'Onion', category: 'Mess Item', unit: 'Kg', quantity: 200, rate: 30, gst_percent: 0, amount: 6000 })], { requirement_id: '' });
     expect(restock.is_inhouse_store).toBe(true);
+  });
+});
+
+describe('the site changes of 9 Dec 2026 (Changes.pdf 1.4 and point 5)', () => {
+  it('adds Transport Dept and CG-03 Hatma Kondagaon, offered wherever a site is picked', () => {
+    expect(TRANSPORT_DEPT_SITE).toMatchObject({ code: 'TRANSPORT', name: 'Transport Dept', allocated_budget: 0, incharge_name: '' });
+    expect(CG03_SITE).toMatchObject({ code: 'CG-03', name: 'CG-03 Hatma Kondagaon', incharge_name: '' });
+    for (const site of [TRANSPORT_DEPT_SITE, CG03_SITE]) {
+      expect(INITIAL_SITES.filter((s) => s.id === site.id)).toHaveLength(1);
+      expect(dbStore.getSites(true).some((s) => s.id === site.id)).toBe(true);
+    }
+  });
+
+  it('gives CG-03 its own site, beside P1 and P2, which keep their ids and names', () => {
+    expect(CG03_SITE.id).not.toBe('site-cg3');
+    expect(INITIAL_SITES.find((s) => s.id === 'site-cg3')).toMatchObject({ code: 'CG-03 P1', name: 'CG-03 (P1) Hatma Kondagaon' });
+    expect(INITIAL_SITES.find((s) => s.id === 'site-cg3-p2')).toMatchObject({ code: 'CG-03 P2', name: 'CG-03 (P2) Hatma Kondagaon' });
+  });
+
+  it('switches Home Requirement off: no picker offers it, and its past records stay readable', () => {
+    expect(dbStore.getSites(true).some((s) => s.id === 'site-home-requirement')).toBe(false);
+    expect(dbStore.getSites(false).find((s) => s.id === 'site-home-requirement')).toMatchObject({ name: 'Home Requirement', active: false });
+    // Head Office, Bhilai Factory and Shree Ram Rasoi stay on
+    for (const id of Object.keys(NEW_SITES)) expect(dbStore.getSites(true).some((s) => s.id === id)).toBe(true);
+  });
+
+  it('reach a device that holds the old list', () => {
+    memoryStorage.clear();
+    memoryStorage.set('siteprocure_sites', JSON.stringify(INITIAL_SITES.filter((s) => s.id !== TRANSPORT_DEPT_SITE.id && s.id !== CG03_SITE.id)));
+    (dbStore as unknown as { initialized: boolean }).initialized = false;
+    const sites = dbStore.getSites(true);
+    expect(sites.some((s) => s.id === TRANSPORT_DEPT_SITE.id) && sites.some((s) => s.id === CG03_SITE.id)).toBe(true);
   });
 });
 
