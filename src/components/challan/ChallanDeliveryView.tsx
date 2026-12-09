@@ -27,7 +27,10 @@ import {
   Truck,
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
+  FileDown,
 } from 'lucide-react';
+import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
@@ -157,6 +160,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  // The challan just saved: the screen then offers its PDF before going back (Changes.pdf 4.2)
+  const [savedChallan, setSavedChallan] = useState<Challan | null>(null);
 
   // Existing chronological challans for this PO
   const existingChallansForPO = allChallans.filter((c) => c.po_id === activePO?.id);
@@ -345,7 +350,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       };
 
       // Save first: if the dispatch is rejected (e.g. more than outstanding) nothing must be queued for sync
-      dbStore.addChallan(
+      const saved = dbStore.addChallan(
         challanPayload,
         currentUser.name,
         currentUser.role
@@ -359,12 +364,55 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       } catch {}
 
       setIsSubmitting(false);
-      if (onSuccess) onSuccess();
+      setSavedChallan(saved);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to record Delivery Challan.');
       setIsSubmitting(false);
     }
   };
+
+  if (savedChallan) {
+    const savedPO = dbStore.getPOs().find((p) => p.id === savedChallan.po_id);
+    return (
+      <div className="space-y-4 max-w-4xl mx-auto">
+        <WorkflowStepper currentStep="challan" />
+        <section
+          data-testid="challan-saved"
+          aria-labelledby="challan-saved-heading"
+          className="bg-surface border border-line rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 text-slate-800 dark:text-slate-100"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <div className="min-w-0">
+              <h3 id="challan-saved-heading" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Challan {savedChallan.challan_number} saved
+              </h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                {savedChallan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}`).join(', ')} to {savedChallan.site_to_name},
+                vehicle {savedChallan.vehicle_number}.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              onClick={() => downloadDeliveryChallanPDF(savedChallan, savedPO)}
+              className="h-11 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-95"
+            >
+              <FileDown className="w-4 h-4" /> Download challan (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={() => onSuccess?.()}
+              className="h-11 px-4 rounded-xl border border-line bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-bold text-slate-700 dark:text-slate-200"
+            >
+              Done
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 max-w-4xl mx-auto">

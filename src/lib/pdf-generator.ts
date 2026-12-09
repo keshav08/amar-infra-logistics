@@ -3,6 +3,7 @@ import {
   PurchaseOrder,
   SiteRequirement,
   Challan,
+  ChallanLine,
   PaymentRecord,
   PurchaseReturn,
   CompanySettings,
@@ -681,6 +682,144 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   doc.setTextColor(148, 163, 184);
   doc.text('Digitally verified via Amar Infra Executive Governance Desk.', pageWidth / 2, 290, { align: 'center' });
   return doc;
+}
+
+/**
+ * The delivery challan, printed in the PO's Amar format (Changes.pdf 4.2): the letterhead, a From and a Deliver To
+ * box, the lines with their units, and signatures for whoever dispatched and whoever receives at site.
+ */
+export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  drawLetterhead(doc, {
+    title: 'DELIVERY CHALLAN',
+    number: challan.challan_number,
+    dateLine: `Date: ${formatDate(challan.challan_date || challan.date)}`,
+  });
+
+  let y = 36;
+  const colWidth = (pageWidth - 34) / 2;
+  const rightX = 14 + colWidth + 10;
+
+  const box = (x: number, heading: string, title: string, lines: string[]) => {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x - 4, y, colWidth, 38, 2, 2, 'FD');
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(heading, x, y + 6);
+    doc.setFontSize(10);
+    doc.text(doc.splitTextToSize(title, colWidth - 8)[0], x, y + 12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    let lineY = y + 17;
+    for (const line of lines) {
+      for (const part of doc.splitTextToSize(line, colWidth - 8)) {
+        if (lineY > y + 36) return;
+        doc.text(part, x, lineY);
+        lineY += 5;
+      }
+    }
+  };
+
+  const fromLines = [
+    challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
+    challan.po_number && challan.po_id ? `Against PO: ${challan.po_number}` : '',
+    challan.requirement_id ? `Requirement: ${challan.requirement_id}` : '',
+  ].filter(Boolean);
+  box(18, 'FROM (DISPATCHED BY):', challan.site_from_name || challan.vendor_name, fromLines);
+
+  const toLines = [
+    po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
+    `Vehicle No.: ${challan.vehicle_number}`,
+    challan.eway_bill_number ? `E-Way Bill: ${challan.eway_bill_number}` : '',
+    po?.site_address?.trim() ? `Address: ${po.site_address.trim()}` : '',
+  ].filter(Boolean);
+  box(rightX, 'DELIVER TO (SITE):', challan.site_to_name, toLines);
+
+  y += 44;
+  const received = challan.lines.some((l) => l.qty_received_site != null);
+  const unitOf = (line: ChallanLine) => po?.items.find((it) => it.id === line.po_line_id)?.unit ?? '';
+
+  // Columns: # | Item | Unit | PO Qty | Sent | (Received) | Outstanding
+  doc.setFillColor(30, 41, 59);
+  doc.rect(14, y, pageWidth - 28, 7, 'F');
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(255, 255, 255);
+  doc.text('#', 16, y + 5);
+  doc.text('Item Description', 24, y + 5);
+  doc.text('Unit', 96, y + 5);
+  doc.text('PO Qty', 128, y + 5, { align: 'right' });
+  doc.text('Sent', 150, y + 5, { align: 'right' });
+  if (received) doc.text('Received', 172, y + 5, { align: 'right' });
+  doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
+  y += 7;
+
+  doc.setFontSize(8);
+  challan.lines.forEach((line, index) => {
+    if (index % 2 === 0) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(14, y, pageWidth - 28, 9, 'F');
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y + 9, pageWidth - 14, y + 9);
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'normal');
+    doc.text(String(index + 1), 16, y + 6);
+    doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
+    doc.text(unitOf(line), 96, y + 6);
+    doc.text(formatQty(line.qty_required_po), 128, y + 6, { align: 'right' });
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
+    doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
+    y += 9;
+  });
+
+  if (challan.remarks?.trim()) {
+    y += 6;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    const remark = doc.splitTextToSize(challan.remarks.trim(), pageWidth - 36);
+    doc.roundedRect(14, y, pageWidth - 28, 10 + remark.length * 4, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('REMARKS:', 18, y + 6);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(remark, 18, y + 11);
+    y += 10 + remark.length * 4;
+  }
+
+  // Signatures
+  y = Math.max(y + 24, 200);
+  doc.setDrawColor(148, 163, 184);
+  doc.line(18, y, 75, y);
+  doc.line(pageWidth - 75, y, pageWidth - 18, y);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Dispatched by', 18, y + 4);
+  doc.text('Received at site by', pageWidth - 75, y + 4);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(challan.created_by_name, 18, y + 8);
+  if (challan.received_by_name) {
+    doc.text(`${challan.received_by_name}${challan.received_at ? `, ${formatDate(challan.received_at)}` : ''}`, pageWidth - 75, y + 8);
+  }
+  return doc;
+}
+
+/** Downloads the delivery challan as a PDF named after its number, from the screen it was saved on or the list. */
+export function downloadDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder): void {
+  generateDeliveryChallanPDF(challan, po).save(`Delivery-Challan-${challan.challan_number.replace(/[^\w.-]+/g, '-')}.pdf`);
 }
 
 export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsPDF {

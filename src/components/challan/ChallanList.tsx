@@ -9,7 +9,8 @@ import { formatDate, formatINR } from '@/lib/utils';
 import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
 import type { Challan, PurchaseOrder } from '@/types';
-import { ChevronDown, ChevronRight, Plus, RotateCcw, Search, Truck } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Search, Truck } from 'lucide-react';
+import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
 
@@ -279,7 +280,16 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => downloadDeliveryChallanPDF(challan, po)}
+                                  aria-label={`Download challan ${challan.challan_number} as a PDF`}
+                                  data-testid="challan-pdf"
+                                  className="px-2.5 py-1 rounded-xl border border-line text-slate-700 dark:text-slate-200 bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1 active:scale-95"
+                                >
+                                  <FileDown className="w-3.5 h-3.5" /> PDF
+                                </button>
                                 {canReturnGoods && isDeliveredChallan(challan) && (
                                   <button
                                     type="button"

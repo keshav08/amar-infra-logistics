@@ -816,6 +816,15 @@ try {
   const challan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.po_id === chPO?.id)?.payload;
   check('the challan is saved with 111.72 sent, not 111.7', challan?.lines?.[0]?.qty_sent_site === 111.72 && challan?.lines?.[0]?.qty_received_shop === 111.72,
     `${challan?.challan_number} ${JSON.stringify(challan?.lines?.map((l) => [l.qty_received_shop, l.qty_sent_site]))} | ${await pur.alert()}`);
+  // Changes.pdf 4.2: once saved, the challan screen offers the challan as a PDF, and so does the challan list
+  const savedPanel = await pur.ev(`(() => { const sec = document.querySelector('[data-testid="challan-saved"]'); return sec ? { text: sec.innerText, pdf: [...sec.querySelectorAll('button')].some((b) => b.textContent.includes('Download challan (PDF)')) } : null; })()`);
+  await pur.shot('20b-associate-challan-saved');
+  await pur.click('Download challan (PDF)'); await sleep(800);
+  await pur.click('Done'); await sleep(1500);
+  await pur.ev(`document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)})?.querySelector('button[aria-expanded="false"]')?.click(); true`); await sleep(600);
+  const listPdf = await pur.ev(`!!document.getElementById(${JSON.stringify('challan-row-' + challan?.id)})?.querySelector('[data-testid="challan-pdf"]')`);
+  check('the saved challan is offered as a PDF on its screen and in the challan list',
+    Boolean(savedPanel?.pdf) && savedPanel.text.includes(challan?.challan_number ?? '~') && listPdf, JSON.stringify({ savedPanel, listPdf }));
 
   // The site engineer verifies the challan on the GRN tab and receives all 111.72
   await site.go('/'); await sleep(2500);
