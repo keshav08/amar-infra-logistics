@@ -12,7 +12,8 @@ import { useLightbox } from '@/context/LightboxContext';
 import { formatDate } from '@/lib/utils';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { RequirementLifecycleModal } from './RequirementLifecycleModal';
-import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
+import { DirectorSelect } from './DirectorSelect';
+import { defaultDirectorKey } from '@/lib/directors';
 import { useToast } from '@/context/ToastContext';
 import {
   CheckCircle2,
@@ -78,7 +79,8 @@ export function RequirementList({
   const [queryComment, setQueryComment] = useState('');
   const [approvingReqId, setApprovingReqId] = useState<string | null>(null);
   const [approvalDirectorId, setApprovalDirectorId] = useState('');
-  const directors = getApprovedDirectors();
+  // Which Director approved, asked on every Approve, the Director's own login too (Changes.pdf 2.0)
+  const directors = dbStore.getDirectorChoices();
 
   const raiseQuery = (req: SiteRequirement) => {
     try {
@@ -91,21 +93,20 @@ export function RequirementList({
     }
   };
 
-  const approveRequirement = (req: SiteRequirement, directorId: string) => {
-    const director = directors.find((d) => d.id === directorId);
+  const approveRequirement = (req: SiteRequirement, directorKey: string) => {
+    const director = directors.find((d) => d.key === directorKey);
     if (!director) {
-      showToast('Select the director who confirmed this approval first.', 'warning');
+      showToast('Select the director who approved this requirement first.', 'warning');
       return;
     }
+    const note =
+      currentUser.role === 'director'
+        ? director.userId === currentUser.id
+          ? `Approved by Director ${director.name}`
+          : `Approved by Director ${director.name}, recorded by ${currentUser.name}`
+        : `Approved by ${currentUser.name}, confirmed with Director ${director.name}`;
     try {
-      dbStore.updateRequirementStatus(
-        req.id,
-        'Approved',
-        `Approved by ${currentUser.name}, confirmed with ${director.name}`,
-        currentUser.name,
-        currentUser.role,
-        { id: director.id, name: director.name }
-      );
+      dbStore.updateRequirementStatus(req.id, 'Approved', note, currentUser.name, currentUser.role, { id: director.userId, name: director.name });
       setApprovingReqId(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
@@ -155,6 +156,11 @@ export function RequirementList({
           <div>
             <span className="text-slate-400 block text-xs font-bold mb-1">Required By</span>
             <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
+            {req.confirmed_with_director_name && req.status !== 'Submitted' && req.status !== 'Rejected' && (
+              <span className="block mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400" data-testid="approving-director">
+                Approved by Director {req.confirmed_with_director_name}
+              </span>
+            )}
             {req.approval_comment && (
               <p className="text-slate-500 italic mt-1 line-clamp-2">&quot;{req.approval_comment}&quot;</p>
             )}
@@ -170,7 +176,7 @@ export function RequirementList({
                 {approvingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
                     <label className="text-xs font-bold text-slate-500" htmlFor={`director-${layout}-${req.id}`}>
-                      Confirmed with
+                      Approved by Director
                     </label>
                     <DirectorSelect
                       id={`director-${layout}-${req.id}`}
@@ -197,12 +203,8 @@ export function RequirementList({
                   <button
                     type="button"
                     onClick={() => {
-                      if (currentUser.role === 'director') {
-                        approveRequirement(req, currentUser.id);
-                      } else {
-                        setApprovalDirectorId(directors[0]?.id ?? '');
-                        setApprovingReqId(req.id);
-                      }
+                      setApprovalDirectorId(defaultDirectorKey(directors, currentUser));
+                      setApprovingReqId(req.id);
                     }}
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
                   >

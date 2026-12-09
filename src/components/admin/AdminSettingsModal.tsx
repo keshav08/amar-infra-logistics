@@ -64,6 +64,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [decliningSiteId, setDecliningSiteId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [newDirectorName, setNewDirectorName] = useState('');
 
   if (!isOpen) return null;
 
@@ -99,6 +100,32 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
     }
+  };
+
+  // Directors without a login, offered with the Director accounts when an approval names which Director approved
+  const directorNames = pastDatesSetting.director_names ?? [];
+  const directorAccounts = dbStore.getDirectorChoices().filter((d) => d.userId);
+  const saveDirectorNames = (names: string[], message: string) => {
+    try {
+      dbStore.setDirectorNames(names, currentUser);
+      setErrorMsg('');
+      setSaveMsg(message);
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the Directors list.');
+    }
+  };
+  const addDirectorName = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newDirectorName.replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if ([...directorNames, ...directorAccounts.map((d) => d.name)].some((n) => n.trim().toLowerCase() === key)) {
+      setErrorMsg(`${name} is already on the list.`);
+      return;
+    }
+    saveDirectorNames([...directorNames, name], `${name} added to the Directors list.`);
+    setNewDirectorName('');
   };
 
   const handleCreateSite = (e: React.FormEvent) => {
@@ -661,6 +688,51 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${photosRequired ? 'translate-x-5' : ''}`}
               />
             </button>
+          </div>
+        )}
+
+        {/* Which Directors an approval can name (Changes.pdf 2.0): the accounts, and names without a login (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2" data-testid="directors-setting">
+            <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Directors</span>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Approve asks which Director approved. It offers every Director with a login
+              {directorAccounts.length > 0 ? ` (${directorAccounts.map((d) => d.name).join(', ')})` : ''} and the names below,
+              for Directors who do not sign in.
+            </p>
+            {directorNames.length > 0 && (
+              <ul className="flex flex-wrap gap-1.5">
+                {directorNames.map((name) => (
+                  <li key={name} className="flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                    <span>{name}</span>
+                    <button
+                      type="button"
+                      onClick={() => saveDirectorNames(directorNames.filter((n) => n !== name), `${name} removed from the Directors list.`)}
+                      aria-label={`Remove ${name}`}
+                      className="w-6 h-6 rounded-full text-slate-500 hover:bg-rose-500/10 hover:text-rose-600 flex items-center justify-center"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form onSubmit={addDirectorName} className="flex gap-2">
+              <label className="sr-only" htmlFor="new-director-name">
+                Director&apos;s name
+              </label>
+              <input
+                id="new-director-name"
+                type="text"
+                value={newDirectorName}
+                onChange={(e) => setNewDirectorName(e.target.value)}
+                placeholder="Director's name"
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+              />
+              <button type="submit" disabled={!newDirectorName.trim()} className="h-10 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold">
+                Add
+              </button>
+            </form>
           </div>
         )}
 

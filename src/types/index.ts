@@ -77,7 +77,10 @@ export interface SiteRequirement {
   approval_comment?: string;
   reviewed_by?: string;
   reviewed_at?: string;
-  /** Director the Purchase Head consulted before approving (recorded, not a second approval step). */
+  /**
+   * The Director who approved it, picked at Approve by the Purchase Head or the Director (Changes.pdf 2.0): recorded,
+   * not a second approval step. The id is set when that Director has an account.
+   */
   confirmed_with_director_id?: string;
   confirmed_with_director_name?: string;
   po_id?: string;
@@ -138,6 +141,8 @@ export interface PurchaseOrder {
   is_inhouse_store?: boolean;
   approved_by_name?: string;
   approved_at?: string;
+  /** The Director who approved its requirement, printed on the PO above the signatory line (Changes.pdf 2.0). */
+  approving_director_name?: string;
   created_by_name: string;
   created_by_id: string;
   created_at: string;
@@ -615,6 +620,11 @@ export interface AppSettings {
    * having none. Off: the PDF is optional. (Named for the separate photos it first controlled.)
    */
   grn_photos_required?: boolean;
+  /**
+   * Directors without a login, offered with the Director accounts when an approval names which Director approved
+   * (Changes.pdf 2.0). The Director keeps the list in Settings.
+   */
+  director_names?: string[];
   updated_by?: string;
   updated_at: string;
 }

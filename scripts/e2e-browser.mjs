@@ -809,6 +809,33 @@ try {
     verifyOpened && receivedBox?.value === '111.72' && receivedBox?.valid && chGrn?.challan_id === challan?.id && chGrn?.qty_received === 111.72 &&
       chPOAfter?.status === 'Received' && chPay?.status === 'Pending' && chPay?.three_way_match?.grn_calculated_value === chPO?.grand_total,
     JSON.stringify({ verifyOpened, receivedBox, grn: chGrn && { challan: chGrn.challan_id, qty: chGrn.qty_received }, po: chPOAfter?.status, pay: chPay && { status: chPay.status, value: chPay.three_way_match?.grn_calculated_value, total: chPO?.grand_total }, alert: await site.alert() }));
+
+  // ---- 9. Approve asks which Director approved, from the Director's own login too, himself picked first (Changes.pdf 2.0) ----
+  const reqAt = new Date().toISOString();
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-010', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Steel', categories: ['Steel'],
+    items: [{ id: 'REQ-2026-010-1', category: 'Steel', item_name: 'TMT Steel 16mm', quantity: 5, unit: 'MT' }], input_mode: 'typed',
+    priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    status: 'Submitted', created_at: reqAt, updated_at: reqAt,
+  });
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  // The cards open on a tap; Approve is inside
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-010'))?.click(); true`);
+  await sleep(600);
+  const approvePressed = await owner.ev(`(() => {
+    const cardOf = (el) => { let n = el; while (n && !/REQ-\\d{4}-\\d{3}/.test(n.textContent)) n = n.parentElement; return n; };
+    const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.trim() === 'Approve' && cardOf(e)?.textContent.includes('REQ-2026-010'));
+    b?.click(); return !!b; })()`);
+  await sleep(600);
+  const picker = await owner.ev(`(() => { const sel = [...document.querySelectorAll('select[id$="-REQ-2026-010"]')].find((e) => e.offsetParent); return sel ? { picked: sel.selectedOptions[0]?.textContent, options: [...sel.options].map((o) => o.textContent) } : null; })()`);
+  await owner.shot('21-director-approve-asks-which-director');
+  await owner.ev(`[...document.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.trim() === 'Confirm approval')?.click(); true`);
+  await sleep(2500);
+  const approvedReq = fake.db.payload('siteprocure_requirements', 'REQ-2026-010');
+  check('the Director\'s Approve asks which Director approved, with himself picked, and the requirement keeps the name',
+    approvePressed && picker?.picked === 'Karan' && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
+    JSON.stringify({ approvePressed, picker, status: approvedReq?.status, director: approvedReq?.confirmed_with_director_name, alert: await owner.alert() }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

@@ -2,7 +2,8 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
-import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
+import { DirectorSelect } from './DirectorSelect';
+import { defaultDirectorKey } from '@/lib/directors';
 import { dbStore } from '@/lib/db-store';
 import { formatDate, formatDateTime, formatINR, playChime, toLocalDateKey } from '@/lib/utils';
 import { typedSpecification } from '@/lib/po-lines';
@@ -87,10 +88,9 @@ export function RequirementLifecycleModal({
   const [activeStageTab, setActiveStageTab] = useState<number | null>(null);
   const [highlightedStage, setHighlightedStage] = useState<number | null>(null);
   const [showDirectorModal, setShowDirectorModal] = useState<boolean>(false);
-  const directors = getApprovedDirectors();
-  const [selectedDirectorId, setSelectedDirectorId] = useState<string>(
-    () => (directors.find((d) => d.id === currentUser.id) ?? directors[0])?.id ?? ''
-  );
+  // Which Director approved: every Director account and the Settings list, the one signed in picked first (Changes.pdf 2.0)
+  const directors = dbStore.getDirectorChoices();
+  const [selectedDirectorId, setSelectedDirectorId] = useState<string>(() => defaultDirectorKey(directors, currentUser));
   const [directorRemarks, setDirectorRemarks] = useState<string>(
     'Sanctioned & approved for field procurement under Amar Infra site budget.'
   );
@@ -316,7 +316,7 @@ export function RequirementLifecycleModal({
 
   const handleDownloadPO = (po: PurchaseOrder) => {
     try {
-      const doc = generatePOPDF(po);
+      const doc = generatePOPDF(po, { directorName: dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name });
       doc.save(`${po.po_number}.pdf`);
     } catch (e) {
       console.error(e);
@@ -361,9 +361,9 @@ export function RequirementLifecycleModal({
   };
 
   const handleExecuteApproval = (directorId: string, remarks: string) => {
-    const director = directors.find((d) => d.id === directorId);
+    const director = directors.find((d) => d.key === directorId);
     if (!director) {
-      showToast('Select the director who confirmed this approval first.', 'warning');
+      showToast('Select the director who approved this requirement first.', 'warning');
       return;
     }
     playChime('approve');
@@ -385,7 +385,7 @@ export function RequirementLifecycleModal({
         approvalNote,
         currentUser.name,
         currentUser.role,
-        { id: director.id, name: director.name }
+        { id: director.userId, name: director.name }
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
@@ -398,7 +398,7 @@ export function RequirementLifecycleModal({
             ...prev,
             status: 'Approved',
             reviewed_by: currentUser.name,
-            confirmed_with_director_id: director.id,
+            confirmed_with_director_id: director.userId,
             confirmed_with_director_name: director.name,
             reviewed_at: new Date().toISOString(),
             approval_comment: approvalNote,
@@ -921,7 +921,7 @@ export function RequirementLifecycleModal({
                     <div className="pt-2 border-t border-amber-500/20 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="text-xs font-bold text-slate-500 block mb-1">
-                          Director who confirmed *
+                          Director who approved *
                         </label>
                         <DirectorSelect
                           directors={directors}
@@ -2149,7 +2149,7 @@ export function RequirementLifecycleModal({
                     <div className="space-y-2">
                       <div>
                         <label className="text-xs font-bold text-slate-500 block mb-1">
-                          Director who confirmed *
+                          Director who approved *
                         </label>
                         <DirectorSelect
                           directors={directors}

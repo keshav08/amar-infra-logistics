@@ -82,6 +82,7 @@ import { formatINR, formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { mergeHighestNumbers } from './record-numbers';
+import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
@@ -1240,8 +1241,19 @@ class DatabaseStore {
     return this.changeAppSettings({ grn_photos_required: required }, actor);
   }
 
+  /** The Directors without a login, offered when an approval names which Director approved. The Director's list. */
+  public setDirectorNames(names: string[], actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ director_names: cleanDirectorNames(names) }, actor);
+  }
+
+  /** Who can be named as the Director who approved: the Director accounts and the Settings list, A to Z. */
+  public getDirectorChoices(): DirectorChoice[] {
+    this.init();
+    return directorChoices(this.users, this.getAppSettings());
+  }
+
   private changeAppSettings(
-    change: Partial<Pick<AppSettings, 'allow_past_requirement_dates' | 'grn_photos_required'>>,
+    change: Partial<Pick<AppSettings, 'allow_past_requirement_dates' | 'grn_photos_required' | 'director_names'>>,
     actor: Pick<UserProfile, 'name' | 'role'>
   ): AppSettings {
     this.init();
@@ -1353,7 +1365,7 @@ class DatabaseStore {
     comment?: string,
     actorName: string = 'Yogesh Sir',
     actorRole: UserRole = 'purchase_head',
-    confirmedWithDirector?: { id: string; name: string }
+    confirmedWithDirector?: { id?: string; name: string }
   ): SiteRequirement | undefined {
     this.init();
     const req = this.requirements.find((r) => r.id === id);
@@ -1381,14 +1393,22 @@ class DatabaseStore {
       }
     }
 
-    // A Purchase Head approves on behalf of a director, so the approval must name who was consulted.
-    let consultedDirector: UserProfile | undefined;
-    if (newStatus === 'Approved' && actorRole === 'purchase_head') {
-      consultedDirector = this.users.find(
-        (u) => u.id === confirmedWithDirector?.id && u.role === 'director' && (u.account_status || 'Approved') === 'Approved'
-      );
-      if (!consultedDirector) {
-        throw new Error('Select the director who confirmed this approval before approving the requirement.');
+    // An approval names the Director who approved it (Changes.pdf 2.0): a Director account, or a name on the
+    // Settings list. A Purchase Head must pick one; a Director who picks none is taken to be the one approving.
+    let consultedDirector: { id?: string; name: string } | undefined;
+    if (newStatus === 'Approved' && (actorRole === 'purchase_head' || actorRole === 'director')) {
+      if (confirmedWithDirector) {
+        const wanted = confirmedWithDirector.name.trim().toLowerCase();
+        const picked = directorChoices(this.users, this.getAppSettings()).find((d) =>
+          confirmedWithDirector.id ? d.userId === confirmedWithDirector.id : !d.userId && d.name.toLowerCase() === wanted
+        );
+        if (!picked) throw new Error('Select the director who approved this requirement before approving it.');
+        consultedDirector = { id: picked.userId, name: picked.name };
+      } else if (actorRole === 'director') {
+        const self = this.users.find((u) => u.role === 'director' && normaliseName(u.name) === normaliseName(actorName));
+        consultedDirector = { id: self?.id, name: self?.name ?? actorName };
+      } else {
+        throw new Error('Select the director who approved this requirement before approving it.');
       }
     }
 
@@ -1401,6 +1421,8 @@ class DatabaseStore {
       req.confirmed_with_director_id = consultedDirector.id;
       req.confirmed_with_director_name = consultedDirector.name;
     }
+    // The audit log names the Director, whatever the note says
+    const directorNote = consultedDirector && !(comment ?? '').includes(consultedDirector.name) ? ` (Director: ${consultedDirector.name})` : '';
     req.updated_at = new Date().toISOString();
 
     this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
@@ -1414,7 +1436,7 @@ class DatabaseStore {
       actor_id: 'actor',
       actor_name: actorName,
       actor_role: actorRole,
-      comment: comment || `Status updated from ${oldStatus} to ${newStatus}`,
+      comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote,
     });
 
     if (newStatus === 'Approved') {
@@ -1793,10 +1815,13 @@ class DatabaseStore {
 
     // Only a diesel PO carries a vehicle number
     const { vehicle_number: vehicleNumber, ...orderData } = poData;
+    // The Director who approved the requirement is printed on the PO (Changes.pdf 2.0)
+    const approvingDirector = this.requirements.find((r) => r.id === poData.requirement_id)?.confirmed_with_director_name;
     const newPO: PurchaseOrder = {
       id,
       po_number: poNumber,
       ...orderData,
+      ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
       ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
       challan_required: isInHousePurchase ? false : poData.challan_required,

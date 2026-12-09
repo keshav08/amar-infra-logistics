@@ -187,7 +187,7 @@ export function POList({
 
   const handleDownloadPDF = (po: PurchaseOrder) => {
     try {
-      const doc = generatePOPDF(po);
+      const doc = generatePOPDF(po, { directorName: dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name });
       doc.save(`${po.po_number}.pdf`);
     } catch (err) {
       console.error('PDF download error:', err);
@@ -275,8 +275,12 @@ export function POList({
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{req.id}</span>
                   <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {req.item_category}</span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {req.site_name} • Approved by {req.reviewed_by ?? 'Purchase Head'}
-                    {req.confirmed_with_director_name ? ` (confirmed with ${req.confirmed_with_director_name})` : ''}
+                    {req.site_name} •{' '}
+                    {req.confirmed_with_director_name
+                      ? `Approved by Director ${req.confirmed_with_director_name}${
+                          req.reviewed_by && req.reviewed_by !== req.confirmed_with_director_name ? `, recorded by ${req.reviewed_by}` : ''
+                        }`
+                      : `Approved by ${req.reviewed_by ?? 'Purchase Head'}`}
                   </span>
                 </div>
                 {canCreatePO && onCreatePO && (
@@ -425,6 +429,15 @@ export function POList({
                         <tr className="max-md:block">
                           <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div>
+                            {(() => {
+                              // The Director who approved its requirement (Changes.pdf 2.0)
+                              const director = po.approving_director_name || (po.requirement_id ? dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name : undefined);
+                              return director ? (
+                                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2" data-testid="po-approving-director">
+                                  Requirement approved by Director {director}
+                                </p>
+                              ) : null;
+                            })()}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">

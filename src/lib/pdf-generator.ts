@@ -234,7 +234,11 @@ export function generateListPDF({
 /** An amount in a printed list's money column: to the paisa, without "Rs." (the heading says it). */
 export const listPdfMoney = (amount: number | undefined | null): string => pdfMoney(amount);
 
-export function generatePOPDF(po: PurchaseOrder): jsPDF {
+/**
+ * The PO as a PDF. The Director who approved its requirement is printed under the signatory line: the PO's own
+ * record of it, else `directorName` (for a PO raised before POs kept it).
+ */
+export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorName?: string } = {}): jsPDF {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -447,6 +451,8 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
+  const approvingDirector = po.approving_director_name || directorName;
+  if (approvingDirector) doc.text(`Approved by ${approvingDirector}`, pageWidth - 75, y + 8);
 
   return doc;
 }
