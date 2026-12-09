@@ -28,6 +28,7 @@ import {
   isPurchaseOpen,
   purchaseRowsForPeriod,
   purchaseTimeline,
+  trailOrder,
   totalsOf,
 } from '@/lib/purchase-trail';
 import { addDaysToDateKey, monthStartOf } from '@/lib/requirement-date';
@@ -146,7 +147,7 @@ describe('the trail of one purchase', () => {
     // In order: the request comes first and the payment last
     expect(trail[0].step).toBe('requirement');
     expect(trail[trail.length - 1].title).toBe('Paid in full');
-    expect([...trail].sort((a, b) => a.at.localeCompare(b.at))).toEqual(trail);
+    expect([...trail].sort(trailOrder)).toEqual(trail);
   });
 
   it('a purchase raised without a requirement starts at its PO', () => {

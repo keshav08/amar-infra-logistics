@@ -2,7 +2,7 @@ import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, 
 import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
-import { formatDate } from './utils';
+import { formatDate, toLocalDateKey } from './utils';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -354,8 +354,9 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         events.push({
           step: 'payment',
           title: pay.status === 'Paid' ? 'Paid in full' : 'Part paid',
-          // The payment date is a day; the task's last change on that day gives its time, to order it after the approval
-          at: pay.updated_at?.startsWith(pay.payment_date ?? '') ? pay.updated_at : pay.payment_date || pay.updated_at,
+          // The payment date is a (local) day; the task's last change on that day gives its time, to order it after the
+          // approval. The change is stored in UTC, so it is compared as a local day.
+          at: pay.updated_at && toLocalDateKey(pay.updated_at) === pay.payment_date ? pay.updated_at : pay.payment_date || pay.updated_at,
           by: pay.paid_by,
           detail: `${rupees(paid)} paid${pay.utr_number ? `, UTR ${pay.utr_number}` : ''}${
             pay.status === 'Paid' ? '' : `; ${rupees(outstandingAmountOf(pay))} still to pay`
@@ -366,5 +367,14 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     }
   }
   // Oldest first; a date-only event sorts before the times on its day
-  return events.sort((a, b) => a.at.localeCompare(b.at));
+  return events.sort(trailOrder);
+}
+
+/**
+ * The trail's order, oldest first. The requirement carries only its day; every other step an exact time (UTC). A day
+ * counts from its local midnight, so a requirement raised after midnight is not put after its own approval.
+ */
+export function trailOrder(a: Pick<TrailEvent, 'at'>, b: Pick<TrailEvent, 'at'>): number {
+  const instant = (at: string) => (at.length <= 10 ? new Date(`${at}T00:00:00`).toISOString() : at);
+  return instant(a.at).localeCompare(instant(b.at));
 }
