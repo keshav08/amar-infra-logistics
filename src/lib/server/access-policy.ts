@@ -181,11 +181,35 @@ function insertOnly(existing: Rec | undefined): WriteDecision {
   return existing ? DENY('History cannot be edited.') : ALLOW;
 }
 
+/**
+ * Deleting a record (setting deleted_at) is the Director's, and so is bringing a deleted one back (Changes.pdf 3.1
+ * asks for delete with its own rules; until then nobody else may). The one delete the app makes for others: when a
+ * vendor's invoice covers several deliveries, their payment tasks are folded into one row and the rest removed. Those
+ * are tasks with no bill and no money paid on them. Accounts have their own rules (userWrite).
+ */
+function deleteWrite(item: WriteItem, existing: Rec | undefined): WriteDecision | null {
+  const deleting = Boolean(item.record.deleted_at) && !existing?.deleted_at;
+  const restoring = Boolean(existing?.deleted_at) && !item.record.deleted_at;
+  if (restoring) return DENY('That record was deleted. Only the Director can bring it back.');
+  if (!deleting || !existing) return null;
+  if (item.collection === C.PAYMENTS) {
+    const unbilled = !(Number(existing.bill_amount) > 0) && !(Number(existing.amount_paid) > 0);
+    const open = str(existing.status) !== 'Paid' && str(existing.status) !== 'Partially Paid';
+    if (unbilled && open) return ALLOW;
+  }
+  return DENY('Only the Director deletes records.');
+}
+
 function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
   const sites = engineerSites(user);
   const inScope = (r: Rec | undefined) => !r || recordSites(item.collection, r).some((s) => sites.has(s));
   const bothInScope = () => recordSites(item.collection, item.record).some((s) => sites.has(s)) && inScope(existing);
   const outside = DENY('That record belongs to a site you are not assigned to.');
+  // (An engineer changes no payment task once raised, so the payments case below refuses its deletion too)
+  if (item.collection !== C.USERS && item.collection !== C.PAYMENTS) {
+    const deletion = deleteWrite(item, existing);
+    if (deletion) return deletion;
+  }
 
   switch (item.collection) {
     case C.REQUIREMENTS:
@@ -218,6 +242,10 @@ function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefi
 }
 
 function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+  if (item.collection !== C.USERS) {
+    const deletion = deleteWrite(item, existing);
+    if (deletion) return deletion;
+  }
   switch (item.collection) {
     case C.USERS:
       return userWrite(user, item.record, existing);
