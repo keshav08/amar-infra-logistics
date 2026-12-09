@@ -5,7 +5,7 @@ import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
 import { grnPhotosRequired, receiptProofProblem } from '@/lib/grn-rules';
 import { MAX_RECEIPT_PAGES, imageSize, isTooBigToUpload, photosToPdf, type ReceiptPage } from '@/lib/receipt-pdf';
-import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
@@ -713,6 +713,7 @@ const DIRECT_PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
   textColumn('po', 'PO number', (po) => po.po_number),
   textColumn('vendor', 'Vendor', (po) => po.vendor_name),
   textColumn('site', 'Site', (po) => po.site_name),
+  waitingColumn((po) => po.created_at),
 ];
 
 /** Challans on their way to site: newest first by the challan's date. */
@@ -722,6 +723,7 @@ const CHALLAN_SORT_COLUMNS: SortColumn<Challan>[] = [
   textColumn('po', 'PO number', (c) => c.po_number),
   textColumn('vendor', 'Vendor', (c) => c.vendor_name),
   textColumn('site', 'Site', (c) => c.site_to_name),
+  waitingColumn((c) => `${c.date || c.challan_date || ''} ${c.created_at ?? ''}`),
 ];
 
 export function ChallanReceiveView({

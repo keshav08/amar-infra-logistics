@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dateColumn, numberColumn, sortRows, textColumn } from '@/lib/list-sort';
+import { dateColumn, numberColumn, sortRows, textColumn, waitingColumn } from '@/lib/list-sort';
 
 type Row = { id: string; date?: string; amount?: number; name?: string };
 const rows: Row[] = [
@@ -41,5 +41,11 @@ describe('sorting a list', () => {
 
   it('dates and amounts sort largest first on the first tap, text A to Z', () => {
     expect([date.firstDirection, amount.firstDirection, name.firstDirection]).toEqual(['desc', 'desc', 'asc']);
+  });
+
+  it('"Longest waiting" puts the oldest first, and what is not waiting (no date) last', () => {
+    const waiting = waitingColumn<Row>((r) => r.date);
+    expect(waiting).toMatchObject({ key: 'waiting', label: 'Longest waiting', firstDirection: 'asc' });
+    expect(ids(sortRows(rows, waiting, 'asc'))).toEqual(['d', 'a', 'b', 'c']);
   });
 });

@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
-import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
@@ -86,6 +86,10 @@ const PAYMENT_SORT_COLUMNS: SortColumn<LedgerRow>[] = [
   numberColumn('balance', 'Balance O/S', (r) => (r.kind === 'bill' ? outstandingAmountOf(r.payment) : isAdvancePaid(r.advance) ? 0 : r.advance.amount)),
   textColumn('status', 'Status / Action', (r) =>
     r.kind === 'bill' ? paymentStatusText(r.payment) : isAdvancePaid(r.advance) ? 'Advance paid' : 'Pay advance'
+  ),
+  // Bills and advances still to pay, oldest first
+  waitingColumn((r) =>
+    r.kind === 'bill' ? (outstandingAmountOf(r.payment) > 0 ? r.payment.created_at : undefined) : isAdvancePaid(r.advance) ? undefined : advanceLedgerDate(r.advance)
   ),
 ];
 

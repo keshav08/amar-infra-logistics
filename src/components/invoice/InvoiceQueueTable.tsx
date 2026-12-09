@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import type { InvoiceQueueRow } from '@/lib/invoice-queue';
 import { formatDate, formatINR } from '@/lib/utils';
 import { PackageCheck, Search } from 'lucide-react';
-import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 interface InvoiceQueueTableProps {
@@ -14,8 +14,8 @@ interface InvoiceQueueTableProps {
 }
 
 /**
- * How the queue can be sorted. It opens oldest receipt first (what has waited longest for an invoice, as
- * posAwaitingInvoice orders it) until a header or the phone menu says otherwise.
+ * How the queue can be sorted. It opens newest receipt first, like every list; "Longest waiting" puts first the PO
+ * whose goods have waited longest for an invoice.
  */
 const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
   textColumn('po', 'PO #', (r) => r.po.po_number),
@@ -27,6 +27,7 @@ const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
   numberColumn('invoiced', 'Invoiced so far', (r) => r.invoicedSoFar),
   numberColumn('balance', 'Balance to invoice', (r) => r.balanceToInvoice),
   dateColumn('lastReceived', 'Last received', (r) => r.lastReceivedAt),
+  waitingColumn((r) => r.firstReceivedAt),
 ];
 
 const fieldClass =
@@ -44,7 +45,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
   const vendors = [...new Set(rows.map((r) => r.po.vendor_name))].sort();
   const sites = [...new Set(rows.map((r) => r.po.site_name))].sort();
   const q = query.trim().toLowerCase();
-  const sort = useListSort(QUEUE_SORT_COLUMNS, 'lastReceived', 'asc');
+  const sort = useListSort(QUEUE_SORT_COLUMNS, 'lastReceived');
   const shown = sort.apply(rows).filter(
     (r) =>
       (vendor === 'all' || r.po.vendor_name === vendor) &&

@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { POAdvanceSection } from './POAdvanceSection';
 import { requirementDateOf } from '@/lib/requirement-date';
-import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
@@ -39,6 +39,7 @@ const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
   textColumn('id', 'ID', (req) => req.id),
   textColumn('material', 'Material / Category', (req) => req.item_category),
   textColumn('site', 'Site', (req) => req.site_name),
+  waitingColumn((req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
 ];
 
 interface POListProps {

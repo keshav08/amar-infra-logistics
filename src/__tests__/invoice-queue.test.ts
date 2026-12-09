@@ -30,6 +30,7 @@ describe('POs waiting for an invoice', () => {
       invoicedSoFar: 35400,
       balanceToInvoice: 11800,
       lastReceivedAt: '2026-12-03T10:00:00Z',
+      firstReceivedAt: '2026-12-01T10:00:00Z',
       grnIds: ['GRN-2026-12-01T10:00:00Z', 'GRN-2026-12-03T10:00:00Z'],
     });
   });

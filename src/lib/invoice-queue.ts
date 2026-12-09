@@ -15,6 +15,8 @@ export interface InvoiceQueueRow {
   balanceToInvoice: number;
   /** When the latest lot was received at site. */
   lastReceivedAt?: string;
+  /** When the first lot was received: how long the vendor's invoice has been awaited. */
+  firstReceivedAt?: string;
   grnIds: string[];
 }
 
@@ -45,7 +47,8 @@ export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): Invoi
       }
       const material =
         [...totals.values()].map((t) => `${formatQty(t.qty)} ${t.unit} ${t.name}`).join(', ') || po.items.map((it) => it.item_name).join(', ');
-      const lastReceivedAt = grns.map((g) => g.created_at).filter(Boolean).sort().pop();
+      const receivedAt = grns.map((g) => g.created_at).filter(Boolean).sort();
+      const lastReceivedAt = receivedAt[receivedAt.length - 1];
       return {
         po,
         material,
@@ -54,6 +57,7 @@ export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): Invoi
         invoicedSoFar,
         balanceToInvoice: Math.max(0, subtractMoney(receivedValue, invoicedSoFar)),
         lastReceivedAt,
+        firstReceivedAt: receivedAt[0],
         grnIds: grns.map((g) => g.id),
       };
     })
