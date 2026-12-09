@@ -128,6 +128,19 @@ async function phone(label) {
       await d.click('Sign In with PIN', 'button[type="submit"]');
       await sleep(2500);
     },
+    // Sets a React-controlled select or field: `expr` is a page expression for the element
+    set: (expr, value) => ev(`(() => { const el = ${expr}; if (!el) return false;
+      const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(value))});
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+      return true; })()`),
+    upload: async (selector, file) => {
+      await s('DOM.enable');
+      const { root } = await s('DOM.getDocument', { depth: -1 });
+      const { nodeId } = await s('DOM.querySelector', { nodeId: root.nodeId, selector });
+      if (nodeId) await s('DOM.setFileInputFiles', { nodeId, files: [file] });
+      return Boolean(nodeId);
+    },
     alert: () => ev(`[...document.querySelectorAll('[role="alert"],[role="status"]')].map(e => e.textContent.trim()).filter(Boolean).join(' | ')`),
     cookies: async () => (await s('Network.getCookies', { urls: [BASE] })).cookies,
     api: (p, init = {}) => ev(`fetch(${JSON.stringify(p)}, ${JSON.stringify(init)}).then(async r => ({ status: r.status, body: await r.text() }))`),
@@ -666,6 +679,81 @@ try {
       flipped?.dateSort === 'ascending' && ordered(flipped.dates, 'asc') &&
       bySite?.sites.every((v, i, a) => i === 0 || collate.compare(a[i - 1], v) <= 0),
     JSON.stringify({ phoneMenu, first: atFirst?.dateSort, n: atFirst?.dates.length, flipped: flipped?.dateSort, sites: bySite?.sites.slice(0, 4) }));
+
+  // ---- 8. With a challan: 111.72 MT ordered, the challan sends 111.72, the site receives 111.72 and the PO closes ----
+  // A requirement approved after the steps above, so it changes nothing they check
+  const nowIso = new Date().toISOString();
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-009', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Steel', categories: ['Steel'],
+    items: [{ id: 'REQ-2026-009-1', category: 'Steel', item_name: 'TMT Steel 12mm', quantity: 111.72, unit: 'MT' }], input_mode: 'typed',
+    priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty',
+    status: 'Approved', created_at: nowIso, updated_at: nowIso,
+  });
+  await head.go('/'); await sleep(2000);
+  await head.tab('POs');
+  await head.click('New PO'); await sleep(1500);
+  const reqPicked = await head.set(`[...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'REQ-2026-009'))`, 'REQ-2026-009'); await sleep(1200);
+  const challanLine = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate') }; })()`);
+  await head.type('input[aria-label="Line 1 rate"]', '1250.50');
+  for (let i = 0; i < 2; i++) {
+    const empty = await head.ev(`(() => { const el = document.querySelector('form :invalid'); if (!el || /^Line /.test(el.getAttribute('aria-label') ?? '')) return null; el.focus(); return el.name || el.id || el.placeholder || el.tagName; })()`);
+    if (!empty) break;
+    await head.s('Input.insertText', { text: i === 0 ? 'Site Incharge' : '9826100099' });
+  }
+  await head.click('Yes, Required'); await sleep(300);
+  const challanBlocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.getAttribute('aria-label') || e.name || e.id || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
+  await head.click('Linked to REQ-2026-009', 'button[type="submit"]'); await sleep(3000);
+  await head.shot('18-head-po-with-challan');
+  const chPO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-009')?.payload;
+  check('a PO with a challan keeps the requirement\'s 111.72 MT and the typed rate ₹1,250.50',
+    reqPicked && challanLine?.qty === '111.72' && challanLine?.unit === 'MT' && challanLine?.rate === '' &&
+      chPO?.status === 'Issued' && chPO?.challan_required !== false && chPO?.items?.[0]?.quantity === 111.72 && chPO?.items?.[0]?.rate === 1250.5,
+    JSON.stringify({ reqPicked, challanLine, status: chPO?.status, challan: chPO?.challan_required, qty: chPO?.items?.[0]?.quantity, rate: chPO?.items?.[0]?.rate, blocking: challanBlocking, alert: await head.alert() }));
+  const challanDue = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CHALLAN_DUE' && r.payload.entity_id === chPO?.id).map((r) => r.payload);
+  check('the purchase team is told a challan is due, but not the head who issued the PO',
+    challanDue.some((n) => n.targetRoles?.includes('purchaser') && n.targetUserIds?.includes('user-purchaser')) && !challanDue.some((n) => n.targetUserIds?.includes('user-yogesh')),
+    JSON.stringify(challanDue.map((n) => ({ title: n.title, roles: n.targetRoles, ids: n.targetUserIds }))));
+
+  // The associate taps "Challan due": the Challan tab opens on that PO, and they enter the challan from its row
+  await pur.go('/'); await sleep(2500);
+  await pur.clickSel('button[aria-label^="Notifications"]'); await sleep(600);
+  const dueTapped = await pur.ev(`(() => { const el = [...document.querySelectorAll('div.cursor-pointer')].find(e => e.offsetParent && e.textContent.trim().startsWith('Challan due: ' + ${JSON.stringify(chPO?.po_number ?? '~')})); el?.click(); return !!el; })()`);
+  await sleep(1500);
+  const rowLit = await pur.ev(`document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)})?.className.includes('ring-2') ?? false`);
+  await pur.shot('19-associate-challan-due');
+  check('"Challan due" opens the Challan tab with that PO picked out', dueTapped && rowLit, `${dueTapped} ${rowLit}`);
+  await pur.ev(`[...document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)}).querySelectorAll('button')].find((b) => b.textContent.includes('New challan'))?.click(); true`);
+  await sleep(1500);
+  await pur.type('input[placeholder="CG-04-JB-8821"]', 'CG-04-AB-1234');
+  await pur.click('Fill Remaining Qty'); await sleep(500);
+  const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
+  await pur.shot('20-associate-challan-111.72');
+  check('Fill Remaining Qty puts 111.72 in both boxes, and the boxes accept it',
+    challanBoxes.length === 2 && challanBoxes.every((b) => b.value === '111.72' && b.valid), JSON.stringify(challanBoxes));
+  await pur.click('Save Delivery Challan', 'button[type=submit]'); await sleep(3000);
+  const challan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.po_id === chPO?.id)?.payload;
+  check('the challan is saved with 111.72 sent, not 111.7', challan?.lines?.[0]?.qty_sent_site === 111.72 && challan?.lines?.[0]?.qty_received_shop === 111.72,
+    `${challan?.challan_number} ${JSON.stringify(challan?.lines?.map((l) => [l.qty_received_shop, l.qty_sent_site]))} | ${await pur.alert()}`);
+
+  // The site engineer verifies the challan on the GRN tab and receives all 111.72
+  await site.go('/'); await sleep(2500);
+  await site.tab('GRN'); await sleep(1000);
+  const verifyOpened = await site.ev(`(() => { const sec = document.querySelector('section[aria-label="Challans awaiting receipt"]'); const b = [...(sec?.querySelectorAll('button') ?? [])].find((e) => e.offsetParent && e.textContent.includes('Verify')); b?.click(); return !!b; })()`);
+  await sleep(1200);
+  const receivedBox = await site.ev(`(() => { const el = document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]'); return el && { value: el.value, valid: el.validity.valid }; })()`);
+  for (let i = 0; i < 3; i++) {
+    await site.upload('input[type=file][accept="image/*"]', photo);
+    for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.text())) break; }
+  }
+  await site.click('Mark as received'); await sleep(3500);
+  await site.shot('21-site-received-challan');
+  const chGrn = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === chPO?.id)?.payload;
+  const chPOAfter = fake.db.payload('siteprocure_pos', chPO?.id);
+  const chPay = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_payments' && r.payload.po_id === chPO?.id)?.payload;
+  check('the site receives the challan\'s 111.72: GRN against the challan, PO Received, nothing outstanding, payment task raised',
+    verifyOpened && receivedBox?.value === '111.72' && receivedBox?.valid && chGrn?.challan_id === challan?.id && chGrn?.qty_received === 111.72 &&
+      chPOAfter?.status === 'Received' && chPay?.status === 'Pending' && chPay?.three_way_match?.grn_calculated_value === chPO?.grand_total,
+    JSON.stringify({ verifyOpened, receivedBox, grn: chGrn && { challan: chGrn.challan_id, qty: chGrn.qty_received }, po: chPOAfter?.status, pay: chPay && { status: chPay.status, value: chPay.three_way_match?.grn_calculated_value, total: chPO?.grand_total }, alert: await site.alert() }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
