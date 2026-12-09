@@ -12,6 +12,7 @@ import { typedSpecification } from './po-lines';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
 import { formatQty, roundMoney } from './amounts';
+import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
 const pdfMoney = (amount: number | undefined | null): string =>
@@ -19,6 +20,49 @@ const pdfMoney = (amount: number | undefined | null): string =>
 
 function formatPdfINR(amount: number | undefined | null): string {
   return `Rs. ${pdfMoney(amount)}`;
+}
+
+type RGB = [number, number, number];
+
+/**
+ * The letterhead every PDF shares: the Amar Infrastructure Ltd. logo on a white panel in the navy band, and the
+ * document's title, number and date on the right. It prints no address, GSTIN or tagline: those are to come from
+ * the client's own letterhead (Changes.pdf 3.4), and the ones printed before were not his.
+ */
+function drawLetterhead(
+  doc: jsPDF,
+  { title, number, dateLine, accent = [15, 118, 110], titleColour = [45, 212, 191], height = 28 }: {
+    title: string;
+    number: string;
+    dateLine: string;
+    accent?: RGB;
+    titleColour?: RGB;
+    height?: number;
+  }
+): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  doc.setFillColor(11, 27, 51);
+  doc.rect(0, 0, pageWidth, height, 'F');
+  doc.setFillColor(...accent);
+  doc.rect(0, height - 1, pageWidth, 2, 'F');
+
+  const logoHeight = height - 12;
+  const logoWidth = logoHeight * AMAR_LOGO_ASPECT;
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(12, 4, logoWidth + 6, logoHeight + 4, 2, 2, 'F');
+  doc.addImage(AMAR_LOGO_PNG, 'PNG', 15, 6, logoWidth, logoHeight);
+
+  doc.setTextColor(...titleColour);
+  doc.setFontSize(13);
+  doc.setFont('helvetica', 'bold');
+  doc.text(title, pageWidth - 14, 11, { align: 'right' });
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(9.5);
+  doc.text(number, pageWidth - 14, 17, { align: 'right' });
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(148, 163, 184);
+  doc.text(dateLine, pageWidth - 14, 23, { align: 'right' });
 }
 
 export function generatePOPDF(po: PurchaseOrder): jsPDF {
@@ -31,46 +75,8 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   const pageWidth = doc.internal.pageSize.getWidth();
   let y = 14;
 
-  // Header Banner (Navy Theme)
-  doc.setFillColor(11, 27, 51); // #0B1B33 Navy
-  doc.rect(0, 0, pageWidth, 28, 'F');
-
-  // Accent Line (Teal Theme)
-  doc.setFillColor(15, 118, 110); // #0F766E Teal
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  // Amar Logo Badge / Emblem
-  doc.setFillColor(45, 212, 191); // Teal emblem
-  doc.roundedRect(14, 6, 8, 8, 2, 2, 'F');
-  doc.setTextColor(11, 27, 51);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.text('A', 17, 12);
-
-  // App / Company Title
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 26, 12);
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225); // slate-300
-  doc.text('Civil Engineering, Heavy Highways & Logistics Infrastructure', 26, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 26, 23);
-
-  // PO Badge right side
-  doc.setTextColor(45, 212, 191);
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PURCHASE ORDER', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
   const revText = po.revision_number ? ` (Rev. ${po.revision_number})` : '';
-  doc.text(`${po.po_number}${revText}`, pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Date: ${formatDate(po.created_at)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, { title: 'PURCHASE ORDER', number: `${po.po_number}${revText}`, dateLine: `Date: ${formatDate(po.created_at)}` });
 
   y = 36;
 
@@ -126,8 +132,10 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
   }
-  const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address}`, colWidth - 8);
-  doc.text(siteAddressLines, 14 + colWidth + 10, destinationY);
+  if (po.site_address?.trim()) {
+    const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address.trim()}`, colWidth - 8);
+    doc.text(siteAddressLines, 14 + colWidth + 10, destinationY);
+  }
 
   y += 44;
 
@@ -270,7 +278,6 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Amar Singhania (Director)', pageWidth - 75, y + 8);
 
   return doc;
 }
@@ -283,42 +290,11 @@ export function generatePaymentAdvicePDF(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Header Banner Navy
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(15, 118, 110);
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  // Amar Emblem
-  doc.setFillColor(45, 212, 191);
-  doc.roundedRect(14, 6, 8, 8, 2, 2, 'F');
-  doc.setTextColor(11, 27, 51);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.text('A', 17, 12);
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 26, 12);
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Commercial Accounts & Banking Disbursal Section', 26, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 26, 23);
-
-  // Badge right
-  doc.setTextColor(45, 212, 191);
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PAYMENT ADVICE', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
-  doc.text(`VOUCHER: ${payment.id}`, pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Disbursal Date: ${formatDate(payment.payment_date || payment.updated_at)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, {
+    title: 'PAYMENT ADVICE',
+    number: `VOUCHER: ${payment.id}`,
+    dateLine: `Disbursal Date: ${formatDate(payment.payment_date || payment.updated_at)}`,
+  });
 
   let y = 38;
   doc.setFillColor(248, 250, 252);
@@ -376,31 +352,13 @@ export function generateDebitNotePDF(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(244, 63, 94); // Rose accent for debit note
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Commercial Dispute & Purchase Return Division', 14, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 23);
-
-  doc.setTextColor(244, 63, 94);
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text('DEBIT NOTE', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
-  doc.text(ret.debit_note_number || 'DN-2026-0001', pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Date: ${formatDate(ret.date)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, {
+    title: 'DEBIT NOTE',
+    number: ret.debit_note_number || 'DN-2026-0001',
+    dateLine: `Date: ${formatDate(ret.date)}`,
+    accent: [244, 63, 94],
+    titleColour: [244, 63, 94],
+  });
 
   let y = 38;
   doc.setFillColor(248, 250, 252);
@@ -462,32 +420,14 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Header Banner (Navy + Emerald Accent)
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 30, 'F');
-  doc.setFillColor(16, 185, 129);
-  doc.rect(0, 29, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Corporate Directorate of Project Operations & Capital Procurement', 14, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 24);
-
-  doc.setTextColor(52, 211, 153);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('SANCTION CERTIFICATE', pageWidth - 14, 12, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9);
-  doc.text(`SANCTION-${req.id.replace('REQ-', '')}`, pageWidth - 14, 18, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Issued: ${formatDateTime(req.reviewed_at || req.updated_at)}`, pageWidth - 14, 24, { align: 'right' });
+  drawLetterhead(doc, {
+    title: 'SANCTION CERTIFICATE',
+    number: `SANCTION-${req.id.replace('REQ-', '')}`,
+    dateLine: `Issued: ${formatDateTime(req.reviewed_at || req.updated_at)}`,
+    accent: [16, 185, 129],
+    titleColour: [52, 211, 153],
+    height: 30,
+  });
 
   let y = 40;
   doc.setFillColor(248, 250, 252);
@@ -572,31 +512,7 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(15, 118, 110);
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Gate Inward Delivery & Weighbridge Receipt (GRN / Challan)', 14, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 23);
-
-  doc.setTextColor(45, 212, 191);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('GATE RECEIPT / GRN', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
-  doc.text(challan.challan_number, pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Date: ${formatDate(challan.date)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, { title: 'GATE RECEIPT / GRN', number: challan.challan_number, dateLine: `Date: ${formatDate(challan.date)}` });
 
   let y = 38;
   doc.setFillColor(248, 250, 252);
@@ -651,7 +567,7 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
 
   doc.setFontSize(7);
   doc.setTextColor(148, 163, 184);
-  doc.text('Official Gate Weighbridge & Delivery Receipt • Amar Infrastructure & Logistics.', pageWidth / 2, 290, { align: 'center' });
+  doc.text('Official gate, weighbridge and delivery receipt.', pageWidth / 2, 290, { align: 'center' });
   return doc;
 }
 
