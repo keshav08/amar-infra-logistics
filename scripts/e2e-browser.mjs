@@ -202,9 +202,22 @@ try {
   // Changes.pdf point 6: the site list is A to Z, and a site engineer is offered no "+ Add"
   const engSites = await eng.ev(`[...(document.querySelector('[data-testid="requirement-site-select"]')?.options ?? [])].map((o) => o.value)`);
   check('a site engineer is offered no "+ Add" in the site list', engSites.length > 0 && !engSites.includes('__NEW_SITE__'), engSites.join(', '));
-  const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.value, min: el.min, max: el.max }; })()`);
-  check('a new requirement is dated today, and can go back only to the 1st of this month',
-    dateField?.value === todayKey() && dateField?.max === todayKey() && dateField?.min === todayKey().slice(0, 8) + '01', JSON.stringify(dateField));
+  const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.dataset.dateValue, shown: el.value, min: el.dataset.min, max: el.dataset.max }; })()`);
+  const shownKey = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+  check('a new requirement is dated today, shown as DD/MM/YYYY, and can go back only to the 1st of this month',
+    dateField?.value === todayKey() && dateField?.shown === shownKey(todayKey()) && dateField?.max === todayKey() && dateField?.min === todayKey().slice(0, 8) + '01', JSON.stringify(dateField));
+  // Changes.pdf 1.3: the date is typed as digits, the slashes come by themselves; an impossible date is refused, a good one kept
+  await eng.type('#requirement-date', '31022026'); await sleep(300);
+  const impossible = await eng.ev(`({ shown: document.getElementById('requirement-date').value, problem: document.getElementById('requirement-date-problem')?.textContent ?? '', valid: document.getElementById('requirement-date').validity.valid })`);
+  const firstOfMonth = todayKey().slice(0, 8) + '01';
+  await eng.type('#requirement-date', shownKey(firstOfMonth).replaceAll('/', '')); await sleep(300);
+  const typedDate = await eng.ev(`({ shown: document.getElementById('requirement-date').value, value: document.getElementById('requirement-date').dataset.dateValue, valid: document.getElementById('requirement-date').validity.valid })`);
+  const calendarButton = await eng.ev(`!!document.getElementById('requirement-date')?.parentElement?.querySelector('button[aria-label="Open the calendar"]')`);
+  await eng.shot('2b-requirement-date-typed');
+  check('a date is typed as DD/MM/YYYY with a calendar button in the box; 31/02 is refused, the 1st of the month is kept',
+    impossible.shown === '31/02/2026' && /no day 31/.test(impossible.problem) && !impossible.valid &&
+      typedDate.shown === shownKey(firstOfMonth) && typedDate.value === firstOfMonth && typedDate.valid && calendarButton,
+    JSON.stringify({ impossible, typedDate, calendarButton }));
   await eng.go('/');
 
   // Change own PIN from the profile menu
@@ -446,7 +459,7 @@ try {
   await sleep(3000);
   await site.tab('Requests');
   await site.click('New request'); await sleep(1200);
-  const widerField = await site.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { min: el.min, max: el.max, hint: el.parentElement?.parentElement?.innerText }; })()`);
+  const widerField = await site.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { min: el.dataset.min ?? '', max: el.dataset.max, hint: el.closest('div:has(> label)')?.innerText }; })()`);
   await site.shot('9b-site-requirement-date');
   check("with the Director's switch on, the engineer's phone allows any past requirement date, never a future one",
     widerField && widerField.min === '' && widerField.max === todayKey() && /Any day up to today/.test(widerField.hint ?? ''), JSON.stringify(widerField));

@@ -34,6 +34,7 @@ import {
 import confetti from 'canvas-confetti';
 import { sumMoney } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 
 interface InvoiceUploadPanelProps {
   mode?: 'modal' | 'tab';
@@ -461,13 +462,13 @@ export function InvoiceUploadPanel({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="invoice-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Date *
                   </label>
-                  <input
-                    type="date"
+                  <DateField
+                    id="invoice-date"
                     value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    onChange={setInvoiceDate}
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                     required
                   />

@@ -37,6 +37,7 @@ import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
 import { emptyPOLine, poLinesProblem } from '@/lib/po-lines';
 import { pastRateFor } from '@/lib/past-rate';
 import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 
 interface POCreateFormProps {
   sourceRequirement?: SiteRequirement | null;
@@ -1142,15 +1143,14 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         {/* STEP 5: EXPECTED DELIVERY & REMARKS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-slate-400 mb-1">{t('delivery_date')} *</label>
-            <input
-              type="date"
+            <label htmlFor="po-delivery-date" className="block text-slate-400 mb-1">{t('delivery_date')} *</label>
+            <DateField
+              id="po-delivery-date"
               value={deliveryDate}
-              onChange={(e) => setDeliveryDate(e.target.value)}
+              onChange={setDeliveryDate}
               className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500"
               required
-            >
-            </input>
+            />
           </div>
           <div>
             <label className="block text-slate-400 mb-1">Remarks / Dispatch Notes</label>

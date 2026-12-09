@@ -35,6 +35,7 @@ import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 
 /** The challans already recorded on the PO, newest first: the challan's date, then the moment it was entered. */
 const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
@@ -569,13 +570,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="challan-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Challan Delivery Date (Optional)
               </label>
-              <input
-                type="date"
+              <DateField
+                id="challan-date"
                 value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
+                onChange={setDeliveryDate}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
               />
             </div>

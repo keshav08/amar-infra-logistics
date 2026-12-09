@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { usePeriodFilter, PRESET_LABELS, PeriodPreset } from '@/context/PeriodFilterContext';
 import { Calendar, ChevronDown, Check, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DateField } from '@/components/common/DateField';
 
 interface PeriodFilterControlProps {
   isOpen?: boolean;
@@ -144,22 +145,22 @@ export function PeriodFilterControl({
               <form onSubmit={handleApplyCustom} className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <label className="block text-xs text-slate-500 font-medium mb-1">From</label>
-                    <input
-                      type="date"
+                    <label htmlFor="period-custom-from" className="block text-xs text-slate-500 font-medium mb-1">From</label>
+                    <DateField
+                      id="period-custom-from"
                       value={customFrom}
-                      onChange={(e) => setCustomFrom(e.target.value)}
-                      className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                      onChange={setCustomFrom}
+                      className="w-full h-8 px-2 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-500 font-medium mb-1">To</label>
-                    <input
-                      type="date"
+                    <label htmlFor="period-custom-to" className="block text-xs text-slate-500 font-medium mb-1">To</label>
+                    <DateField
+                      id="period-custom-to"
                       value={customTo}
-                      onChange={(e) => setCustomTo(e.target.value)}
-                      className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                      onChange={setCustomTo}
+                      className="w-full h-8 px-2 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
                       required
                     />
                   </div>

@@ -12,6 +12,7 @@ import { VehicleNumberField } from './VehicleNumberField';
 import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
 import { poLinesProblem, typedSpecification } from '@/lib/po-lines';
 import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 import {
   X,
   ArrowLeft,
@@ -217,13 +218,13 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
           {/* Delivery Date & Remarks */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="po-edit-delivery-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Expected Delivery Date
               </label>
-              <input
-                type="date"
+              <DateField
+                id="po-edit-delivery-date"
                 value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
+                onChange={setDeliveryDate}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                 required
               />

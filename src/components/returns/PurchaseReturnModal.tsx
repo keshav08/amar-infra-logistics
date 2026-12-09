@@ -12,6 +12,7 @@ import { generateDebitNotePDF } from '@/lib/pdf-generator';
 import { computeReturnCredit, findPOLine, isDeliveredChallan, returnableQty } from '@/lib/finance';
 import { formatQty, roundQty, subtractQty, sumMoney, sumQty } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 import {
   RotateCcw,
   X,
@@ -346,13 +347,13 @@ export function PurchaseReturnModal({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="return-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Return Date *
                 </label>
-                <input
-                  type="date"
+                <DateField
+                  id="return-date"
                   value={returnDate}
-                  onChange={(e) => setReturnDate(e.target.value)}
+                  onChange={setReturnDate}
                   className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                   required
                 />

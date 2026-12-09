@@ -55,7 +55,6 @@ import {
   Camera,
   Mic,
   AlertCircle,
-  Calendar,
   CheckCircle2,
   Upload,
   Square,
@@ -72,6 +71,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 
 interface RequirementFormProps {
   onSuccess?: () => void;
@@ -1089,19 +1089,15 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <label htmlFor="requirement-date" className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                 {t('requirement_date')} *
               </label>
-              <div className="relative">
-                <input
-                  id="requirement-date"
-                  type="date"
-                  value={requirementDate}
-                  min={dateWindow.min}
-                  max={dateWindow.max}
-                  onChange={(e) => changeRequirementDate(e.target.value)}
-                  className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
-                  required
-                />
-                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
-              </div>
+              <DateField
+                id="requirement-date"
+                value={requirementDate}
+                min={dateWindow.min}
+                max={dateWindow.max}
+                onChange={changeRequirementDate}
+                className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
+                required
+              />
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {dateWindow.min ? `${formatDate(dateWindow.min)} to today` : 'Any day up to today'}
               </p>
@@ -1109,20 +1105,17 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
             {/* Required By Date */}
             <div>
-              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+              <label htmlFor="required-by-date" className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                 {t('required_by')} *
               </label>
-              <div className="relative">
-                <input
-                  type="date"
-                  value={requiredByDate}
-                  min={requirementDate || todayDateKey()}
-                  onChange={(e) => setRequiredByDate(e.target.value)}
-                  className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
-                  required
-                />
-                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
-              </div>
+              <DateField
+                id="required-by-date"
+                value={requiredByDate}
+                min={requirementDate || todayDateKey()}
+                onChange={setRequiredByDate}
+                className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
+                required
+              />
             </div>
           </div>
         )}
