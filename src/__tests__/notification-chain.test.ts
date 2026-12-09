@@ -91,7 +91,9 @@ describe('one purchase, requirement to payment', () => {
     let po!: PurchaseOrder;
     const issued = sent(() => (po = issuePO(req)));
     expect(issued.to).toEqual(['ramesh', 'yogesh']);
-    expect(issued.notes.find((n) => n.type === 'PO_ISSUED')?.title).toBe(`PO issued: ${po.po_number}`);
+    // The head, who enters challans with their team, is told the challan is due (one notice, not "PO issued" too)
+    expect(issued.notes.find((n) => n.type === 'CHALLAN_DUE')?.title).toBe(`Challan due: ${po.po_number}`);
+    expect(issued.notes.some((n) => n.type === 'PO_ISSUED')).toBe(false);
 
     let challanId = '';
     expect(

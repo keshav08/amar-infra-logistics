@@ -41,6 +41,9 @@ interface RealtimeContextType {
   syncNow: () => Promise<void>;
   /** Called with notifications that have just arrived for the signed-in user, to show them on screen. */
   onNotificationArrival: (listener: (fresh: AppNotification[]) => void) => () => void;
+  /** This user turned pop-ups off: new notices show no pop-up and make no sound; the bell and badges still count them. */
+  popupsMuted: boolean;
+  setPopupsMuted: (muted: boolean) => void;
 }
 
 const RealtimeContext = createContext<RealtimeContextType | undefined>(undefined);
@@ -65,6 +68,15 @@ function toAppNotification(n: NotificationRecord): AppNotification {
 
 /** Which notifications a user has opened is kept per user on this device. */
 const readStorageKey = (userId: string) => `siteprocure_notif_read:${userId}`;
+/** Each user's own choice on this phone or computer. */
+const mutedStorageKey = (userId: string) => `siteprocure_popups_muted:${userId}`;
+function loadMuted(userId: string): boolean {
+  try {
+    return localStorage.getItem(mutedStorageKey(userId)) === '1';
+  } catch {
+    return false;
+  }
+}
 
 /** How long a Director's Payment Due waits for its payment to reach the phone before it is shown as a plain alert. */
 const PAYMENT_WAIT_MS = 45_000;
@@ -98,10 +110,33 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     ? dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser))
     : [];
 
+  const [popupsMuted, setPopupsMutedState] = useState(false);
+  const popupsMutedRef = useRef(false);
+  const setPopupsMuted = useCallback(
+    (muted: boolean) => {
+      popupsMutedRef.current = muted;
+      setPopupsMutedState(muted);
+      try {
+        if (muted) localStorage.setItem(mutedStorageKey(currentUser.id), '1');
+        else localStorage.removeItem(mutedStorageKey(currentUser.id));
+      } catch {
+        // ignore
+      }
+      if (muted) {
+        setActivePopupItem(null);
+        setPopupType(null);
+      }
+    },
+    [currentUser.id]
+  );
+
   useEffect(() => {
     // Defer so the read state loads after hydration, like the rest of the app's localStorage reads.
     const t = setTimeout(() => {
       setReadIds(loadReadIds(currentUser.id));
+      const muted = loadMuted(currentUser.id);
+      popupsMutedRef.current = muted;
+      setPopupsMutedState(muted);
       setHydrated(true);
     }, 0);
     seenIdsRef.current = null;
@@ -143,6 +178,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (!paymentPopup && alerts.length === 0) return;
+      // Pop-ups switched off: the notice is on the bell and in the badges, with no pop-up or sound
+      if (popupsMutedRef.current) return;
       playChime('notification');
       const payment = paymentPopup && dbStore.getPayments().find((p) => p.id === paymentPopup.entity_id);
       if (payment) {
@@ -287,6 +324,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         isSyncing,
         syncNow,
         onNotificationArrival,
+        popupsMuted,
+        setPopupsMuted,
       }}
     >
       {children}

@@ -12,6 +12,8 @@ import { UserRole } from '@/types';
 import {
   Bell,
   BellRing,
+  MessageSquare,
+  MessageSquareOff,
   Sun,
   Moon,
   Globe,
@@ -50,6 +52,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
     unreadCount,
     markAsRead,
     markAllAsRead,
+    popupsMuted,
+    setPopupsMuted,
   } = useRealtime();
 
   const [activeMenu, setActiveMenu] = useState<'period' | 'notifications' | 'profile' | null>(null);
@@ -282,6 +286,24 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
                     >
                       <BellRing className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                       <span className="hidden sm:inline">{pushEnabled ? 'Alerts on' : t('enable_alerts')}</span>
+                    </button>
+                    {/* Pop-ups on screen for new notices: a user who finds them in the way turns them off */}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!popupsMuted}
+                      onClick={() => setPopupsMuted(!popupsMuted)}
+                      aria-label="Pop-ups for new notices"
+                      title={popupsMuted ? 'Pop-ups off: new notices only show here and on the badges' : 'Pop-ups on: tap to turn them off'}
+                      data-testid="popups-switch"
+                      className={`px-2 py-1 min-h-[30px] rounded-lg text-xs font-bold flex items-center gap-1 border transition-colors ${
+                        popupsMuted
+                          ? 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30'
+                          : 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
+                      }`}
+                    >
+                      {popupsMuted ? <MessageSquareOff className="w-3.5 h-3.5 sm:w-3 sm:h-3" /> : <MessageSquare className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
+                      <span className="hidden sm:inline">{popupsMuted ? 'Pop-ups off' : 'Pop-ups on'}</span>
                     </button>
                     {unreadCount > 0 && (
                       <button

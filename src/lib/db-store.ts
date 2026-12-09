@@ -974,6 +974,32 @@ class DatabaseStore {
     );
   }
 
+  /**
+   * Ids of the approved Purchase Heads a notice about a material goes to: its head when they have an account, else
+   * every head (as headTargetNames does), leaving out whoever acted, so nobody is told what they just did.
+   */
+  private headIdsFor(headName: string | undefined, actor?: { id?: string; name?: string }): string[] {
+    const heads = this.users.filter((u) => u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved');
+    const key = headName ? normaliseName(headName) : '';
+    const named = key
+      ? heads.filter((u) => {
+          const name = normaliseName(u.name);
+          return Boolean(name && (name.includes(key) || key.includes(name)));
+        })
+      : [];
+    const isActor = (u: UserProfile) => u.id === actor?.id || (Boolean(actor?.name) && normaliseName(u.name) === normaliseName(actor!.name!));
+    return (named.length > 0 ? named : heads).filter((u) => !isActor(u)).map((u) => u.id);
+  }
+
+  /** Ids of the associates a notice for a head's team goes to (all associates when none report to the head), less the actor. */
+  private associateIdsExcept(headName: string | undefined, actorId?: string): string[] {
+    const assigned = this.associateIdsFor(headName);
+    const ids =
+      assigned ??
+      this.users.filter((u) => u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved').map((u) => u.id);
+    return ids.filter((id) => id !== actorId);
+  }
+
   /** Notifies the Purchase Head for a material and the associates working under them. */
   private notifyPurchaseTeam(
     note: { type: NotificationType; title: string; message: string; data: unknown },
@@ -1390,8 +1416,22 @@ class DatabaseStore {
     });
 
     if (newStatus === 'Approved') {
-      // Tell the Purchase Associates who work under this head (or all of them if none are assigned),
-      // and let the requesting Site Engineer know it was approved.
+      // Tell the material's Purchase Head (unless they approved it themselves), the Purchase Associates who work
+      // under them (or all of them if none are assigned), and the requesting Site Engineer.
+      const responsibleHead = this.getResponsiblePurchaseHead(req.item_category);
+      const headIds = this.headIdsFor(responsibleHead, actorRole === 'purchase_head' ? { name: actorName } : undefined);
+      if (headIds.length > 0) {
+        this.broadcastNotification({
+          type: 'REQUIREMENT_APPROVED',
+          title: `Requirement Approved: ${req.id}`,
+          message: `${req.item_category} at ${req.site_name} approved by ${actorName}${
+            consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
+          }. Your team can raise the PO.`,
+          data: req,
+          targetRoles: ['purchase_head'],
+          targetUserIds: headIds,
+        });
+      }
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Requirement Approved: ${req.id}`,
@@ -1839,8 +1879,9 @@ class DatabaseStore {
       });
     } else {
       this.notifyPOIssued(newPO);
-      if (creatorRole !== 'purchase_head') {
-        // The Purchase Head approved the requirement; tell them their associate has ordered it.
+      // The Purchase Head approved the requirement; tell them their associate has ordered it. A PO that takes a
+      // challan already told them, with "Challan due" (notifyPOIssued), so they get one notice, not two.
+      if (creatorRole !== 'purchase_head' && !this.takesChallan(newPO)) {
         this.broadcastNotification({
           type: 'PO_ISSUED',
           title: `PO issued: ${poNumber}`,
@@ -1905,9 +1946,15 @@ class DatabaseStore {
     return po;
   }
 
+  /** A PO whose material comes with a challan the purchase team enters (not in-house, not "challan not required"). */
+  private takesChallan(po: PurchaseOrder): boolean {
+    return !po.is_inhouse_store && po.challan_required !== false;
+  }
+
   /**
    * Tells the Site Engineers of the PO's site that material has been ordered for them. With a challan they are told
    * again when it is dispatched; without one, this is their cue to receive the material on the GRN tab when it arrives.
+   * A PO with a challan also tells the purchase team to enter the challan when the vendor dispatches.
    */
   private notifyPOIssued(po: PurchaseOrder): void {
     if (po.is_inhouse_store) return;
@@ -1921,6 +1968,21 @@ class DatabaseStore {
         : `${items} ordered from ${po.vendor_name}. You will be notified when the challan is dispatched, to receive it on the GRN tab.`,
       data: po,
     });
+    if (noChallan) return;
+    // The purchase team enters the challan when the vendor dispatches: tell the material's head and associates,
+    // but not whoever issued the PO
+    const head = this.purchaseHeadForPO(po);
+    const actor = { id: po.created_by_id, name: po.created_by_name };
+    const note = {
+      type: 'CHALLAN_DUE' as const,
+      title: `Challan due: ${po.po_number}`,
+      message: `${po.created_by_name} issued ${po.po_number} to ${po.vendor_name} (${formatINR(po.grand_total)}) for ${po.site_name}: ${items}. Enter the challan on the Challan tab when the vendor dispatches.`,
+      data: po,
+    };
+    const headIds = this.headIdsFor(head, actor);
+    if (headIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetUserIds: headIds });
+    const associateIds = this.associateIdsExcept(head, po.created_by_id);
+    if (associateIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchaser'], targetUserIds: associateIds });
   }
 
   /**

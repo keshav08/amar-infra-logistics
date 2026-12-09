@@ -1172,3 +1172,41 @@ describe('an advance on a PO: asked for by the purchase team, approved by the Di
     expect(second).toMatchObject({ advance_adjusted: 16800, amount_to_pay: 408000 });
   });
 });
+
+/*
+ * Item 42 of the client's list (C5): approving a request must reach the PO side, and issuing a PO the Challan side.
+ * Nobody is told what they just did themselves.
+ */
+describe('the PO side is told of an approval, and the Challan side of a PO', () => {
+  it('a requirement the Director approves reaches the Purchase Head and their associates', () => {
+    const req = raiseRequirement('Steel');
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Karan', 'director'));
+    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.toFor('Your requirement')).toEqual(['engA']);
+  });
+
+  it('a requirement the Purchase Head approves reaches their associates, not the head who approved it', () => {
+    const req = raiseRequirement('Steel');
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh']);
+  });
+
+  it('a PO that takes a challan tells the purchase team a challan is due, except whoever issued it', () => {
+    const r = sent(() => raisePO('Issued', true));
+    expect(r.toFor('Challan due')).toEqual(['yogesh']);
+    expect(r.toFor('PO issued')).toEqual(['engA']);
+    const note = r.notes.find((n) => n.title.startsWith('Challan due'))!;
+    expect(note.type).toBe('CHALLAN_DUE');
+    // Tapping it opens the Challan tab on that PO
+    expect(notificationTarget({ type: note.type, title: note.title, entityId: note.entity_id, poId: note.po_id }, 'purchase_head', { pos: dbStore.getPOs(), payments: [], invoices: [] })).toEqual({
+      tab: 'challan',
+      challanId: note.entity_id,
+    });
+  });
+
+  it('a PO with no challan asks for no challan', () => {
+    const r = sent(() => raisePO('Issued', false));
+    expect(r.toFor('Challan due')).toEqual([]);
+    expect(r.toFor('Receive at site')).toEqual(['engA']);
+  });
+});

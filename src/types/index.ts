@@ -651,6 +651,8 @@ export type NotificationType =
   | 'PO_ISSUED'
   /** A PO with no challan was issued: the site receives the material straight against the PO. */
   | 'RECEIVE_AT_SITE'
+  /** A PO that takes a challan was issued: the purchase team enters the challan when the vendor dispatches. */
+  | 'CHALLAN_DUE'
   | 'GRN_CREATED'
   /** Goods were received at site: the purchase team uploads the vendor's invoice for that PO. */
   | 'INVOICE_DUE'

@@ -18,6 +18,8 @@ export function notificationTab(
       return 'pos';
     case 'RECEIVE_AT_SITE':
       return role === 'site_engineer' || role === 'director' ? 'grn' : 'pos';
+    case 'CHALLAN_DUE':
+      return 'challan';
     case 'INVOICE_DUE':
       return 'invoice';
     case 'GRN_CREATED':
@@ -98,7 +100,8 @@ export function notificationTarget(
     case 'grn':
       return { tab, receiveItemId: id };
     case 'challan':
-      return { tab, challanId: id };
+      // A challan, or (for "Challan due") the PO the challan is to be entered against
+      return { tab, challanId: id ?? poId };
     default:
       return { tab };
   }

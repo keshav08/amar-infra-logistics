@@ -64,17 +64,22 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
   const [highlightedChallanId, setHighlightedChallanId] = useState<string | null>(null);
   const sort = useListSort(PO_SORT_COLUMNS, 'date');
 
-  // A notice about a challan opens its PO and scrolls to it
+  // A notice about a challan opens its PO and scrolls to it; "Challan due" names the PO itself
   useEffect(() => {
     if (!focusChallanId) return;
-    const poId = dbStore.getChallans().find((c) => c.id === focusChallanId)?.po_id;
+    const poId =
+      dbStore.getChallans().find((c) => c.id === focusChallanId)?.po_id ??
+      (dbStore.getPOs().some((p) => p.id === focusChallanId) ? focusChallanId : undefined);
     let frame = 0;
     const t = setTimeout(() => {
       setSearch('');
       if (poId) setExpanded((prev) => new Set(prev).add(poId));
       setHighlightedChallanId(focusChallanId);
       frame = requestAnimationFrame(() => {
-        document.getElementById(`challan-row-${focusChallanId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        (document.getElementById(`challan-row-${focusChallanId}`) ?? document.getElementById(`challan-po-${focusChallanId}`))?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
         onFocusHandled?.();
       });
     }, 0);
@@ -160,7 +165,11 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
             const isOpen = expanded.has(po.id);
 
             return (
-              <li key={po.id} className="rounded-2xl border border-line bg-surface shadow-xs overflow-hidden">
+              <li
+                key={po.id}
+                id={`challan-po-${po.id}`}
+                className={`rounded-2xl border bg-surface shadow-xs overflow-hidden ${highlightedChallanId === po.id ? 'border-teal-500 ring-2 ring-teal-500/40' : 'border-line'}`}
+              >
                 {/* Phone: PO and stage on top, the sent bar and New challan below. Wider screens: one row. */}
                 <div className="p-3.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-3">
                   <button type="button" onClick={() => toggle(po.id)} className="max-sm:order-1 flex items-center gap-2 text-left min-w-0" aria-expanded={isOpen}>
