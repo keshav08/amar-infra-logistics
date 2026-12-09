@@ -1,5 +1,6 @@
 import type { AdvancePaymentRecord, PaymentRecord } from '@/types';
-import { isAwaitingInvoice } from './finance';
+import { sumMoney } from './amounts';
+import { isAwaitingInvoice, outstandingAmountOf } from './finance';
 
 /**
  * What the Payments tab lists. A receipt's payment task waits on the Invoice tab until the vendor's invoice is logged,
@@ -38,4 +39,51 @@ export function paymentsLedgerRows(payments: PaymentRecord[], advances: AdvanceP
     ...payments.filter(billInPaymentsLedger).map((payment): LedgerRow => ({ kind: 'bill', id: payment.id, payment })),
     ...advances.filter(advanceInPaymentsLedger).map((advance): LedgerRow => ({ kind: 'advance', id: advance.id, advance })),
   ];
+}
+
+/** The status filter of the Payments list, and of the Creditors tab, which behaves the same way. */
+export const PAYMENT_STATUS_FILTERS = [
+  { value: 'Pending', label: 'Pending approval' },
+  { value: 'Approved', label: 'Approved (ready to pay)' },
+  { value: 'Paid', label: 'Paid' },
+] as const;
+export type PaymentStatusFilter = (typeof PAYMENT_STATUS_FILTERS)[number]['value'];
+export const paymentStatusFilterLabel = (value: string): string => PAYMENT_STATUS_FILTERS.find((f) => f.value === value)?.label ?? value;
+
+/** An advance is paid once its slip is logged. */
+export const isAdvancePaid = (advance: Pick<AdvancePaymentRecord, 'status'>): boolean => advance.status === 'Paid';
+
+/** What a row shows under Bill Amount, Paid and Balance O/S. An advance has no bill: it is paid, or still to pay. */
+export function ledgerRowAmounts(row: LedgerRow): { bill?: number; paid: number; balance: number } {
+  if (row.kind === 'bill') {
+    return { bill: row.payment.bill_amount, paid: row.payment.amount_paid || 0, balance: outstandingAmountOf(row.payment) };
+  }
+  const paid = isAdvancePaid(row.advance);
+  return { paid: paid ? row.advance.amount : 0, balance: paid ? 0 : row.advance.amount };
+}
+
+export interface LedgerTotals {
+  rows: number;
+  bills: number;
+  bill: number;
+  paid: number;
+  balance: number;
+  /** The part of the balance that is approved advances still to pay, not bills. */
+  advancesToPay: number;
+}
+
+/**
+ * The Total row under the Payments list: the sums of its columns, to the paisa. The tile's "matches your filters",
+ * the CSV and the PDF use this too, so all four agree with the rows (Changes.pdf 6.3).
+ */
+export function ledgerTotals(rows: LedgerRow[]): LedgerTotals {
+  const amounts = rows.map(ledgerRowAmounts);
+  return {
+    rows: rows.length,
+    bills: rows.filter((r) => r.kind === 'bill').length,
+    bill: sumMoney(amounts.map((a) => a.bill)),
+    paid: sumMoney(amounts.map((a) => a.paid)),
+    balance: sumMoney(amounts.map((a) => a.balance)),
+    advancesToPay: sumMoney(rows.map((r, i) => (r.kind === 'advance' ? amounts[i].balance : 0))),
+  };
 }

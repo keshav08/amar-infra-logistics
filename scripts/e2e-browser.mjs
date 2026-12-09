@@ -580,6 +580,10 @@ try {
   await owner.shot('12b-owner-payments-old-period');
   check('an unpaid bill stays on the Payments list in any period, with its age, and the total does not change',
     Boolean(oldPeriodRow) && /^(Today|\d+ days?)$/.test(oldPeriodRow.age) && oldPeriodRow.total === afterInvoice.payments, JSON.stringify(oldPeriodRow));
+  // Changes.pdf 6.3: a Total row under the list, its balance the same as the tile (no advance is left to pay here)
+  const totalRow = await owner.ev(`(() => { const t = document.querySelector('[data-testid="ledger-total"]'); return t ? { balance: Number(t.querySelector('[data-testid="ledger-total-balance"]')?.dataset.value), bill: Number(t.querySelector('[data-testid="ledger-total-bill"]')?.dataset.value), text: t.innerText } : null; })()`);
+  check('the Payments list ends with a Total row whose balance is the amount owed on the tile',
+    totalRow?.balance === afterInvoice.payments && totalRow.bill >= lotBilled && /Total/.test(totalRow.text), JSON.stringify({ totalRow, tile: afterInvoice.payments }));
 
   // The same long-ago period on the dashboard: "All purchases" still lists this purchase, because it is still open
   await owner.go('/?from=2020-01-01&to=2020-01-31');

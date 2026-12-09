@@ -65,6 +65,175 @@ function drawLetterhead(
   doc.text(dateLine, pageWidth - 14, 23, { align: 'right' });
 }
 
+/** A column of a printed list. Widths are shares of the table's width. */
+export interface ListPDFColumn {
+  header: string;
+  width: number;
+  align?: 'left' | 'right';
+}
+
+/** A row of a printed list: plain cells, a group heading across the table, or a group's subtotal. */
+export type ListPDFRow = string[] | { kind: 'group'; label: string } | { kind: 'subtotal'; cells: string[] };
+
+/**
+ * A list printed as it is filtered on screen (Changes.pdf 6.2): the letterhead, the filters it was taken with, the
+ * rows, and a Total row. Landscape A4. Each page repeats the letterhead, the filters and the column headings.
+ */
+export function generateListPDF({
+  title,
+  subtitle,
+  filters,
+  columns,
+  rows,
+  totals,
+  notes = [],
+  printedAt = new Date(),
+}: {
+  title: string;
+  /** Under the title: what the list holds, such as "12 rows". */
+  subtitle: string;
+  /** The filters, one "Label: value" each. None means the whole list. */
+  filters: string[];
+  columns: ListPDFColumn[];
+  rows: ListPDFRow[];
+  /** The Total row, one cell per column. */
+  totals?: string[];
+  /** Lines printed under the table. */
+  notes?: string[];
+  printedAt?: Date;
+}): jsPDF {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const left = 12;
+  const tableWidth = pageWidth - 2 * left;
+  const share = columns.reduce((sum, c) => sum + c.width, 0);
+  const widths = columns.map((c) => (c.width / share) * tableWidth);
+  const xs = widths.map((_, i) => left + widths.slice(0, i).reduce((a, b) => a + b, 0));
+  const lineHeight = 3.4;
+  const bottom = pageHeight - 12;
+  const filterText = `Filters: ${filters.length ? filters.join('; ') : 'none, the whole list'}`;
+
+  const cellLines = (text: string, i: number): string[] => (doc.splitTextToSize(text || '', widths[i] - 3) as string[]).slice(0, 3);
+  const drawCells = (cells: string[], y: number) => {
+    cells.forEach((text, i) => {
+      const lines = cellLines(text, i);
+      const right = columns[i].align === 'right';
+      doc.text(lines, right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4, { align: right ? 'right' : 'left' });
+    });
+  };
+  const heightOf = (cells: string[]) => Math.max(1, ...cells.map((text, i) => cellLines(text, i).length)) * lineHeight + 2.6;
+
+  let y = 0;
+  const startPage = () => {
+    drawLetterhead(doc, { title, number: subtitle, dateLine: `Printed ${formatDateTime(printedAt.toISOString())}` });
+    y = 34;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    const filterLines = doc.splitTextToSize(filterText, tableWidth) as string[];
+    doc.text(filterLines, left, y);
+    y += filterLines.length * 4 + 1;
+    doc.setFillColor(30, 41, 59);
+    doc.rect(left, y, tableWidth, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    columns.forEach((c, i) => {
+      const right = c.align === 'right';
+      doc.text(c.header, right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4.8, { align: right ? 'right' : 'left' });
+    });
+    y += 7;
+  };
+  const room = (height: number) => {
+    if (y + height > bottom) {
+      doc.addPage();
+      startPage();
+    }
+  };
+
+  startPage();
+  let shaded = false;
+  rows.forEach((row) => {
+    if (Array.isArray(row)) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      const height = heightOf(row);
+      room(height);
+      if (shaded) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(left, y, tableWidth, height, 'F');
+      }
+      shaded = !shaded;
+      doc.setTextColor(15, 23, 42);
+      drawCells(row, y);
+      doc.setDrawColor(226, 232, 240);
+      doc.line(left, y + height, left + tableWidth, y + height);
+      y += height;
+    } else if (row.kind === 'group') {
+      room(7 + heightOf(columns.map(() => '')));
+      doc.setFillColor(226, 232, 240);
+      doc.rect(left, y, tableWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(row.label, left + 1.5, y + 4.5);
+      y += 6.5;
+      shaded = false;
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      const height = heightOf(row.cells);
+      room(height);
+      doc.setFillColor(240, 253, 250);
+      doc.rect(left, y, tableWidth, height, 'F');
+      doc.setTextColor(15, 23, 42);
+      drawCells(row.cells, y);
+      y += height + 2;
+    }
+  });
+
+  if (totals) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    const height = heightOf(totals) + 1;
+    room(height);
+    doc.setFillColor(254, 243, 199);
+    doc.rect(left, y, tableWidth, height, 'F');
+    doc.setDrawColor(180, 83, 9);
+    doc.line(left, y, left + tableWidth, y);
+    doc.setTextColor(15, 23, 42);
+    drawCells(totals, y + 0.5);
+    y += height;
+  }
+
+  if (notes.length) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    notes.forEach((note) => {
+      const lines = doc.splitTextToSize(note, tableWidth) as string[];
+      room(lines.length * 3.6 + 2);
+      y += 2;
+      doc.text(lines, left, y + 2.5);
+      y += lines.length * 3.6;
+    });
+  }
+
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Page ${page} of ${pages}`, pageWidth - left, pageHeight - 6, { align: 'right' });
+  }
+  return doc;
+}
+
+/** An amount in a printed list's money column: to the paisa, without "Rs." (the heading says it). */
+export const listPdfMoney = (amount: number | undefined | null): string => pdfMoney(amount);
+
 export function generatePOPDF(po: PurchaseOrder): jsPDF {
   const doc = new jsPDF({
     orientation: 'portrait',

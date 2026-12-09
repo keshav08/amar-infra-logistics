@@ -33,6 +33,7 @@ import {
   FileSpreadsheet,
   MoreHorizontal,
   SlidersHorizontal,
+  FileText,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
@@ -46,9 +47,17 @@ import {
   advanceLedgerDate,
   advanceShownInPeriod,
   billInPaymentsLedger,
+  isAdvancePaid,
+  ledgerTotals,
+  PAYMENT_STATUS_FILTERS,
+  paymentStatusFilterLabel,
   paymentsLedgerRows,
   type LedgerRow,
 } from '@/lib/payment-ledger';
+import { paymentsLedgerCsv, paymentsLedgerPdf } from '@/lib/payments-ledger-export';
+import { downloadCsv } from '@/lib/csv-export';
+import { periodDescription } from '@/lib/period-presets';
+import { toLocalDateKey } from '@/lib/utils';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -68,7 +77,6 @@ function paymentStatusText(p: PaymentRecord): string {
   return 'Release Pay';
 }
 
-const isAdvancePaid = (a: AdvancePaymentRecord) => a.status === 'Paid';
 /** The record behind a ledger row: a payment task, or an advance on a PO. */
 const recordOf = (row: LedgerRow) => (row.kind === 'bill' ? row.payment : row.advance);
 
@@ -101,7 +109,7 @@ export function PaymentTaskQueue({
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
-  const { isDateInRange, presetLabel } = usePeriodFilter();
+  const { isDateInRange, presetLabel, preset, range } = usePeriodFilter();
 
   // Two Tabs: Material Wise vs Party Wise
   const [activeTab, setActiveTab] = useState<'material' | 'party'>('party');
@@ -218,7 +226,6 @@ export function PaymentTaskQueue({
     return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });
   const billsOf = (rows: LedgerRow[]) => rows.flatMap((r) => (r.kind === 'bill' ? [r.payment] : []));
-  const ledgerPayments = billsOf(ledgerRows);
 
   // Rows in the ledger table: everything still owed, whatever the period, and what was paid in the period
   const filteredRows = ledgerRows.filter((r) =>
@@ -244,9 +251,9 @@ export function PaymentTaskQueue({
     (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
     Number(selectedOwner !== 'all') +
     Number(statusFilter !== 'all');
-  const filteredOutstanding = filtersActive
-    ? [...new Set(ledgerPayments.map((p) => p.po_id))].reduce((sum, poId) => sum + creditors.balanceOfPO(poId), 0)
-    : totalOutstanding;
+  // The Total row under the list. Its balance is also what the tile says matches the filters: a row the period hides
+  // owes nothing, so the rows shown carry the whole balance of the filtered list (Changes.pdf 6.3).
+  const totals = ledgerTotals(filteredRows);
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = Array.from(
@@ -390,72 +397,45 @@ export function PaymentTaskQueue({
     }
   };
 
+  // The exports hold the rows shown, in the order shown, and end with the Total row (Changes.pdf 6.2, 6.3)
+  const ownerOfRow = (row: LedgerRow) => {
+    const owner = getVendorMeta(recordOf(row))?.assigned_owner;
+    return owner && owner !== 'General' ? owner : undefined;
+  };
+
+  /** The filters the list was taken with, as the PDF heading states them. */
+  const activeFilterLabels = () => {
+    const site = selectedSiteId && selectedSiteId !== 'all' ? dbStore.getSites(false).find((st) => st.id === selectedSiteId)?.name : undefined;
+    return [
+      `Period: ${periodDescription(preset, range)}`,
+      site && `Site: ${site}`,
+      selectedParty !== 'all' && `Vendor: ${selectedParty}`,
+      selectedItem !== 'all' && `Material: ${selectedItem}`,
+      selectedOwner !== 'all' && `Creditor owner: ${selectedOwner}`,
+      statusFilter !== 'all' && `Status: ${paymentStatusFilterLabel(statusFilter)}`,
+      searchQuery.trim() && `Search: "${searchQuery.trim()}"`,
+    ].filter((label): label is string => Boolean(label));
+  };
+
+  const exportFileName = (kind: string, extension: string) =>
+    `AmarInfra_${kind}${selectedOwner !== 'all' ? `_${selectedOwner.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}_${toLocalDateKey(new Date().toISOString())}.${extension}`;
+
   const handleExportLedgerCSV = () => {
     if (filteredRows.length === 0) return;
-    const headers = [
-      'Payment ID',
-      'PO Number',
-      'Vendor',
-      'Site',
-      'Bill Number',
-      'PO Value',
-      'Advance Adjusted',
-      'Net Payable',
-      'TDS Deducted',
-      'Retention Held',
-      'Amount Paid',
-      'Balance O/S',
-      'Status',
-      'UTR Reference',
-    ];
-    const rows = filteredPayments.map((p) => {
-      const tdsAmt = p.tds_amount || 0;
-      const retAmt = p.retention_amount || 0;
-      const bal = outstandingAmountOf(p);
-      return [
-        p.id,
-        p.po_number,
-        `"${p.vendor_name}"`,
-        `"${p.site_name}"`,
-        `"${billRefOf(p) ?? ''}"`,
-        p.po_value,
-        p.advance_adjusted,
-        p.net_payable,
-        tdsAmt,
-        retAmt,
-        p.amount_paid || 0,
-        bal,
-        p.status,
-        p.utr_number || '',
-      ].join(',');
+    const { headers, rows } = paymentsLedgerCsv(filteredRows, {
+      ownerOf: ownerOfRow,
+      poValueOf: (poId) => allPOs.find((o) => o.id === poId)?.grand_total,
     });
-    // Advances: what is to pay, and what was paid, before any bill
-    const advanceRows = filteredAdvances.map((a) => {
-      const paid = isAdvancePaid(a);
-      return [
-        a.id,
-        a.po_number ?? '',
-        `"${a.vendor_name ?? ''}"`,
-        `"${a.site_name}"`,
-        '"Advance"',
-        allPOs.find((o) => o.id === a.po_id)?.grand_total ?? '',
-        '',
-        a.amount,
-        0,
-        0,
-        paid ? a.amount : 0,
-        paid ? 0 : a.amount,
-        paid ? 'Advance Paid' : 'Advance Approved',
-        a.utr_reference || '',
-      ].join(',');
-    });
-    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...rows, ...advanceRows].join('\n'));
-    const link = document.createElement('a');
-    link.href = csv;
-    link.download = `AmarInfra_Vendor_Ledger_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(exportFileName('Vendor_Ledger', 'csv'), headers, rows);
+  };
+
+  const handleExportLedgerPDF = () => {
+    if (filteredRows.length === 0) return;
+    try {
+      paymentsLedgerPdf(filteredRows, { ownerOf: ownerOfRow, filters: activeFilterLabels() }).save(exportFileName('Payments_Ledger', 'pdf'));
+    } catch (err) {
+      console.error('Payments ledger PDF error:', err);
+    }
   };
 
   const handleExportBankNEFT = () => {
@@ -546,7 +526,9 @@ export function PaymentTaskQueue({
             {formatINR(totalOutstanding)}
           </span>
           <span className="text-xs text-slate-500 block mt-0.5" data-testid="creditors-total-note">
-            {filtersActive ? `${formatINR(filteredOutstanding)} matches your filters` : 'All dates, all creditors'}
+            {filtersActive
+              ? `${formatINR(totals.balance)} matches your filters${totals.advancesToPay > 0 ? `, of it ${formatINR(totals.advancesToPay)} advances to pay` : ''}`
+              : 'All dates, all creditors'}
           </span>
           {creditors.credit > 0 && (
             <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block mt-0.5" data-testid="vendor-credit-total">
@@ -629,6 +611,16 @@ export function PaymentTaskQueue({
             >
               <Download className="w-3.5 h-3.5 text-emerald-500" />
               <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportLedgerPDF}
+              data-testid="ledger-pdf"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+              title="The list as filtered, with its totals (PDF)"
+            >
+              <FileText className="w-3.5 h-3.5 text-rose-500" />
+              <span>PDF</span>
             </button>
             <button
               type="button"
@@ -721,6 +713,7 @@ export function PaymentTaskQueue({
                   )}
                   {[
                     { label: 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
+                    { label: 'Ledger (PDF)', icon: FileText, run: handleExportLedgerPDF },
                     { label: 'Bank NEFT file', icon: Banknote, run: handleExportBankNEFT },
                     { label: 'Tally vouchers (XML)', icon: FileSpreadsheet, run: handleExportTallyXML },
                   ].map(({ label, icon: Icon, run }) => (
@@ -803,9 +796,11 @@ export function PaymentTaskQueue({
               className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
               <option value="all">All statuses</option>
-              <option value="Pending">Pending approval</option>
-              <option value="Approved">Approved (ready to pay)</option>
-              <option value="Paid">Paid</option>
+              {PAYMENT_STATUS_FILTERS.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -1062,6 +1057,29 @@ export function PaymentTaskQueue({
                   );
                 })}
               </tbody>
+              {/* The Total row: the sums of the rows above, the same as the tile and the exports (Changes.pdf 6.3) */}
+              <tfoot className="border-t-2 border-slate-300 dark:border-slate-600 bg-amber-50/70 dark:bg-amber-500/5 font-bold max-md:block" data-testid="ledger-total">
+                <tr className="max-md:grid max-md:grid-cols-3 max-md:gap-x-3 max-md:gap-y-1 max-md:p-3">
+                  <td colSpan={4} className="p-3 max-md:p-0 max-md:col-span-3 text-slate-900 dark:text-slate-100">
+                    Total <span className="font-normal text-slate-500 dark:text-slate-400">({totals.rows === 1 ? '1 row' : `${totals.rows} rows`})</span>
+                  </td>
+                  <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-slate-800 dark:text-slate-200" data-testid="ledger-total-bill" data-value={totals.bill}>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Bill amount</span>
+                    {formatINR(totals.bill)}
+                  </td>
+                  <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-emerald-700 dark:text-emerald-400" data-testid="ledger-total-paid" data-value={totals.paid}>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Paid</span>
+                    {formatINR(totals.paid)}
+                  </td>
+                  <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono font-black text-amber-700 dark:text-amber-400" data-testid="ledger-total-balance" data-value={totals.balance}>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Balance O/S</span>
+                    {formatINR(totals.balance)}
+                  </td>
+                  <td className="p-3 max-md:p-0 max-md:col-span-3 text-xs font-normal text-slate-500 dark:text-slate-400">
+                    {totals.advancesToPay > 0 ? `Includes ${formatINR(totals.advancesToPay)} of advances to pay` : ''}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}

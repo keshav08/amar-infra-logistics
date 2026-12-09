@@ -161,3 +161,14 @@ export function inferPreset(range: DateRange, now: Date = new Date()): PeriodPre
   });
   return match ?? 'custom';
 }
+
+/** The period as a printed list states it: "All Time", or its name and days ("This Month, 01 Dec 2026 to 31 Dec 2026"). */
+export function periodDescription(preset: PeriodPreset, range: DateRange): string {
+  if (preset === 'all_time') return PRESET_LABELS.all_time;
+  const day = (key: string) => {
+    const [y, m, d] = key.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
+  };
+  const days = range.from === range.to ? day(range.from) : `${day(range.from)} to ${day(range.to)}`;
+  return preset === 'custom' ? days : `${PRESET_LABELS[preset]}, ${days}`;
+}
