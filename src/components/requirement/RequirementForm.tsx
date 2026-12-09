@@ -12,6 +12,7 @@ import { offlineSyncManager } from '@/lib/offline-sync';
 import { PriorityLevel, InputMode, SteelQuantities } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { MATERIAL_TYPES, materialTypeFor } from '@/lib/material-types';
+import { sortAZ } from '@/lib/sort-az';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 
 function findMatchingPMForSite(
@@ -90,6 +91,9 @@ export interface FormLineItem {
 export const STANDARD_STEEL_SIZES = ['10mm', '12mm', '16mm', '20mm'];
 
 export const clean10DigitPhone = (p?: string) => (p ? p.replace(/\D/g, '').slice(-10) : '');
+
+/** The material dropdowns list the materials A to Z by the name shown (Changes.pdf point 6). */
+const MATERIAL_TYPES_AZ = sortAZ(MATERIAL_TYPES, (type) => type.label);
 
 export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFormProps) {
   const { currentUser } = useAuth();
@@ -795,7 +799,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
         <option value="" disabled>
           Select material…
         </option>
-        {MATERIAL_TYPES.map((type) => (
+        {MATERIAL_TYPES_AZ.map((type) => (
           <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100">
             {type.label}
           </option>
@@ -955,10 +959,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 font-semibold"
                   >
                     <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Odisha">Odisha</option>
                     <option value="Jharkhand">Jharkhand</option>
                     <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Maharashtra">Maharashtra</option>
+                    <option value="Odisha">Odisha</option>
                   </select>
                 </div>
               </div>
@@ -1018,15 +1022,24 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 }}
                 className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500"
                 required={!isNewSiteMode}
+                data-testid="requirement-site-select"
               >
-                {sites.map((s) => (
+                {!siteId && (
+                  <option value="" disabled>
+                    Select site…
+                  </option>
+                )}
+                {/* "+ Add" comes first (Changes.pdf point 6). Only the Director creates a site: dbStore.addSite refuses anyone else */}
+                {currentUser.role === 'director' && (
+                  <option value="__NEW_SITE__" className="text-amber-600 font-bold">
+                    + Add a new site...
+                  </option>
+                )}
+                {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.code} - {s.name} ({s.state})
                   </option>
                 ))}
-                <option value="__NEW_SITE__" className="text-amber-600 font-bold">
-                  + Add a new site...
-                </option>
               </select>
             </div>
 
@@ -1049,7 +1062,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
                 required
               >
-                {projectManagers.map((pm) => (
+                {sortAZ(projectManagers, (pm) => pm.name).map((pm) => (
                   <option key={pm.id} value={pm.id}>
                     {pm.name} {pm.phone ? `(${clean10DigitPhone(pm.phone)})` : ''}
                   </option>
@@ -1246,7 +1259,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                                 {item.category}
                               </option>
                             )}
-                            {MATERIAL_TYPES.map((type) => (
+                            {MATERIAL_TYPES_AZ.map((type) => (
                               <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100 font-medium">
                                 {type.label} ({type.unit})
                               </option>
@@ -1677,10 +1690,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
                   >
                     <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Odisha">Odisha</option>
                     <option value="Jharkhand">Jharkhand</option>
                     <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Maharashtra">Maharashtra</option>
+                    <option value="Odisha">Odisha</option>
                   </select>
                 </div>
               </div>

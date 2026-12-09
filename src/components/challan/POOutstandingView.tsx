@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { useToast } from '@/context/ToastContext';
@@ -125,8 +126,8 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   };
 
   // Distinct parties and items for filter dropdowns
-  const parties = Array.from(new Set(allPOs.map((p) => p.vendor_name)));
-  const items = Array.from(new Set(outstandingRows.map((r) => r.itemName)));
+  const parties = sortNamesAZ(Array.from(new Set(allPOs.map((p) => p.vendor_name))));
+  const items = sortNamesAZ(Array.from(new Set(outstandingRows.map((r) => r.itemName))));
 
   return (
     <div className="space-y-4 text-slate-800 dark:text-slate-100">
@@ -159,7 +160,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
               className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
               <option value="all">All sites</option>
-              {sites.map((s) => (
+              {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.code} - {s.name}
                 </option>

@@ -83,6 +83,7 @@ import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { mergeHighestNumbers } from './record-numbers';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
+import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
@@ -1201,10 +1202,27 @@ class DatabaseStore {
     });
   }
 
-  public addVendor(vendorData: Omit<VendorMaster, 'id' | 'last_rates'>): VendorMaster {
+  /**
+   * Adds a party to the vendor master (Changes.pdf point 6): by the purchase team or the Director, never twice under
+   * one name (ignoring case and spaces), and always with its creditor owner.
+   */
+  public addVendor(
+    vendorData: Omit<VendorMaster, 'id' | 'last_rates'>,
+    actor: Pick<UserProfile, 'role'>
+  ): VendorMaster {
+    this.init();
+    if (!canAddParty(actor)) throw new Error('Only the purchase team and the Director add a party.');
+    const name = tidyPartyName(vendorData.name ?? '');
+    if (!name) throw new Error('Type the party name.');
+    const same = findSameParty(this.vendors, name);
+    if (same) throw new Error(`"${same.name}" is already in the party list. Pick it from the list.`);
+    const owner = vendorData.assigned_owner?.replace(/\s+/g, ' ').trim();
+    if (!owner) throw new Error('Pick the creditor owner of this party.');
     const newVendor: VendorMaster = {
       id: `vendor-${Date.now()}`,
       ...vendorData,
+      name,
+      assigned_owner: owner,
       last_rates: [],
     };
     this.vendors = [...this.vendors, newVendor];

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { PurchaseOrder, PurchaseReturnLine } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { sortAZ } from '@/lib/sort-az';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
@@ -321,7 +322,7 @@ export function PurchaseReturnModal({
                   className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                   required
                 >
-                  {allPOs.map((p) => (
+                  {sortAZ(allPOs, (p) => p.po_number).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.po_number} ({p.vendor_name})
                     </option>

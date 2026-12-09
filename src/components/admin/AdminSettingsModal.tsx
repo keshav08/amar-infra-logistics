@@ -529,10 +529,10 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100"
                   >
                     <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Odisha">Odisha</option>
-                    <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Jharkhand">Jharkhand</option>
+                    <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Maharashtra">Maharashtra</option>
+                    <option value="Odisha">Odisha</option>
                   </select>
                 </div>
                 <div>

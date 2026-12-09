@@ -7,6 +7,7 @@ import { sumMoney, subtractMoney } from '@/lib/amounts';
 import { creditorBillStatus, creditorTotals, creditorsCsv, creditorsPdf } from '@/lib/creditors-list';
 import { PAYMENT_STATUS_FILTERS, paymentStatusFilterLabel } from '@/lib/payment-ledger';
 import { downloadCsv } from '@/lib/csv-export';
+import { compareAZ } from '@/lib/sort-az';
 import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { PaymentRecord, PurchaseOrder, VendorMaster, CompanySettings } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
@@ -174,8 +175,7 @@ export function OwnerCreditorsTab({
   // The Total row, and what the tile says matches the filters: the sums of the vendor rows shown
   const totals = creditorTotals(filteredCreditors);
   const filtersActive = filteredCreditors.length !== creditors.vendors.length || statusFilter !== 'all';
-  const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
-  const vendorNames = [...new Set(creditors.vendors.map((v) => v.vendorName))].sort(byName);
+  const vendorNames = [...new Set(creditors.vendors.map((v) => v.vendorName))].sort(compareAZ);
   const ownerNames = [
     ...new Set(
       creditors.vendors.flatMap((vendor) => {
@@ -185,7 +185,7 @@ export function OwnerCreditorsTab({
         return owner && owner !== 'General' ? [owner] : [];
       })
     ),
-  ].sort(byName);
+  ].sort(compareAZ);
 
   /** The filters the list was taken with, as the PDF heading states them. */
   const filterLabels = () =>

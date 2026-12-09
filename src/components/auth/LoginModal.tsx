@@ -9,6 +9,7 @@ import { DEMO_PIN, IS_DEMO_SITE, SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 import { MATERIAL_TYPES, materialTypeLabel } from '@/lib/material-types';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import { apiFetch } from '@/lib/api-client';
+import { sortAZ } from '@/lib/sort-az';
 import {
   User,
   Phone,
@@ -677,7 +678,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                 className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
               >
                 <option value="">Select Purchase Head...</option>
-                {purchaseHeads.map((head) => (
+                {sortAZ(purchaseHeads, (head) => head.name).map((head) => (
                   <option key={head.id} value={head.id}>
                     {head.name}
                     {head.assigned_materials?.length

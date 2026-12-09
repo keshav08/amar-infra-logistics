@@ -11,6 +11,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
+import { sortAZ } from '@/lib/sort-az';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
 import { PurchaseOverviewHero } from './PurchaseOverviewHero';
@@ -1136,7 +1137,7 @@ export function OwnerDashboard({
                     onChange={(e) => setSelectedSiteDrilldown(e.target.value)}
                     className="w-full sm:w-auto max-w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs font-bold text-slate-800 dark:text-slate-200"
                   >
-                    {standardSites.map((s) => (
+                    {sortAZ(standardSites, (s) => `${s.code} - ${s.name}`).map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.code} - {s.name}
                       </option>
@@ -1168,13 +1169,13 @@ export function OwnerDashboard({
                     className="w-full sm:w-auto px-3 py-2 rounded-xl bg-surface border border-line text-xs font-bold text-slate-900 dark:text-slate-100"
                   >
                     <option value="all">All Material Categories</option>
-                    <option value="Steel">Steel (TMT)</option>
+                    <option value="Bitumen">Bitumen (VG-30)</option>
                     <option value="Cement">Cement (OPC/PPC)</option>
                     <option value="Diesel">Diesel (Fuel)</option>
                     <option value="Gitti">Gitti / Aggregate</option>
-                    <option value="Bitumen">Bitumen (VG-30)</option>
-                    <option value="Sand">Sand</option>
                     <option value="Miscellaneous">Miscellaneous</option>
+                    <option value="Sand">Sand</option>
+                    <option value="Steel">Steel (TMT)</option>
                   </select>
 
                   <button

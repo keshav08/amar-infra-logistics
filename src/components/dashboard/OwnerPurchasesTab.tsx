@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { dbStore } from '@/lib/db-store';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
+import { compareAZ, sortNamesAZ } from '@/lib/sort-az';
 import {
   buildPurchaseRows,
   filterPurchaseRows,
@@ -82,9 +83,9 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const openRow = openRowId ? everyRow.find((r) => r.id === openRowId) : undefined;
 
   const siteOptions = Array.from(new Map(allRows.map((r) => [r.siteId, r.siteName])).entries()).sort((a, b) =>
-    a[1].localeCompare(b[1])
+    compareAZ(a[1], b[1])
   );
-  const materialOptions = Array.from(new Set(allRows.flatMap((r) => r.materials))).sort();
+  const materialOptions = sortNamesAZ(Array.from(new Set(allRows.flatMap((r) => r.materials))));
   const stageOptions = Array.from(new Set(allRows.map((r) => r.stage))).sort();
 
   // Sorted before grouping and paging, so each group and each page follows the chosen order

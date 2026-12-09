@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
 import { dbStore } from '@/lib/db-store';
+import { sortAZ } from '@/lib/sort-az';
 import {
   isSiteVisibleToUser,
   isPOVisibleToUser,
@@ -132,6 +133,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     }
     return list;
   })();
+  // The In-House Central Store stays first; the parties follow A to Z (Changes.pdf point 6)
+  const shownVendorOptions = [
+    ...poVendorOptions.filter((v) => v.id === 'inhouse-central-store'),
+    ...sortAZ(poVendorOptions.filter((v) => v.id !== 'inhouse-central-store'), (v) => v.name),
+  ];
 
   // Site From and Site To (Destination locked to requirement/PO site when linked)
   const lockedSiteId = linkedRequirement?.site_id || activePO?.site_id || '';
@@ -431,7 +437,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 <option value="">Standalone / No PO</option>
                 {approvedInHouseReqs.length > 0 && (
                   <optgroup label="In-House Store Requirements (REQ → Challan → GRN)">
-                    {approvedInHouseReqs.map((r) => (
+                    {sortAZ(approvedInHouseReqs, (r) => r.id).map((r) => (
                       <option key={`req:${r.id}`} value={`req:${r.id}`}>
                         {r.id} • {r.item_category} ({r.site_name})
                       </option>
@@ -439,7 +445,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   </optgroup>
                 )}
                 <optgroup label="Approved Purchase Orders">
-                  {allPOs.map((p) => (
+                  {sortAZ(allPOs, (p) => p.po_number).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.po_number}
                       {p.requirement_id ? ` • ${p.requirement_id}` : ''} ({p.vendor_name})
@@ -459,7 +465,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                 required
               >
-                {poVendorOptions.map((v) => (
+                {shownVendorOptions.map((v) => (
                   <option key={v.id} value={v.name}>
                     {v.name}
                     {v.assigned_owner && v.assigned_owner !== 'General' ? ` (${v.assigned_owner})` : ''}
@@ -488,7 +494,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                   required
                 >
-                  {sites.map((s) => (
+                  {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.code} - {s.name}
                     </option>

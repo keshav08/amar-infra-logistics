@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
+import { ADD_OPTION_VALUE, canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { SiteRequirement, POLineItem } from '@/types';
@@ -133,6 +135,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [newVendorContact, setNewVendorContact] = useState('');
   const [newVendorPhone, setNewVendorPhone] = useState('');
   const [newVendorAddress, setNewVendorAddress] = useState('');
+  const [newVendorOwner, setNewVendorOwner] = useState('');
+  const [newVendorError, setNewVendorError] = useState('');
+  // "+ Add" opens the party form: for the purchase team and the Director (Changes.pdf point 6)
+  const mayAddParty = canAddParty(currentUser);
+  const ownerChoices = creditorOwners(vendors);
 
   // Delivery & Terms
   const [deliveryDate, setDeliveryDate] = useState<string>('2026-11-28');
@@ -272,27 +279,58 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
     setLineItems((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Quick Add Vendor
-  const handleCreateVendor = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newVendorName || !newVendorGstin) return;
-
-    const vendor = dbStore.addVendor({
-      name: newVendorName,
-      gstin: newVendorGstin,
-      contact_person: newVendorContact || 'Operations Manager',
-      phone: newVendorPhone || '+91 99999 00000',
-      email: 'vendor@example.com',
-      address: newVendorAddress || 'Industrial Area, Raipur',
-      bank_name: 'HDFC Bank',
-      account_number: '502000' + Date.now().toString().slice(-6),
-      ifsc: 'HDFC0001234',
-    });
-
-    setVendorId(vendor.id);
-    setShowAddVendorModal(false);
+  // Add a party: the form opens empty, with the creditor owner filled in (the Director picks one)
+  const openAddVendor = () => {
     setNewVendorName('');
     setNewVendorGstin('');
+    setNewVendorContact('');
+    setNewVendorPhone('');
+    setNewVendorAddress('');
+    setNewVendorOwner(creditorOwnerFor(currentUser, dbStore.getUsers(), ownerChoices));
+    setNewVendorError('');
+    setShowAddVendorModal(true);
+  };
+
+  // Saves only what was typed: no made-up phone, email, address or bank details
+  const handleCreateVendor = (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewVendorError('');
+    const name = tidyPartyName(newVendorName);
+    const owner = newVendorOwner.replace(/\s+/g, ' ').trim();
+    if (!name || !newVendorGstin.trim()) return;
+    const same = findSameParty(vendors, name);
+    if (same) {
+      setNewVendorError(`"${same.name}" is already in the party list. Pick it from the list.`);
+      return;
+    }
+    if (!owner) {
+      setNewVendorError('Pick the creditor owner of this party.');
+      return;
+    }
+    try {
+      const vendor = dbStore.addVendor(
+        {
+          name,
+          gstin: newVendorGstin.trim(),
+          contact_person: newVendorContact.trim(),
+          phone: newVendorPhone.trim(),
+          email: '',
+          address: newVendorAddress.trim(),
+          bank_name: '',
+          account_number: '',
+          ifsc: '',
+          assigned_owner: owner,
+        },
+        currentUser
+      );
+      setVendorId(vendor.id);
+      setVendorSearch('');
+      // A new party has no material yet: show every party, so the one just added is in the list and picked
+      if (!categoryMatchedVendors.some((v) => v.id === vendor.id)) setShowAllVendors(true);
+      setShowAddVendorModal(false);
+    } catch (err) {
+      setNewVendorError(err instanceof Error ? err.message : 'The party could not be added.');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -444,21 +482,50 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateVendor} className="space-y-3 text-xs">
+            <form onSubmit={handleCreateVendor} className="space-y-3 text-xs" data-testid="add-party-form">
               <div>
-                <label className="block text-slate-400 mb-1">Company / Vendor Name *</label>
+                <label htmlFor="new-vendor-name" className="block text-slate-400 mb-1">Company / Vendor Name *</label>
                 <input
+                  id="new-vendor-name"
                   type="text"
                   required
                   value={newVendorName}
-                  onChange={(e) => setNewVendorName(e.target.value)}
+                  onChange={(e) => {
+                    setNewVendorName(e.target.value);
+                    setNewVendorError('');
+                  }}
                   placeholder="e.g. Tata Steel / Ambuja Cement"
                   className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">GSTIN Number *</label>
+                <label htmlFor="new-vendor-owner" className="block text-slate-400 mb-1">Creditor owner *</label>
                 <input
+                  id="new-vendor-owner"
+                  type="text"
+                  required
+                  list="new-vendor-owner-choices"
+                  value={newVendorOwner}
+                  onChange={(e) => setNewVendorOwner(e.target.value)}
+                  readOnly={currentUser.role !== 'director'}
+                  placeholder="Pick or type the owner"
+                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 read-only:text-slate-300 read-only:bg-slate-900"
+                />
+                <datalist id="new-vendor-owner-choices">
+                  {ownerChoices.map((owner) => (
+                    <option key={owner} value={owner} />
+                  ))}
+                </datalist>
+                <p className="mt-1 text-slate-500">
+                  {currentUser.role === 'director'
+                    ? 'The person whose party this is, as on the creditors list.'
+                    : 'Only the Director changes the owner.'}
+                </p>
+              </div>
+              <div>
+                <label htmlFor="new-vendor-gstin" className="block text-slate-400 mb-1">GSTIN Number *</label>
+                <input
+                  id="new-vendor-gstin"
                   type="text"
                   required
                   value={newVendorGstin}
@@ -499,6 +566,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
                 />
               </div>
+              {newVendorError && (
+                <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 font-semibold text-red-300">
+                  {newVendorError}
+                </p>
+              )}
               <div className="pt-2 flex gap-2">
                 <button
                   type="button"
@@ -658,7 +730,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   }}
                   className="w-full h-10 rounded-xl bg-slate-950 border border-teal-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-teal-400 cursor-pointer"
                 >
-                  {inhouseCategories.map((cat) => (
+                  {sortNamesAZ(inhouseCategories).map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
                     </option>
@@ -684,7 +756,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 className="w-full h-11 rounded-xl bg-slate-950 border border-amber-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-amber-400 cursor-pointer"
                 required
               >
-                {approvedRequirements.map((r) => (
+                {sortAZ(approvedRequirements, (r) => r.id).map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.id} • {r.site_name} • {r.item_category} [{r.status}] (Requested by: {r.requested_by_name})
                   </option>
@@ -730,7 +802,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 onChange={(e) => handleSiteChange(e.target.value)}
                 className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold"
               >
-                {sites.map((s) => (
+                {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.code} - {s.name}
                   </option>
@@ -799,14 +871,16 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAddVendorModal(true)}
-              className="text-amber-400 hover:underline text-xs font-bold flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t('add_new_vendor')}</span>
-            </button>
+            {mayAddParty && (
+              <button
+                type="button"
+                onClick={openAddVendor}
+                className="text-amber-400 hover:underline text-xs font-bold flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t('add_new_vendor')}</span>
+              </button>
+            )}
           </div>
 
           <div className="relative">
@@ -827,10 +901,27 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               </label>
               <select
                 value={vendorId}
-                onChange={(e) => setVendorId(e.target.value)}
+                onChange={(e) => (e.target.value === ADD_OPTION_VALUE ? openAddVendor() : setVendorId(e.target.value))}
+                data-testid="po-vendor-select"
                 className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold"
               >
-                {displayedVendors.map((v) => (
+                {!vendorId && (
+                  <option value="" disabled>
+                    Select party…
+                  </option>
+                )}
+                {mayAddParty && (
+                  <option value={ADD_OPTION_VALUE} className="font-bold text-amber-500">
+                    {t('add_new_vendor')}
+                  </option>
+                )}
+                {/* The party picked stays in the list while a search hides it, so the box always shows it */}
+                {sortAZ(
+                  selectedVendor && !displayedVendors.some((v) => v.id === selectedVendor.id)
+                    ? [selectedVendor, ...displayedVendors]
+                    : displayedVendors,
+                  (v) => v.name
+                ).map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
                     {v.assigned_owner && v.assigned_owner !== 'General' ? ` (${v.assigned_owner})` : ''}

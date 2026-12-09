@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { sortAZ } from '@/lib/sort-az';
 import { dieselByVehicle } from '@/lib/diesel-po';
 import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
@@ -163,7 +164,7 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                   onChange={(e) => setDieselSiteId(e.target.value)}
                   className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 font-semibold"
                 >
-                  {sites.map((s) => (
+                  {sortAZ(sites, (s) => s.name).map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
@@ -190,10 +191,10 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
                     onChange={(e) => setVehicleType(e.target.value as DieselConsumptionEntry['vehicle_type'])}
                     className="w-full h-11 rounded-xl bg-slate-950 border border-slate-800 px-2 text-slate-100"
                   >
-                    <option value="Excavator">Excavator</option>
-                    <option value="Tipper">Tipper</option>
                     <option value="Batching Plant">Batching Plant DG</option>
+                    <option value="Excavator">Excavator</option>
                     <option value="Roller">Soil Roller</option>
+                    <option value="Tipper">Tipper</option>
                     <option value="Transit Mixer">Transit Mixer</option>
                   </select>
                 </div>

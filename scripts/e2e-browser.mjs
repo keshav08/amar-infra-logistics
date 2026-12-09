@@ -199,6 +199,9 @@ try {
   // The requirement date: from the 1st of this month to today, until the Director allows earlier dates
   const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   await eng.click('New request'); await sleep(1200);
+  // Changes.pdf point 6: the site list is A to Z, and a site engineer is offered no "+ Add"
+  const engSites = await eng.ev(`[...(document.querySelector('[data-testid="requirement-site-select"]')?.options ?? [])].map((o) => o.value)`);
+  check('a site engineer is offered no "+ Add" in the site list', engSites.length > 0 && !engSites.includes('__NEW_SITE__'), engSites.join(', '));
   const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.value, min: el.min, max: el.max }; })()`);
   check('a new requirement is dated today, and can go back only to the 1st of this month',
     dateField?.value === todayKey() && dateField?.max === todayKey() && dateField?.min === todayKey().slice(0, 8) + '01', JSON.stringify(dateField));
@@ -347,6 +350,30 @@ try {
     reqOptions.some((o) => o.includes('REQ-2026-003')) && !reqOptions.some((o) => o.includes('REQ-2026-004')), reqOptions.join(' / '));
   const inHouseOff = await head.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('In-House Store'))?.disabled === true`);
   check('in-house store categories outside their materials are not offered', inHouseOff);
+  // Changes.pdf point 6: the party dropdown starts with "+ Add", then the parties A to Z. A party added there keeps only
+  // what was typed and links to its creditor owner, the Purchase Head adding it; a repeat of a name is refused.
+  const vendorSel = `document.querySelector('[data-testid="po-vendor-select"]')`;
+  const vendorOptions = () => head.ev(`[...(${vendorSel}?.options ?? [])].filter((o) => !o.disabled).map((o) => o.textContent.trim())`);
+  const partiesBefore = await vendorOptions();
+  await head.set(vendorSel, '__add__'); await sleep(500);
+  const ownerBox = await head.ev(`(() => { const el = document.getElementById('new-vendor-owner'); return el && { value: el.value, readOnly: el.readOnly }; })()`);
+  await head.type('#new-vendor-name', 'test  VENDOR');
+  await head.type('#new-vendor-gstin', '22AAAAA0000A1Z5');
+  await head.click('Add Vendor', '[data-testid="add-party-form"] button[type="submit"]'); await sleep(400);
+  await head.shot('8d-head-add-party-repeat-refused');
+  const repeatRefused = await head.ev(`document.querySelector('[data-testid="add-party-form"] [role="alert"]')?.textContent ?? ''`);
+  await head.type('#new-vendor-name', 'Aarav Party Traders');
+  await head.click('Add Vendor', '[data-testid="add-party-form"] button[type="submit"]'); await sleep(2500);
+  const addedParty = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_vendors' && r.payload.name === 'Aarav Party Traders')?.payload;
+  const partiesAfter = await vendorOptions();
+  const pickedParty = await head.ev(`${vendorSel}?.selectedOptions[0]?.textContent.trim()`);
+  check('the party dropdown starts with "+ Add", then A to Z; a new party keeps only what was typed, with its creditor owner',
+    partiesBefore[0] === '+ Add New Vendor' && ownerBox?.value === 'Yogesh Sir' && ownerBox.readOnly && /already in the party list/.test(repeatRefused) &&
+      addedParty?.assigned_owner === 'Yogesh Sir' && addedParty.phone === '' && addedParty.bank_name === '' && addedParty.ifsc === '' && addedParty.email === '' &&
+      JSON.stringify(partiesAfter) === JSON.stringify(['+ Add New Vendor', 'Aarav Party Traders (Yogesh Sir)', 'Test Vendor']) && pickedParty === 'Aarav Party Traders (Yogesh Sir)',
+    JSON.stringify({ partiesBefore, ownerBox, repeatRefused, addedParty: addedParty && { owner: addedParty.assigned_owner, phone: addedParty.phone, bank: addedParty.bank_name, ifsc: addedParty.ifsc }, partiesAfter, pickedParty }));
+  // The rest of the run issues this PO to its usual party
+  await head.set(vendorSel, 'vendor-1'); await sleep(300);
   // The line comes from the requirement with its name, quantity and unit only: no rate or freight is made up
   const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate'), freight: v('freight') }; })()`);
   check('a PO line from the requirement keeps its quantity and unit, with the rate and freight left empty',

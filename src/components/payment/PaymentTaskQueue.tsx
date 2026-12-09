@@ -58,6 +58,7 @@ import { paymentsLedgerCsv, paymentsLedgerPdf } from '@/lib/payments-ledger-expo
 import { downloadCsv } from '@/lib/csv-export';
 import { periodDescription } from '@/lib/period-presets';
 import { toLocalDateKey } from '@/lib/utils';
+import { sortNamesAZ } from '@/lib/sort-az';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -256,19 +257,19 @@ export function PaymentTaskQueue({
   const totals = ledgerTotals(filteredRows);
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
-  const distinctParties = Array.from(
-    new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name)))
+  const distinctParties = sortNamesAZ(
+    Array.from(new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name))))
   );
-  const distinctOwners = Array.from(
-    new Set(
-      allVendors
-        .map((v) => v.assigned_owner)
-        .filter((o): o is string => Boolean(o && o !== 'General'))
+  const distinctOwners = sortNamesAZ(
+    Array.from(
+      new Set(
+        allVendors
+          .map((v) => v.assigned_owner)
+          .filter((o): o is string => Boolean(o && o !== 'General'))
+      )
     )
-  ).sort();
-  const distinctItems = Array.from(
-    new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))
   );
+  const distinctItems = sortNamesAZ(Array.from(new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))));
 
   // Opened from a notification: clear the filters that could hide the task, then open and show its row
   const [highlightedPaymentId, setHighlightedPaymentId] = useState<string | null>(null);
