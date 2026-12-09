@@ -8,6 +8,7 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
@@ -201,15 +202,11 @@ export function InvoiceUploadPanel({
       return;
     }
 
-    const existingDuplicate = dbStore
-      .getInvoices()
-      .some(
-        (inv) =>
-          inv.po_id === activePO.id &&
-          inv.invoice_number.trim().toLowerCase() === invoiceNumber.trim().toLowerCase()
-      );
-    if (existingDuplicate) {
-      setErrorMsg(`Invoice "${invoiceNumber.trim()}" is already logged against PO ${activePO.po_number}.`);
+    // The same vendor's invoice number on any PO, this financial year
+    const bill = { vendor_id: activePO.vendor_id, vendor_name: activePO.vendor_name, invoice_number: invoiceNumber, date: invoiceDate };
+    const earlier = findDuplicateInvoice(bill, loggedBills(dbStore.getInvoices(), dbStore.getPayments('all')));
+    if (earlier) {
+      setErrorMsg(duplicateInvoiceMessage(bill, earlier));
       return;
     }
 

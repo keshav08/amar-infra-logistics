@@ -33,6 +33,7 @@ import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
 import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDeliveries } from './invoice-billing';
+import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { materialTypeFor } from './material-types';
@@ -2914,6 +2915,9 @@ class DatabaseStore {
     actorRole: UserRole
   ): Invoice {
     this.init();
+    // A vendor's invoice number is logged once a financial year, on whichever PO it came
+    const earlier = findDuplicateInvoice(entry, loggedBills(this.invoices, this.payments));
+    if (earlier) throw new Error(duplicateInvoiceMessage(entry, earlier));
     const id = `INV-${Date.now()}`;
     const newInvoice: Invoice = {
       id,
