@@ -187,6 +187,45 @@ describe('DB Commercial on live: 15.13 MT ordered, the challan box took only 15.
   });
 });
 
+describe('BAJAJ TRADING on live: two steel sizes on one challan, billed by invoice 1274 for ₹1,77,600', () => {
+  // PO-2026-0056-9F: 1,165 kg of 16 mm and 1,795 kg of 20 mm at ₹50.85 + 18% GST, received on one challan. The
+  // version on live made a payment row per size and set invoice 1274 against the 16 mm row alone, which kept that
+  // size's value at PO prices: 1,165 × 50.85 × 1.18 = ₹69,903. The 20 mm row (₹1,07,705) was left waiting for an
+  // invoice. PO-2026-0057-9F, one size billed by invoice 1281 for ₹1,65,008, was right.
+  const steel = (id: string, size: string, kg: number) => line(id, size, 'KG', kg, 50.85, 18);
+
+  it('owes the whole invoice on one Payments row, and the Balance O/S column adds up to the Creditors tile', () => {
+    const po56 = raisePOWith([steel('s16', 'STEEL 16MM', 1165), steel('s20', 'STEEL 20 MM', 1795)]);
+    receiveLines(dispatchLines(po56, [{ lineId: 's16', qty: 1165 }, { lineId: 's20', qty: 1795 }]));
+    // Before the invoice, each size at its PO price: the 16 mm is live's ₹69,903
+    expect(rowsOf(po56).map((p) => p.amount_to_pay).sort((a, b) => a - b)).toEqual([69903.5, 107705.39]);
+
+    invoice(po56, '1274', 177600);
+    expect(rowsOf(po56)).toHaveLength(1);
+    expect(rowsOf(po56)[0]).toMatchObject({ bill_number: '1274', bill_amount: 177600, amount_to_pay: 177600 });
+    expect(owedEverywhere(po56)).toEqual({ paymentsRows: 177600, creditors: 177600, poCard: 177600 });
+
+    const po57 = raisePOWith([steel('s12', 'Steel 12MM', 2750)]);
+    receiveLines(dispatchLines(po57, [{ lineId: 's12', qty: 2750 }]));
+    invoice(po57, '1281', 165008);
+    expect(owedEverywhere(po57)).toEqual({ paymentsRows: 165008, creditors: 165008, poCard: 165008 });
+
+    // The vendor's two bills: invoiced ₹3,42,608, nothing paid or sent back, so ₹3,42,608 owed on every screen
+    const bills = ledger().bills.filter((b) => [po56.id, po57.id].includes(b.poId));
+    expect(bills.map((b) => [b.invoiceNumber, b.amount, b.balance])).toEqual(
+      expect.arrayContaining([
+        ['1274', 177600, 177600],
+        ['1281', 165008, 165008],
+      ])
+    );
+    expect(sumMoney(bills.map((b) => b.balance))).toBe(342608);
+    const balanceColumn = sumMoney(
+      dbStore.getPayments().filter((p) => [po56.id, po57.id].includes(p.po_id) && p.bill_amount > 0).map(outstandingAmountOf)
+    );
+    expect(balanceColumn).toBe(342608);
+  });
+});
+
 describe('an invoice logged before the goods arrive', () => {
   it('bills them when they are received, at the invoice', () => {
     const po = raisePOWith([line('agg', 'Gitti 20mm', 'CUM', 4, 1030.51, 18)]);
