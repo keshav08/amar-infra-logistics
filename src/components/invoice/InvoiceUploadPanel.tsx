@@ -10,6 +10,7 @@ import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '
 import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
+import { creditorOwnerOf } from '@/lib/invoice-queue-export';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
@@ -78,6 +79,8 @@ export function InvoiceUploadPanel({
     invoices: dbStore.getInvoices(),
     returns: dbStore.getPurchaseReturns(),
   });
+  const allVendors = dbStore.getVendors();
+  const ownerOfQueueRow = (row: InvoiceQueueRow) => creditorOwnerOf(allVendors, row.po.vendor_id, row.po.vendor_name);
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
   const activePO = allPOs.find((p) => p.id === selectedPOId);
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
@@ -352,7 +355,7 @@ export function InvoiceUploadPanel({
           </div>
         )}
 
-        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} />
+        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} />
 
         {/* 2-Column Layout: Left = Upload Form, Right = Bundled PO & Challan Documents */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

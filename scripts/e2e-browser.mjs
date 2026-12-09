@@ -507,6 +507,15 @@ try {
   await head.shot('11b-head-invoice-tab-desktop');
   const deskRow = await head.ev(`(() => { const tr = [...document.querySelectorAll('tr[data-invoice-po=${JSON.stringify(poId)}]')].find((e) => e.offsetParent); return tr ? { cells: tr.cells.length, picked: tr.querySelector('button[aria-pressed="true"]') !== null } : null; })()`);
   check('on a desktop screen the list is a table with every column, the chosen PO highlighted', deskRow?.cells === 9 && deskRow?.picked, JSON.stringify(deskRow));
+  // Changes.pdf 7.1: a creditor-owner filter on the list, with CSV and PDF exports; picking the vendor's owner keeps the PO
+  const ownerFilter = await head.ev(`(() => { const sel = document.querySelector('[data-testid="invoice-queue-owner"]'); return sel ? { options: [...sel.options].map((o) => o.value), pdf: Boolean(document.querySelector('[data-testid="invoice-queue-pdf"]')) } : null; })()`);
+  const ownerPick = ownerFilter?.options.find((v) => v !== 'all');
+  if (ownerPick) await head.set(`document.querySelector('[data-testid="invoice-queue-owner"]')`, ownerPick);
+  await sleep(400);
+  const keptByOwner = await head.ev(`[...document.querySelectorAll('tr[data-invoice-po=${JSON.stringify(poId)}]')].some((e) => e.offsetParent)`);
+  await head.set(`document.querySelector('[data-testid="invoice-queue-owner"]')`, 'all');
+  check('the invoice list has a creditor-owner filter and a PDF export; the PO stays under its vendor\'s owner',
+    Boolean(ownerFilter?.pdf) && Boolean(ownerPick) && keptByOwner, JSON.stringify({ ownerFilter, ownerPick, keptByOwner }));
   await head.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(800);
 
