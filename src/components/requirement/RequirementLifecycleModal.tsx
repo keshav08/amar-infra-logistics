@@ -5,6 +5,7 @@ import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from 
 import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
 import { dbStore } from '@/lib/db-store';
 import { formatDate, formatDateTime, formatINR, playChime, toLocalDateKey } from '@/lib/utils';
+import { typedSpecification } from '@/lib/po-lines';
 import { paidAmountOf, poBalancePayable } from '@/lib/finance';
 import {
   generatePOPDF,
@@ -1109,8 +1110,8 @@ export function RequirementLifecycleModal({
                               <tr key={it.id || idx}>
                                 <td className="p-2 font-medium">
                                   <span className="text-slate-900 dark:text-slate-100 font-semibold">{it.item_name}</span>
-                                  {it.specifications && (
-                                    <span className="text-xs text-slate-500 block">{it.specifications}</span>
+                                  {typedSpecification(it) && (
+                                    <span className="text-xs text-slate-500 block">{typedSpecification(it)}</span>
                                   )}
                                 </td>
                                 <td className="p-2 text-right font-mono font-bold">

@@ -8,6 +8,7 @@ import {
   CompanySettings,
 } from '@/types';
 import { formatDate, formatDateTime } from './utils';
+import { typedSpecification } from './po-lines';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
 import { formatQty, roundMoney } from './amounts';
@@ -165,7 +166,8 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     doc.text(String(index + 1), 16, y + 6);
 
     // Item name + specs truncated to fit cleanly before Qty column
-    const nameStr = item.specifications ? `${item.item_name} (${item.specifications})` : item.item_name;
+    const spec = typedSpecification(item);
+    const nameStr = spec ? `${item.item_name} (${spec})` : item.item_name;
     const truncated = doc.splitTextToSize(nameStr, 62)[0];
     doc.text(truncated, 24, y + 6);
 

@@ -10,7 +10,7 @@ import { formatINR } from '@/lib/utils';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
 import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
-import { poLinesProblem } from '@/lib/po-lines';
+import { poLinesProblem, typedSpecification } from '@/lib/po-lines';
 import { NumberField } from '@/components/common/NumberField';
 import {
   X,
@@ -187,7 +187,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                 >
                   <div className="sm:col-span-2">
                     <span className="font-bold block truncate">{item.item_name}</span>
-                    <span className="text-xs text-slate-400">{item.specifications}</span>
+                    <span className="text-xs text-slate-400">{typedSpecification(item)}</span>
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>

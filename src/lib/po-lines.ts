@@ -1,5 +1,8 @@
 import type { POLineItem } from '@/types';
 import { formatQty, roundQty, roundRate } from './amounts';
+import { isMadeUpSpecification } from './made-up-specs';
+
+export { isMadeUpSpecification };
 
 /**
  * A new PO line with nothing filled in: no material, quantity, unit, rate or freight. GST starts at the usual 18%
@@ -7,6 +10,12 @@ import { formatQty, roundQty, roundRate } from './amounts';
  */
 export function emptyPOLine(id: string, gstPercent = 18): POLineItem {
   return { id, item_name: '', specifications: '', quantity: 0, unit: '', rate: 0, gst_percent: gstPercent, amount: 0, freight_amount: 0 };
+}
+
+/** A line's specification as someone typed it, or '' when there is none (or only made-up text). */
+export function typedSpecification(line: Pick<POLineItem, 'specifications'>): string {
+  const value = (line.specifications ?? '').trim();
+  return isMadeUpSpecification(value) ? '' : value;
 }
 
 /**

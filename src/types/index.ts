@@ -95,6 +95,8 @@ export interface POLineItem {
   id: string;
   item_name: string;
   specifications: string;
+  /** Text the old PO form wrote here by itself, kept when scripts/clear-made-up-specs.mjs blanked it. */
+  specifications_auto?: string;
   quantity: number;
   unit: string;
   rate: number;

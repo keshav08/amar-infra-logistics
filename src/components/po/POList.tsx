@@ -11,6 +11,7 @@ import { useAuth } from '@/context/AuthContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, validateIndianGSTIN, playChime } from '@/lib/utils';
+import { typedSpecification } from '@/lib/po-lines';
 import { generatePOPDF } from '@/lib/pdf-generator';
 import { POEditModal } from './POEditModal';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
@@ -437,7 +438,7 @@ export function POList({
                                         <span>{it.item_name}</span>
                                         <span>{formatINR(it.amount)}</span>
                                       </div>
-                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit} • {it.specifications}</span>
+                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
                                       <div className="grid grid-cols-4 gap-1 text-xs text-center">
                                         {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], ['Sent', lot.sentSoFar, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
