@@ -2978,10 +2978,15 @@ class DatabaseStore {
       created_at: new Date().toISOString(),
     };
 
-    // Apply the debit note to the PO's open payment tasks; any excess becomes a vendor receivable.
-    const openPayments = this.payments.filter(
-      (p) => p.po_id === entry.po_id && outstandingAmountOf(p) > 0
+    // Apply the debit note to the PO's open payment tasks, the delivery the goods came back from first; any excess
+    // becomes a credit the vendor owes (shown in Creditors, and taken off this PO's next delivery)
+    const returnedGrnIds = new Set(
+      entry.grn_id ? [entry.grn_id] : entry.challan_id ? this.grns.filter((g) => g.challan_id === entry.challan_id).map((g) => g.id) : []
     );
+    const fromReturnedDelivery = (p: PaymentRecord) => (p.grn_ids ?? []).some((id) => returnedGrnIds.has(id));
+    const openPayments = this.payments
+      .filter((p) => p.po_id === entry.po_id && outstandingAmountOf(p) > 0)
+      .sort((a, b) => Number(fromReturnedDelivery(b)) - Number(fromReturnedDelivery(a)));
     const { allocations, unapplied } = allocateCredit(
       openPayments.map((p) => outstandingAmountOf(p)),
       entry.debit_note_amount

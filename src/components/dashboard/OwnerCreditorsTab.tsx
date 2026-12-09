@@ -19,6 +19,9 @@ interface CreditorBalanceRow {
   billedAmount: number;
   paidAmount: number;
   balanceOS: number;
+  /** What the vendor owes back for goods returned after its bills were paid. */
+  credit: number;
+  creditNotes: string[];
   ageingDays: number;
   ageingCategory: '0-30' | '31-60' | '61+';
   invoices: Array<{
@@ -106,6 +109,8 @@ export function OwnerCreditorsTab({
       billedAmount: vendor.invoiced,
       paidAmount: vendor.settled,
       balanceOS: vendor.balance,
+      credit: vendor.credit,
+      creditNotes: vendor.creditNotes,
       ageingDays,
       ageingCategory: ageingBucket(ageingDays),
       invoices: vendor.bills.map((bill) => ({
@@ -375,6 +380,15 @@ export function OwnerCreditorsTab({
                               </td>
                               <td className="p-3.5 font-bold tabular-nums text-amber-600 dark:text-amber-400">
                                 {formatINR(row.balanceOS)}
+                                {row.credit > 0 && (
+                                  <div
+                                    className="text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+                                    data-testid="vendor-credit"
+                                    title={row.creditNotes.length ? `Debit notes ${row.creditNotes.join(', ')}` : undefined}
+                                  >
+                                    Vendor owes {formatINR(row.credit)}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-3.5">
                                 <span

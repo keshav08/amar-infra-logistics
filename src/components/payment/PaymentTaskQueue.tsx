@@ -230,7 +230,7 @@ export function PaymentTaskQueue({
   const creditors = creditorsVisibleTo(
     currentUser,
     allUsers,
-    { pos: allPOs, invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') },
+    { pos: allPOs, invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all'), returns: dbStore.getPurchaseReturns() },
     selectedSiteId
   );
   const totalOutstanding = creditors.total;
@@ -553,6 +553,11 @@ export function PaymentTaskQueue({
           <span className="text-xs text-slate-500 block mt-0.5" data-testid="creditors-total-note">
             {filtersActive ? `${formatINR(filteredOutstanding)} matches your filters` : 'All dates, all creditors'}
           </span>
+          {creditors.credit > 0 && (
+            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block mt-0.5" data-testid="vendor-credit-total">
+              Vendors owe back {formatINR(creditors.credit)} for goods returned after payment
+            </span>
+          )}
           <p className="sm:hidden mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold" data-testid="creditors-ageing-line">
             {totalOutstanding <= 0 ? (
               <span className="text-slate-500">Nothing owed</span>

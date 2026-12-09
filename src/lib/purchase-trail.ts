@@ -1,9 +1,9 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
-import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
+import { debitNoteAgainstBill, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
-import { sumMoney } from './amounts';
+import { subtractMoney, sumMoney } from './amounts';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -72,7 +72,11 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   return {
     ordered: sumMoney(pos.filter(isCommittedPO).map((po) => po.grand_total)),
     received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns))),
-    invoiced: sumMoney(data.invoices.filter((inv) => ids.has(inv.po_id)).map((inv) => inv.amount)),
+    // Net of goods sent back that came off the bills, as received is: invoiced less paid is what is still to pay
+    invoiced: subtractMoney(
+      sumMoney(data.invoices.filter((inv) => ids.has(inv.po_id)).map((inv) => inv.amount)),
+      sumMoney(payments.filter((p) => p.bill_amount > 0).map(debitNoteAgainstBill))
+    ),
     paid: sumMoney(payments.map(paidAmountOf)),
     outstanding: sumMoney(payments.map(outstandingAmountOf)),
   };

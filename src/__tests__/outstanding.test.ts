@@ -29,6 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { creditorsForOwner } from '@/lib/creditors-view';
 import { invoiceSettlement, outstandingAmountOf, poBalancePayable } from '@/lib/finance';
+import { buildPurchaseRows } from '@/lib/purchase-trail';
 import { lineAmount, sumMoney } from '@/lib/amounts';
 import type { PurchaseOrder } from '@/types';
 import { createTwoLinePO, dispatch, dispatchLines, line, raisePOWith, receiveAll, receiveLines } from './helpers/lifecycle-fixtures';
@@ -90,7 +91,22 @@ function sendBack(po: PurchaseOrder, itemName: string, qty: number, unit: string
 
 const rowsOf = (po: PurchaseOrder) => dbStore.getPayments().filter((p) => p.po_id === po.id);
 const ledger = () =>
-  creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments() });
+  creditorsForOwner({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments(), returns: dbStore.getPurchaseReturns() });
+/** The purchase trail's money figures for the PO's purchase. */
+const trailOf = (po: PurchaseOrder) =>
+  buildPurchaseRows({
+    requirements: dbStore.getRequirements(),
+    pos: dbStore.getPOs(),
+    challans: dbStore.getChallans(),
+    grns: dbStore.getGRNs(),
+    invoices: dbStore.getInvoices(),
+    payments: dbStore.getPayments(),
+    returns: dbStore.getPurchaseReturns(),
+  }).find((r) => r.pos.some((p) => p.id === po.id))!;
+const invoiceStatus = (number: string) => {
+  const inv = dbStore.getInvoices().find((i) => i.invoice_number === number)!;
+  return invoiceSettlement(inv, dbStore.getPayments());
+};
 /** Every screen's figure for what is owed on the PO. */
 const owedEverywhere = (po: PurchaseOrder) => ({
   paymentsRows: sumMoney(rowsOf(po).filter((p) => p.bill_amount > 0).map(outstandingAmountOf)),
@@ -201,5 +217,87 @@ describe('an advance, goods sent back before the bill, and a bill that leaves th
     expect(row.debit_note_in_bill).toBe(70800);
     expect(row.amount_to_pay).toBe(519200);
     expect(ledger().balanceOfPO(po.id)).toBe(519200);
+  });
+});
+
+/**
+ * Item 41: "When I return goods the effect must reach the payment side. It must show on the PO and at the invoice.
+ * Whatever is returned must be minus." Payments, Creditors, the PO, the invoice and the purchase trail must agree.
+ * 4 CUM of Gitti at ₹1,030.51 + 18% GST is ₹4,864.01; 0.8 CUM goes back, a debit note of ₹973.
+ */
+describe('goods returned', () => {
+  const raise = () => raisePOWith([line('agg', 'Gitti 20mm', 'CUM', 4, 1030.51, 18)]);
+
+  it('before the invoice: the vendor bills what was kept, and every screen owes that', () => {
+    const po = raise();
+    const challan = dispatchLines(po, [{ lineId: 'agg', qty: 4 }]);
+    receiveLines(challan);
+    sendBack(po, 'Gitti 20mm', 0.8, 'CUM', 973, { challan_id: challan.id });
+    expect(rowsOf(po)[0].amount_to_pay).toBe(3891.01);
+
+    invoice(po, 'GT/KEPT', 3891.01);
+    expect(owedEverywhere(po)).toEqual({ paymentsRows: 3891.01, creditors: 3891.01, poCard: 3891.01 });
+    expect(invoiceStatus('GT/KEPT')).toMatchObject({ balance: 3891.01, status: 'Payment Ready' });
+    expect(trailOf(po)).toMatchObject({ invoiced: 3891.01, paid: 0, outstanding: 3891.01 });
+  });
+
+  it('before the invoice, with a bill that still includes the returned goods: the debit note comes off it', () => {
+    const po = raise();
+    receiveLines(dispatchLines(po, [{ lineId: 'agg', qty: 4 }]));
+    sendBack(po, 'Gitti 20mm', 0.8, 'CUM', 973);
+    invoice(po, 'GT/ALL', 4864.01);
+    expect(owedEverywhere(po)).toEqual({ paymentsRows: 3891.01, creditors: 3891.01, poCard: 3891.01 });
+    expect(trailOf(po)).toMatchObject({ invoiced: 3891.01, outstanding: 3891.01 });
+  });
+
+  it('after the invoice, before payment: it comes off that bill, which is still to pay, not part paid', () => {
+    const po = raise();
+    receiveLines(dispatchLines(po, [{ lineId: 'agg', qty: 4 }]));
+    invoice(po, 'GT/4700', 4700.5);
+    sendBack(po, 'Gitti 20mm', 0.8, 'CUM', 973);
+
+    expect(owedEverywhere(po)).toEqual({ paymentsRows: 3727.5, creditors: 3727.5, poCard: 3727.5 });
+    expect(invoiceStatus('GT/4700')).toMatchObject({ settled: 973, balance: 3727.5, status: 'Payment Ready' });
+    expect(trailOf(po)).toMatchObject({ invoiced: 3727.5, paid: 0, outstanding: 3727.5 });
+    expect(ledger().credit).toBe(0);
+  });
+
+  it('after the invoice: the credit comes off the bill of the delivery the goods came back from', () => {
+    const po = raise();
+    const first = receiveLines(dispatchLines(po, [{ lineId: 'agg', qty: 2 }])).grns[0];
+    const second = dispatchLines(po, [{ lineId: 'agg', qty: 2 }]);
+    receiveLines(second);
+    const firstRow = rowsOf(po).find((p) => p.grn_ids.includes(first.id))!;
+    invoice(po, 'GT/A', 2432, [first.id]);
+    invoice(po, 'GT/B', 2432.01);
+    sendBack(po, 'Gitti 20mm', 0.8, 'CUM', 973, { challan_id: second.id });
+
+    const rows = rowsOf(po);
+    expect(rows.find((p) => p.id === firstRow.id)).toMatchObject({ bill_number: 'GT/A', amount_to_pay: 2432 });
+    expect(rows.find((p) => p.id !== firstRow.id)).toMatchObject({ bill_number: 'GT/B', amount_to_pay: 1459.01, debit_note_adjusted: 973 });
+  });
+
+  it('after payment: the vendor owes it back, shown against the vendor in Creditors, until the next delivery takes it off', () => {
+    const po = raisePOWith([line('agg', 'Gitti 20mm', 'CUM', 8, 1030.51, 18)]);
+    receiveLines(dispatchLines(po, [{ lineId: 'agg', qty: 4 }]));
+    invoice(po, 'GT/PAID', 4864.01);
+    const [row] = rowsOf(po);
+    dbStore.approvePayment(row.id, 'Karan', 'director');
+    dbStore.markPaymentPaid(row.id, 4864.01, 'NEFT/RTGS', 'UTR-P1', '', false, 'Alok Khandelwal');
+    const ret = sendBack(po, 'Gitti 20mm', 0.8, 'CUM', 973);
+
+    expect(ret).toMatchObject({ credit_applied: 0, credit_unapplied: 973 });
+    expect(rowsOf(po)[0]).toMatchObject({ status: 'Paid', amount_paid: 4864.01 });
+    const vendor = ledger().vendors.find((v) => v.bills.some((b) => b.poId === po.id))!;
+    expect(vendor).toMatchObject({ credit: 973, creditNotes: [ret.debit_note_number] });
+    expect(ledger().credit).toBe(973);
+    expect(ledger().balanceOfPO(po.id)).toBe(0);
+
+    // The PO's next delivery is billed net of it, and the vendor no longer owes it
+    receiveLines(dispatchLines(po, [{ lineId: 'agg', qty: 4 }]));
+    const next = rowsOf(po).find((p) => p.status !== 'Paid')!;
+    // The second 4 CUM is ₹4,864.00: the two lots add up to the PO's ₹9,728.01 exactly
+    expect(next).toMatchObject({ amount_to_pay: 3891, debit_note_adjusted: 973 });
+    expect(ledger().credit).toBe(0);
   });
 });

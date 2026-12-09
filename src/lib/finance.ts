@@ -257,6 +257,10 @@ type CreditorInvoice = Pick<Invoice, 'po_id' | 'invoice_number' | 'amount'> &
   Partial<Pick<Invoice, 'date' | 'created_at' | 'vendor_id' | 'vendor_name' | 'po_number' | 'site_name'>>;
 
 /** A payment task as the creditors ledger needs it: what it settled, and any bill it carries. */
+/** A return as the creditors ledger needs it. */
+type CreditorReturn = Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'> &
+  Partial<Pick<PurchaseReturn, 'vendor_id' | 'vendor_name' | 'debit_note_number'>>;
+
 type LedgerPayment = PaymentAmounts &
   Pick<PaymentRecord, 'po_id' | 'vendor_name'> &
   Partial<
@@ -299,10 +303,19 @@ export interface CreditorVendor {
   settled: number;
   balance: number;
   bills: CreditorBill[];
+  /**
+   * What the vendor owes back: debit notes for goods returned after their bills were paid, which no bill has taken
+   * off yet. Shown against the vendor, not taken off what is owed (it comes off the PO's next delivery).
+   */
+  credit: number;
+  /** The debit notes that credit comes from. */
+  creditNotes: string[];
 }
 
 export interface CreditorsLedger {
   total: number;
+  /** What vendors owe back in all (see CreditorVendor.credit). */
+  credit: number;
   buckets: Record<AgeingBucket, number>;
   oldestDays: number;
   bills: CreditorBill[];
@@ -328,11 +341,14 @@ export function creditorsLedger({
   pos,
   invoices,
   payments,
+  returns = [],
   now = new Date(),
 }: {
   pos: CreditorPO[];
   invoices: CreditorInvoice[];
   payments: LedgerPayment[];
+  /** Goods sent back: credit no bill could take off is what the vendor owes back. */
+  returns?: CreditorReturn[];
   now?: Date;
 }): CreditorsLedger {
   const poById = new Map(pos.map((po) => [po.id, po]));
@@ -394,22 +410,39 @@ export function creditorsLedger({
   }
 
   const vendorMap = new Map<string, CreditorVendor>();
+  const vendorRow = (vendorKey: string, vendorName: string) => {
+    const row = vendorMap.get(vendorKey) ?? { vendorKey, vendorName, invoiced: 0, settled: 0, balance: 0, bills: [], credit: 0, creditNotes: [] };
+    vendorMap.set(vendorKey, row);
+    return row;
+  };
   for (const bill of bills) {
-    const row = vendorMap.get(bill.vendorKey) ?? { vendorKey: bill.vendorKey, vendorName: bill.vendorName, invoiced: 0, settled: 0, balance: 0, bills: [] };
-    row.invoiced += bill.amount;
-    row.settled += bill.amount - bill.balance;
-    row.balance += bill.balance;
+    const row = vendorRow(bill.vendorKey, bill.vendorName);
+    row.invoiced = sumMoney([row.invoiced, bill.amount]);
+    row.settled = sumMoney([row.settled, subtractMoney(bill.amount, bill.balance)]);
+    row.balance = sumMoney([row.balance, bill.balance]);
     row.bills.push(bill);
-    vendorMap.set(bill.vendorKey, row);
+  }
+  // Goods returned after the bills were paid: the vendor owes that back until a later delivery takes it off
+  for (const poId of new Set(returns.map((r) => r.po_id))) {
+    const returnsOfPO = returns.filter((r) => r.po_id === poId);
+    const credit = availableReturnCredit(returnsOfPO, payments.filter((p) => p.po_id === poId));
+    if (credit <= 0) continue;
+    const po = poById.get(poId);
+    const vendorName = returnsOfPO[0].vendor_name || po?.vendor_name || 'Vendor';
+    const row = vendorRow(vendorKeyOf(returnsOfPO[0].vendor_id || po?.vendor_id, vendorName), vendorName);
+    row.credit = sumMoney([row.credit, credit]);
+    row.creditNotes.push(...returnsOfPO.map((r) => r.debit_note_number).filter((n): n is string => Boolean(n)));
   }
 
   const aged = bills.map((b) => ({ date: b.date, balance: b.balance }));
+  const vendors = [...vendorMap.values()];
   return {
-    total: bills.reduce((sum, b) => sum + b.balance, 0),
+    total: sumMoney(bills.map((b) => b.balance)),
+    credit: sumMoney(vendors.map((v) => v.credit)),
     buckets: bucketOutstanding(aged, now),
     oldestDays: oldestOpenAgeingDays(aged, now),
     bills,
-    vendors: [...vendorMap.values()].sort((a, b) => b.balance - a.balance),
+    vendors: vendors.sort((a, b) => b.balance - a.balance),
     balanceOfPO: (poId) => poBalances.get(poId) ?? 0,
   };
 }
@@ -936,20 +969,13 @@ export function invoiceSettlement(
   > &
     Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'debit_note_in_bill'>>)[]
 ): { settled: number; balance: number; status: 'Payment Ready' | 'Partially Paid' | 'Paid' } {
-  const settled = payments
-    .filter((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number)
-    .reduce(
-      (sum, p) =>
-        sum +
-        (p.amount_paid || 0) +
-        (p.tds_amount || 0) +
-        (p.retention_amount || 0) +
-        (p.advance_adjusted || 0) +
-        debitNoteAgainstBill(p),
-      0
-    );
-  const balance = Math.max(0, invoice.amount - settled);
-  const status = settled <= 0 ? 'Payment Ready' : balance <= 0 ? 'Paid' : 'Partially Paid';
+  const ofBill = payments.filter((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number);
+  // Money that has gone to the vendor (or been held from them), as against goods sent back
+  const moneyPaid = sumMoney(ofBill.flatMap((p) => [p.amount_paid, p.tds_amount, p.retention_amount, p.advance_adjusted]));
+  const settled = sumMoney([moneyPaid, ...ofBill.map(debitNoteAgainstBill)]);
+  const balance = Math.max(0, subtractMoney(invoice.amount, settled));
+  // A bill with only a return taken off is still to pay, not part paid
+  const status = balance <= 0 && settled > 0 ? 'Paid' : moneyPaid > 0 ? 'Partially Paid' : 'Payment Ready';
   return { settled, balance, status };
 }
 
