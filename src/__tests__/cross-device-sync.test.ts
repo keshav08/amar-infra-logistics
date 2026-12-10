@@ -245,10 +245,10 @@ describe('devices syncing through the API', () => {
     const req = await on(phone, (s) => raiseSlipRequirement(s));
     expect(req.id).toMatch(/^REQ-2026-058-[A-Z0-9]{2}$/);
 
-    // The purchase team holds every record, so the server does not send them the numbers
+    // Every role gets them (Changes.pdf 3.1): a deleted record leaves every device, but its number is not used again
     const owner = await openApp('user-karan');
     const res = await server.route.GET(new Request('https://amarinfra.co.in/api/neon/sync', { headers: { cookie: owner.cookie } }));
-    expect((await res.json()).numbering).toBeUndefined();
+    expect((await res.json()).numbering).toMatchObject({ 'REQ-2026-': 58 });
   });
 
   it('an invoice logged offline folds its deliveries into one row, and the server and other devices end up with one', async () => {

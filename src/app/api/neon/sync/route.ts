@@ -9,9 +9,12 @@ import {
   filterForRead,
   recordSites,
   storable,
+  type DeleteContext,
   type ReadRow,
   type WriteItem,
 } from '@/lib/server/access-policy';
+import { DELETABLE_COLLECTION, entryCreatorId, type DeletableKind } from '@/lib/entry-delete';
+import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
@@ -96,17 +99,14 @@ export async function GET(request: Request) {
 
     const collections = withFileRouteLinks(filterForRead(user, rows as ReadRow[], visibleEntityIds));
 
-    // A Site Engineer's phone sees only its own sites' records; the highest numbers used anywhere keep the numbers it
-    // gives new records (a receipt's payment, say) from repeating ones already used at other sites
-    let numbering: Record<string, number> | undefined;
-    if (user.role === 'site_engineer') {
-      const numbered = (await sql`
-        SELECT collection, record_id, payload->>'po_number' AS po_number
-        FROM public.siteprocure_entities
-        WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
-      `) as Array<{ record_id: string; po_number?: string | null }>;
-      numbering = highestRecordNumbers(numbered.flatMap((r) => [r.record_id, r.po_number]));
-    }
+    // The highest numbers used anywhere, deleted records included: a Site Engineer's phone holds only its own sites'
+    // records, and a deleted record leaves every device, but no number is used twice (a receipt's payment, say)
+    const numbered = (await sql`
+      SELECT collection, record_id, payload->>'po_number' AS po_number
+      FROM public.siteprocure_entities
+      WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
+    `) as Array<{ record_id: string; po_number?: string | null }>;
+    const numbering = highestRecordNumbers(numbered.flatMap((r) => [r.record_id, r.po_number]));
     const latestUpdatedAt = rows.reduce((latest, r) => {
       const iso = new Date(r.updated_at).toISOString();
       return iso > latest ? iso : latest;
@@ -117,7 +117,7 @@ export async function GET(request: Request) {
       count: Object.values(collections).reduce((n, list) => n + list.length, 0),
       collections,
       latestUpdatedAt,
-      ...(numbering ? { numbering } : {}),
+      numbering,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
@@ -175,6 +175,28 @@ async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: 
 }
 
 /**
+ * For a write that deletes records (Changes.pdf 3.1): whether the Director's switch is on, and who made each entry a
+ * delete started from, read from the stored records, not from what the device sent.
+ */
+async function deleteContext(sql: Awaited<ReturnType<typeof db>>, items: WriteItem[]): Promise<DeleteContext> {
+  const rootCreators = new Map<string, string>();
+  if (!items.some((i) => i.record.deleted_at)) return { deletingOn: false, rootCreators };
+  const settings = (await storedRecords(sql, C.SETTINGS, [APP_SETTINGS_ID])).get(APP_SETTINGS_ID);
+  const roots = new Map<string, { kind: DeletableKind; id: string }>();
+  for (const { record } of items) {
+    const root = record.delete_root as { kind?: unknown; id?: unknown } | undefined;
+    if (root && typeof root.kind === 'string' && root.kind in DELETABLE_COLLECTION && typeof root.id === 'string') {
+      roots.set(`${root.kind}|${root.id}`, { kind: root.kind as DeletableKind, id: root.id });
+    }
+  }
+  for (const [key, { kind, id }] of roots) {
+    const stored = (await storedRecords(sql, DELETABLE_COLLECTION[kind], [id])).get(id);
+    rootCreators.set(key, stored ? entryCreatorId(kind, stored) : '');
+  }
+  return { deletingOn: Boolean(settings?.allow_deleting_entries), rootCreators };
+}
+
+/**
  * Saves the records this user may write and reports the rest:
  *  rejected: never accepted for this user (the device stops sending them);
  *  retry:    waiting on another record (a receipt's payment before its GRN arrives).
@@ -208,6 +230,7 @@ export async function POST(request: Request) {
       stored.forEach((payload, id) => existing.set(`${collection}|${id}`, payload));
     }
 
+    const deleting = await deleteContext(sql, items);
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -215,7 +238,7 @@ export async function POST(request: Request) {
 
     for (const item of items) {
       const id = String(item.record.id);
-      const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`));
+      const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`), deleting);
       if (!decision.ok) {
         rejected.push({ collection: item.collection, id, reason: decision.reason });
         continue;
