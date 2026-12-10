@@ -72,6 +72,7 @@ import {
 import confetti from 'canvas-confetti';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { TD_PERSON_ID, isTransportSite } from '@/lib/transport-dept';
 
 interface RequirementFormProps {
   onSuccess?: () => void;
@@ -172,7 +173,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
   // The purchase person the requirement goes to (Changes.pdf 1.1): the site names a person, not a material. The
   // material is picked on the PO.
   const persons = dbStore.getPurchasePersons();
-  const [purchasePersonId, setPurchasePersonId] = useState<string>('');
+  const [pickedPersonId, setPurchasePersonId] = useState<string>('');
+  // T.D's own requirement, at Transport Dept (case 4), always goes to the Transport Department
+  const forTransportDept = isTransportSite(siteId, sites);
+  const purchasePersonId = forTransportDept ? TD_PERSON_ID : pickedPersonId;
   const purchasePerson = persons.find((p) => p.id === purchasePersonId);
 
   // Multi-Category & Multi-Item Requisition State:
@@ -778,6 +782,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       <select
         id="requirement-purchase-person"
         value={purchasePersonId}
+        disabled={forTransportDept}
+        title={forTransportDept ? 'A requirement at Transport Dept goes to the Transport Department' : undefined}
         onChange={(e) => {
           setPurchasePersonId(e.target.value);
           setErrorMsg('');

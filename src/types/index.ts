@@ -19,6 +19,18 @@ export interface UserProfile {
   reports_to_head_id?: string; // Purchase Head ID this Purchase Associate works under
   reports_to_head_name?: string; // Purchase Head display name
   avatar?: string;
+  /**
+   * The Transport Department (client's note "Transport department.pdf", decision B). The Director sets these on the
+   * Users screen; nothing names a person in the code. With nobody set, the Director does every step.
+   *  transport_department: the account belongs to T.D, and sees and orders the requirements sent to T.D.
+   *  may_issue_from_stock: a T.D account that may issue from Head Office stock (off by default).
+   *  approves_td_requirements: approves T.D's own requirements (at Transport Dept), in place of the Director.
+   *  may_enter_opening_stock: may enter the opening stock at Head Office, as the Director does.
+   */
+  transport_department?: boolean;
+  may_issue_from_stock?: boolean;
+  approves_td_requirements?: boolean;
+  may_enter_opening_stock?: boolean;
   updated_at?: string;
   deleted_at?: string; // Set when the Director deletes the account
 }
@@ -83,6 +95,19 @@ export interface SiteRequirement {
    */
   confirmed_with_director_id?: string;
   confirmed_with_director_name?: string;
+  /**
+   * T.D's own requirement (raised at Transport Dept, case 4) is approved by the account the Director named, with no
+   * Director step: who approved it. Unset on every other requirement.
+   */
+  td_approver_id?: string;
+  td_approver_name?: string;
+  /**
+   * A requirement T.D serves from stock, by PO or both (cases 1–3) is done when everything asked for has been sent or
+   * ordered, or when someone marks it complete: who, when and why. Unset while it is open.
+   */
+  served_complete_at?: string;
+  served_complete_by?: string;
+  served_complete_note?: string;
   /**
    * The purchase person the site sent it to (Changes.pdf 1.1): a Purchase Head account, picked on the form instead of
    * a material. It decides who sees the requirement, who is told, whose badge rises and whose parties show on the PO.
@@ -189,6 +214,8 @@ export interface PurchaseOrder {
   approved_at?: string;
   /** The Director who approved its requirement, printed on the PO above the signatory line (Changes.pdf 2.0). */
   approving_director_name?: string;
+  /** For T.D's own requirement (case 4): the T.D approver who approved it, printed in place of the Director. */
+  td_approver_name?: string;
   created_by_name: string;
   created_by_id: string;
   created_at: string;
@@ -274,6 +301,11 @@ export interface GoodsReceiptNote {
   lot_number: number;
   /** Challan this receipt was recorded against; unset for GRNs raised without a challan. */
   challan_id?: string;
+  /**
+   * T.D case 2: the part of a PO challan that came from the vendor but was not sent on to the site, received into
+   * Head Office stock when the challan was saved. The vendor is paid for it like any receipt.
+   */
+  kept_from_challan_id?: string;
   /**
    * The PO line received. A PO can list the same material on two lines (two rates, two sizes), so the item name
    * alone does not say which; unset on older receipts, which are matched by name.
@@ -559,6 +591,11 @@ export interface ChallanLine {
   qty_received_site?: number;
   outstanding_qty: number;
   stock_qty: number;
+  /** On a challan issued from Head Office stock (case 1): the item's unit, and its rate when charged to the site. */
+  unit?: string;
+  rate?: number;
+  /** Where the suggested rate came from ("PO-0063, 8 Dec"), or "typed" when none was found or it was changed. */
+  rate_source?: string;
 }
 
 /** A challan is Dispatched until the Site Engineer receives it; legacy challans without a status count as Received. */
@@ -591,6 +628,14 @@ export interface Challan {
   attachments: GRNAttachments;
   attachment_timestamps?: AttachmentTimestamps;
   remarks?: string;
+  /**
+   * Issued from Head Office stock against a requirement (T.D case 1): no PO, no invoice, nothing in Payments or
+   * Creditors. charge_to_site says whether its value goes to the site's spend, at each line's rate.
+   */
+  stock_issue?: boolean;
+  charge_to_site?: boolean;
+  /** "Transport Department": who issued it from stock. */
+  issued_by_department?: string;
   created_by_id: string;
   created_by_name: string;
   created_at: string;

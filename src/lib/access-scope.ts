@@ -9,6 +9,7 @@ import {
 } from '@/types';
 import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
 import { isForPurchasePerson } from './purchase-person';
+import { isTDOwnRequirement } from './transport-dept';
 
 export const CORE_MATERIAL_CATEGORIES = [
   'Steel',
@@ -138,6 +139,8 @@ export function isRequirementVisibleToUser(
 ): boolean {
   if (user.role === 'director') return true;
   if (!isSiteVisibleToUser(req.site_id, user)) return false;
+  // T.D's own requirements go to whoever the Director named to approve them, whatever their materials
+  if (user.approves_td_requirements && isTDOwnRequirement(req, [{ id: req.site_id, code: '', name: req.site_name }])) return true;
   const forPerson = isForPurchasePerson(req, user);
   if (forPerson !== undefined) return forPerson;
 

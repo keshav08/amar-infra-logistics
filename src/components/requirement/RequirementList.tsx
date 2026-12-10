@@ -34,6 +34,8 @@ import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
 import { posOfRequirement } from '@/lib/requirement-pos';
+import { isTDOwnRequirement } from '@/lib/transport-dept';
+import { TransportRequirementPanel } from './TransportRequirementPanel';
 
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -136,6 +138,7 @@ export function RequirementList({
 
   // Re-read requirements from dbStore (segregated by user's site & material ownership)
   const allUsers = dbStore.getUsers();
+  const sites = dbStore.getSites();
   const stagePOs = dbStore.getPOs();
   const lifecycleRecords = getLifecycleRecords();
   const allRequirements = dbStore
@@ -184,7 +187,8 @@ export function RequirementList({
             <button onClick={() => onOpenAudit('requirement', req.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95 min-h-[36px]">
               <History className="w-3.5 h-3.5" /><span>Audit Log</span>
             </button>
-            {req.status === 'Submitted' && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && (
+            {/* T.D's own requirement is approved in its T.D panel, by T.D's approver, with no Director question */}
+            {req.status === 'Submitted' && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && !isTDOwnRequirement(req, sites) && (
               <>
                 {approvingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
@@ -315,6 +319,7 @@ export function RequirementList({
                 <ZoomIn className="w-3.5 h-3.5 text-amber-500" /><span>Photo</span>
               </button>
             )}
+            <TransportRequirementPanel req={req} />
             <DeleteEntryButton kind="requirement" record={req as unknown as { id: string } & Record<string, unknown>} />
           </div>
         </div>

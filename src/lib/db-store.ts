@@ -96,6 +96,17 @@ import { HEAD_OFFICE_SITE_ID, OPENING_STOCK_CATEGORY, headOfficeSiteIds, headOff
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
+import {
+  TD_PERSON,
+  TD_PERSON_NAME,
+  isTDOwnRequirement,
+  mayApproveTDRequirement,
+  takesTDSettings,
+  tdApproverText,
+  tdApprovers,
+  transportAccounts,
+  type TDFlags,
+} from './transport-dept';
 import { headsToSave, itemHeadsOf } from './item-heads';
 import { itemNameSuggestions, unitsFrom } from './po-units';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
@@ -1002,10 +1013,13 @@ class DatabaseStore {
     return req.purchase_person_name || this.getResponsiblePurchaseHead(req.item_category);
   }
 
-  /** The people a requirement can be sent to: the active Purchase Head accounts, A to Z (Changes.pdf 1.1). */
+  /**
+   * The people a requirement can be sent to: the active Purchase Head accounts, A to Z (Changes.pdf 1.1), then the
+   * Transport Department, which every T.D account sees (and the Director, while no account is in T.D).
+   */
   public getPurchasePersons(): UserProfile[] {
     this.init();
-    return purchasePersons(this.users);
+    return [...purchasePersons(this.users), TD_PERSON];
   }
 
   /**
@@ -1034,11 +1048,45 @@ class DatabaseStore {
     return ids.filter((id) => id !== actorId);
   }
 
+  /**
+   * A notice for the Transport Department: its accounts, leaving out whoever acted, or the Director while nobody is
+   * in T.D (decision B: with nobody set up, the Director does every step).
+   */
+  private notifyTD(note: { type: NotificationType; title: string; message: string; data: unknown }, actorId?: string): void {
+    const accounts = transportAccounts(this.users);
+    if (accounts.length === 0) {
+      this.broadcastNotification({ ...note, targetRoles: ['director'] });
+      return;
+    }
+    const ids = accounts.map((u) => u.id).filter((id) => id !== actorId);
+    if (ids.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: ids });
+  }
+
+  /** T.D's own requirement (case 4) waits for whoever the Director named to approve it, else the Director. */
+  private notifyTDApprovers(req: SiteRequirement): void {
+    const note = {
+      type: 'NEW_REQUIREMENT' as const,
+      title: `Approve T.D requirement: ${requirementSubject(req)}`,
+      message: `${req.requested_by_name} raised a requirement at ${req.site_name} for the Transport Department to buy. It needs your approval.`,
+      data: req,
+    };
+    const approvers = tdApprovers(this.users).filter((u) => u.id !== req.requested_by_id);
+    if (approvers.length > 0) {
+      this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: approvers.map((u) => u.id) });
+    } else {
+      this.broadcastNotification({ ...note, targetRoles: ['director'] });
+    }
+  }
+
   /** Notifies the Purchase Head for a material and the associates working under them. */
   private notifyPurchaseTeam(
     note: { type: NotificationType; title: string; message: string; data: unknown },
     headName: string | undefined
   ): void {
+    if (headName === TD_PERSON_NAME) {
+      this.notifyTD(note);
+      return;
+    }
     this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
     this.broadcastNotification({ ...note, targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) });
   }
@@ -1365,6 +1413,8 @@ class DatabaseStore {
     const newReq: SiteRequirement = {
       id,
       ...reqData,
+      // T.D's own requirement (case 4) is the Transport Department's to buy, whoever the form named
+      ...(isTDOwnRequirement(reqData, this.sites) ? { purchase_person_id: TD_PERSON.id, purchase_person_name: TD_PERSON.name } : {}),
       requirement_date: requirementDate,
       status: resolvedStatus,
       reviewed_by:
@@ -1391,7 +1441,20 @@ class DatabaseStore {
     });
 
     // Route requirement notification exclusively to the respective Purchase Head (no other Purchase Head or Admin)
-    if (newReq.status !== 'Draft') {
+    if (newReq.status !== 'Draft' && isTDOwnRequirement(newReq, this.sites)) {
+      // T.D's own requirement (case 4) goes to whoever the Director named to approve it, else the Director
+      this.notifyTDApprovers(newReq);
+    } else if (newReq.status !== 'Draft' && this.purchaseHeadForRequirement(newReq) === TD_PERSON_NAME) {
+      this.notifyTD(
+        {
+          type: 'NEW_REQUIREMENT',
+          title: `New Requirement: ${requirementSubject(newReq)}`,
+          message: `${newReq.requested_by_name} raised a request at ${newReq.site_name} for the Transport Department.`,
+          data: newReq,
+        },
+        newReq.requested_by_id
+      );
+    } else if (newReq.status !== 'Draft') {
       const respectiveHead = this.purchaseHeadForRequirement(newReq);
       this.broadcastNotification({
         type: 'NEW_REQUIREMENT',
@@ -1436,17 +1499,25 @@ class DatabaseStore {
     comment?: string,
     actorName: string = 'Yogesh Sir',
     actorRole: UserRole = 'purchase_head',
-    confirmedWithDirector?: { id?: string; name: string }
+    confirmedWithDirector?: { id?: string; name: string },
+    actorId?: string
   ): SiteRequirement | undefined {
     this.init();
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
 
-    if (
-      (newStatus === 'Approved' || newStatus === 'Rejected') &&
-      actorRole !== 'purchase_head' &&
-      actorRole !== 'director'
-    ) {
+    // T.D's own requirement (case 4, decision D): approved by the account the Director named, else the Director.
+    // Their approval is final: no Director step, no "which Director" question.
+    const tdOwn = isTDOwnRequirement(req, this.sites);
+    const actorAccount =
+      (actorId ? this.users.find((u) => u.id === actorId) : undefined) ??
+      this.users.find((u) => u.role === actorRole && normaliseName(u.name) === normaliseName(actorName));
+    const deciding = newStatus === 'Approved' || newStatus === 'Rejected';
+    if (deciding && tdOwn) {
+      if (!mayApproveTDRequirement(actorAccount ?? { id: actorId ?? '', role: actorRole }, this.users)) {
+        throw new Error(`Transport Dept requirements are approved by ${tdApproverText(this.users)}.`);
+      }
+    } else if (deciding && actorRole !== 'purchase_head' && actorRole !== 'director') {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
@@ -1455,7 +1526,7 @@ class DatabaseStore {
     }
 
     // A Purchase Head acts only on requirements for the materials they are responsible for.
-    if (actorRole === 'purchase_head') {
+    if (actorRole === 'purchase_head' && !(tdOwn && deciding)) {
       const actorUser = this.users.find(
         (u) => u.role === 'purchase_head' && normaliseName(u.name) === normaliseName(actorName)
       );
@@ -1467,7 +1538,7 @@ class DatabaseStore {
     // An approval names the Director who approved it (Changes.pdf 2.0): a Director account, or a name on the
     // Settings list. A Purchase Head must pick one; a Director who picks none is taken to be the one approving.
     let consultedDirector: { id?: string; name: string } | undefined;
-    if (newStatus === 'Approved' && (actorRole === 'purchase_head' || actorRole === 'director')) {
+    if (newStatus === 'Approved' && !tdOwn && (actorRole === 'purchase_head' || actorRole === 'director')) {
       if (confirmedWithDirector) {
         const wanted = confirmedWithDirector.name.trim().toLowerCase();
         const picked = directorChoices(this.users, this.getAppSettings()).find((d) =>
@@ -1492,8 +1563,17 @@ class DatabaseStore {
       req.confirmed_with_director_id = consultedDirector.id;
       req.confirmed_with_director_name = consultedDirector.name;
     }
-    // The audit log names the Director, whatever the note says
-    const directorNote = consultedDirector && !(comment ?? '').includes(consultedDirector.name) ? ` (Director: ${consultedDirector.name})` : '';
+    if (tdOwn && newStatus === 'Approved') {
+      req.td_approver_id = actorAccount?.id;
+      req.td_approver_name = actorAccount?.name ?? actorName;
+    }
+    // The audit log names the Director, whatever the note says (or T.D's approver, for T.D's own requirement)
+    const directorNote =
+      consultedDirector && !(comment ?? '').includes(consultedDirector.name)
+        ? ` (Director: ${consultedDirector.name})`
+        : tdOwn && newStatus === 'Approved'
+          ? ` (T.D approver: ${req.td_approver_name})`
+          : '';
     req.updated_at = new Date().toISOString();
 
     this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
@@ -1504,13 +1584,33 @@ class DatabaseStore {
       action: 'STATUS_CHANGED',
       from_status: oldStatus,
       to_status: newStatus,
-      actor_id: 'actor',
+      actor_id: actorAccount?.id ?? 'actor',
       actor_name: actorName,
       actor_role: actorRole,
       comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote,
     });
 
-    if (newStatus === 'Approved') {
+    if (newStatus === 'Approved' && this.purchaseHeadForRequirement(req) === TD_PERSON_NAME) {
+      // Sent to the Transport Department: T.D raises the PO or issues from stock
+      this.notifyTD(
+        {
+          type: 'REQUIREMENT_APPROVED',
+          title: `Requirement Approved: ${req.id}`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. Issue it from stock or raise the PO.`,
+          data: req,
+        },
+        actorAccount?.id
+      );
+      if (!tdOwn || req.requested_by_id !== actorAccount?.id) {
+        this.broadcastNotification({
+          type: 'REQUIREMENT_APPROVED',
+          title: `Your requirement ${req.id} was approved`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}.`,
+          data: req,
+          targetUserIds: [req.requested_by_id],
+        });
+      }
+    } else if (newStatus === 'Approved') {
       // Tell the material's Purchase Head (unless they approved it themselves), the Purchase Associates who work
       // under them (or all of them if none are assigned), and the requesting Site Engineer.
       const responsibleHead = this.purchaseHeadForRequirement(req);
@@ -3766,6 +3866,62 @@ class DatabaseStore {
     });
     this.notify();
     return user;
+  }
+
+  /**
+   * The Director's Transport Department settings (decision B), for every account at once: who is in T.D, which T.D
+   * accounts may issue from Head Office stock (off by default, and only for T.D), who approves T.D's own
+   * requirements, and who may enter opening stock. Each change is in the audit log; old records keep their names.
+   */
+  public setTransportSettings(
+    changes: Array<{ userId: string } & TDFlags>,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): UserProfile[] {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director sets who is in the Transport Department.');
+    const now = new Date().toISOString();
+    const changed: UserProfile[] = [];
+    const describe = (f: TDFlags) =>
+      [
+        f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : '',
+        f.approves_td_requirements ? "approves T.D's requirements" : '',
+        f.may_enter_opening_stock ? 'enters opening stock' : '',
+      ].filter(Boolean).join(', ') || 'none';
+    for (const change of changes) {
+      const user = this.users.find((u) => u.id === change.userId);
+      if (!user || !takesTDSettings(user)) continue;
+      const inTD = Boolean(change.transport_department);
+      const next: TDFlags = {
+        transport_department: inTD,
+        // Issuing is offered only on T.D accounts
+        may_issue_from_stock: inTD && Boolean(change.may_issue_from_stock),
+        approves_td_requirements: Boolean(change.approves_td_requirements),
+        may_enter_opening_stock: Boolean(change.may_enter_opening_stock),
+      };
+      const before: TDFlags = {
+        transport_department: Boolean(user.transport_department),
+        may_issue_from_stock: Boolean(user.may_issue_from_stock),
+        approves_td_requirements: Boolean(user.approves_td_requirements),
+        may_enter_opening_stock: Boolean(user.may_enter_opening_stock),
+      };
+      if ((Object.keys(next) as (keyof TDFlags)[]).every((k) => next[k] === before[k])) continue;
+      Object.assign(user, next, { updated_at: now });
+      changed.push(user);
+      this.logAudit({
+        entity_type: 'user',
+        entity_id: user.id,
+        action: 'TRANSPORT_SETTINGS_SET',
+        actor_id: actor.id,
+        actor_name: actor.name,
+        actor_role: actor.role,
+        comment: `Transport Department settings of ${user.name}: ${describe(next)} (were ${describe(before)}).`,
+      });
+    }
+    if (changed.length > 0) {
+      this.save(STORAGE_KEYS.USERS, this.users);
+      this.notify();
+    }
+    return changed;
   }
 
   /**

@@ -1,0 +1,110 @@
+import type { SiteMaster, SiteRequirement, UserProfile } from '@/types';
+import { TRANSPORT_DEPT_SITE } from './site-changes';
+
+/**
+ * The Transport Department (T.D), from the client's note "Transport department.pdf" (10 Dec 2026).
+ *
+ * Decision B: nothing here names a person. The Director marks, on the Users screen, which accounts belong to T.D,
+ * which of them may issue from Head Office stock, who approves T.D's own requirements and who may enter opening
+ * stock. With nobody marked, the Director does every step. The server checks the same rules (access-policy.ts).
+ */
+
+/** A requirement sent to the department, not to one person: every T.D account sees it (with the Director). */
+export const TD_PERSON_ID = 'transport-department';
+export const TD_PERSON_NAME = 'Transport Department';
+/** The Transport Dept site, where T.D's own requirements are raised and its purchases received (case 4). */
+export const TRANSPORT_SITE_ID = TRANSPORT_DEPT_SITE.id;
+
+export type TDFlags = Pick<UserProfile, 'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock'>;
+type Account = Pick<UserProfile, 'id' | 'role'> & Partial<Pick<UserProfile, 'name' | 'account_status' | 'deleted_at'>> & Partial<TDFlags>;
+
+const isActive = (u: Account) => (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at;
+/** The accounts the settings can be given to: Purchase Heads and Purchase Associates. */
+export const takesTDSettings = (u: Pick<UserProfile, 'role'>) => u.role === 'purchase_head' || u.role === 'purchaser';
+
+/** The account belongs to T.D. */
+export function isTransportAccount(u: Account | undefined | null): boolean {
+  return Boolean(u && takesTDSettings(u) && u.transport_department);
+}
+
+/** Issue from Head Office stock (decision C): the Director, or a T.D account the Director allowed. */
+export function mayIssueFromStock(u: Account | undefined | null): boolean {
+  if (!u) return false;
+  return u.role === 'director' || (isTransportAccount(u) && Boolean(u.may_issue_from_stock));
+}
+
+/** Enter opening stock (decision G): the Director, or an account the Director allowed. */
+export function mayEnterOpeningStock(u: Account | undefined | null): boolean {
+  if (!u) return false;
+  return u.role === 'director' || (takesTDSettings(u) && Boolean(u.may_enter_opening_stock));
+}
+
+/** Who sees Head Office stock (decision F): everyone but Site Engineers. */
+export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): boolean {
+  return Boolean(u && u.role !== 'site_engineer');
+}
+
+/** The active T.D accounts. */
+export function transportAccounts<T extends Account>(users: readonly T[]): T[] {
+  return users.filter((u) => isActive(u) && isTransportAccount(u));
+}
+
+/** Who approves T.D's own requirements: the accounts the Director named; none means the Director. */
+export function tdApprovers<T extends Account>(users: readonly T[]): T[] {
+  return users.filter((u) => isActive(u) && takesTDSettings(u) && u.approves_td_requirements);
+}
+
+/** May approve or reject T.D's own requirements: a named approver, or the Director (always). */
+export function mayApproveTDRequirement(user: Account | undefined | null, users: readonly Account[]): boolean {
+  if (!user) return false;
+  if (user.role === 'director') return true;
+  return tdApprovers(users).some((a) => a.id === user.id);
+}
+
+/** "Karan and Anil", or "the Director" when nobody is named. */
+export function tdApproverText(users: readonly Account[]): string {
+  const names = tdApprovers(users).map((u) => u.name ?? '').filter(Boolean);
+  if (names.length === 0) return 'the Director';
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+}
+
+/** The Transport Dept site: by id, by its code TRANSPORT or by its name. */
+export function isTransportSite(siteId: string | undefined, sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []): boolean {
+  if (!siteId) return false;
+  if (siteId === TRANSPORT_SITE_ID) return true;
+  const site = sites.find((s) => s.id === siteId);
+  return Boolean(site && (site.code?.trim().toUpperCase() === 'TRANSPORT' || /^transport\s*dep/i.test(site.name?.trim() ?? '')));
+}
+
+type RoutedRequirement = Pick<SiteRequirement, 'site_id'> & Partial<Pick<SiteRequirement, 'purchase_person_id'>>;
+
+/** T.D's own requirement (case 4): raised at Transport Dept, approved by T.D's approver, received into stock. */
+export function isTDOwnRequirement(req: RoutedRequirement, sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []): boolean {
+  return isTransportSite(req.site_id, sites);
+}
+
+/**
+ * A requirement for T.D to serve: sent to the Transport Department, or to a T.D account, or T.D's own. T.D may issue
+ * it from stock (case 1), order it (case 2), or both (case 3).
+ */
+export function isTDRequirement(
+  req: RoutedRequirement,
+  users: readonly Account[],
+  sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []
+): boolean {
+  if (req.purchase_person_id === TD_PERSON_ID || isTDOwnRequirement(req, sites)) return true;
+  return Boolean(req.purchase_person_id && isTransportAccount(users.find((u) => u.id === req.purchase_person_id)));
+}
+
+/** The department as a choice on the requirement form, beside the Purchase Head accounts. */
+export const TD_PERSON: UserProfile = { id: TD_PERSON_ID, name: TD_PERSON_NAME, phone: '', role: 'purchase_head', account_status: 'Approved' };
+
+/** One line on an account in the Users list: what the Director gave it, or nothing. */
+export function tdBadges(u: Account): string[] {
+  if (!takesTDSettings(u)) return [];
+  return [
+    u.transport_department ? (u.may_issue_from_stock ? 'T.D, issues from stock' : 'T.D') : '',
+    u.approves_td_requirements ? "Approves T.D's requirements" : '',
+    u.may_enter_opening_stock ? 'Enters opening stock' : '',
+  ].filter(Boolean);
+}

@@ -1,5 +1,6 @@
 import type { PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import { sortAZ } from './sort-az';
+import { TD_PERSON_ID, isTransportAccount } from './transport-dept';
 
 /**
  * The purchase person a requirement is sent to (Changes.pdf 1.1). The site picks a person, not a material: one of the
@@ -27,7 +28,7 @@ export function requirementSubject(req: Pick<SiteRequirement, 'item_category'> &
   return req.purchase_person_name ? `For ${req.purchase_person_name}` : 'Material';
 }
 
-type Viewer = Pick<UserProfile, 'id' | 'role' | 'reports_to_head_id'>;
+type Viewer = Pick<UserProfile, 'id' | 'role' | 'reports_to_head_id'> & Partial<Pick<UserProfile, 'transport_department'>>;
 
 /**
  * Whether a requirement or PO sent to a person is this user's to see and act on: the person, and the associates who
@@ -37,6 +38,8 @@ type Viewer = Pick<UserProfile, 'id' | 'role' | 'reports_to_head_id'>;
 export function isForPurchasePerson(record: Routed | Partial<Pick<PurchaseOrder, 'purchase_person_id'>>, user: Viewer): boolean | undefined {
   const personId = record.purchase_person_id;
   if (!personId) return undefined;
+  // Sent to the Transport Department: every T.D account's, and no other purchase person's
+  if (personId === TD_PERSON_ID) return user.role === 'purchase_head' || user.role === 'purchaser' ? isTransportAccount(user) : undefined;
   if (user.role === 'purchase_head') return user.id === personId;
   if (user.role === 'purchaser' && user.reports_to_head_id) return user.reports_to_head_id === personId;
   return undefined;

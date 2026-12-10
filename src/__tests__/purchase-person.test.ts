@@ -119,7 +119,8 @@ describe('the purchase person list', () => {
     expect(purchasePersons(dbStore.getUsers()).map((u) => u.name)).toEqual(['Piyush Sir', 'Yogesh Sir']);
     dbStore.registerUser({ name: 'Arvind Sir', phone: '9826100013', role: 'purchase_head', pin: '4823' });
     // Waiting for approval: not offered yet
-    expect(dbStore.getPurchasePersons().map((u) => u.name)).toEqual(['Piyush Sir', 'Yogesh Sir']);
+    // (then the Transport Department, which is not an account)
+    expect(dbStore.getPurchasePersons().map((u) => u.name)).toEqual(['Piyush Sir', 'Yogesh Sir', 'Transport Department']);
   });
 });
 
