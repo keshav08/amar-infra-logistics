@@ -895,6 +895,9 @@ try {
   check('"Challan due" opens the Challan tab with that PO picked out', dueTapped && rowLit, `${dueTapped} ${rowLit}`);
   await pur.ev(`[...document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)}).querySelectorAll('button')].find((b) => b.textContent.includes('New challan'))?.click(); true`);
   await sleep(1500);
+  // 4.1: Head Office comes first in From; the party of the PO stays picked
+  const fromBox = await pur.ev(`(() => { const sel = [...document.querySelectorAll('select')].find((e) => e.offsetParent && [...e.options].some((o) => o.value === 'Head Office (H.O.)')); return sel ? { first: sel.options[0]?.value, picked: sel.value } : null; })()`);
+  check('4.1: "Head Office (H.O.)" is first in the challan\'s From, with the PO\'s party picked', fromBox?.first === 'Head Office (H.O.)' && fromBox?.picked === chPO?.vendor_name, JSON.stringify(fromBox));
   await pur.type('input[placeholder="CG-04-JB-8821"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
   const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
@@ -968,6 +971,9 @@ try {
     .map((r) => r.payload).sort((a, b) => (a.po_set_index ?? 0) - (b.po_set_index ?? 0));
   const wrongPO = setOf5()[1];
   await owner.go('/'); await sleep(2500);
+  // Point 9: the Director's Home shows Head Office stock (nothing recorded there in this test database)
+  const hoCard = await owner.ev(`(() => { const c = document.querySelector('[data-testid="head-office-stock"]'); return c && c.textContent; })()`);
+  check('point 9: the Director\'s Home shows Head Office stock, with the opening stock entry', /Head Office stock/.test(hoCard ?? '') && /Opening stock/.test(hoCard ?? ''), (hoCard ?? 'no card').slice(0, 200));
   const deleteBefore = await owner.ev(`Boolean(document.querySelector('[data-testid^="delete-"]'))`);
   await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
   await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
