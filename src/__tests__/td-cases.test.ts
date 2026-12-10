@@ -1,0 +1,268 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const { memoryStorage } = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  };
+  vi.stubGlobal('localStorage', mockStorage);
+  vi.stubGlobal('navigator', { onLine: false });
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    localStorage: mockStorage,
+    atob: globalThis.atob.bind(globalThis),
+    btoa: globalThis.btoa.bind(globalThis),
+  });
+  return { memoryStorage: store };
+});
+
+import { dbStore } from '@/lib/db-store';
+import { stockItemKey } from '@/lib/head-office-stock';
+import { buildPurchaseRows, purchaseTimeline } from '@/lib/purchase-trail';
+import { TD_PERSON_ID, TD_PERSON_NAME } from '@/lib/transport-dept';
+import type { Challan, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
+import { dateKeyDaysFromToday } from '@/lib/utils';
+
+/**
+ * T.D note, case 2 (stock lacks it: a PO, and what the vendor sent beyond the site's need is kept in stock) and case 3
+ * (one requirement served both ways, in either order, more than once).
+ */
+const karan = { id: 'user-karan', name: 'Karan', role: 'director' as const };
+const PHOTO = 'data:image/jpeg;base64,AAA';
+const PHOTOS = { site_slip: PHOTO, bill: PHOTO, vehicle_photo_front: PHOTO };
+let sandeep: UserProfile;
+let yogesh: UserProfile;
+
+function raise(items: { name: string; qty: number }[], purchasePerson = { id: TD_PERSON_ID, name: TD_PERSON_NAME }): SiteRequirement {
+  const req = dbStore.createRequirement({
+    site_id: 'site-odi',
+    site_name: 'OD-01 Narbhangpur Odisha',
+    item_category: '',
+    categories: [],
+    items: items.map((it, i) => ({ id: `l${i}`, category: 'Spare Parts', item_name: it.name, quantity: it.qty, unit: 'Nos' })),
+    input_mode: 'typed',
+    priority: 'normal',
+    required_by_date: dateKeyDaysFromToday(7),
+    requested_by_id: 'user-engineer',
+    requested_by_name: 'Ramesh Mohanty',
+    requested_by_phone: '9826100099',
+    status: 'Submitted',
+    purchase_person_id: purchasePerson.id,
+    purchase_person_name: purchasePerson.name,
+  });
+  dbStore.updateRequirementStatus(req.id, 'Approved', 'ok', 'Karan', 'director', { id: 'user-karan', name: 'Karan' }, 'user-karan');
+  return dbStore.getRequirementById(req.id)!;
+}
+
+function order(req: SiteRequirement, lines: { id: string; item: string; qty: number; rate: number }[], challanRequired = true): PurchaseOrder {
+  const vendor = dbStore.getVendors()[0];
+  const base = lines.reduce((sum, l) => sum + l.qty * l.rate, 0);
+  return dbStore.createPO(
+    {
+      requirement_id: req.id,
+      site_id: req.site_id,
+      site_name: req.site_name,
+      site_address: '',
+      site_incharge_name: 'Ravindra',
+      site_incharge_mobile: '9000000000',
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items: lines.map((l) => ({ id: l.id, item_name: l.item, category: 'Spare Parts', specifications: '', unit: 'Nos', quantity: l.qty, rate: l.rate, gst_percent: 0, amount: l.qty * l.rate, freight_amount: 0 })),
+      total_base_amount: base,
+      total_tax_amount: 0,
+      total_freight: 0,
+      grand_total: base,
+      advance_amount_paid: 0,
+      balance_payable: base,
+      delivery_date: dateKeyDaysFromToday(5),
+      terms_and_conditions: '',
+      status: 'Issued',
+      challan_required: challanRequired,
+      created_by_id: sandeep.id,
+      created_by_name: sandeep.name,
+    } as Parameters<typeof dbStore.createPO>[0],
+    sandeep.name,
+    'purchase_head'
+  );
+}
+
+/** A challan on a PO: from the vendor's shop, so much received there and so much sent on to the site. */
+function dispatch(po: PurchaseOrder, lines: { lineId: string; fromVendor: number; toSite: number }[]): Challan {
+  return dbStore.addChallan(
+    {
+      challan_number: `CHAL/${po.po_number}/${dbStore.getChallans().length + 1}`,
+      po_id: po.id,
+      po_number: po.po_number,
+      requirement_id: po.requirement_id,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      site_from_id: 'shop-vendor',
+      site_from_name: po.vendor_name,
+      site_to_id: po.site_id,
+      site_to_name: po.site_name,
+      date: dateKeyDaysFromToday(0),
+      vehicle_number: 'CG-04-JB-8821',
+      actual_qty: lines.reduce((sum, l) => sum + l.toSite, 0),
+      lines: lines.map((l, i) => {
+        const poLine = po.items.find((it) => it.id === l.lineId)!;
+        return {
+          id: `cl-${dbStore.getChallans().length}-${i}`,
+          challan_id: '',
+          po_line_id: l.lineId,
+          item_name: poLine.item_name,
+          qty_received_shop: l.fromVendor,
+          qty_required_po: poLine.quantity,
+          qty_sent_site: l.toSite,
+          outstanding_qty: 0,
+          stock_qty: l.fromVendor - l.toSite,
+        };
+      }),
+      attachments: {},
+      created_by_id: sandeep.id,
+      created_by_name: sandeep.name,
+    },
+    sandeep.name,
+    'purchase_head'
+  );
+}
+
+const receive = (challan: Challan, qty: number[]) =>
+  dbStore.receiveChallan(challan.id, {
+    lines: challan.lines.map((l, i) => ({ line_id: l.id, qty_received: qty[i] })),
+    attachments: PHOTOS,
+    receivedById: 'user-engineer',
+    receivedByName: 'Ramesh Mohanty',
+  });
+const inHand = (name: string) => dbStore.getHeadOfficeStock().find((i) => i.key === stockItemKey(name))?.inHand ?? 0;
+const paidQty = (po: PurchaseOrder) =>
+  dbStore
+    .getPayments()
+    .filter((p) => p.po_id === po.id)
+    .flatMap((p) => p.grn_ids ?? [])
+    .map((id) => dbStore.getGRNs().find((g) => g.id === id)!.qty_received)
+    .reduce((a, b) => a + b, 0);
+
+beforeEach(() => {
+  memoryStorage.clear();
+  dbStore.resetToDefaults();
+  yogesh = dbStore.getUsers().find((u) => u.id === 'user-yogesh')!;
+  sandeep = dbStore.registerUser({ name: 'Sandeep', phone: '9826100021', role: 'purchase_head', pin: '4821' });
+  dbStore.approveUser(sandeep.id, 'Karan', 'director');
+  dbStore.setTransportSettings([{ userId: sandeep.id, transport_department: true, may_issue_from_stock: true }], karan);
+  sandeep = dbStore.getUsers().find((u) => u.id === sandeep.id)!;
+});
+
+describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
+  it("keeps in Head Office stock what the vendor sent beyond the site's challan, and the vendor is paid for all of it", () => {
+    const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
+    const po = order(req, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 10, rate: 18000 }]);
+    const challan = dispatch(po, [{ lineId: 'tyre', fromVendor: 10, toSite: 4 }]);
+    const kept = dbStore.getGRNs().filter((g) => g.kept_from_challan_id === challan.id);
+    expect(kept).toEqual([expect.objectContaining({ po_id: po.id, site_id: 'site-head-office', qty_received: 6, unit: 'Nos' })]);
+    expect(inHand('Tyre 10.00-20')).toBe(6);
+    // Nothing more to send on the PO: 4 went to the site and 6 into stock
+    expect(dbStore.getPODeliveryMatrix(po.id)[0]).toMatchObject({ ordered: 10, sent: 10, outstandingToSend: 0 });
+    const { grns } = receive(challan, [4]);
+    expect(grns[0].qty_received).toBe(4);
+    expect(dbStore.getPOById(po.id)!.status).toBe('Received');
+    // The vendor's payment tasks cover what the vendor supplied: 4 at site + 6 in stock
+    expect(paidQty(po)).toBe(10);
+    // The requirement asked 4 and 10 were ordered: nothing left, no PO pending
+    expect(dbStore.awaitsOrder(dbStore.getRequirementById(req.id)!)).toBe(false);
+  });
+
+  it('keeps nothing for a PO that is not for T.D, as before', () => {
+    const req = raise([{ name: 'Cement', qty: 4 }], { id: yogesh.id, name: yogesh.name });
+    const po = order(req, [{ id: 'c', item: 'Cement', qty: 10, rate: 400 }]);
+    dispatch(po, [{ lineId: 'c', fromVendor: 10, toSite: 4 }]);
+    expect(dbStore.getGRNs().some((g) => g.kept_from_challan_id)).toBe(false);
+  });
+
+  it('takes the kept balance back out of stock when the challan is deleted', () => {
+    const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
+    const po = order(req, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 10, rate: 18000 }]);
+    const challan = dispatch(po, [{ lineId: 'tyre', fromVendor: 10, toSite: 4 }]);
+    dbStore.setAllowDeletingEntries(true, karan);
+    const plan = dbStore.deleteEntry('challan', challan.id, 'Wrong vehicle', karan);
+    expect(plan.ids.grns.size).toBe(1);
+    expect(inHand('Tyre 10.00-20')).toBe(0);
+    expect(dbStore.getPayments().filter((p) => p.po_id === po.id)).toHaveLength(0);
+  });
+
+  it('lets T.D receive into stock what came to Head Office on a PO delivered to the site', () => {
+    const req = raise([{ name: 'Battery 12V', qty: 2 }]);
+    const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
+    dbStore.receivePODirect(po.id, { lines: [{ line_id: 'bat', qty_received: 2 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
+    expect(() => dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, yogesh)).toThrow(/Transport Department/);
+    expect(() => dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 4 }] }, sandeep)).toThrow('Battery 12V: only 3 Nos is still to arrive');
+    const [grn] = dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, sandeep);
+    expect(grn).toMatchObject({ site_id: 'site-head-office', qty_received: 3, received_by_name: 'Sandeep' });
+    expect(inHand('Battery 12V')).toBe(3);
+    expect(dbStore.getPOById(po.id)!.status).toBe('Received');
+    expect(paidQty(po)).toBe(5);
+  });
+});
+
+describe('both ways on one requirement (case 3)', () => {
+  it('shows every stock challan and PO, asked / from stock / ordered / left per line, in either order, until all is sent', () => {
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 3, date: dateKeyDaysFromToday(-2) }, karan);
+    const req = raise([
+      { name: 'Tyre 10.00-20', qty: 8 },
+      { name: 'Grease', qty: 2 },
+    ]);
+    // From stock first: the 3 in hand
+    const first = dbStore.issueFromStock(
+      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 3 }], chargeToSite: false, vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) },
+      sandeep
+    );
+    expect(dbStore.awaitsOrder(dbStore.getRequirementById(req.id)!)).toBe(true);
+    // Then a PO for the rest of the tyres
+    order(dbStore.getRequirementById(req.id)!, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 5, rate: 18000 }]);
+    let serving = dbStore.getServing(dbStore.getRequirementById(req.id)!);
+    expect(serving.lines.map((l) => [l.item, l.asked, l.fromStock, l.ordered, l.left])).toEqual([
+      ['Tyre 10.00-20', 8, 3, 5, 0],
+      ['Grease', 2, 0, 0, 2],
+    ]);
+    expect(serving.complete).toBe(false);
+    // Still pending for its grease: a second PO, then everything is sent or ordered
+    order(dbStore.getRequirementById(req.id)!, [{ id: 'g', item: 'Grease', qty: 2, rate: 450 }]);
+    serving = dbStore.getServing(dbStore.getRequirementById(req.id)!);
+    expect(serving).toMatchObject({ complete: true, completeBy: 'covered' });
+    expect(serving.stockChallans.map((c) => c.id)).toEqual([first.id]);
+    expect(serving.pos).toHaveLength(2);
+
+    // The trail lists the stock challan and both POs
+    const data = {
+      requirements: dbStore.getRequirements(),
+      pos: dbStore.getPOs(),
+      challans: dbStore.getChallans(),
+      grns: dbStore.getGRNs(),
+      invoices: dbStore.getInvoices(),
+      payments: dbStore.getPayments(),
+    };
+    const row = buildPurchaseRows(data).find((r) => r.id === req.id)!;
+    expect(row.stockChallans).toHaveLength(1);
+    expect(purchaseTimeline(row, data).map((e) => e.title)).toEqual(
+      expect.arrayContaining(['Requirement raised', 'Sent from Head Office stock', 'PO raised'])
+    );
+  });
+
+  it('stays open until marked complete, with the reason', () => {
+    const req = raise([{ name: 'Tyre 10.00-20', qty: 8 }]);
+    order(req, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 5, rate: 18000 }]);
+    expect(dbStore.awaitsOrder(dbStore.getRequirementById(req.id)!)).toBe(true);
+    expect(() => dbStore.markRequirementComplete(req.id, ' ', sandeep)).toThrow(/why/);
+    dbStore.markRequirementComplete(req.id, 'Site manages with 5', sandeep);
+    const done = dbStore.getRequirementById(req.id)!;
+    expect(done).toMatchObject({ served_complete_by: 'Sandeep', served_complete_note: 'Site manages with 5' });
+    expect(dbStore.awaitsOrder(done)).toBe(false);
+    expect(dbStore.getAuditLogs().some((l) => l.entity_id === req.id && l.action === 'MARKED_COMPLETE')).toBe(true);
+  });
+});

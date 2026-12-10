@@ -195,7 +195,8 @@ export function planEntryDeletion(
       data.advances.filter((a) => a.po_id === poId && !a.requirement_id).forEach((a) => ids.advances.add(a.id));
     }
     for (const challanId of ids.challans) {
-      data.grns.filter((g) => g.challan_id === challanId).forEach((g) => ids.grns.add(g.id));
+      // With its site receipts, the balance it kept in Head Office stock (T.D note, case 2)
+      data.grns.filter((g) => g.challan_id === challanId || g.kept_from_challan_id === challanId).forEach((g) => ids.grns.add(g.id));
       data.returns.filter((r) => r.challan_id === challanId).forEach((r) => ids.returns.add(r.id));
     }
     for (const grnId of ids.grns) {

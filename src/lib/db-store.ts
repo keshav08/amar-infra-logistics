@@ -116,6 +116,7 @@ import {
   TD_PERSON_NAME,
   isTDOwnRequirement,
   isTDRequirement,
+  isTransportAccount,
   mayApproveTDRequirement,
   mayIssueFromStock,
   receivesAtSite,
@@ -2749,6 +2750,9 @@ class DatabaseStore {
     this.challans = [newChallan, ...this.challans];
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
 
+    // A T.D PO's challan (case 2): what came from the vendor but was not sent on to the site goes into Head Office stock
+    if (orderPO && this.isTDPO(orderPO)) this.keepChallanBalance(newChallan, orderPO, actorName, actorRole);
+
     // Tell the Site Engineers of the destination site that a delivery is on its way.
     this.notifySiteReceivers(newChallan.site_to_id, {
       type: 'GRN_CREATED',
@@ -3981,6 +3985,163 @@ class DatabaseStore {
   /** The Director's merges of Head Office stock items (alias key → the item's key). */
   public stockAliases(): Record<string, string> {
     return this.getAppSettings().stock_item_aliases ?? {};
+  }
+
+  /** A PO for T.D: for a requirement T.D serves, or sent to the Transport Department. */
+  public isTDPO(po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'>): boolean {
+    this.init();
+    if (po.purchase_person_id === TD_PERSON.id) return true;
+    const req = this.requirements.find((r) => r.id === po.requirement_id);
+    return Boolean(req && this.isForTD(req));
+  }
+
+  /**
+   * T.D case 2: a challan on a T.D PO received more from the vendor than it sent on to the site. The difference goes
+   * into Head Office stock as a receipt against the PO, so the vendor is paid for everything supplied, while the
+   * site's own GRN stays at the challan quantity.
+   */
+  private keepChallanBalance(challan: Challan, po: PurchaseOrder, actorName: string, actorRole: UserRole): GoodsReceiptNote[] {
+    const hoIds = headOfficeSiteIds(this.sites);
+    const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
+    const kept: GoodsReceiptNote[] = [];
+    for (const line of challan.lines) {
+      const balance = subtractQty(line.qty_received_shop, line.qty_sent_site);
+      if (!(balance > 0)) continue;
+      const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
+      const matrix = poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id);
+      const ordered = poLine?.quantity ?? line.qty_required_po;
+      const receivedBefore = matrix?.received ?? 0;
+      kept.push(
+        this.createGRN(
+          {
+            po_id: po.id,
+            po_number: po.po_number,
+            requirement_id: po.requirement_id,
+            site_id: store?.id ?? HEAD_OFFICE_SITE_ID,
+            site_name: store?.name ?? 'Head Office',
+            item_name: line.item_name,
+            unit: poLine?.unit ?? 'Nos',
+            lot_number: this.grns.filter((g) => g.po_id === po.id && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1,
+            kept_from_challan_id: challan.id,
+            ...(poLine ? { po_line_id: poLine.id } : {}),
+            vehicle_number: challan.vehicle_number,
+            qty_ordered: ordered,
+            qty_received: balance,
+            cumulative_received_so_far: sumQty([receivedBefore, balance]),
+            balance_remaining: subtractQty(ordered, sumQty([receivedBefore, balance])),
+            discrepancy_flag: 'exact',
+            discrepancy_notes: `Kept in Head Office stock from challan ${challan.challan_number}: ${formatQty(line.qty_received_shop)} came from the vendor, ${formatQty(
+              line.qty_sent_site
+            )} went on to ${challan.site_to_name}.`,
+            attachments: {},
+            attachment_timestamps: {},
+            receipt_proof: 'none',
+            no_photo_reason: `Balance of challan ${challan.challan_number}, kept at Head Office`,
+            received_by_name: actorName,
+            received_by_id: challan.created_by_id,
+            site_validation_status: 'Validated',
+            validated_by_name: actorName,
+            validated_at: new Date().toISOString(),
+          },
+          actorName,
+          actorRole
+        )
+      );
+    }
+    if (kept.length > 0) {
+      this.logAudit({
+        entity_type: 'grn',
+        entity_id: challan.id,
+        action: 'KEPT_IN_STOCK',
+        actor_id: challan.created_by_id,
+        actor_name: actorName,
+        actor_role: actorRole,
+        comment: `Challan ${challan.challan_number} on ${po.po_number}: ${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock.`,
+      });
+      this.notifyInvoiceDue(po, `${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock from challan ${challan.challan_number}.`, this.purchaseHeadForPO(po));
+    }
+    return kept;
+  }
+
+  /**
+   * T.D receives into Head Office stock what is left on a T.D PO (case 2, still open with the client: the vendor
+   * delivered to the site and the excess came to stock). Up to what is still to arrive on each line; the vendor is
+   * paid for it like any receipt.
+   */
+  public receiveIntoStock(
+    poId: string,
+    input: { lines: { line_id: string; qty_received: number }[]; remarks?: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): GoodsReceiptNote[] {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    if (!this.isTDPO(po)) throw new Error('Only a PO for the Transport Department is received into Head Office stock.');
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    if (actor.role !== 'director' && !isTransportAccount(account)) throw new Error('The Transport Department, or the Director, receives into Head Office stock.');
+    if (po.status !== 'Issued' && po.status !== 'Partially Received') {
+      throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
+    }
+    const lines = this.getDirectReceiptLines(po.id);
+    const wanted = input.lines.filter((l) => l.qty_received > 0);
+    if (wanted.length === 0) throw new Error('Enter the quantity that came into stock.');
+    const hoIds = headOfficeSiteIds(this.sites);
+    const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
+    const grns: GoodsReceiptNote[] = [];
+    for (const want of wanted) {
+      const line = lines.find((l) => l.lineId === want.line_id);
+      if (!line) throw new Error('That line is not on this PO.');
+      if (roundQty(want.qty_received) !== want.qty_received) throw new Error(`${line.itemName}: the quantity can have up to 3 decimals.`);
+      if (want.qty_received > line.toReceive + 1e-9) {
+        throw new Error(`${line.itemName}: only ${formatQty(line.toReceive)} ${line.unit} is still to arrive on ${po.po_number}.`);
+      }
+      grns.push(
+        this.createGRN(
+          {
+            po_id: po.id,
+            po_number: po.po_number,
+            requirement_id: po.requirement_id,
+            site_id: store?.id ?? HEAD_OFFICE_SITE_ID,
+            site_name: store?.name ?? 'Head Office',
+            item_name: line.itemName,
+            po_line_id: line.lineId,
+            unit: line.unit,
+            lot_number: this.grns.filter((g) => g.po_id === po.id && (g.po_line_id ? g.po_line_id === line.lineId : g.item_name === line.itemName)).length + 1,
+            vehicle_number: 'Not recorded',
+            qty_ordered: line.ordered,
+            qty_received: want.qty_received,
+            cumulative_received_so_far: sumQty([line.received, want.qty_received]),
+            balance_remaining: subtractQty(line.ordered, sumQty([line.received, want.qty_received])),
+            discrepancy_flag: 'exact',
+            discrepancy_notes: `Received into Head Office stock against ${po.po_number}.`,
+            attachments: {},
+            attachment_timestamps: {},
+            receipt_proof: 'none',
+            no_photo_reason: 'Received into Head Office stock by the Transport Department',
+            remarks: input.remarks,
+            received_by_name: actor.name,
+            received_by_id: actor.id,
+            site_validation_status: 'Validated',
+            validated_by_name: actor.name,
+            validated_at: new Date().toISOString(),
+          },
+          actor.name,
+          actor.role
+        )
+      );
+    }
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: po.id,
+      action: 'RECEIVED_INTO_STOCK',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} of ${po.po_number} received into Head Office stock.`,
+    });
+    this.notifyInvoiceDue(po, `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into Head Office stock by ${actor.name}.`, this.purchaseHeadForPO(po));
+    this.notify();
+    return grns;
   }
 
   /** Whether T.D serves this requirement: sent to the Transport Department or a T.D account, or T.D's own. */

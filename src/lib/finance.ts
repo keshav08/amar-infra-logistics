@@ -956,7 +956,7 @@ export function poDeliveryMatrix(
     status?: string;
     lines: { po_line_id?: string; item_name: string; qty_sent_site: number }[];
   }[],
-  grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[]
+  grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'kept_from_challan_id'>>)[]
 ): DeliveryMatrixLine[] {
   const rows = po.items.map((item) => ({
     lineId: item.id,
@@ -991,7 +991,10 @@ export function poDeliveryMatrix(
     .filter((grn) => grn.po_id === po.id)
     .forEach((grn) => {
       const row = rowFor(grn.po_line_id, grn.item_name);
-      if (row) row.received = sumQty([row.received, grn.qty_received]);
+      if (!row) return;
+      row.received = sumQty([row.received, grn.qty_received]);
+      // What a challan kept in Head Office stock came from the vendor too: it is delivered, not still to send
+      if (grn.kept_from_challan_id) row.sent = sumQty([row.sent, grn.qty_received]);
     });
 
   return rows.map((row) => ({ ...row, outstandingToSend: Math.max(0, subtractQty(row.ordered, row.sent)) }));

@@ -35,6 +35,7 @@ import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
+import { ReceiveIntoStockButton } from './ReceiveIntoStockButton';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
 const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
@@ -591,6 +592,7 @@ export function POList({
                                             <span>Receive (GRN)</span>
                                           </button>
                                         )}
+                                        <ReceiveIntoStockButton po={po} />
                                       </>
                                     )}
                                   </div>

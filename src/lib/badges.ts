@@ -36,7 +36,7 @@ interface BadgeData {
   payments: PaymentRecord[];
   users: UserProfile[];
   /** Receipts so far: what is still to arrive on a PO without a challan. */
-  grns?: Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'>[];
+  grns?: (Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'kept_from_challan_id'>>)[];
   /** Invoices logged and goods sent back: what is left to invoice on a received PO. */
   invoices?: Pick<Invoice, 'po_id' | 'amount'>[];
   returns?: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
@@ -85,7 +85,7 @@ export function getTabBadges(
   const challan = isPurchaseTeam
     ? data.pos
         .filter((po) => isChallanPO(po) && isPOVisibleToUser(po, user, data.users))
-        .filter((po) => poDeliveryMatrix(po, data.challans, []).some((row) => row.outstandingToSend > 0)).length
+        .filter((po) => poDeliveryMatrix(po, data.challans, (data.grns ?? []).filter((g) => g.kept_from_challan_id)).some((row) => row.outstandingToSend > 0)).length
     : 0;
 
   // GRN tab: challans dispatched to this user's sites, and POs without a challan whose material is still to arrive.
