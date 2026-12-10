@@ -86,14 +86,43 @@ describe("the Director's opening stock", () => {
     dbStore.resetToDefaults();
   });
 
-  it('is entered by the Director only, once per item, and is the first movement of the item', () => {
-    const director = { name: 'Karan', role: 'director' as const };
-    expect(() => dbStore.addOpeningStock({ itemName: 'Bolt', unit: 'PC', qty: 8, date: '2026-12-01' }, { name: 'Yogesh Sir', role: 'purchase_head' })).toThrow(/Only the Director/);
+  it('is entered by the Director (or whom the Director allows), once per item, and is the first movement of the item', () => {
+    const director = { id: 'user-karan', name: 'Karan', role: 'director' as const };
+    expect(() => dbStore.addOpeningStock({ itemName: 'Bolt', unit: 'PC', qty: 8, date: '2026-12-01' }, { id: 'user-yogesh', name: 'Yogesh Sir', role: 'purchase_head' })).toThrow(
+      'Only the Director, or whom the Director allows, enters the opening stock.'
+    );
     expect(() => dbStore.addOpeningStock({ itemName: 'Bolt', unit: 'PC', qty: 0, date: '2026-12-01' }, director)).toThrow(/quantity/);
     dbStore.addOpeningStock({ itemName: 'Bolt', unit: 'PC', qty: 8, date: '2026-12-01' }, director);
-    dbStore.addOpeningStock({ itemName: ' bolt ', unit: 'PC', qty: 10, date: '2026-12-01' }, director);
+    // A second entry is refused, with the figure already entered
+    expect(() => dbStore.addOpeningStock({ itemName: ' bolt ', unit: 'PC', qty: 10, date: '2026-12-01' }, director)).toThrow(
+      'Opening stock of Bolt is already entered: 8 PC as of 01 Dec 2026, by Karan. The Director corrects it, with a reason.'
+    );
     const bolt = dbStore.getHeadOfficeStock().find((i) => i.key === 'bolt')!;
-    expect(bolt.inHand).toBe(10);
-    expect(bolt.movements).toEqual([expect.objectContaining({ kind: 'opening', qty: 10, detail: 'entered by Karan' })]);
+    expect(bolt.inHand).toBe(8);
+    expect(bolt.movements).toEqual([expect.objectContaining({ kind: 'opening', qty: 8, detail: 'entered by Karan' })]);
+
+    // The Director allows Yogesh, who enters another item, with a rate
+    dbStore.setTransportSettings([{ userId: 'user-yogesh', may_enter_opening_stock: true }], director);
+    const nut = dbStore.addOpeningStock({ itemName: 'Nut', unit: 'PC', qty: 5, date: '2026-12-02', rate: 12.5 }, { id: 'user-yogesh', name: 'Yogesh Sir', role: 'purchase_head' });
+    expect(nut).toMatchObject({ opening_entered_by: 'Yogesh Sir', opening_rate: 12.5 });
+    expect(dbStore.getHeadOfficeStock().find((i) => i.key === 'nut')!.openingRate).toBe(12.5);
+  });
+
+  it('is corrected by the Director only, with a reason kept in the audit log', () => {
+    const director = { id: 'user-karan', name: 'Karan', role: 'director' as const };
+    const row = dbStore.addOpeningStock({ itemName: 'Bolt', unit: 'PC', qty: 8, date: '2026-12-01' }, director);
+    const yogesh = { id: 'user-yogesh', name: 'Yogesh Sir', role: 'purchase_head' as const };
+    expect(() => dbStore.correctOpeningStock(row.id, { qty: 9, unit: 'PC', date: '2026-12-01', reason: 'Recount' }, yogesh)).toThrow('Only the Director corrects');
+    expect(() => dbStore.correctOpeningStock(row.id, { qty: 9, unit: 'PC', date: '2026-12-01', reason: '  ' }, director)).toThrow('Say why');
+    dbStore.correctOpeningStock(row.id, { qty: 9, unit: 'PC', date: '2026-12-01', rate: 4, reason: 'Recount on 9 Dec' }, director);
+    expect(dbStore.getOpeningStock()).toEqual([
+      expect.objectContaining({ opening_stock: 9, opening_rate: 4, opening_corrected_by: 'Karan', opening_correction_reason: 'Recount on 9 Dec' }),
+    ]);
+    const bolt = dbStore.getHeadOfficeStock().find((i) => i.key === 'bolt')!;
+    expect(bolt.inHand).toBe(9);
+    expect(bolt.movements[0].detail).toBe('entered by Karan, corrected by Karan');
+    expect(dbStore.getAuditLogs().find((l) => l.action === 'OPENING_STOCK_CORRECTED')?.comment).toBe(
+      'Opening stock of Bolt corrected from 8 PC to 9 PC at Rs. 4. Reason: Recount on 9 Dec'
+    );
   });
 });

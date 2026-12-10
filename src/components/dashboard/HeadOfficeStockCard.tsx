@@ -1,14 +1,16 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, FileSpreadsheet, FileText, Plus, Warehouse } from 'lucide-react';
+import { ChevronDown, FileSpreadsheet, FileText, Plus, Upload, Warehouse } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
 import { toLocalDateKey, todayDateKey } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
-import { MOVEMENT_LABEL, addsToStock, withBalance } from '@/lib/head-office-stock';
-import { seesStockCard } from '@/lib/transport-dept';
+import { MOVEMENT_LABEL, addsToStock, mergedItemKey, withBalance } from '@/lib/head-office-stock';
+import { mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { OpeningStockImport } from './OpeningStockImport';
+import { OpeningStockCorrect } from './OpeningStockCorrect';
 import { downloadCsv } from '@/lib/csv-export';
 import { stockCardCsv, stockCardPdf } from '@/lib/stock-card-export';
 
@@ -29,6 +31,8 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
   const [itemName, setItemName] = useState('');
   const [unit, setUnit] = useState('');
   const [qty, setQty] = useState(0);
+  const [rate, setRate] = useState(0);
+  const [importing, setImporting] = useState(false);
   const [asOf, setAsOf] = useState(todayDateKey());
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
@@ -40,6 +44,7 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
   if (!currentUser || !seesStockCard(account)) return null;
   const isDirector = currentUser.role === 'director';
+  const entersOpening = mayEnterOpeningStock(account);
   const items = dbStore.getHeadOfficeStock();
   const q = query.trim().toLowerCase();
   const shown = q ? items.filter((i) => i.item.toLowerCase().includes(q)) : items;
@@ -73,11 +78,12 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
     e.preventDefault();
     setError('');
     try {
-      const row = dbStore.addOpeningStock({ itemName, unit, qty, date: asOf }, currentUser);
+      const row = dbStore.addOpeningStock({ itemName, unit, qty, date: asOf, rate: rate || undefined }, currentUser);
       setSaved(`Opening stock saved: ${row.item_name} ${formatQty(row.opening_stock)} ${row.unit}`);
       setItemName('');
       setUnit('');
       setQty(0);
+      setRate(0);
       setAdding(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the opening stock.');
@@ -90,7 +96,7 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
       data-testid="head-office-stock"
       className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
     >
-      <div className="flex items-center justify-between gap-2 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 p-3">
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 text-left min-w-0">
           <Warehouse className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
           <h2 id="ho-stock-title" className="text-sm font-bold">
@@ -101,26 +107,50 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
           </span>
           <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
-        {open && isDirector && (
-          <button
-            type="button"
-            onClick={() => {
-              setAdding(!adding);
-              setError('');
-              setSaved('');
+        {open && entersOpening && (
+          <div className="flex flex-wrap justify-end items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setImporting(true);
+                setError('');
+                setSaved('');
+              }}
+              data-testid="opening-import-open"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" /> Import
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdding(!adding);
+                setError('');
+                setSaved('');
+              }}
+              aria-expanded={adding}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Opening stock
+            </button>
+          </div>
+        )}
+        {importing && (
+          <OpeningStockImport
+            actor={currentUser}
+            onClose={() => setImporting(false)}
+            onDone={(message) => {
+              setImporting(false);
+              setSaved(message);
             }}
-            aria-expanded={adding}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Opening stock
-          </button>
+          />
         )}
       </div>
 
       {open && (
         <div className="px-3 pb-3 space-y-2">
           {adding && (
-            <form onSubmit={saveOpening} className="grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_9rem_auto] gap-2 items-end p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" data-testid="opening-stock-form">
+            <form onSubmit={saveOpening} className="grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_6rem_9rem_auto] gap-2 items-end p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" data-testid="opening-stock-form">
               <label className="col-span-2 sm:col-span-1 text-xs font-bold">
                 Item
                 <input value={itemName} onChange={(e) => setItemName(e.target.value)} required placeholder="Item name" className="mt-1 w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs font-normal" />
@@ -132,6 +162,10 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
               <label className="text-xs font-bold">
                 Unit
                 <input value={unit} onChange={(e) => setUnit(e.target.value)} required placeholder="PC, Bags…" className="mt-1 w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs font-normal" />
+              </label>
+              <label className="text-xs font-bold">
+                Rate (optional)
+                <NumberField value={rate} onValueChange={(v) => setRate(v ?? 0)} decimals={2} aria-label="Opening rate" className="mt-1 w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs font-normal" />
               </label>
               <label className="text-xs font-bold">
                 As of
@@ -161,7 +195,7 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
           {items.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Nothing is recorded at Head Office yet. Receipts at Head Office and the in-house store show here
-              {isDirector ? '; enter what it already holds as opening stock.' : '.'}
+              {entersOpening ? '; enter what it already holds as opening stock.' : '.'}
             </p>
           ) : (
             <>
@@ -227,6 +261,12 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
                               </ul>
                               {isDirector && (
                                 <div className="mt-2 pl-2 space-y-1.5" data-testid="ho-stock-merge">
+                                  {dbStore
+                                    .getOpeningStock()
+                                    .filter((r) => mergedItemKey(r.item_name, aliases) === i.key)
+                                    .map((r) => (
+                                      <OpeningStockCorrect key={r.id} row={r} actor={currentUser} onDone={setSaved} />
+                                    ))}
                                   {Object.entries(aliases)
                                     .filter(([, into]) => into === i.key)
                                     .map(([alias]) => (

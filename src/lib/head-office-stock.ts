@@ -208,13 +208,42 @@ export function headOfficeStock({
 
   return [...items.values()]
     .map((item) => {
-      const movements = [...item.movements].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      // The opening stock is the item's first movement, whatever day it was entered as of
+      const movements = [...item.movements].sort(
+        (a, b) => Number(b.kind === 'opening') - Number(a.kind === 'opening') || String(a.date).localeCompare(String(b.date))
+      );
       const added = sumQty(movements.filter((m) => addsToStock(m.kind)).map((m) => m.qty));
       const sent = sumQty(movements.filter((m) => m.kind === 'out').map((m) => m.qty));
       const receipts = movements.filter((m) => m.kind === 'in' || m.kind === 'kept');
       return { ...item, movements, inHand: subtractQty(added, sent), lastReceipt: receipts.at(-1)?.date };
     })
     .sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base' }));
+}
+
+/** The opening stock row already entered for an item, if any (merged names count as the item). */
+export function openingStockOf(
+  stock: readonly StockLedgerEntry[],
+  itemName: string,
+  hoIds: Set<string>,
+  aliases: Record<string, string> = {},
+  exceptId?: string
+): StockLedgerEntry | undefined {
+  const key = mergedItemKey(itemName, aliases);
+  return stock.find(
+    (r) =>
+      r.id !== exceptId &&
+      !(r as { deleted_at?: string }).deleted_at &&
+      hoIds.has(r.site_id) &&
+      r.item_category === OPENING_STOCK_CATEGORY &&
+      mergedItemKey(r.item_name, aliases) === key
+  );
+}
+
+/** "Opening stock of Bolt is already entered: 8 PC as of 01 Dec 2026, by Karan. The Director corrects it, with a reason." */
+export function openingTakenMessage(row: StockLedgerEntry, fmt: (n: number) => string = String): string {
+  const asOf = row.opening_date ? ` as of ${new Date(row.opening_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : '';
+  const by = row.opening_entered_by ? `, by ${row.opening_entered_by}` : '';
+  return `Opening stock of ${row.item_name} is already entered: ${fmt(row.opening_stock)} ${row.unit}${asOf}${by}. The Director corrects it, with a reason.`;
 }
 
 /** What Head Office holds of an item, by name (0 when none). */

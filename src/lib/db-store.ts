@@ -101,13 +101,15 @@ import {
   headOfficeSiteIds,
   headOfficeStock,
   mergedItemKey,
+  openingStockOf,
+  openingTakenMessage,
   overIssueMessage,
   overIssued,
-  stockItemKey,
   takesFromHeadOfficeStock,
   type HeadOfficeItem,
 } from './head-office-stock';
 import { awaitsOrder, chargedFromStockBySite, requirementServing, type Serving } from './stock-issue';
+import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
@@ -118,6 +120,7 @@ import {
   isTDRequirement,
   isTransportAccount,
   mayApproveTDRequirement,
+  mayEnterOpeningStock,
   mayIssueFromStock,
   receivesAtSite,
   takesTDSettings,
@@ -4356,30 +4359,30 @@ class DatabaseStore {
   }
 
   /**
-   * The Director's opening stock at Head Office: what it held before anything was recorded in the app. One entry
-   * per item; entering it again replaces the earlier figure.
+   * The opening stock at Head Office: what it held before anything was recorded in the app (T.D note, decision G).
+   * Entered by the Director and the accounts the Director allows, once per item: a second entry is refused with the
+   * figure already entered. The Director corrects it (correctOpeningStock). Each records who and when.
    */
   public addOpeningStock(
-    entry: { itemName: string; unit: string; qty: number; date: string },
-    actor: Pick<UserProfile, 'name' | 'role'>
+    entry: { itemName: string; unit: string; qty: number; date: string; rate?: number },
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
   ): StockLedgerEntry {
     this.init();
-    if (actor.role !== 'director') throw new Error('Only the Director enters the opening stock.');
+    const account = (actor.id && this.users.find((u) => u.id === actor.id)) || actor;
+    if (!mayEnterOpeningStock({ id: actor.id ?? '', ...account })) {
+      throw new Error('Only the Director, or whom the Director allows, enters the opening stock.');
+    }
     const itemName = entry.itemName.replace(/\s+/g, ' ').trim();
     const unit = entry.unit.replace(/\s+/g, ' ').trim();
-    if (!itemName) throw new Error('Enter the item name.');
-    if (!unit) throw new Error('Enter the unit.');
-    if (!(entry.qty > 0)) throw new Error('Enter the quantity in hand.');
-    if (entry.date && entry.date > todayDateKey()) throw new Error('The opening stock cannot be dated after today.');
+    this.checkOpeningFigures({ itemName, unit, qty: entry.qty, date: entry.date, rate: entry.rate });
     const hoIds = headOfficeSiteIds(this.sites);
+    const earlier = openingStockOf(this.stockLedger, itemName, hoIds, this.stockAliases());
+    if (earlier) throw new Error(openingTakenMessage(earlier, formatQty));
     const site = this.sites.find((s) => hoIds.has(s.id));
-    const earlier = this.stockLedger.find(
-      (r) => hoIds.has(r.site_id) && r.item_category === OPENING_STOCK_CATEGORY && stockItemKey(r.item_name) === stockItemKey(itemName)
-    );
     const now = new Date().toISOString();
     const qty = roundQty(entry.qty);
     const row: StockLedgerEntry = {
-      id: earlier?.id ?? `HO-OPEN-${Date.now()}`,
+      id: `HO-OPEN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
       site_name: site?.name ?? 'Head Office',
       item_category: OPENING_STOCK_CATEGORY,
@@ -4392,21 +4395,111 @@ class DatabaseStore {
       minimum_threshold: 0,
       opening_date: entry.date ? `${entry.date}T00:00:00.000Z` : now,
       opening_entered_by: actor.name,
+      ...(entry.rate ? { opening_rate: roundMoney(entry.rate) } : {}),
       updated_at: now,
     };
-    this.stockLedger = earlier ? this.stockLedger.map((r) => (r.id === earlier.id ? row : r)) : [row, ...this.stockLedger];
+    this.stockLedger = [row, ...this.stockLedger];
     this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     this.logAudit({
       entity_type: 'site',
       entity_id: row.site_id,
       action: 'OPENING_STOCK_SET',
-      actor_id: actor.name,
+      actor_id: actor.id ?? actor.name,
       actor_name: actor.name,
       actor_role: actor.role,
-      comment: `Opening stock at Head Office: ${itemName} ${qty} ${unit}${earlier ? ` (was ${earlier.opening_stock} ${earlier.unit})` : ''}`,
+      comment: `Opening stock at Head Office: ${itemName} ${formatQty(qty)} ${unit}${row.opening_rate ? ` at Rs. ${row.opening_rate}` : ''}, as of ${entry.date || todayDateKey()}.`,
     });
     this.notify();
     return row;
+  }
+
+  /** What a file of opening stock would add (decision G): nothing is written until importOpeningStock. */
+  public previewOpeningImport(text: string, asOf: string): OpeningImportPreview {
+    this.init();
+    const hoIds = headOfficeSiteIds(this.sites);
+    const aliases = this.stockAliases();
+    return previewOpeningImport(text, { existing: (name) => openingStockOf(this.stockLedger, name, hoIds, aliases), asOf, today: todayDateKey(), aliases });
+  }
+
+  /** Saves the rows of a preview the user confirmed, each as a hand entry would be; any refused is listed. */
+  public importOpeningStock(
+    rows: OpeningImportRow[],
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+  ): { saved: StockLedgerEntry[]; refused: { row: OpeningImportRow; reason: string }[] } {
+    const saved: StockLedgerEntry[] = [];
+    const refused: { row: OpeningImportRow; reason: string }[] = [];
+    for (const row of rows) {
+      try {
+        saved.push(this.addOpeningStock({ itemName: row.itemName, unit: row.unit, qty: row.qty, date: row.date, rate: row.rate }, actor));
+      } catch (err) {
+        refused.push({ row, reason: err instanceof Error ? err.message : 'Could not save.' });
+      }
+    }
+    return { saved, refused };
+  }
+
+  /** The Director corrects an opening stock figure (decision G): a reason is compulsory, and kept in the audit log. */
+  public correctOpeningStock(
+    id: string,
+    change: { qty: number; unit: string; date: string; rate?: number; reason: string },
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+  ): StockLedgerEntry {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director corrects the opening stock.');
+    const row = this.stockLedger.find((r) => r.id === id && r.item_category === OPENING_STOCK_CATEGORY);
+    if (!row) throw new Error('That opening stock entry was not found.');
+    const reason = change.reason.replace(/\s+/g, ' ').trim();
+    if (!reason) throw new Error('Say why the opening stock is corrected.');
+    const unit = change.unit.replace(/\s+/g, ' ').trim();
+    this.checkOpeningFigures({ itemName: row.item_name, unit, qty: change.qty, date: change.date, rate: change.rate });
+    const now = new Date().toISOString();
+    const qty = roundQty(change.qty);
+    const updated: StockLedgerEntry = {
+      ...row,
+      unit,
+      opening_stock: qty,
+      closing_stock: qty,
+      opening_date: change.date ? `${change.date}T00:00:00.000Z` : row.opening_date,
+      opening_rate: change.rate ? roundMoney(change.rate) : undefined,
+      opening_corrected_by: actor.name,
+      opening_corrected_at: now,
+      opening_correction_reason: reason,
+      updated_at: now,
+    };
+    if (!updated.opening_rate) delete updated.opening_rate;
+    this.stockLedger = this.stockLedger.map((r) => (r.id === id ? updated : r));
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    const was = `${formatQty(row.opening_stock)} ${row.unit}${row.opening_rate ? ` at Rs. ${row.opening_rate}` : ''}`;
+    const after = `${formatQty(qty)} ${unit}${updated.opening_rate ? ` at Rs. ${updated.opening_rate}` : ''}`;
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'OPENING_STOCK_CORRECTED',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Opening stock of ${row.item_name} corrected from ${was} to ${after}. Reason: ${reason}`,
+    });
+    this.notify();
+    return updated;
+  }
+
+  /** The opening stock rows at Head Office, A to Z: for the Director's corrections. */
+  public getOpeningStock(): StockLedgerEntry[] {
+    this.init();
+    const hoIds = headOfficeSiteIds(this.sites);
+    return this.stockLedger
+      .filter((r) => hoIds.has(r.site_id) && r.item_category === OPENING_STOCK_CATEGORY)
+      .sort((a, b) => a.item_name.localeCompare(b.item_name, 'en', { sensitivity: 'base' }));
+  }
+
+  /** The figures of an opening stock entry: an item, a unit, a quantity above 0, a day not after today, a rate if any. */
+  private checkOpeningFigures(entry: { itemName: string; unit: string; qty: number; date: string; rate?: number }): void {
+    if (!entry.itemName) throw new Error('Enter the item name.');
+    if (!entry.unit) throw new Error('Enter the unit.');
+    if (!(entry.qty > 0)) throw new Error('Enter the quantity in hand.');
+    if (entry.date && entry.date > todayDateKey()) throw new Error('The opening stock cannot be dated after today.');
+    if (entry.rate !== undefined && entry.rate !== 0 && !(entry.rate > 0)) throw new Error('The rate cannot be below 0.');
   }
 
   // --- Deleting a wrong entry (Changes.pdf 3.1) ---

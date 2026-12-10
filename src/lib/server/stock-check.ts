@@ -1,6 +1,15 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
 import { formatQty } from '@/lib/amounts';
-import { headOfficeSiteIds, headOfficeStock, overIssueMessage, overIssued, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import {
+  OPENING_STOCK_CATEGORY,
+  headOfficeSiteIds,
+  headOfficeStock,
+  openingStockOf,
+  openingTakenMessage,
+  overIssueMessage,
+  overIssued,
+  takesFromHeadOfficeStock,
+} from '@/lib/head-office-stock';
 
 type Rec = Record<string, unknown> & { id?: unknown };
 
@@ -40,6 +49,28 @@ export function stockRefusals(records: StockRecords, newChallans: Challan[]): Ma
     const over = overIssued(items, challan.lines ?? [], records.aliases);
     if (over) refusals.set(challan.id, overIssueMessage(over, formatQty));
     else accepted.push(challan);
+  }
+  return refusals;
+}
+
+/** Whether a record sent to the sync route is a new opening stock entry. */
+export function isNewOpeningStock(collection: string, record: Rec, existing: Rec | undefined, stockCollection: string): boolean {
+  return collection === stockCollection && !existing && !record.deleted_at && record.item_category === OPENING_STOCK_CATEGORY;
+}
+
+/**
+ * Opening stock is entered once per item (T.D note, decision G): a new entry for an item that already has one, stored
+ * or earlier in the same batch, is refused with the figure already entered.
+ */
+export function openingRefusals(records: StockRecords, newRows: StockLedgerEntry[]): Map<string, string> {
+  const refusals = new Map<string, string>();
+  const hoIds = headOfficeSiteIds(records.sites);
+  const accepted: StockLedgerEntry[] = [];
+  for (const row of newRows) {
+    if (!hoIds.has(row.site_id)) continue;
+    const earlier = openingStockOf([...records.stock, ...accepted], row.item_name, hoIds, records.aliases, row.id);
+    if (earlier) refusals.set(row.id, openingTakenMessage(earlier, formatQty));
+    else accepted.push(row);
   }
   return refusals;
 }

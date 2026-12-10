@@ -3,7 +3,7 @@ import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
-import { mayIssueFromStock } from '@/lib/transport-dept';
+import { mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import type { PublicUser } from './login';
 
@@ -282,6 +282,8 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return userWrite(user, item.record, existing);
     case C.CHALLANS:
       return challanWrite(user, item.record, existing);
+    case C.STOCK:
+      return openingStockWrite(user, item.record, existing);
     case C.PERMISSIONS:
       return DENY('Only the Director changes permissions.');
     case C.SETTINGS:
@@ -314,6 +316,18 @@ function challanWrite(user: PublicUser, record: Rec, existing: Rec | undefined):
     headOfficeSiteIds([])
   );
   if (fromStock && !mayIssueFromStock(user)) return DENY('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+  return ALLOW;
+}
+
+/**
+ * Opening stock at Head Office (T.D note, decision G): entered by whom the Director allows, and corrected by the
+ * Director only. Other stock rows are as before. The sync route refuses a second entry for an item.
+ */
+function openingStockWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  const opening = (r: Rec | undefined) => r?.item_category === OPENING_STOCK_CATEGORY;
+  if (!opening(record) && !opening(existing)) return ALLOW;
+  if (existing) return DENY('Only the Director corrects the opening stock.');
+  if (!mayEnterOpeningStock(user)) return DENY('Only the Director, or whom the Director allows, enters the opening stock.');
   return ALLOW;
 }
 

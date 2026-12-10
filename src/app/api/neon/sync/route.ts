@@ -20,8 +20,8 @@ import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
-import { isNewStockChallan, stockRefusals, type StockRecords } from '@/lib/server/stock-check';
-import type { AppSettings, Challan } from '@/types';
+import { isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type StockRecords } from '@/lib/server/stock-check';
+import type { AppSettings, Challan, StockLedgerEntry } from '@/types';
 
 type Rec = Record<string, unknown> & { id?: unknown };
 
@@ -256,7 +256,13 @@ export async function POST(request: Request) {
     const stockChallans = items
       .filter((i) => isNewStockChallan(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.CHALLANS))
       .map((i) => i.record as unknown as Challan);
-    const overStock = stockChallans.length > 0 ? stockRefusals(await stockRecords(sql), stockChallans) : new Map<string, string>();
+    // and opening stock is entered once per item (decision G)
+    const openingRows = items
+      .filter((i) => isNewOpeningStock(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.STOCK))
+      .map((i) => i.record as unknown as StockLedgerEntry);
+    const stored = stockChallans.length > 0 || openingRows.length > 0 ? await stockRecords(sql) : undefined;
+    const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans) : new Map<string, string>();
+    const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -271,6 +277,10 @@ export async function POST(request: Request) {
       }
       if (item.collection === C.CHALLANS && overStock.has(id)) {
         rejected.push({ collection: item.collection, id, reason: overStock.get(id)! });
+        continue;
+      }
+      if (item.collection === C.STOCK && openingTaken.has(id)) {
+        rejected.push({ collection: item.collection, id, reason: openingTaken.get(id)! });
         continue;
       }
 
