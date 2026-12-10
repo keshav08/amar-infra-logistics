@@ -98,6 +98,7 @@ import {
   HEAD_OFFICE_SITE_ID,
   HEAD_OFFICE_STOCK_VENDOR_ID,
   OPENING_STOCK_CATEGORY,
+  challanLineReturn,
   headOfficeSiteIds,
   headOfficeStock,
   mergedItemKey,
@@ -119,6 +120,7 @@ import {
   isTDOwnRequirement,
   isTDRequirement,
   isTransportAccount,
+  isTransportSite,
   mayApproveTDRequirement,
   mayEnterOpeningStock,
   mayIssueFromStock,
@@ -1010,6 +1012,11 @@ class DatabaseStore {
     siteId: string,
     note: { type: NotificationType; title: string; message: string; data: unknown }
   ): void {
+    // At Transport Dept, T.D receives (case 4)
+    if (isTransportSite(siteId, this.sites)) {
+      this.notifyTD(note);
+      return;
+    }
     const engineers = this.siteEngineerIdsFor(siteId);
     if (engineers.length > 0) {
       this.broadcastNotification({ ...note, targetRoles: ['site_engineer'], targetUserIds: engineers });
@@ -1072,17 +1079,26 @@ class DatabaseStore {
   }
 
   /**
-   * A notice for the Transport Department: its accounts, leaving out whoever acted, or the Director while nobody is
-   * in T.D (decision B: with nobody set up, the Director does every step).
+   * A notice for the Transport Department: its accounts (only its Purchase Heads, with `roles`), leaving out whoever
+   * acted, or the Directors while T.D has nobody to take it (decision B: with nobody set up, the Director does every
+   * step). Nobody is told what they just did.
    */
-  private notifyTD(note: { type: NotificationType; title: string; message: string; data: unknown }, actorId?: string): void {
-    const accounts = transportAccounts(this.users);
+  private notifyTD(
+    note: { type: NotificationType; title: string; message: string; data: unknown },
+    except?: string | (string | undefined)[],
+    roles: UserRole[] = ['purchase_head', 'purchaser']
+  ): void {
+    const left = new Set((Array.isArray(except) ? except : [except]).filter(Boolean));
+    const accounts = transportAccounts(this.users).filter((u) => roles.includes(u.role));
     if (accounts.length === 0) {
-      this.broadcastNotification({ ...note, targetRoles: ['director'] });
+      const directors = this.users
+        .filter((u) => u.role === 'director' && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && !left.has(u.id))
+        .map((u) => u.id);
+      if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors });
       return;
     }
-    const ids = accounts.map((u) => u.id).filter((id) => id !== actorId);
-    if (ids.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: ids });
+    const ids = accounts.map((u) => u.id).filter((id) => !left.has(id));
+    if (ids.length > 0) this.broadcastNotification({ ...note, targetRoles: roles, targetUserIds: ids });
   }
 
   /** T.D's own requirement (case 4) waits for whoever the Director named to approve it, else the Director. */
@@ -1469,15 +1485,18 @@ class DatabaseStore {
       // T.D's own requirement (case 4) goes to whoever the Director named to approve it, else the Director
       this.notifyTDApprovers(newReq);
     } else if (newReq.status !== 'Draft' && this.purchaseHeadForRequirement(newReq) === TD_PERSON_NAME) {
-      this.notifyTD(
-        {
-          type: 'NEW_REQUIREMENT',
-          title: `New Requirement: ${requirementSubject(newReq)}`,
-          message: `${newReq.requested_by_name} raised a request at ${newReq.site_name} for the Transport Department.`,
-          data: newReq,
-        },
-        newReq.requested_by_id
-      );
+      const note = {
+        type: 'NEW_REQUIREMENT' as const,
+        title: `New Requirement: ${requirementSubject(newReq)}`,
+        message: `${newReq.requested_by_name} raised a request at ${newReq.site_name} for the Transport Department.`,
+        data: newReq,
+      };
+      this.notifyTD(note, newReq.requested_by_id);
+      // A requirement is approved by a Purchase Head: with none in T.D, the Director decides it, so is told
+      const tdHasHead = transportAccounts(this.users).some((u) => u.role === 'purchase_head');
+      if (newReq.status === 'Submitted' && !tdHasHead && transportAccounts(this.users).length > 0) {
+        this.broadcastNotification({ ...note, targetRoles: ['director'] });
+      }
     } else if (newReq.status !== 'Draft') {
       const respectiveHead = this.purchaseHeadForRequirement(newReq);
       this.broadcastNotification({
@@ -1616,6 +1635,7 @@ class DatabaseStore {
 
     if (newStatus === 'Approved' && this.purchaseHeadForRequirement(req) === TD_PERSON_NAME) {
       // Sent to the Transport Department: T.D raises the PO or issues from stock
+      // (whoever raised it hears once, below)
       this.notifyTD(
         {
           type: 'REQUIREMENT_APPROVED',
@@ -1623,13 +1643,13 @@ class DatabaseStore {
           message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. Issue it from stock or raise the PO.`,
           data: req,
         },
-        actorAccount?.id
+        [actorAccount?.id, req.requested_by_id]
       );
-      if (!tdOwn || req.requested_by_id !== actorAccount?.id) {
+      if (req.requested_by_id !== actorAccount?.id) {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Your requirement ${req.id} was approved`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}.`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}.${tdOwn ? ' Raise the PO.' : ''}`,
           data: req,
           targetUserIds: [req.requested_by_id],
         });
@@ -1829,8 +1849,10 @@ class DatabaseStore {
     const asker = this.users.find((u) => u.id === advance.requested_by_id);
     const toldAlready =
       asker &&
-      (shouldDeliverNotification({ targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) }, asker) ||
-        shouldDeliverNotification({ targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) }, asker));
+      (headName === TD_PERSON_NAME
+        ? isTransportAccount(asker)
+        : shouldDeliverNotification({ targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) }, asker) ||
+          shouldDeliverNotification({ targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) }, asker));
     if (asker && asker.role !== 'director' && !toldAlready) {
       this.broadcastNotification({ ...note, data: advance, targetUserIds: [asker.id] });
     }
@@ -2146,29 +2168,25 @@ class DatabaseStore {
         });
       }
       const headName = this.purchaseHeadForPO(newPO);
-      this.broadcastNotification({
-        type: 'PO_SUBMITTED',
-        title: `PO waiting for approval: ${poNumber}`,
-        message,
-        data: newPO,
-        targetRoles: ['purchase_head'],
-        targetNames: this.headTargetNames(headName),
-      });
+      const note = { type: 'PO_SUBMITTED' as const, title: `PO waiting for approval: ${poNumber}`, message, data: newPO };
+      if (headName === TD_PERSON_NAME) this.notifyTD(note, newPO.created_by_id, ['purchase_head']);
+      else this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
     } else {
       this.notifyPOIssued(newPO);
       // The Purchase Head approved the requirement; tell them their associate has ordered it. A PO that takes a
       // challan already told them, with "Challan due" (notifyPOIssued), so they get one notice, not two.
       if (creatorRole !== 'purchase_head' && !this.takesChallan(newPO)) {
-        this.broadcastNotification({
-          type: 'PO_ISSUED',
+        const note = {
+          type: 'PO_ISSUED' as const,
           title: `PO issued: ${poNumber}`,
           message: `${creatorName} issued ${poNumber} to ${newPO.vendor_name} (${amount}) for ${newPO.site_name}${
             newPO.requirement_id ? `, against ${newPO.requirement_id}` : ''
           }.`,
           data: newPO,
-          targetRoles: ['purchase_head'],
-          targetNames: this.headTargetNames(this.purchaseHeadForPO(newPO)),
-        });
+        };
+        const headName = this.purchaseHeadForPO(newPO);
+        if (headName === TD_PERSON_NAME) this.notifyTD(note, newPO.created_by_id, ['purchase_head']);
+        else this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
       }
     }
 
@@ -2256,6 +2274,10 @@ class DatabaseStore {
       message: `${po.created_by_name} issued ${po.po_number} to ${po.vendor_name} (${formatINR(po.grand_total)}) for ${po.site_name}: ${items}. Enter the challan on the Challan tab when the vendor dispatches.`,
       data: po,
     };
+    if (head === TD_PERSON_NAME) {
+      this.notifyTD(note, po.created_by_id);
+      return;
+    }
     const headIds = this.headIdsFor(head, actor);
     if (headIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetUserIds: headIds });
     const associateIds = this.associateIdsExcept(head, po.created_by_id);
@@ -2837,23 +2859,30 @@ class DatabaseStore {
       : linkedRequirement
         ? this.purchaseHeadForRequirement(linkedRequirement)
         : this.getResponsiblePurchaseHead(challan.lines[0]?.item_name);
-    const message = `${challan.rejection_reason} (rejected by ${input.rejectedByName} at ${challan.site_to_name}). The quantity is outstanding again.`;
-    this.broadcastNotification({
-      type: 'GRN_CREATED',
-      title: `Challan rejected: ${challan.challan_number}`,
-      message,
-      data: challan,
-      targetRoles: ['purchase_head'],
-      targetNames: this.headTargetNames(headName),
-    });
-    this.broadcastNotification({
-      type: 'GRN_CREATED',
-      title: `Challan rejected: ${challan.challan_number}`,
-      message,
-      data: challan,
-      targetRoles: ['purchaser'],
-      targetUserIds: this.associateIdsFor(headName),
-    });
+    const message = `${challan.rejection_reason} (rejected by ${input.rejectedByName} at ${challan.site_to_name}). ${
+      challan.stock_issue ? 'It is back in Head Office stock, and the requirement is open again.' : 'The quantity is outstanding again.'
+    }`;
+    if (headName === TD_PERSON_NAME) {
+      const title = `${challan.stock_issue ? 'Stock challan' : 'Challan'} rejected: ${challan.challan_number}`;
+      this.notifyTD({ type: 'GRN_CREATED', title, message, data: challan }, input.rejectedById);
+    } else {
+      this.broadcastNotification({
+        type: 'GRN_CREATED',
+        title: `Challan rejected: ${challan.challan_number}`,
+        message,
+        data: challan,
+        targetRoles: ['purchase_head'],
+        targetNames: this.headTargetNames(headName),
+      });
+      this.broadcastNotification({
+        type: 'GRN_CREATED',
+        title: `Challan rejected: ${challan.challan_number}`,
+        message,
+        data: challan,
+        targetRoles: ['purchaser'],
+        targetUserIds: this.associateIdsFor(headName),
+      });
+    }
 
     this.notify();
     return challan;
@@ -3019,6 +3048,21 @@ class DatabaseStore {
           hasDiscrepancy ? ' with a quantity discrepancy' : ''
         } by ${input.receivedByName}.`,
         headName
+      );
+    }
+    // Sent from stock (T.D case 1): no invoice follows, so T.D is told here, with anything short back in stock
+    if (challan.stock_issue) {
+      const qty = (n: number, l: Challan['lines'][number]) => `${formatQty(n)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ').trim();
+      const got = challan.lines.map((l) => qty(l.qty_received_site ?? 0, l)).join(', ');
+      const back = challan.lines.filter((l) => challanLineReturn(challan, l) > 0).map((l) => qty(challanLineReturn(challan, l), l));
+      this.notifyTD(
+        {
+          type: 'GRN_CREATED',
+          title: `Stock challan received: ${challan.challan_number}`,
+          message: `${challan.site_to_name} received ${got} (${input.receivedByName}).${back.length > 0 ? ` ${back.join(', ')} went back into Head Office stock.` : ''}`,
+          data: challan,
+        },
+        input.receivedById
       );
     }
 
@@ -4354,6 +4398,15 @@ class DatabaseStore {
       actor_role: actor.role,
       comment: `Marked complete by ${actor.name}: ${req.served_complete_note}`,
     });
+    if (req.requested_by_id && req.requested_by_id !== actor.id) {
+      this.broadcastNotification({
+        type: 'REQUIREMENT_APPROVED',
+        title: `Requirement complete: ${req.id}`,
+        message: `${actor.name} marked ${requirementSubject(req)} complete: ${req.served_complete_note}. Nothing more will be sent on it.`,
+        data: req,
+        targetUserIds: [req.requested_by_id],
+      });
+    }
     this.notify();
     return req;
   }

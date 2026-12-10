@@ -17,12 +17,15 @@ export function notificationTab(
     case 'PO_ISSUED':
       return 'pos';
     case 'RECEIVE_AT_SITE':
-      return role === 'site_engineer' || role === 'director' ? 'grn' : 'pos';
+      // Only whoever receives it hears: the site, the Director where it has no engineer, T.D at Transport Dept
+      return 'grn';
     case 'CHALLAN_DUE':
       return 'challan';
     case 'INVOICE_DUE':
       return 'invoice';
     case 'GRN_CREATED':
+      // A challan sent from stock has no PO: T.D follows it on its requirement (T.D note, case 1)
+      if (notification.title.startsWith('Stock challan')) return 'requirements';
       // A dispatched challan is received on the GRN tab (by the Director where the site has no engineer); the
       // purchase team follows challans up on the Challan tab
       return role === 'site_engineer' || (role === 'director' && notification.title.startsWith('Challan dispatched'))
