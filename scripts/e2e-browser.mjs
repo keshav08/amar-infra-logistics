@@ -861,8 +861,11 @@ try {
   await head.tab('POs');
   await head.click('New PO'); await sleep(1500);
   const reqPicked = await head.set(`[...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'REQ-2026-009'))`, 'REQ-2026-009'); await sleep(1200);
-  const challanLine = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate') }; })()`);
+  const challanLine = await head.ev(`(() => { const v = (l) => document.querySelector('[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate') }; })()`);
+  // The party and the delivery date start empty (Changes.pdf 2.4): picked and typed as the head would
+  await head.set(vendorSel, 'vendor-1'); await sleep(200);
   await head.type('input[aria-label="Line 1 rate"]', '1250.50');
+  await head.type('#po-delivery-date', '22122026'); await sleep(200);
   for (let i = 0; i < 2; i++) {
     const empty = await head.ev(`(() => { const el = document.querySelector('form :invalid'); if (!el || /^Line /.test(el.getAttribute('aria-label') ?? '')) return null; el.focus(); return el.name || el.id || el.placeholder || el.tagName; })()`);
     if (!empty) break;
