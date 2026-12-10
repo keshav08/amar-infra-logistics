@@ -1,5 +1,6 @@
 'use client';
 
+import { HEAD_OFFICE_FROM, HEAD_OFFICE_SITE_ID, headOfficeSiteIds } from '@/lib/head-office-stock';
 import React, { useState } from 'react';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -337,7 +338,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
         requirement_id: activeInHouseReq?.id || activePO?.requirement_id,
         vendor_id: activePO?.vendor_id || (activeInHouseReq ? 'inhouse-central-store' : 'direct'),
         vendor_name: activePO?.vendor_name || siteFrom.trim(),
-        site_from_id: 'shop-vendor',
+        // From Head Office: a transfer out of its stock, which falls when the challan is sent (4.1, meaning (b))
+        site_from_id: siteFrom === HEAD_OFFICE_FROM ? [...headOfficeSiteIds(sites)].find((id) => sites.some((s) => s.id === id)) ?? HEAD_OFFICE_SITE_ID : 'shop-vendor',
         site_from_name: siteFrom.trim(),
         site_to_id: effectiveSiteToId,
         site_to_name: targetSite ? targetSite.name : linkedRequirement?.site_name || activePO?.site_name || 'Site',
@@ -507,7 +509,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                From (Shop / Vendor) * ({poVendorOptions.length})
+                From (Head Office / Shop / Vendor) *
               </label>
               <select
                 value={siteFrom}
@@ -515,6 +517,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                 required
               >
+                {/* Head Office first (Changes.pdf 4.1): sent out of Head Office stock */}
+                <option value={HEAD_OFFICE_FROM}>{HEAD_OFFICE_FROM}</option>
                 {shownVendorOptions.map((v) => (
                   <option key={v.id} value={v.name}>
                     {v.name}
