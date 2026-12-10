@@ -39,7 +39,7 @@ const PURCHASE_SORT_COLUMNS: SortColumn<PurchaseRow>[] = [
   textColumn('material', 'Material', (row) => row.materials.join(', ')),
   textColumn('site', 'Site', (row) => row.siteName),
   textColumn('vendor', 'Vendor / PO', (row) =>
-    row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${row.pos.map((po) => po.po_number).join(', ')}` : ''
+    row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${row.pos.map((po) => po.po_number).join(', ')}` : row.stockChallans.length > 0 ? 'From stock' : ''
   ),
   textColumn('stage', 'Stage', (row) => row.stage),
   numberColumn('ordered', 'Ordered', (row) => row.ordered),
@@ -365,7 +365,9 @@ function PurchaseList({
               <span className="min-w-0 col-span-2 md:col-span-1">
                 {where && <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{where}</span>}
                 <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${poNumbers}` : 'No PO yet'}
+                  {row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${poNumbers}` : row.stockChallans.length > 0 ? 'No PO' : 'No PO yet'}
+                  {row.stockChallans.length > 0 &&
+                    `${row.vendorNames.length > 0 ? ' + ' : ', '}from Head Office stock${row.fromStockValue > 0 ? ` (${formatINR(row.fromStockValue)} charged)` : ''}, nothing owed`}
                 </span>
               </span>
               <span className="hidden md:block">

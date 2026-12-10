@@ -58,6 +58,8 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
   const { t } = useLanguage();
 
   const sites = dbStore.getSites();
+  const chargedFromStock = dbStore.getChargedFromStock();
+  const chargedFromStockTotal = [...chargedFromStock.values()].reduce((sum, v) => sum + v, 0);
   const stockLedger = dbStore.getStockLedger(selectedSiteId);
   const dieselLogs = dbStore.getDieselLogs(selectedSiteId);
   const dieselVehicles = dieselByVehicle(
@@ -680,10 +682,18 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
             </p>
           </div>
 
+          {chargedFromStockTotal > 0 && (
+            <p className="text-xs text-slate-300" data-testid="charged-from-stock-total">
+              Charged from Head Office stock, all sites: <strong className="text-teal-300">{formatINR(chargedFromStockTotal, true)}</strong>
+            </p>
+          )}
           <div className="space-y-3.5">
             {sites.filter((site) => site.allocated_budget > 0).map((site) => {
-              const pct = Math.min(100, Math.round((site.spent_amount / site.allocated_budget) * 100));
-              const remaining = site.allocated_budget - site.spent_amount;
+              // A site's spend includes what was issued to it from Head Office stock and charged (T.D note, decision E)
+              const fromStock = chargedFromStock.get(site.id) ?? 0;
+              const spent = site.spent_amount + fromStock;
+              const pct = Math.min(100, Math.round((spent / site.allocated_budget) * 100));
+              const remaining = site.allocated_budget - spent;
 
               return (
                 <div
@@ -711,7 +721,8 @@ export function ConsumptionModule({ selectedSiteId }: ConsumptionModuleProps) {
 
                   <div className="flex justify-between text-xs text-slate-400 pt-0.5 font-medium">
                     <span>
-                      Spent: <strong className="text-slate-200">{formatINR(site.spent_amount, true)}</strong>
+                      Spent: <strong className="text-slate-200">{formatINR(spent, true)}</strong>
+                      {fromStock > 0 && <span className="text-teal-300"> (incl. {formatINR(fromStock, true)} from stock)</span>}
                     </span>
                     <span>
                       Budget: <strong className="text-slate-200">{formatINR(site.allocated_budget, true)}</strong>

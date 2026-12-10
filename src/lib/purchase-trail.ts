@@ -8,6 +8,8 @@ import { poChargesWithGst } from './po-charges';
 import { billInPaymentsLedger } from './payment-ledger';
 import { CLOSING_REASONS, differenceText } from './invoice-difference';
 import { requirementSubject } from './purchase-person';
+import { requirementServing, stockChallanValue } from './stock-issue';
+import { servedStage } from './lifecycle';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -36,6 +38,12 @@ export interface PurchaseRow {
   invoiceDifferences: string[];
   /** What the vendors owe back: goods returned after the bills were paid (Changes.pdf 3.2). */
   owedBack: number;
+  /**
+   * Sent from Head Office stock for it (T.D note, cases 1 and 3): the challans, and the value charged to the site.
+   * Nothing is owed on these.
+   */
+  stockChallans: Challan[];
+  fromStockValue: number;
 }
 
 export interface PurchaseTotals {
@@ -140,6 +148,10 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
     const mainPO = pos.find((po) => po.id === req.po_id) ?? [...pos].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
     const materials = requirementMaterials(req);
     const money = moneyFor(pos, data);
+    // Served from Head Office stock, with no PO or before one: "from stock", nothing owed (T.D note)
+    const serving = req.status === 'Approved' ? requirementServing(req, data) : null;
+    const stockChallans = serving?.stockChallans ?? [];
+    const fromStock = servedStage(serving);
     return {
       id: req.id,
       requirement: req,
@@ -149,10 +161,12 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
       material: materials[0],
       materials,
       raisedAt: requirementDateOf(req), // the day it is for, which may be earlier than when it was entered
-      stage: requirementStage(req, mainPO, records),
+      stage: fromStock ?? requirementStage(req, mainPO, records),
       vendorNames: Array.from(new Set(pos.map((po) => po.vendor_name))),
       ...money,
-      open: isPurchaseOpen(req, pos, records, money.outstanding),
+      open: pos.length === 0 && serving?.complete ? money.outstanding > 0 : isPurchaseOpen(req, pos, records, money.outstanding),
+      stockChallans,
+      fromStockValue: sumMoney(stockChallans.map(stockChallanValue)),
     };
   });
 
@@ -174,6 +188,8 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
         vendorNames: [po.vendor_name],
         ...money,
         open: isPurchaseOpen(undefined, [po], records, money.outstanding),
+        stockChallans: [],
+        fromStockValue: 0,
       };
     });
 
@@ -300,6 +316,47 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     }
   }
 
+  // Sent from Head Office stock (T.D note, case 1): the challan, the site's receipt, a refusal back into stock
+  for (const challan of req ? data.challans.filter((c) => c.stock_issue && c.requirement_id === req.id) : []) {
+    const value = stockChallanValue(challan);
+    events.push({
+      step: 'challan',
+      title: 'Sent from Head Office stock',
+      at: challan.created_at,
+      by: challan.created_by_name,
+      detail: `${challan.lines.map((l) => `${l.qty_sent_site} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ')).join(', ')} on vehicle ${
+        challan.vehicle_number
+      }, issued by the ${challan.issued_by_department ?? 'Transport Department'}. ${
+        challan.charge_to_site ? `Charged to the site from stock: ${rupees(value)}` : 'Not charged to the site'
+      }; nothing to pay`,
+      ref: challan.challan_number,
+    });
+    if (challan.status === 'Rejected' && challan.rejected_at) {
+      events.push({
+        step: 'challan',
+        title: 'Refused at site, back in stock',
+        at: challan.rejected_at,
+        by: challan.received_by_name,
+        detail: challan.rejection_reason || '',
+        ref: challan.challan_number,
+        failed: true,
+      });
+    }
+    for (const grn of data.grns.filter((g) => g.challan_id === challan.id)) {
+      events.push({
+        step: 'grn',
+        title: 'Received at site from stock',
+        at: grn.created_at,
+        by: grn.received_by_name,
+        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, against challan ${challan.challan_number}`,
+        ref: grn.id,
+      });
+    }
+  }
+  if (req?.served_complete_at) {
+    events.push({ step: 'approval', title: 'Marked complete', at: req.served_complete_at, by: req.served_complete_by, detail: req.served_complete_note ?? '' });
+  }
+
   for (const po of row.pos) {
     events.push({
       step: 'po',
@@ -338,6 +395,18 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     }
     for (const grn of data.grns.filter((g) => g.po_id === po.id)) {
       const challan = grn.challan_id ? data.challans.find((c) => c.id === grn.challan_id) : undefined;
+      const kept = grn.kept_from_challan_id ? data.challans.find((c) => c.id === grn.kept_from_challan_id) : undefined;
+      if (kept) {
+        events.push({
+          step: 'grn',
+          title: 'Balance kept in Head Office stock',
+          at: grn.created_at,
+          by: grn.received_by_name,
+          detail: `${grn.qty_received} ${grn.unit} ${grn.item_name} from challan ${kept.challan_number}: came from the vendor, not sent on to the site`,
+          ref: grn.id,
+        });
+        continue;
+      }
       events.push({
         step: 'grn',
         title: 'Received at site',
