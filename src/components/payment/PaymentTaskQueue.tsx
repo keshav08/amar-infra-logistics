@@ -14,7 +14,7 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
-import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod } from '@/lib/finance';
+import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -247,6 +247,15 @@ export function PaymentTaskQueue({
     selectedSiteId
   );
   const totalOutstanding = creditors.total;
+  // Goods returned after a PO's bills were paid: the vendor owes that back. The newest bill of the PO says so, with
+  // the debit notes, the same figure as the Creditors tab (Changes.pdf 3.2)
+  const allReturns = dbStore.getPurchaseReturns();
+  const everyPayment = dbStore.getPayments('all');
+  const newestBillOfPO = new Map<string, string>();
+  for (const p of [...allPayments].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
+    if (!newestBillOfPO.has(p.po_id)) newestBillOfPO.set(p.po_id, p.id);
+  }
+  const owedBackOn = (p: PaymentRecord) => (newestBillOfPO.get(p.po_id) === p.id ? vendorOwesBackOnPO(p.po_id, allReturns, everyPayment) : undefined);
   const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
   const filtersActive = ledgerRows.length !== allRows.length;
   const activeFilterCount =
@@ -923,6 +932,15 @@ export function PaymentTaskQueue({
                               {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
                             </span>
                           )}
+                          {(() => {
+                            const owed = owedBackOn(p);
+                            return owed && owed.amount > 0 ? (
+                              <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`owed-back-${p.id}`}>
+                                Vendor owes back {formatINR(owed.amount)}: goods returned after payment
+                                {owed.debitNotes.length ? ` (${owed.debitNotes.join(', ')})` : ''}
+                              </span>
+                            ) : null;
+                          })()}
                           {paymentDifferenceText(p) && (
                             // The invoice differs from the PO amount: by how much and why (Changes.pdf 5.2)
                             <span className="block font-sans text-xs text-slate-600 dark:text-slate-300 max-md:whitespace-normal" data-testid={`bill-difference-${p.id}`}>

@@ -7,7 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
-import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary, vendorOwesBackOnPO } from '@/lib/finance';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { creditorOwnerOf } from '@/lib/invoice-queue-export';
@@ -183,6 +183,12 @@ export function InvoiceUploadPanel({
   ];
   const invoiceSort = useListSort(invoiceSortColumns, 'date');
   const sortedInvoices = invoiceSort.apply(allInvoices);
+  // Goods returned after a PO's bills were paid: its newest invoice says what the vendor owes back (Changes.pdf 3.2)
+  const allReturns = dbStore.getPurchaseReturns();
+  const newestInvoiceOfPO = new Map<string, string>();
+  for (const inv of [...allInvoices].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
+    if (!newestInvoiceOfPO.has(inv.po_id)) newestInvoiceOfPO.set(inv.po_id, inv.id);
+  }
 
   if (isModal && !isOpen) return null;
 
@@ -980,6 +986,16 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
                         {formatINR(settlement.balance)}
+                        {(() => {
+                          if (newestInvoiceOfPO.get(inv.po_id) !== inv.id) return null;
+                          const owed = vendorOwesBackOnPO(inv.po_id, allReturns, allPayments);
+                          return owed.amount > 0 ? (
+                            <span className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`invoice-owed-back-${inv.id}`}>
+                              Vendor owes back {formatINR(owed.amount)}
+                              {owed.debitNotes.length ? ` (${owed.debitNotes.join(', ')})` : ''}
+                            </span>
+                          ) : null;
+                        })()}
                       </td>
                       <td className="py-2.5 px-3">
                         <span

@@ -5,7 +5,7 @@ import { PurchaseOrder, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
-import { poBalancePayable } from '@/lib/finance';
+import { poBalancePayable, vendorOwesBackOnPO } from '@/lib/finance';
 import { poChargesWithGst } from '@/lib/po-charges';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
@@ -377,6 +377,8 @@ export function POList({
                   const isExpanded = expandedPOIds.has(po.id);
                   const isGstinValid = validateIndianGSTIN(po.vendor_gstin);
                   const net = isExpanded ? dbStore.getPONetPosition(po.id) : null;
+                  // Goods returned after the bills were paid: the vendor owes that back (Changes.pdf 3.2)
+                  const owedBack = isExpanded ? vendorOwesBackOnPO(po.id, dbStore.getPurchaseReturns(), allPayments) : null;
 
                   return (
                     <React.Fragment key={po.id}>
@@ -485,6 +487,12 @@ export function POList({
                                     {poChargesWithGst(po) > 0 && <div className="flex justify-between text-slate-500 dark:text-slate-400"><span>of which freight &amp; charges:</span><span>{formatINR(poChargesWithGst(po))}</span></div>}
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
                                     <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-800 pt-1"><span>Balance Payable:</span><span>{formatINR(poBalancePayable(po, allPayments))}</span></div>
+                                    {owedBack && owedBack.amount > 0 && (
+                                      <div className="flex justify-between font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`po-owed-back-${po.id}`}>
+                                        <span>Vendor owes back{owedBack.debitNotes.length ? ` (${owedBack.debitNotes.join(', ')})` : ''}:</span>
+                                        <span>{formatINR(owedBack.amount)}</span>
+                                      </div>
+                                    )}
                                     {net && (net.deliveredValue > 0 || net.returnCount > 0) && (
                                       <div className="border-t border-slate-200 dark:border-slate-800 pt-1 mt-1 space-y-1">
                                         <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Delivered value:</span><span>{formatINR(net.deliveredValue)}</span></div>

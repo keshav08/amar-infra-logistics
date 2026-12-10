@@ -750,6 +750,24 @@ export function availableReturnCredit(
 }
 
 /**
+ * What the vendor owes back on a PO (Changes.pdf 3.2): debit-note credit from goods returned after the PO's bills were
+ * paid, that no bill has taken off, with the debit notes it comes from. The Creditors tab, the Payments row, the
+ * invoice list, the PO and the purchase trail all show this figure, so they agree.
+ */
+export function vendorOwesBackOnPO(
+  poId: string,
+  returns: (Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'> & Partial<Pick<PurchaseReturn, 'debit_note_number' | 'credit_unapplied'>>)[],
+  payments: Pick<PaymentRecord, 'po_id' | 'debit_note_adjusted'>[]
+): { amount: number; debitNotes: string[] } {
+  const returnsOfPO = returns.filter((r) => r.po_id === poId);
+  const amount = availableReturnCredit(returnsOfPO, payments.filter((p) => p.po_id === poId));
+  if (amount <= 0) return { amount: 0, debitNotes: [] };
+  const unapplied = returnsOfPO.filter((r) => (r.credit_unapplied ?? 0) > 0);
+  const debitNotes = (unapplied.length > 0 ? unapplied : returnsOfPO).map((r) => r.debit_note_number).filter((n): n is string => Boolean(n));
+  return { amount, debitNotes };
+}
+
+/**
  * Takes a debit note's credit off a bill: what is owed falls by the credit, and the 3-way match compares net
  * figures (delivered less returned, against the bill less the debit note).
  */

@@ -82,6 +82,8 @@ export function PurchaseTrailModal({ row, data, onClose, onOpenLifecycle }: Purc
               ['Invoiced', row.invoiced],
               ['Paid', row.paid],
               ['Still to pay', row.outstanding],
+              // Goods returned after payment (Changes.pdf 3.2)
+              ...(row.owedBack > 0 ? ([['Vendor owes back', row.owedBack]] as const) : []),
             ] as const
           ).map(([label, value]) => (
             <div key={label} className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2">

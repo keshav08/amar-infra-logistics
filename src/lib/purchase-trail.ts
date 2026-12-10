@@ -1,5 +1,5 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
-import { debitNoteAgainstBill, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
+import { debitNoteAgainstBill, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory, vendorOwesBackOnPO } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
@@ -33,6 +33,8 @@ export interface PurchaseRow {
   outstanding: number;
   /** Invoices that differ from the PO amount, with the reason: "INV-7: ₹3,000 less than the PO amount (…): Discount". */
   invoiceDifferences: string[];
+  /** What the vendors owe back: goods returned after the bills were paid (Changes.pdf 3.2). */
+  owedBack: number;
 }
 
 export interface PurchaseTotals {
@@ -89,6 +91,7 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
     // What is owed comes from the vendor's invoices (Changes.pdf 5.3): a delivery still waiting for its invoice owes
     // nothing yet, as on Payments and Creditors
     outstanding: sumMoney(payments.filter(billInPaymentsLedger).map(outstandingAmountOf)),
+    owedBack: sumMoney(pos.map((po) => vendorOwesBackOnPO(po.id, data.returns ?? [], data.payments).amount)),
     invoiceDifferences: data.invoices
       .filter((inv) => ids.has(inv.po_id) && differenceText(inv))
       .map((inv) => `${inv.invoice_number}: ${differenceText(inv)}`),
@@ -349,7 +352,13 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         title: 'Goods sent back to the vendor',
         at: ret.created_at,
         by: ret.created_by_name,
-        detail: `Debit note ${ret.debit_note_number ?? ''} for ${rupees(ret.debit_note_amount)}${ret.reason ? `: ${ret.reason}` : ''}`.replace('  ', ' '),
+        detail: `Debit note ${ret.debit_note_number ?? ''} for ${rupees(ret.debit_note_amount)}${ret.reason ? `: ${ret.reason}` : ''}${
+          (ret.credit_unapplied ?? 0) > 0
+            ? `. ${(ret.credit_applied ?? 0) > 0 ? `${rupees(ret.credit_applied ?? 0)} came off the bills; ` : ''}the vendor owes back ${rupees(ret.credit_unapplied ?? 0)}`
+            : (ret.credit_applied ?? 0) > 0
+              ? `. Taken off the bills`
+              : ''
+        }`.replace('  ', ' '),
         ref: ret.return_number,
       });
     }
