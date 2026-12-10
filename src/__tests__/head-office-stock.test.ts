@@ -74,7 +74,8 @@ describe('Head Office stock', () => {
     ]);
     const bolt = items[0];
     expect(bolt.lastReceipt).toBe('2026-12-09T09:00:00Z');
-    expect(bolt.movements.map((m) => `${m.kind} ${m.qty} ${m.ref}`)).toEqual(['in 8 GRN-1', 'out 3 Challan CH-1']);
+    // A rejected challan went out and came back (T.D note: a rejected stock challan returns to stock)
+    expect(bolt.movements.map((m) => `${m.kind} ${m.qty} ${m.ref}`)).toEqual(['in 8 GRN-1', 'out 3 Challan CH-1', 'out 1 Challan CH-2', 'returned 1 Challan CH-2']);
     expect(items[1].lastReceipt).toBeUndefined();
   });
 });

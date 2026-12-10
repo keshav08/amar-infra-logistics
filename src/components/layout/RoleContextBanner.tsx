@@ -28,7 +28,7 @@ export function RoleContextBanner({
   const { currentUser } = useAuth();
 
   const requirements = dbStore.getRequirements(currentUser.site_id);
-  const approvedReqsAwaitingPO = requirements.filter((r) => r.status === 'Approved' && !r.po_id);
+  const approvedReqsAwaitingPO = requirements.filter((r) => dbStore.awaitsOrder(r));
 
   const payments = dbStore.getPayments(currentUser.site_id);
   const pendingPayments = payments.filter((p) => p.status === 'Pending' || p.status === 'Approved');

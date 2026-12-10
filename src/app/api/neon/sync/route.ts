@@ -20,6 +20,8 @@ import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
+import { isNewStockChallan, stockRefusals, type StockRecords } from '@/lib/server/stock-check';
+import type { AppSettings, Challan } from '@/types';
 
 type Rec = Record<string, unknown> & { id?: unknown };
 
@@ -196,6 +198,25 @@ async function deleteContext(sql: Awaited<ReturnType<typeof db>>, items: WriteIt
   return { deletingOn: Boolean(settings?.allow_deleting_entries), rootCreators };
 }
 
+/** Every stored record Head Office stock is worked out from (deleted ones left out), for the stock check. */
+async function stockRecords(sql: Awaited<ReturnType<typeof db>>): Promise<StockRecords> {
+  const rows = (await sql`
+    SELECT collection, payload FROM public.siteprocure_entities
+    WHERE collection = ANY(${[C.SITES, C.GRNS, C.POS, C.CHALLANS, C.STOCK, C.SETTINGS]})
+      AND (payload->>'deleted_at') IS NULL
+  `) as Array<{ collection: string; payload: Rec }>;
+  const of = <T,>(collection: string) => rows.filter((r) => r.collection === collection).map((r) => r.payload as unknown as T);
+  const settings = of<AppSettings>(C.SETTINGS).find((s) => s.id === APP_SETTINGS_ID);
+  return {
+    sites: of(C.SITES),
+    grns: of(C.GRNS),
+    pos: of(C.POS),
+    challans: of(C.CHALLANS),
+    stock: of(C.STOCK),
+    aliases: settings?.stock_item_aliases ?? {},
+  };
+}
+
 /**
  * Saves the records this user may write and reports the rest:
  *  rejected: never accepted for this user (the device stops sending them);
@@ -231,6 +252,11 @@ export async function POST(request: Request) {
     }
 
     const deleting = await deleteContext(sql, items);
+    // A new challan out of Head Office stock cannot send more than is in hand (T.D note), checked on the stored records
+    const stockChallans = items
+      .filter((i) => isNewStockChallan(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.CHALLANS))
+      .map((i) => i.record as unknown as Challan);
+    const overStock = stockChallans.length > 0 ? stockRefusals(await stockRecords(sql), stockChallans) : new Map<string, string>();
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -241,6 +267,10 @@ export async function POST(request: Request) {
       const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`), deleting);
       if (!decision.ok) {
         rejected.push({ collection: item.collection, id, reason: decision.reason });
+        continue;
+      }
+      if (item.collection === C.CHALLANS && overStock.has(id)) {
+        rejected.push({ collection: item.collection, id, reason: overStock.get(id)! });
         continue;
       }
 

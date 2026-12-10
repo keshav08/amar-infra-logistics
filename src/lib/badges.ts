@@ -12,7 +12,8 @@ import {
 import { awaitsPaymentApproval, awaitsPaymentRelease, isChallanPO, poDeliveryMatrix } from './finance';
 import { invoiceQueueFor } from './invoice-queue';
 import { directorIsTold, type DirectorNotice } from './notice-routing';
-import { isTransportAccount, isTransportSite } from './transport-dept';
+import { isTDRequirement, isTransportAccount, isTransportSite } from './transport-dept';
+import { awaitsOrder } from './stock-issue';
 
 /** A counter's text: the true number up to 99, then 99+. */
 export function badgeText(count: number): string {
@@ -64,6 +65,9 @@ export function getTabBadges(
   directorRouting?: Record<DirectorNotice, boolean>
 ): TabBadges {
   const visibleRequirements = data.requirements.filter((req) => isRequirementVisibleToUser(req, user, data.users));
+  // Still waiting for a PO: a requirement for T.D until it is served from stock, on POs or both (T.D note, case 3)
+  const waitsForPO = (req: SiteRequirement) =>
+    awaitsOrder(req, isTDRequirement(req, data.users, [{ id: req.site_id, code: '', name: req.site_name }]), { challans: data.challans, pos: data.pos });
   const isPurchaseTeam = user.role === 'purchase_head' || user.role === 'purchaser';
 
   // Requirements: the head decides, the associate raises the PO, the engineer answers a query. The Director sees
@@ -71,7 +75,7 @@ export function getTabBadges(
   const requirementStatusWanted: Record<string, (req: SiteRequirement) => boolean> = {
     purchase_head: (req) => req.status === 'Submitted',
     director: (req) => req.status === 'Submitted' && directorIsTold('newRequirement', directorRouting),
-    purchaser: (req) => req.status === 'Approved' && !req.po_id,
+    purchaser: (req) => waitsForPO(req),
     site_engineer: (req) => req.status === 'Query',
   };
   const wantsRequirement = requirementStatusWanted[user.role] ?? (() => false);
@@ -122,7 +126,7 @@ export function getTabBadges(
 
   // POs tab: approved requirements this user can order (the tab's "PO pending" list), and POs waiting for their approval
   const toOrder = isPurchaseTeam && canCreatePO(user.role)
-    ? visibleRequirements.filter((req) => req.status === 'Approved' && !req.po_id && canCreatePOForRequirement(req, user)).length
+    ? visibleRequirements.filter((req) => waitsForPO(req) && canCreatePOForRequirement(req, user)).length
     : 0;
   const toApprove =
     user.role === 'director' || user.role === 'purchase_head'

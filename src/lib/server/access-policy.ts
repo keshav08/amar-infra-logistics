@@ -2,6 +2,8 @@ import type { NotificationRecord, UserProfile } from '@/types';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
+import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import type { PublicUser } from './login';
 
@@ -123,6 +125,9 @@ export function filterForRead(
 
     if (ENGINEER_OPEN_COLLECTIONS.has(collection)) {
       add(collection, payload);
+    } else if (collection === C.STOCK && isHeadOfficeStockRow(payload)) {
+      // Site Engineers do not see Head Office stock (T.D note, decision F), even if assigned there
+      continue;
     } else if (ENGINEER_SITE_COLLECTIONS.has(collection)) {
       if (recordSites(collection, payload).some((s) => sites.has(s))) add(collection, payload);
     } else if (collection === C.AUDIT) {
@@ -131,6 +136,11 @@ export function filterForRead(
     }
   }
   return out;
+}
+
+/** A stock row of Head Office (or Transport Dept): its opening stock, or any row kept at those sites. */
+function isHeadOfficeStockRow(record: Rec): boolean {
+  return record.item_category === OPENING_STOCK_CATEGORY || headOfficeSiteIds([]).has(str(record.site_id) ?? '');
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -270,6 +280,8 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
   switch (item.collection) {
     case C.USERS:
       return userWrite(user, item.record, existing);
+    case C.CHALLANS:
+      return challanWrite(user, item.record, existing);
     case C.PERMISSIONS:
       return DENY('Only the Director changes permissions.');
     case C.SETTINGS:
@@ -288,6 +300,21 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
     default:
       return ALLOW;
   }
+}
+
+/**
+ * A new challan out of Head Office stock (4.1, and T.D's issues from stock): only a T.D account the Director allowed
+ * to issue (decision C). The Director's own are allowed before this is reached; the quantity in hand is checked by
+ * the sync route against the stored records.
+ */
+function challanWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (existing) return ALLOW;
+  const fromStock = takesFromHeadOfficeStock(
+    { site_from_id: str(record.site_from_id) ?? '', site_from_name: str(record.site_from_name) ?? '', vendor_id: str(record.vendor_id) ?? '' },
+    headOfficeSiteIds([])
+  );
+  if (fromStock && !mayIssueFromStock(user)) return DENY('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+  return ALLOW;
 }
 
 /**

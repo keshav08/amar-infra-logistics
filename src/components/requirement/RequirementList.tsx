@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePOForRequirement, isRequirementVisibleToUser } from '@/lib/access-scope';
-import { requirementStage } from '@/lib/lifecycle';
+import { requirementStage, servedStage } from '@/lib/lifecycle';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -144,6 +144,11 @@ export function RequirementList({
   const allRequirements = dbStore
     .getRequirements(selectedSiteId)
     .filter((req) => isRequirementVisibleToUser(req, currentUser, allUsers));
+
+  // A requirement T.D served from stock shows that until a PO says more (T.D note, cases 1 and 3)
+  const rowStage = (req: SiteRequirement) =>
+    (req.status === 'Approved' && dbStore.isForTD(req) ? servedStage(dbStore.getServing(req)) : undefined) ??
+    requirementStage(req, posOfRequirement(req, stagePOs)[0], lifecycleRecords);
 
   // `layout` keeps element ids unique, because the table and the phone cards are both in the DOM.
   const renderDetail = (req: SiteRequirement, layout: 'table' | 'card') => {
@@ -419,7 +424,7 @@ export function RequirementList({
                         <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">{qty}</td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">{req.requested_by_name}</td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                          <StageBadge stage={requirementStage(req, posOfRequirement(req, stagePOs)[0], lifecycleRecords)} />
+                          <StageBadge stage={rowStage(req)} />
                         </td>
                       </tr>
 
@@ -461,7 +466,7 @@ export function RequirementList({
                       {requirementSubject(req)}
                       {req.priority === 'urgent' && <span className="ml-1.5 text-xs font-bold text-rose-600 dark:text-rose-400">Urgent</span>}
                     </p>
-                    <StageBadge stage={requirementStage(req, posOfRequirement(req, stagePOs)[0], lifecycleRecords)} />
+                    <StageBadge stage={rowStage(req)} />
                   </div>
                   <p className="flex items-center gap-1 min-w-0 text-xs text-slate-600 dark:text-slate-300">
                     <MapPin className="w-3 h-3 text-amber-500 shrink-0" />

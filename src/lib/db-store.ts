@@ -15,6 +15,7 @@ import {
   PaymentMode,
   UserRole,
   Challan,
+  ChallanLine,
   GRNAttachments,
   ReceiptProof,
   AttachmentTimestamps,
@@ -87,12 +88,26 @@ import {
 import { formatQty, roundMoney, roundQty, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
-import { formatINR, formatVehicleNumber, todayDateKey } from './utils';
+import { formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
 import { deleteRefusal, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
-import { HEAD_OFFICE_SITE_ID, OPENING_STOCK_CATEGORY, headOfficeSiteIds, headOfficeStock, stockItemKey, type HeadOfficeItem } from './head-office-stock';
+import {
+  HEAD_OFFICE_FROM,
+  HEAD_OFFICE_SITE_ID,
+  HEAD_OFFICE_STOCK_VENDOR_ID,
+  OPENING_STOCK_CATEGORY,
+  headOfficeSiteIds,
+  headOfficeStock,
+  mergedItemKey,
+  overIssueMessage,
+  overIssued,
+  stockItemKey,
+  takesFromHeadOfficeStock,
+  type HeadOfficeItem,
+} from './head-office-stock';
+import { awaitsOrder, chargedFromStockBySite, requirementServing, type Serving } from './stock-issue';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
@@ -100,7 +115,9 @@ import {
   TD_PERSON,
   TD_PERSON_NAME,
   isTDOwnRequirement,
+  isTDRequirement,
   mayApproveTDRequirement,
+  mayIssueFromStock,
   receivesAtSite,
   takesTDSettings,
   tdApproverText,
@@ -638,11 +655,12 @@ class DatabaseStore {
       [STORAGE_KEYS.REQUIREMENTS, this.requirements],
       [STORAGE_KEYS.POS, this.pos],
       [STORAGE_KEYS.GRNS, this.grns],
+      // Opening stock before challans: the server checks a challan out of Head Office stock against what is in hand
+      [STORAGE_KEYS.STOCK, this.stockLedger],
       [STORAGE_KEYS.CHALLANS, this.challans],
       [STORAGE_KEYS.INVOICES, this.invoices],
       [STORAGE_KEYS.PAYMENTS, this.payments],
       [STORAGE_KEYS.ADVANCE, this.advancePayments],
-      [STORAGE_KEYS.STOCK, this.stockLedger],
       [STORAGE_KEYS.DIESEL, this.dieselLogs],
       [STORAGE_KEYS.AUDIT, this.auditLogs],
       [STORAGE_KEYS.RETURNS, this.purchaseReturns],
@@ -2690,6 +2708,17 @@ class DatabaseStore {
   ): Challan {
     this.init();
 
+    // Out of Head Office stock (4.1, and T.D's issues): only T.D accounts the Director allowed, or the Director
+    // (decision C), and never more than is in hand, for anyone
+    if (takesFromHeadOfficeStock(entry, headOfficeSiteIds(this.sites))) {
+      const actor = this.users.find((u) => u.id === entry.created_by_id) ?? { id: entry.created_by_id, role: actorRole };
+      if (!mayIssueFromStock(actor)) {
+        throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+      }
+      const over = overIssued(this.getHeadOfficeStock(), entry.lines, this.stockAliases());
+      if (over) throw new Error(overIssueMessage(over, formatQty));
+    }
+
     // A challan cannot send more than is still outstanding on its PO (the Director may override).
     const orderPO = entry.po_id ? this.pos.find((p) => p.id === entry.po_id) : undefined;
     if (orderPO && actorRole !== 'director') {
@@ -2902,7 +2931,7 @@ class DatabaseStore {
       const matrixLine = po ? poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
       const ordered = poLine?.quantity ?? line.qty_required_po;
       const receivedBefore = matrixLine?.received ?? 0;
-      const poRef = challan.po_id || 'IN-HOUSE-STORE';
+      const poRef = challan.po_id || (challan.stock_issue ? 'FROM-STOCK' : 'IN-HOUSE-STORE');
       const lotNumber = this.grns.filter((g) => g.po_id === poRef && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1;
       const difference = subtractQty(qtyReceived, line.qty_sent_site);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
@@ -2916,7 +2945,7 @@ class DatabaseStore {
             site_id: challan.site_to_id,
             site_name: challan.site_to_name,
             item_name: line.item_name,
-            unit: poLine?.unit ?? 'Nos',
+            unit: poLine?.unit ?? line.unit ?? 'Nos',
             lot_number: lotNumber,
             challan_id: challan.id,
             ...(poLine ? { po_line_id: poLine.id } : {}),
@@ -3939,7 +3968,179 @@ class DatabaseStore {
   /** What Head Office holds, from its receipts, the in-house store and the challans sent out of it, A to Z. */
   public getHeadOfficeStock(): HeadOfficeItem[] {
     this.init();
-    return headOfficeStock({ sites: this.sites, grns: this.grns, pos: this.pos, challans: this.challans, stock: this.stockLedger });
+    return headOfficeStock({
+      sites: this.sites,
+      grns: this.grns,
+      pos: this.pos,
+      challans: this.challans,
+      stock: this.stockLedger,
+      aliases: this.stockAliases(),
+    });
+  }
+
+  /** The Director's merges of Head Office stock items (alias key → the item's key). */
+  public stockAliases(): Record<string, string> {
+    return this.getAppSettings().stock_item_aliases ?? {};
+  }
+
+  /** Whether T.D serves this requirement: sent to the Transport Department or a T.D account, or T.D's own. */
+  public isForTD(req: Pick<SiteRequirement, 'site_id' | 'purchase_person_id'>): boolean {
+    this.init();
+    return isTDRequirement(req, this.users, this.sites);
+  }
+
+  /** How far a requirement has been served, from stock and on POs (T.D case 3). */
+  public getServing(req: SiteRequirement): Serving {
+    this.init();
+    return requirementServing(req, { challans: this.challans, pos: this.pos }, this.stockAliases());
+  }
+
+  /** Whether an approved requirement is still waiting for a PO: for T.D, until it is served (cases 1–3). */
+  public awaitsOrder(req: SiteRequirement): boolean {
+    this.init();
+    return awaitsOrder(req, this.isForTD(req), { challans: this.challans, pos: this.pos }, this.stockAliases());
+  }
+
+  /** "Charged from stock" per site: the value of stock challans charged to it (T.D note, decision E). */
+  public getChargedFromStock(): Map<string, number> {
+    this.init();
+    return chargedFromStockBySite(this.challans);
+  }
+
+  /**
+   * T.D issues a requirement from Head Office stock (case 1): a challan from Head Office (H.O.) with no PO, recording
+   * that the Transport Department issued it. Stock falls as it is saved; the site receives it with a GRN, and nothing
+   * goes to Payments, Creditors or the invoice list. "Charge to site" must be answered: Yes puts each line's rate on
+   * the challan, and its value on the site's spend as "from stock"; No sends quantity only.
+   */
+  public issueFromStock(
+    input: {
+      requirementId: string;
+      lines: { itemName: string; unit: string; qty: number; rate?: number; rateSource?: string }[];
+      chargeToSite: boolean | undefined;
+      /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
+      sendsAll?: boolean;
+      vehicleNumber: string;
+      date: string;
+      remarks?: string;
+    },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Challan {
+    this.init();
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    if (!mayIssueFromStock(account)) {
+      throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+    }
+    const req = this.requirements.find((r) => r.id === input.requirementId);
+    if (!req) throw new Error('Requirement not found.');
+    if (!this.isForTD(req)) throw new Error('Only a requirement sent to the Transport Department is issued from stock.');
+    if (req.status !== 'Approved') throw new Error('Approve the requirement before issuing it from stock.');
+    if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
+    if (input.chargeToSite === undefined) throw new Error('Choose whether this challan is charged to the site: Yes or No.');
+    const lines = input.lines.filter((l) => l.itemName.trim());
+    if (lines.length === 0) throw new Error('Pick at least one item from Head Office stock.');
+    for (const line of lines) {
+      if (!(line.qty > 0)) throw new Error(`${line.itemName}: enter the quantity to send.`);
+      if (roundQty(line.qty) !== line.qty) throw new Error(`${line.itemName}: the quantity can have up to 3 decimals.`);
+      if (input.chargeToSite && !(Number(line.rate) > 0)) throw new Error(`${line.itemName}: enter the rate to charge the site.`);
+    }
+    const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
+    if (vehicleProblem) throw new Error(vehicleProblem);
+
+    const hoIds = headOfficeSiteIds(this.sites);
+    const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
+    const site = this.sites.find((s) => s.id === req.site_id);
+    const earlier = this.challans.filter((c) => c.stock_issue && c.requirement_id === req.id).length;
+    const challanNumber = `CHAL/HO/${req.id.replace(/^REQ-/, '')}/${earlier + 1}`;
+    const stamp = Date.now();
+    const challanLines: ChallanLine[] = lines.map((line, i) => ({
+      id: `cl-stock-${stamp}-${i}`,
+      challan_id: '',
+      po_line_id: `stock-${mergedItemKey(line.itemName, this.stockAliases())}`,
+      item_name: line.itemName.trim(),
+      unit: line.unit,
+      qty_received_shop: line.qty,
+      qty_required_po: line.qty,
+      qty_sent_site: line.qty,
+      outstanding_qty: 0,
+      stock_qty: 0,
+      ...(input.chargeToSite ? { rate: roundMoney(Number(line.rate)), rate_source: line.rateSource || 'typed' } : {}),
+    }));
+    const covered =
+      (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)
+        ? undefined // counted from the typed lines
+        : input.sendsAll;
+    const challan = this.addChallan(
+      {
+        challan_number: challanNumber,
+        po_id: '',
+        po_number: 'From stock',
+        requirement_id: req.id,
+        vendor_id: HEAD_OFFICE_STOCK_VENDOR_ID,
+        vendor_name: HEAD_OFFICE_FROM,
+        site_from_id: fromId,
+        site_from_name: HEAD_OFFICE_FROM,
+        site_to_id: req.site_id,
+        site_to_name: site?.name ?? req.site_name,
+        date: input.date || todayDateKey(),
+        challan_date: input.date || todayDateKey(),
+        vehicle_number: formatVehicleNumber(input.vehicleNumber),
+        actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
+        lines: challanLines,
+        attachments: {},
+        remarks: input.remarks?.trim() || `Issued from Head Office stock for ${req.id}`,
+        stock_issue: true,
+        charge_to_site: input.chargeToSite,
+        issued_by_department: TD_PERSON_NAME,
+        ...(covered ? { completes_requirement: true } : {}),
+        created_by_id: actor.id,
+        created_by_name: actor.name,
+      },
+      actor.name,
+      actor.role
+    );
+    this.logAudit({
+      entity_type: 'requirement',
+      entity_id: req.id,
+      action: 'ISSUED_FROM_STOCK',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Issued from Head Office stock on ${challan.challan_number} by the Transport Department (${actor.name}): ${challanLines
+        .map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' '))
+        .join(', ')}. ${input.chargeToSite ? `Charged to ${challan.site_to_name}: ${formatINR(sumMoney(challanLines.map((l) => (l.rate ?? 0) * l.qty_sent_site)))}.` : 'Not charged to the site.'}`,
+    });
+    return challan;
+  }
+
+  /**
+   * Marks a requirement served (case 3): nothing more will be sent or ordered for it, whatever is left. Whoever can
+   * serve it may; the note says why.
+   */
+  public markRequirementComplete(requirementId: string, note: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): SiteRequirement {
+    this.init();
+    const req = this.requirements.find((r) => r.id === requirementId);
+    if (!req) throw new Error('Requirement not found.');
+    if (actor.role === 'site_engineer') throw new Error('The purchase team marks a requirement complete.');
+    if (req.status !== 'Approved') throw new Error('Only an approved requirement can be marked complete.');
+    if (!note.trim()) throw new Error('Say why nothing more is needed.');
+    const now = new Date().toISOString();
+    req.served_complete_at = now;
+    req.served_complete_by = actor.name;
+    req.served_complete_note = note.trim();
+    req.updated_at = now;
+    this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
+    this.logAudit({
+      entity_type: 'requirement',
+      entity_id: req.id,
+      action: 'MARKED_COMPLETE',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Marked complete by ${actor.name}: ${req.served_complete_note}`,
+    });
+    this.notify();
+    return req;
   }
 
   /**

@@ -3,10 +3,13 @@ import { subtractQty, sumQty } from './amounts';
 import { TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
 
 /**
- * What Head Office holds (Changes.pdf point 9), worked out from the records themselves so it cannot drift from them:
- *  in:  the opening stock the Director enters, receipts (GRNs) at Head Office, and receipts of in-house store POs;
- *  out: challans sent from Head Office (4.1, meaning (b): a transfer out of Head Office stock) and challans issued
- *       from the In-House Central Store.
+ * What Head Office holds (Changes.pdf point 9), worked out from the records themselves so it cannot drift from them.
+ * The Transport Department's stock IS this stock (T.D note, decision A), and Transport Dept counts as Head Office.
+ *  in:  the opening stock, receipts (GRNs) at Head Office or Transport Dept, receipts of in-house store POs, and the
+ *       part of a PO challan kept in stock (T.D case 2);
+ *  out: challans sent from Head Office (4.1, meaning (b), and T.D's issues from stock, case 1) and challans issued
+ *       from the In-House Central Store;
+ *  back: what a site refused (a rejected challan) or did not get (short on receipt) goes back into stock.
  */
 
 export const HEAD_OFFICE_SITE_ID = 'site-head-office';
@@ -14,12 +17,16 @@ export const HEAD_OFFICE_SITE_ID = 'site-head-office';
 export const HEAD_OFFICE_FROM = 'Head Office (H.O.)';
 /** The In-House Central Store, as the challan form names it. */
 export const INHOUSE_STORE_VENDOR_ID = 'inhouse-central-store';
-/** A stock row holding the opening stock the Director entered, as the first movement of its item. */
+/** The "vendor" of a challan issued from Head Office stock (T.D case 1): no party, no PO. */
+export const HEAD_OFFICE_STOCK_VENDOR_ID = 'head-office-stock';
+/** A stock row holding the opening stock, as the first movement of its item. */
 export const OPENING_STOCK_CATEGORY = 'Opening stock';
+
+export type StockMovementKind = 'opening' | 'in' | 'kept' | 'out' | 'returned';
 
 export interface StockMovement {
   date: string;
-  kind: 'opening' | 'in' | 'out';
+  kind: StockMovementKind;
   qty: number;
   ref: string;
   detail: string;
@@ -31,8 +38,13 @@ export interface HeadOfficeItem {
   unit: string;
   inHand: number;
   lastReceipt?: string;
+  /** The rate typed with the opening stock, if any. */
+  openingRate?: number;
   movements: StockMovement[];
 }
+
+/** Whether a movement adds to stock. */
+export const addsToStock = (kind: StockMovementKind) => kind !== 'out';
 
 /**
  * The Head Office site(s): by id, by its code HO, or by its name. Transport Dept counts as Head Office: the T.D stock
@@ -51,7 +63,41 @@ export function isHeadOfficeChallan(challan: Pick<Challan, 'site_from_id' | 'sit
   return hoIds.has(challan.site_from_id) || challan.site_from_name === HEAD_OFFICE_FROM || challan.vendor_id === INHOUSE_STORE_VENDOR_ID;
 }
 
-export const stockItemKey = (name: string) => name.toLowerCase().replace(/\s+/g, ' ').trim();
+/**
+ * A challan out of Head Office stock that only T.D may make and that cannot send more than is in hand: From Head
+ * Office (4.1, and T.D's issues, case 1). The In-House Central Store's own challans keep their own rules.
+ */
+export function takesFromHeadOfficeStock(challan: Pick<Challan, 'site_from_id' | 'site_from_name' | 'vendor_id'>, hoIds: Set<string>): boolean {
+  if (challan.vendor_id === INHOUSE_STORE_VENDOR_ID) return false;
+  return hoIds.has(challan.site_from_id) || challan.site_from_name === HEAD_OFFICE_FROM;
+}
+
+/**
+ * One item, however it was typed: case and spaces do not matter, nor spaces around - . / , ( ) ×, so "Tyre 10.00-20",
+ * "tyre 10.00 - 20" and "TYRE  10.00-20" are the same item. The Director merges what this cannot tell (aliases).
+ */
+export const stockItemKey = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([-./,()×*])\s*/g, '$1')
+    .trim();
+
+/** The item key after the Director's merges: an alias points at the item it was merged into. */
+export function mergedItemKey(name: string, aliases: Record<string, string> = {}): string {
+  let key = stockItemKey(name);
+  for (let i = 0; i < 5 && aliases[key]; i++) key = aliases[key];
+  return key;
+}
+
+/** What came back to stock from a challan line: all of it if the site rejected it, else what the site did not get. */
+export function challanLineReturn(challan: Pick<Challan, 'status'>, line: Pick<Challan['lines'][number], 'qty_sent_site' | 'qty_received_site'>): number {
+  if (challan.status === 'Rejected') return line.qty_sent_site;
+  if ((challan.status === 'Received' || challan.status === 'Discrepancy') && line.qty_received_site !== undefined) {
+    return Math.max(0, subtractQty(line.qty_sent_site, line.qty_received_site));
+  }
+  return 0;
+}
 
 export function headOfficeStock({
   sites,
@@ -59,17 +105,20 @@ export function headOfficeStock({
   pos,
   challans,
   stock,
+  aliases = {},
 }: {
   sites: Pick<SiteMaster, 'id' | 'code' | 'name'>[];
   grns: GoodsReceiptNote[];
   pos: Pick<PurchaseOrder, 'id' | 'is_inhouse_store' | 'vendor_name'>[];
   challans: Challan[];
   stock: StockLedgerEntry[];
+  aliases?: Record<string, string>;
 }): HeadOfficeItem[] {
   const hoIds = headOfficeSiteIds(sites);
+  const siteName = (id: string) => sites.find((s) => s.id === id)?.name;
   const items = new Map<string, HeadOfficeItem>();
   const itemFor = (name: string, unit = '') => {
-    const key = stockItemKey(name);
+    const key = mergedItemKey(name, aliases);
     let item = items.get(key);
     if (!item) {
       item = { key, item: name.trim(), unit, inHand: 0, movements: [] };
@@ -81,47 +130,104 @@ export function headOfficeStock({
 
   for (const row of stock) {
     if (!hoIds.has(row.site_id) || row.item_category !== OPENING_STOCK_CATEGORY || !(row.opening_stock > 0)) continue;
-    itemFor(row.item_name, row.unit).movements.push({
+    const item = itemFor(row.item_name, row.unit);
+    if (row.opening_rate) item.openingRate = row.opening_rate;
+    item.movements.push({
       date: row.opening_date ?? row.updated_at,
       kind: 'opening',
       qty: row.opening_stock,
       ref: 'Opening stock',
-      detail: row.opening_entered_by ? `entered by ${row.opening_entered_by}` : '',
+      detail: [row.opening_entered_by ? `entered by ${row.opening_entered_by}` : '', row.opening_corrected_by ? `corrected by ${row.opening_corrected_by}` : '']
+        .filter(Boolean)
+        .join(', '),
     });
   }
   const inHousePOs = new Map(pos.filter((p) => p.is_inhouse_store).map((p) => [p.id, p]));
   for (const grn of grns) {
     const inHouse = inHousePOs.get(grn.po_id);
     if (!hoIds.has(grn.site_id) && !inHouse) continue;
+    const kept = Boolean(grn.kept_from_challan_id);
     itemFor(grn.item_name, grn.unit).movements.push({
       date: grn.created_at,
-      kind: 'in',
+      kind: kept ? 'kept' : 'in',
       qty: grn.qty_received,
       ref: grn.id,
-      detail: `${grn.po_number}${inHouse?.vendor_name ? `, ${inHouse.vendor_name}` : ''}`,
+      detail: kept ? `balance kept from the challan of ${grn.po_number}` : `${grn.po_number}${inHouse?.vendor_name ? `, ${inHouse.vendor_name}` : ''}`,
     });
   }
-  for (const challan of challans) {
-    if (challan.status === 'Rejected' || !isHeadOfficeChallan(challan, hoIds)) continue;
+  // Oldest first (then by number), so movements made in the same moment keep the order they were made in
+  const inOrder = [...challans].sort(
+    (a, b) => String(a.created_at ?? a.date).localeCompare(String(b.created_at ?? b.date)) || a.challan_number.localeCompare(b.challan_number, 'en', { numeric: true })
+  );
+  for (const challan of inOrder) {
+    if (!isHeadOfficeChallan(challan, hoIds)) continue;
+    const to = challan.site_to_name || siteName(challan.site_to_id) || 'site';
+    const by = challan.stock_issue ? `, issued by ${challan.issued_by_department ?? 'T.D'} (${challan.created_by_name})` : '';
     for (const line of challan.lines) {
       if (!(line.qty_sent_site > 0)) continue;
-      itemFor(line.item_name).movements.push({
+      const item = itemFor(line.item_name, line.unit);
+      item.movements.push({
         date: challan.created_at ?? challan.date,
         kind: 'out',
         qty: line.qty_sent_site,
         ref: `Challan ${challan.challan_number}`,
-        detail: `to ${challan.site_to_name}`,
+        detail: `to ${to}${by}`,
       });
+      const back = challanLineReturn(challan, line);
+      if (back > 0) {
+        item.movements.push({
+          date: challan.rejected_at ?? challan.received_at ?? challan.created_at ?? challan.date,
+          kind: 'returned',
+          qty: back,
+          ref: `Challan ${challan.challan_number}`,
+          detail: challan.status === 'Rejected' ? `returned from ${to}: rejected at site` : `returned from ${to}: short on receipt`,
+        });
+      }
     }
   }
 
   return [...items.values()]
     .map((item) => {
       const movements = [...item.movements].sort((a, b) => String(a.date).localeCompare(String(b.date)));
-      const received = sumQty(movements.filter((m) => m.kind !== 'out').map((m) => m.qty));
+      const added = sumQty(movements.filter((m) => addsToStock(m.kind)).map((m) => m.qty));
       const sent = sumQty(movements.filter((m) => m.kind === 'out').map((m) => m.qty));
-      const receipts = movements.filter((m) => m.kind === 'in');
-      return { ...item, movements, inHand: subtractQty(received, sent), lastReceipt: receipts.at(-1)?.date };
+      const receipts = movements.filter((m) => m.kind === 'in' || m.kind === 'kept');
+      return { ...item, movements, inHand: subtractQty(added, sent), lastReceipt: receipts.at(-1)?.date };
     })
     .sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base' }));
+}
+
+/** What Head Office holds of an item, by name (0 when none). */
+export function inHandOf(items: readonly HeadOfficeItem[], name: string, aliases: Record<string, string> = {}): number {
+  const key = mergedItemKey(name, aliases);
+  return items.find((i) => i.key === key)?.inHand ?? 0;
+}
+
+/**
+ * The first line of new challans that would take more out of Head Office stock than it holds, with what is in hand.
+ * Lines are counted together, so two lines of the same item add up.
+ */
+export function overIssued(
+  items: readonly HeadOfficeItem[],
+  lines: readonly { item_name: string; qty_sent_site: number }[],
+  aliases: Record<string, string> = {}
+): { item: string; asked: number; inHand: number; unit: string } | undefined {
+  const taken = new Map<string, number>();
+  for (const line of lines) {
+    const key = mergedItemKey(line.item_name, aliases);
+    const total = sumQty([taken.get(key) ?? 0, line.qty_sent_site]);
+    taken.set(key, total);
+    const held = items.find((i) => i.key === key);
+    const inHand = held?.inHand ?? 0;
+    if (total > inHand + 1e-9) return { item: line.item_name, asked: total, inHand, unit: held?.unit ?? '' };
+  }
+  return undefined;
+}
+
+/** "Only 3 Nos of Tyre 10.00-20 in hand at Head Office: you are sending 4." */
+export function overIssueMessage(over: { item: string; asked: number; inHand: number; unit: string }, fmt: (n: number) => string = String): string {
+  const unit = over.unit ? ` ${over.unit}` : '';
+  return over.inHand > 0
+    ? `Only ${fmt(over.inHand)}${unit} of ${over.item} in hand at Head Office: this sends ${fmt(over.asked)}.`
+    : `${over.item} is not in hand at Head Office (0${unit}): this sends ${fmt(over.asked)}.`;
 }

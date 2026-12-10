@@ -1,6 +1,7 @@
 'use client';
 
-import { HEAD_OFFICE_FROM, HEAD_OFFICE_SITE_ID, headOfficeSiteIds } from '@/lib/head-office-stock';
+import { HEAD_OFFICE_FROM, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
+import { mayIssueFromStock } from '@/lib/transport-dept';
 import React, { useState } from 'react';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -53,6 +54,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const { t } = useLanguage();
 
   const allUsers = dbStore.getUsers();
+  // Only T.D accounts the Director allowed, and the Director, send out of Head Office stock (T.D note, decision C)
+  const canIssueFromStock = mayIssueFromStock(allUsers.find((u) => u.id === currentUser.id) ?? currentUser);
+  const headOfficeInHand = (itemName: string) => inHandOf(dbStore.getHeadOfficeStock(), itemName, dbStore.stockAliases());
   const sites = dbStore.getSites().filter((s) => isSiteVisibleToUser(s.id, currentUser));
   const allPOs = dbStore
     .getPOs()
@@ -282,6 +286,14 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     if (!particular.trim()) {
       setErrorMsg('Please enter Particular (material / item description).');
       return;
+    }
+    // From Head Office: never more than is in hand (T.D note), checked here before the store and the server
+    if (siteFrom === HEAD_OFFICE_FROM) {
+      const over = overIssued(dbStore.getHeadOfficeStock(), currentLines, dbStore.stockAliases());
+      if (over) {
+        setErrorMsg(overIssueMessage(over, formatQty));
+        return;
+      }
     }
     // Quantities are kept to 3 decimals: a 4th is refused with a message, never rounded away
     const tooPrecise = currentLines.find((l) => roundQty(l.qty_received_shop) !== l.qty_received_shop || roundQty(l.qty_sent_site) !== l.qty_sent_site);
@@ -517,8 +529,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                 required
               >
-                {/* Head Office first (Changes.pdf 4.1): sent out of Head Office stock */}
-                <option value={HEAD_OFFICE_FROM}>{HEAD_OFFICE_FROM}</option>
+                {/* Head Office first (Changes.pdf 4.1): sent out of Head Office stock, by T.D only (T.D note, decision C) */}
+                {canIssueFromStock && <option value={HEAD_OFFICE_FROM}>{HEAD_OFFICE_FROM}</option>}
                 {shownVendorOptions.map((v) => (
                   <option key={v.id} value={v.name}>
                     {v.name}
@@ -739,7 +751,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                     <span className={outstanding > 0 ? 'text-amber-500 font-bold' : 'text-emerald-500 font-bold'}>
                       Outstanding: {formatQty(outstanding)}
                     </span>
-                    <span className="text-teal-500 font-bold">Stock: {formatQty(stock)}</span>
+                    <span className="text-teal-500 font-bold">
+                      {siteFrom === HEAD_OFFICE_FROM ? `In hand at Head Office: ${formatQty(headOfficeInHand(line.item_name))}` : `Stock: ${formatQty(stock)}`}
+                    </span>
                   </div>
                 </div>
               );

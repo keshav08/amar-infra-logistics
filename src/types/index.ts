@@ -547,6 +547,12 @@ export interface StockLedgerEntry {
   /** Opening stock the Director entered at Head Office (Changes.pdf point 9): when, and by whom. */
   opening_date?: string;
   opening_entered_by?: string;
+  /** The rate typed with the opening stock (optional): suggested when the item is issued and charged to a site. */
+  opening_rate?: number;
+  /** A Director's correction of the opening figure: who, when and why (also in the audit log). */
+  opening_corrected_by?: string;
+  opening_corrected_at?: string;
+  opening_correction_reason?: string;
   updated_at: string;
 }
 
@@ -636,6 +642,11 @@ export interface Challan {
   charge_to_site?: boolean;
   /** "Transport Department": who issued it from stock. */
   issued_by_department?: string;
+  /**
+   * The issuer said this sends everything the requirement asked for (asked when the requirement has no typed lines
+   * to count against): the requirement is then done, with no PO.
+   */
+  completes_requirement?: boolean;
   created_by_id: string;
   created_by_name: string;
   created_at: string;
@@ -768,6 +779,11 @@ export interface AppSettings {
   allow_deleting_entries?: boolean;
   deleting_turned_on_by?: string;
   deleting_turned_on_at?: string;
+  /**
+   * Head Office stock items the Director merged (T.D note): an item's key, pointing at the key of the item it is the
+   * same as, so "Tyre 10.00x20" and "Tyre 10.00-20" are counted as one.
+   */
+  stock_item_aliases?: Record<string, string>;
   updated_by?: string;
   updated_at: string;
 }
