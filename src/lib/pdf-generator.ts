@@ -461,7 +461,8 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
-  const approvingDirector = po.approving_director_name || directorName;
+  // T.D's own requirement was approved by its T.D approver, not a Director (client's note, case 4)
+  const approvingDirector = po.td_approver_name ? `${po.td_approver_name} (Transport Dept)` : po.approving_director_name || directorName;
   if (approvingDirector) doc.text(`Approved by ${approvingDirector}`, pageWidth - 75, y + 8);
 
   return doc;

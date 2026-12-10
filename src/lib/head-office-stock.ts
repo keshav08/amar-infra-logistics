@@ -1,5 +1,6 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
 import { subtractQty, sumQty } from './amounts';
+import { TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
 
 /**
  * What Head Office holds (Changes.pdf point 9), worked out from the records themselves so it cannot drift from them:
@@ -33,11 +34,14 @@ export interface HeadOfficeItem {
   movements: StockMovement[];
 }
 
-/** The Head Office site(s): by id, by its code HO, or by its name. */
+/**
+ * The Head Office site(s): by id, by its code HO, or by its name. Transport Dept counts as Head Office: the T.D stock
+ * IS the Head Office stock (client's note, decision A), so what T.D receives there is in it.
+ */
 export function headOfficeSiteIds(sites: Pick<SiteMaster, 'id' | 'code' | 'name'>[]): Set<string> {
-  const ids = new Set([HEAD_OFFICE_SITE_ID]);
+  const ids = new Set([HEAD_OFFICE_SITE_ID, TRANSPORT_SITE_ID]);
   for (const s of sites) {
-    if (s.code?.trim().toUpperCase() === 'HO' || /^head\s*office\b/i.test(s.name?.trim() ?? '')) ids.add(s.id);
+    if (s.code?.trim().toUpperCase() === 'HO' || /^head\s*office\b/i.test(s.name?.trim() ?? '') || isTransportSite(s.id, [s])) ids.add(s.id);
   }
   return ids;
 }

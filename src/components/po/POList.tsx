@@ -437,6 +437,13 @@ export function POList({
                             {(() => {
                               // The Director who approved its requirement (Changes.pdf 2.0)
                               const director = po.approving_director_name || (po.requirement_id ? dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name : undefined);
+                              if (po.td_approver_name) {
+                                return (
+                                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2" data-testid="po-td-approver">
+                                    Requirement approved by {po.td_approver_name} (T.D approver)
+                                  </p>
+                                );
+                              }
                               return director ? (
                                 <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2" data-testid="po-approving-director">
                                   Requirement approved by Director {director}

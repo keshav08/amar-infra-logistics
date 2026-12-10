@@ -101,6 +101,7 @@ import {
   TD_PERSON_NAME,
   isTDOwnRequirement,
   mayApproveTDRequirement,
+  receivesAtSite,
   takesTDSettings,
   tdApproverText,
   tdApprovers,
@@ -2030,6 +2031,9 @@ class DatabaseStore {
     // The Director who approved the requirement is printed on the PO (Changes.pdf 2.0)
     const sourceRequirement = this.requirements.find((r) => r.id === poData.requirement_id);
     const approvingDirector = sourceRequirement?.confirmed_with_director_name;
+    // T.D's own requirement (case 4) names its T.D approver instead, and its PO takes no challan unless asked
+    const tdOwn = sourceRequirement ? isTDOwnRequirement(sourceRequirement, this.sites) : false;
+    const tdApprover = tdOwn ? sourceRequirement?.td_approver_name : undefined;
     // The PO goes to the requirement's purchase person, like the requirement (Changes.pdf 1.1)
     const person =
       sourceRequirement?.purchase_person_id && !orderData.purchase_person_id
@@ -2041,9 +2045,10 @@ class DatabaseStore {
       ...orderData,
       ...person,
       ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
+      ...(tdApprover && !orderData.td_approver_name ? { td_approver_name: tdApprover } : {}),
       ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
-      challan_required: isInHousePurchase ? false : poData.challan_required,
+      challan_required: isInHousePurchase ? false : tdOwn && poData.challan_required === undefined ? false : poData.challan_required,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -2743,10 +2748,11 @@ class DatabaseStore {
     this.assertCanReceiveAt(challan.site_to_id, challan.site_to_name, userId);
   }
 
-  /** Only the Site Engineer of the site (or the Director) receives material there. */
+  /** Only the Site Engineer of the site (or the Director) receives material there; at Transport Dept, T.D too. */
   private assertCanReceiveAt(siteId: string, siteName: string, userId: string): void {
     const user = this.users.find((u) => u.id === userId);
     if (!user || user.role === 'director') return;
+    if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites)) return;
     if (user.role !== 'site_engineer') {
       throw new Error('Only the Site Engineer of the destination site can receive material.');
     }

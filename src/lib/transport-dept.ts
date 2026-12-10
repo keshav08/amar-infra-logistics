@@ -44,6 +44,19 @@ export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): bool
   return Boolean(u && u.role !== 'site_engineer');
 }
 
+/**
+ * Who receives material at a site: its Site Engineer and the Director, as before, and at Transport Dept a T.D
+ * account too (case 4: T.D receives what it bought for itself).
+ */
+export function receivesAtSite(
+  user: Account,
+  siteId: string,
+  sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []
+): boolean {
+  if (user.role === 'site_engineer' || user.role === 'director') return true;
+  return isTransportAccount(user) && isTransportSite(siteId, sites);
+}
+
 /** The active T.D accounts. */
 export function transportAccounts<T extends Account>(users: readonly T[]): T[] {
   return users.filter((u) => isActive(u) && isTransportAccount(u));

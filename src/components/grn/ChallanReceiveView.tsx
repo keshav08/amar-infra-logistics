@@ -12,7 +12,8 @@ import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicle
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Challan, PurchaseOrder, ReceiptProof } from '@/types';
+import type { Challan, PurchaseOrder, ReceiptProof, UserProfile } from '@/types';
+import { receivesAtSite } from '@/lib/transport-dept';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
 import { parseNumberInput } from '@/lib/amounts';
@@ -29,8 +30,9 @@ function DieselVehicleNote({ poId }: { poId?: string }) {
   );
 }
 
-function canReceiveAtSite(role: string): boolean {
-  return role === 'site_engineer' || role === 'director';
+/** The Site Engineer and the Director receive; at Transport Dept a T.D account too (T.D case 4). */
+function canReceiveAtSite(user: UserProfile, siteId: string): boolean {
+  return receivesAtSite(user, siteId, dbStore.getSites());
 }
 
 interface ReceivePanelProps {
@@ -747,7 +749,7 @@ export function ChallanReceiveView({
     dbStore.getChallans().filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser))
   );
   const activeChallan = awaiting.find((challan) => challan.id === activeChallanId);
-  const canReceive = canReceiveAtSite(currentUser.role);
+  const canReceiveAt = (siteId: string) => canReceiveAtSite(currentUser, siteId);
   // POs with no challan: the material comes straight to site and is received against the PO
   const users = dbStore.getUsers();
   const awaitingDirect = directSort.apply(dbStore.getPOsAwaitingDirectReceipt().filter((po) => isPOVisibleToUser(po, currentUser, users)));
@@ -808,7 +810,7 @@ export function ChallanReceiveView({
                       </li>
                     ))}
                   </ul>
-                  {canReceive ? (
+                  {canReceiveAt(po.site_id) ? (
                     <button
                       type="button"
                       onClick={() => setActiveDirectPOId(po.id)}
@@ -883,7 +885,7 @@ export function ChallanReceiveView({
                   </li>
                 ))}
               </ul>
-              {canReceive ? (
+              {canReceiveAt(challan.site_to_id) ? (
                 <button
                   type="button"
                   onClick={() => setActiveChallanId(challan.id)}

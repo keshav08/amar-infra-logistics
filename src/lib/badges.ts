@@ -12,6 +12,7 @@ import {
 import { awaitsPaymentApproval, awaitsPaymentRelease, isChallanPO, poDeliveryMatrix } from './finance';
 import { invoiceQueueFor } from './invoice-queue';
 import { directorIsTold, type DirectorNotice } from './notice-routing';
+import { isTransportAccount, isTransportSite } from './transport-dept';
 
 /** A counter's text: the true number up to 99, then 99+. */
 export function badgeText(count: number): string {
@@ -85,8 +86,11 @@ export function getTabBadges(
 
   // GRN tab: challans dispatched to this user's sites, and POs without a challan whose material is still to arrive.
   // The Director receives only at sites with no Site Engineer.
-  const receivesAt = (siteId: string) => user.role === 'site_engineer' || !siteHasEngineer(siteId, data.users);
-  const canReceive = user.role === 'site_engineer' || user.role === 'director';
+  // A T.D account receives at Transport Dept (T.D case 4), the Director too while nobody is in T.D
+  const tdReceiver = isTransportAccount(user);
+  const receivesAt = (siteId: string) =>
+    tdReceiver ? isTransportSite(siteId) : user.role === 'site_engineer' || !siteHasEngineer(siteId, data.users);
+  const canReceive = user.role === 'site_engineer' || user.role === 'director' || tdReceiver;
   const grn = canReceive
     ? data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user) && receivesAt(c.site_to_id)).length +
       data.pos.filter(

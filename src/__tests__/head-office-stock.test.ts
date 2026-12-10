@@ -49,7 +49,8 @@ const opening = (item: string, qty: number, unit: string): StockLedgerEntry =>
 
 describe('Head Office stock', () => {
   it('finds the Head Office site by its code or name, whatever its id', () => {
-    expect([...headOfficeSiteIds(sites)]).toEqual(['site-head-office', 'site-ho-live']);
+    // Transport Dept counts as Head Office (T.D note, decision A)
+    expect([...headOfficeSiteIds(sites)]).toEqual(['site-head-office', 'site-transport', 'site-ho-live']);
   });
 
   it('adds receipts at Head Office and the in-house store, takes off challans sent from it, A to Z', () => {

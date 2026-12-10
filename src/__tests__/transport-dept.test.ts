@@ -188,3 +188,80 @@ describe("T.D's own requirement, at Transport Dept (case 4)", () => {
     expect(req).toMatchObject({ purchase_person_id: TD_PERSON_ID, purchase_person_name: TD_PERSON_NAME });
   });
 });
+
+const PHOTO = 'data:image/jpeg;base64,AAA';
+const PHOTOS = { site_slip: PHOTO, bill: PHOTO, vehicle_photo_front: PHOTO };
+
+/** A PO for a requirement, as the PO form sends it (challan_required left to the store unless given). */
+function orderFor(req: SiteRequirement, by: UserProfile, lines: { id: string; item: string; qty: number; rate: number; unit?: string }[], over: Record<string, unknown> = {}) {
+  const vendor = dbStore.getVendors()[0];
+  const base = lines.reduce((sum, l) => sum + l.qty * l.rate, 0);
+  return dbStore.createPO(
+    {
+      requirement_id: req.id,
+      site_id: req.site_id,
+      site_name: req.site_name,
+      site_address: '',
+      site_incharge_name: 'Store',
+      site_incharge_mobile: '9000000000',
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items: lines.map((l) => ({ id: l.id, item_name: l.item, category: 'Spare Parts', specifications: '', unit: l.unit ?? 'Nos', quantity: l.qty, rate: l.rate, gst_percent: 0, amount: l.qty * l.rate, freight_amount: 0 })),
+      total_base_amount: base,
+      total_tax_amount: 0,
+      total_freight: 0,
+      grand_total: base,
+      advance_amount_paid: 0,
+      balance_payable: base,
+      delivery_date: dateKeyDaysFromToday(5),
+      terms_and_conditions: '',
+      status: 'Issued',
+      created_by_id: by.id,
+      created_by_name: by.name,
+      ...over,
+    } as Parameters<typeof dbStore.createPO>[0],
+    by.name,
+    by.role
+  );
+}
+
+describe('T.D buys for itself (case 4)', () => {
+  it('orders with no challan, receives at Transport Dept into Head Office stock, and the vendor is paid as usual', () => {
+    dbStore.setTransportSettings([{ userId: sandeep.id, transport_department: true }, { userId: tdAssociate.id, approves_td_requirements: true }], karan);
+    sandeep = fresh(sandeep);
+    const req = raiseForTD(sandeep);
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'ok', 'Manoj', 'purchaser', undefined, tdAssociate.id);
+    const po = orderFor(dbStore.getRequirementById(req.id)!, sandeep, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 6, rate: 18000 }]);
+    expect(po).toMatchObject({ challan_required: false, td_approver_name: 'Manoj', purchase_person_id: TD_PERSON_ID });
+    expect(po.approving_director_name).toBeUndefined();
+
+    // A Site Engineer of another site cannot receive it; T.D can, at Transport Dept
+    expect(() =>
+      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
+    ).toThrow(/not assigned/);
+    expect(() =>
+      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: yogesh.id, receivedByName: yogesh.name, actorRole: 'purchase_head' })
+    ).toThrow(/Only the Site Engineer/);
+    const [grn] = dbStore.receivePODirect(po.id, {
+      lines: [{ line_id: 'tyre', qty_received: 6 }],
+      attachments: PHOTOS,
+      receivedById: sandeep.id,
+      receivedByName: sandeep.name,
+      actorRole: 'purchase_head',
+    });
+    expect(grn).toMatchObject({ site_id: TRANSPORT_SITE_ID, qty_received: 6 });
+    const tyre = dbStore.getHeadOfficeStock().find((i) => i.key === 'tyre 10.00-20')!;
+    expect(tyre).toMatchObject({ inHand: 6, unit: 'Nos' });
+    // Invoice and payment follow: the receipt raised the vendor's payment task
+    expect(dbStore.getPayments().filter((p) => p.po_id === po.id)).toHaveLength(1);
+  });
+
+  it('may still take a challan if the PO form says so', () => {
+    const req = raiseForTD(sandeep);
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'ok', 'Karan', 'director', undefined, 'user-karan');
+    expect(orderFor(dbStore.getRequirementById(req.id)!, sandeep, [{ id: 'a', item: 'Oil', qty: 1, rate: 1 }], { challan_required: true }).challan_required).toBe(true);
+  });
+});

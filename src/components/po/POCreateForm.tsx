@@ -25,6 +25,7 @@ import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { requirementSubject } from '@/lib/purchase-person';
 import { SHEET_HEADS, isPartyOf, materialChoicesFor, miscellaneousOf, partiesOf } from '@/lib/item-heads';
 import { isCategoryInMaterials } from '@/lib/material-types';
+import { isTDOwnRequirement } from '@/lib/transport-dept';
 import {
   MAX_PARTIES,
   MIN_PARTIES,
@@ -167,11 +168,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   };
 
   // The POs being typed: one for a Single PO, one per party for Multiple (Changes.pdf 2.1)
+  // T.D's own purchase (client's note, case 4) is received at Transport Dept with no challan, unless changed
+  const tdOwnDefaults = activeRequirement && isTDOwnRequirement(activeRequirement, dbStore.getSites()) ? { challanRequired: false } : {};
   const firstDraft = (req: SiteRequirement | undefined, mode: 'requirement' | 'inhouse', category: string): PODraft => {
     if (mode === 'inhouse') return newDraft('po-1', { material: category, challanRequired: false });
     const reqPerson = personFor(req);
     const material = materialOf(req, reqPerson ? materialChoicesFor(reqPerson) : FALLBACK_CHOICES);
-    return newDraft('po-1', { material, lineItems: req ? buildLineItemsForReq(req, material) : undefined });
+    return newDraft('po-1', { material, lineItems: req ? buildLineItemsForReq(req, material) : undefined, ...tdOwnDefaults });
   };
   const [drafts, setDrafts] = useState<PODraft[]>(() => [firstDraft(activeRequirement, poFlowMode, inhouseCategories[0] ?? '')]);
   const [active, setActive] = useState(0);
@@ -282,7 +285,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       return;
     }
     setErrorMsg('');
-    setDrafts((prev) => resizeDrafts(prev, n, (i) => newDraft(`po-${Date.now()}-${i + 1}`, { material: prev[0]?.material ?? '' })));
+    setDrafts((prev) => resizeDrafts(prev, n, (i) => newDraft(`po-${Date.now()}-${i + 1}`, { material: prev[0]?.material ?? '', ...tdOwnDefaults })));
     setActive((a) => Math.min(a, n - 1));
     setPartyMode(n > 1 ? 'multiple' : 'single');
   };
