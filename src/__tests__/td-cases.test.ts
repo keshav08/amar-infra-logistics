@@ -266,3 +266,36 @@ describe('both ways on one requirement (case 3)', () => {
     expect(dbStore.getAuditLogs().some((l) => l.entity_id === req.id && l.action === 'MARKED_COMPLETE')).toBe(true);
   });
 });
+
+describe('the Director merges stock items the names cannot tell are one (T.D note)', () => {
+  it('counts one name as the other, movements and all, refuses others, and separates them again', () => {
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 6, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00x20', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2) }, karan);
+    // "tyre 10.00 - 20" is the same item without a merge
+    expect(stockItemKey('tyre 10.00 - 20')).toBe(stockItemKey('Tyre 10.00-20'));
+    expect(dbStore.getHeadOfficeStock()).toHaveLength(2);
+
+    expect(() => dbStore.mergeStockItems('Tyre 10.00x20', 'Tyre 10.00-20', sandeep)).toThrow('Only the Director');
+    dbStore.mergeStockItems('Tyre 10.00x20', 'Tyre 10.00-20', karan);
+    const [tyre] = dbStore.getHeadOfficeStock();
+    expect(dbStore.getHeadOfficeStock()).toHaveLength(1);
+    expect(tyre).toMatchObject({ item: 'Tyre 10.00-20', inHand: 8 });
+    expect(tyre.movements).toHaveLength(2);
+    expect(() => dbStore.mergeStockItems('Tyre 10.00-20', 'tyre 10.00x20', karan)).toThrow('already one item');
+    expect(dbStore.getAuditLogs().some((l) => l.action === 'STOCK_ITEMS_MERGED' && l.comment?.includes('Tyre 10.00x20 merged into Tyre 10.00-20'))).toBe(true);
+
+    // A challan can now send all 8 under either name
+    const req = raise([{ name: 'Tyre 10.00x20', qty: 8 }]);
+    dbStore.issueFromStock(
+      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00x20', unit: 'Nos', qty: 8 }], chargeToSite: false, vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) },
+      sandeep
+    );
+    expect(inHand('Tyre 10.00-20')).toBe(0);
+
+    dbStore.separateStockItem(stockItemKey('Tyre 10.00x20'), karan);
+    expect(dbStore.getHeadOfficeStock().map((i) => [i.item, i.inHand])).toEqual([
+      ['Tyre 10.00-20', 6],
+      ['Tyre 10.00x20', -6],
+    ]);
+  });
+});

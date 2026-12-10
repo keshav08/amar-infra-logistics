@@ -32,6 +32,7 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
   const [asOf, setAsOf] = useState(todayDateKey());
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [mergeInto, setMergeInto] = useState('');
   const [, setTick] = useState(0);
   // A movement synced from another phone shows here without a reload
   useEffect(() => dbStore.subscribe(() => setTick((v) => v + 1)), []);
@@ -52,6 +53,17 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
       stockCardPdf(shown, { filters: q ? [`Search: "${query.trim()}"`] : [] }).save(exportName('pdf'));
     } catch (err) {
       console.error('Head Office stock PDF error:', err);
+    }
+  };
+  const aliases = dbStore.stockAliases();
+  const runMerge = (fn: () => unknown, done: string) => {
+    setError('');
+    try {
+      fn();
+      setSaved(done);
+      setMergeInto('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change the merge.');
     }
   };
   const exportButton =
@@ -140,6 +152,11 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
               {saved}
             </p>
           )}
+          {error && !adding && (
+            <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
 
           {items.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -208,6 +225,53 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
                                   </li>
                                 ))}
                               </ul>
+                              {isDirector && (
+                                <div className="mt-2 pl-2 space-y-1.5" data-testid="ho-stock-merge">
+                                  {Object.entries(aliases)
+                                    .filter(([, into]) => into === i.key)
+                                    .map(([alias]) => (
+                                      <p key={alias} className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                                        <span>Also counted here: {alias}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => runMerge(() => dbStore.separateStockItem(alias, currentUser), `${alias} is its own item again.`)}
+                                          className="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-700 font-bold"
+                                        >
+                                          Separate
+                                        </button>
+                                      </p>
+                                    ))}
+                                  {items.length > 1 && (
+                                    <div className="flex items-center gap-2">
+                                      <label className="flex items-center gap-2 min-w-0">
+                                        <span className="shrink-0">Same item as</span>
+                                        <select
+                                          value={mergeInto}
+                                          onChange={(e) => setMergeInto(e.target.value)}
+                                          className="min-w-0 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2"
+                                        >
+                                          <option value="">Choose…</option>
+                                          {items
+                                            .filter((o) => o.key !== i.key)
+                                            .map((o) => (
+                                              <option key={o.key} value={o.item}>
+                                                {o.item}
+                                              </option>
+                                            ))}
+                                        </select>
+                                      </label>
+                                      <button
+                                        type="button"
+                                        disabled={!mergeInto}
+                                        onClick={() => runMerge(() => dbStore.mergeStockItems(i.item, mergeInto, currentUser), `${i.item} merged into ${mergeInto}.`)}
+                                        className="h-8 px-2.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold disabled:opacity-50"
+                                      >
+                                        Merge
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           </tr>
                         )}

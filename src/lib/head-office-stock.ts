@@ -143,6 +143,8 @@ export function headOfficeStock({
       items.set(key, item);
     }
     if (!item.unit && unit) item.unit = unit;
+    // A merged item goes by the name of the item it joined
+    if (stockItemKey(name) === key && stockItemKey(item.item) !== key) item.item = name.trim();
     return item;
   };
 

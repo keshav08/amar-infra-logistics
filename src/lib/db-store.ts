@@ -1391,6 +1391,7 @@ class DatabaseStore {
         | 'allow_deleting_entries'
         | 'deleting_turned_on_by'
         | 'deleting_turned_on_at'
+        | 'stock_item_aliases'
       >
     >,
     actor: Pick<UserProfile, 'name' | 'role'>
@@ -3985,6 +3986,56 @@ class DatabaseStore {
   /** The Director's merges of Head Office stock items (alias key → the item's key). */
   public stockAliases(): Record<string, string> {
     return this.getAppSettings().stock_item_aliases ?? {};
+  }
+
+  /**
+   * The Director merges two Head Office stock items that are one (T.D note): what was recorded under `fromName` counts
+   * as `intoName` from now on, its movements included. Nothing is rewritten; "Separate" undoes it.
+   */
+  public mergeStockItems(fromName: string, intoName: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): AppSettings {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director merges stock items.');
+    const aliases = this.stockAliases();
+    const fromKey = mergedItemKey(fromName, aliases);
+    const intoKey = mergedItemKey(intoName, aliases);
+    if (!fromKey || !intoKey) throw new Error('Choose the two items to merge.');
+    if (fromKey === intoKey) throw new Error(`${fromName} and ${intoName} are already one item.`);
+    // Whatever pointed at the merged item now points at the item it joins, so no chain is left behind
+    const next = Object.fromEntries(Object.entries(aliases).map(([k, v]) => [k, v === fromKey ? intoKey : v]));
+    next[fromKey] = intoKey;
+    const updated = this.changeAppSettings({ stock_item_aliases: next }, actor);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: HEAD_OFFICE_SITE_ID,
+      action: 'STOCK_ITEMS_MERGED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Head Office stock: ${fromName.trim()} merged into ${intoName.trim()}.`,
+    });
+    return updated;
+  }
+
+  /** Undoes a merge: the name merged in counts as its own item again. The Director's. */
+  public separateStockItem(aliasKey: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): AppSettings {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director separates stock items.');
+    const aliases = this.stockAliases();
+    const into = aliases[aliasKey];
+    if (!into) throw new Error(`${aliasKey} is not merged into another item.`);
+    const next = { ...aliases };
+    delete next[aliasKey];
+    const updated = this.changeAppSettings({ stock_item_aliases: next }, actor);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: HEAD_OFFICE_SITE_ID,
+      action: 'STOCK_ITEMS_SEPARATED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Head Office stock: ${aliasKey} separated from ${into} again.`,
+    });
+    return updated;
   }
 
   /** A PO for T.D: for a requirement T.D serves, or sent to the Transport Department. */
