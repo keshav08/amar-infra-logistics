@@ -26,6 +26,7 @@ import { requirementSubject } from '@/lib/purchase-person';
 import { SHEET_HEADS, isPartyOf, materialChoicesFor, miscellaneousOf, partiesOf } from '@/lib/item-heads';
 import { isCategoryInMaterials } from '@/lib/material-types';
 import { isTDOwnRequirement } from '@/lib/transport-dept';
+import { stockItemKey } from '@/lib/head-office-stock';
 import {
   MAX_PARTIES,
   MIN_PARTIES,
@@ -138,18 +139,24 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
    * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. The rate is
    * left empty for the purchaser (the vendor's last rate for the item shows beside the rate box); a
    * photo or voice requirement gives an empty name and quantity.
+   * A T.D requirement already part sent from stock or ordered asks only for what is left of each line (T.D case 3).
    */
   const buildLineItemsForReq = (req: SiteRequirement, material: string): POLineItem[] => {
     const gst = defaultGstFor(material);
+    const serving = dbStore.isForTD(req) ? dbStore.getServing(req) : undefined;
+    const partServed = Boolean(serving && (serving.stockChallans.length > 0 || serving.pos.length > 0));
+    const leftOf = (name: string | undefined) => (partServed ? serving!.lines.find((l) => l.key === stockItemKey(name ?? ''))?.left : undefined);
+    const stillWanted = (req.items ?? []).filter((it) => (leftOf(it.item_name) ?? 1) > 0);
+    const reqItems = partServed && stillWanted.length > 0 ? stillWanted : req.items;
     const lines: POLineItem[] =
-      req.items && req.items.length > 0
-        ? req.items.map((it, idx) => {
+      reqItems && reqItems.length > 0
+        ? reqItems.map((it, idx) => {
             const isSteel = it.category === 'Steel' && !!it.steel_details;
             return {
               ...emptyPOLine(`item-${idx + 1}`, gst),
               item_name: it.item_name?.trim() || '',
               specifications: it.specs_or_description?.trim() || '',
-              quantity: isSteel ? it.steel_details!.total_ton : it.quantity || 0,
+              quantity: isSteel ? it.steel_details!.total_ton : (leftOf(it.item_name) ?? it.quantity) || 0,
               unit: isSteel ? 'MT' : it.unit || '',
               ...(it.steel_details ? { steel_breakdown: it.steel_details } : {}),
             };
