@@ -1,5 +1,6 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -1028,6 +1029,9 @@ export function InvoiceUploadPanel({
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
+                        <div className="mt-1 flex justify-end">
+                          <DeleteEntryButton kind="invoice" record={inv as unknown as { id: string } & Record<string, unknown>} />
+                        </div>
                       </td>
                     </tr>
                     );

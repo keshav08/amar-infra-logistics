@@ -1,5 +1,6 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { SiteRequirement, PurchaseOrder } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -314,6 +315,7 @@ export function RequirementList({
                 <ZoomIn className="w-3.5 h-3.5 text-amber-500" /><span>Photo</span>
               </button>
             )}
+            <DeleteEntryButton kind="requirement" record={req as unknown as { id: string } & Record<string, unknown>} />
           </div>
         </div>
     );

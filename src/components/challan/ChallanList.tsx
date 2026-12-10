@@ -1,5 +1,6 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
@@ -299,6 +300,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                     <RotateCcw className="w-3.5 h-3.5" /> Return to vendor
                                   </button>
                                 )}
+                                <DeleteEntryButton kind="challan" record={challan as unknown as { id: string } & Record<string, unknown>} />
                                 <ChallanStatusBadge status={challan.status} />
                               </div>
                             </li>

@@ -1,5 +1,6 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { PurchaseOrder, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -535,6 +536,7 @@ export function POList({
                                     <button onClick={() => onOpenAudit('po', po.id)} className="text-xs text-slate-500 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
                                       <History className="w-3.5 h-3.5" /><span>Audit</span>
                                     </button>
+                                    <DeleteEntryButton kind="po" record={po as unknown as { id: string } & Record<string, unknown>} />
                                     {po.status === 'Pending Approval' ? (
                                       <>
                                         {canApprovePO ? (

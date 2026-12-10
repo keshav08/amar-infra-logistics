@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { grnPhotosRequired } from '@/lib/grn-rules';
 import { useAuth } from '@/context/AuthContext';
+import { DeletedEntriesList } from '@/components/common/DeleteEntry';
 import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDate } from '@/lib/utils';
@@ -80,6 +81,19 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
           ? 'Requirements can now be dated any day up to today.'
           : 'Requirements can now be dated only from the 1st of this month.'
       );
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
+  // Deleting wrong entries (Changes.pdf 3.1): off by default, on until the Director turns it off
+  const deletingOn = Boolean(pastDatesSetting.allow_deleting_entries);
+  const toggleDeleting = () => {
+    try {
+      dbStore.setAllowDeletingEntries(!deletingOn, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!deletingOn ? 'Deleting is on. Turn it off when the wrong entries are gone.' : 'Deleting is off.');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
@@ -688,6 +702,53 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${photosRequired ? 'translate-x-5' : ''}`}
               />
             </button>
+          </div>
+        )}
+
+        {/* Deleting wrong entries (Changes.pdf 3.1): the switch, and every delete made (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3" data-testid="deleting-setting">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <span id="allow-deleting-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                  Allow deleting entries
+                </span>
+                <p id="allow-deleting-help" className="text-xs text-slate-500 dark:text-slate-400">
+                  Whoever made an entry, and you, can delete it while this is on. A delete takes everything after it in the chain, and
+                  needs a remark.
+                </p>
+                {deletingOn && (
+                  <p className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                    Deleting is on
+                    {pastDatesSetting.deleting_turned_on_by
+                      ? ` (turned on by ${pastDatesSetting.deleting_turned_on_by}, ${formatDate(pastDatesSetting.deleting_turned_on_at ?? pastDatesSetting.updated_at)})`
+                      : ''}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={deletingOn}
+                aria-labelledby="allow-deleting-label"
+                aria-describedby="allow-deleting-help"
+                data-testid="allow-deleting-switch"
+                onClick={toggleDeleting}
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                  deletingOn ? 'bg-rose-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${deletingOn ? 'translate-x-5' : ''}`}
+                />
+              </button>
+            </div>
+            <div className="space-y-1">
+              <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Deleted entries</span>
+              <DeletedEntriesList />
+              <p className="text-xs text-slate-500 dark:text-slate-400">Tap a row for its remark and full list.</p>
+            </div>
           </div>
         )}
 

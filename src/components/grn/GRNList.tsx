@@ -1,5 +1,6 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { GoodsReceiptNote } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -416,6 +417,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                                   <button onClick={() => onOpenAudit('grn', grn.id)} className="text-xs text-slate-500 dark:text-slate-400 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
                                     <History className="w-3.5 h-3.5" /><span>Audit Log</span>
                                   </button>
+                                  <DeleteEntryButton kind="grn" record={grn as unknown as { id: string } & Record<string, unknown>} />
                                   {canReturnGoods && grn.po_id && (
                                     <button
                                       onClick={() => onReturnGoods!(grn.po_id, grn.id)}

@@ -961,6 +961,41 @@ try {
   check('the Director\'s Approve asks which Director approved, with himself picked, and the requirement keeps the name',
     approvePressed && picker?.picked === 'Karan' && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
     JSON.stringify({ approvePressed, picker, status: approvedReq?.status, director: approvedReq?.confirmed_with_director_name, alert: await owner.alert() }));
+
+  // ---- 10. Changes.pdf 3.1: with the Director's switch on, a wrong PO is deleted with a remark, and leaves every list ----
+  const setOf5 = () => [...fake.db.entities.values()]
+    .filter((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-005')
+    .map((r) => r.payload).sort((a, b) => (a.po_set_index ?? 0) - (b.po_set_index ?? 0));
+  const wrongPO = setOf5()[1];
+  await owner.go('/'); await sleep(2500);
+  const deleteBefore = await owner.ev(`Boolean(document.querySelector('[data-testid^="delete-"]'))`);
+  await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  await owner.clickSel('[data-testid="allow-deleting-switch"]'); await sleep(1500);
+  const deleteSetting = fake.db.payload('siteprocure_settings', 'app-settings');
+  const banner = await owner.ev(`document.querySelector('[data-testid="deleting-banner"]')?.textContent ?? null`);
+  await owner.shot('22-director-deleting-on');
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Back')?.click()`); await sleep(500);
+  await owner.tab('POs'); await sleep(1200);
+  await owner.clickSel(`#po-card-${wrongPO?.id}`); await sleep(600);
+  await owner.clickSel(`[data-testid="delete-po-${wrongPO?.id}"]`); await sleep(600);
+  const dialog = await owner.ev(`(() => { const d = document.querySelector('[data-testid="delete-entry-dialog"]'); return d && { title: d.getAttribute('aria-label'), effects: d.querySelector('[data-testid="delete-entry-effects"]')?.textContent ?? '', submit: [...d.querySelectorAll('button[type="submit"]')].map((b) => b.textContent.trim()) }; })()`);
+  // No remark: nothing is deleted
+  await owner.clickSel('[data-testid="delete-entry-dialog"] button[type="submit"]'); await sleep(400);
+  const keptWithoutRemark = !fake.db.payload('siteprocure_pos', wrongPO?.id)?.deleted_at;
+  await owner.type('#delete-remark', 'Second party was not needed');
+  await owner.shot('23-delete-po-dialog');
+  await owner.clickSel('[data-testid="delete-entry-dialog"] button[type="submit"]'); await sleep(3000);
+  const gone = fake.db.payload('siteprocure_pos', wrongPO?.id);
+  const reqAfter = fake.db.payload('siteprocure_requirements', 'REQ-2026-005');
+  const stillListed = await owner.ev(`Boolean(document.getElementById('po-card-${wrongPO?.id}'))`);
+  const deletedLog = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_audit' && r.payload.action === 'ENTRY_DELETED' && r.payload.entity_id === wrongPO?.id)?.payload;
+  check('3.1: the Director turns deleting on (banner shown), deletes a wrong PO with a remark, and it leaves every list; the requirement keeps its other PO',
+    deleteBefore === false && deleteSetting?.allow_deleting_entries === true && deleteSetting?.deleting_turned_on_by === 'Karan' && /Deleting is on \(turned on by Karan/.test(banner ?? '') &&
+      dialog?.title === `Delete ${wrongPO?.po_number}?` && keptWithoutRemark &&
+      Boolean(gone?.deleted_at) && gone?.delete_remark === 'Second party was not needed' && gone?.deleted_by_name === 'Karan' && !stillListed &&
+      JSON.stringify(reqAfter?.po_ids) === JSON.stringify([setOf5()[0]?.id]) && Boolean(deletedLog),
+    JSON.stringify({ deleteBefore, setting: deleteSetting && { on: deleteSetting.allow_deleting_entries, by: deleteSetting.deleting_turned_on_by }, banner, dialog, keptWithoutRemark, gone: gone && { at: gone.deleted_at, remark: gone.delete_remark, by: gone.deleted_by_name }, stillListed, poIds: reqAfter?.po_ids, log: Boolean(deletedLog), alert: await owner.alert() }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

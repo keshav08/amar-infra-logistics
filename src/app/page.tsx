@@ -10,6 +10,7 @@ import { CompanyProvider } from '@/context/CompanyContext';
 import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
+import { DeletingBanner } from '@/components/common/DeleteEntry';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, ROLE_VISIBLE_TABS, phoneNavEntries } from '@/components/layout/BottomNav';
 import {
@@ -504,6 +505,9 @@ function AppContent() {
         onOpenUsers={usersInAccountMenu ? () => handleNavTabChange('users') : undefined}
         pendingUsersCount={pendingUsersCount}
       />
+
+      {/* While the Director allows deleting (Changes.pdf 3.1), every screen says so */}
+      <DeletingBanner />
 
       {/* Offline Alert Banner */}
       {!isOnline && (

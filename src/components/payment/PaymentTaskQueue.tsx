@@ -1,5 +1,6 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { AdvancePaymentRecord, PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -1074,6 +1075,7 @@ export function PaymentTaskQueue({
                                     <Eye className="w-3 h-3" /> View Bank Slip Scan
                                   </button>
                                 )}
+                                <DeleteEntryButton kind="payment" record={p as unknown as { id: string } & Record<string, unknown>} />
                               </div>
                             </div>
                           </td>
