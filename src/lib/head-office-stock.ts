@@ -46,6 +46,24 @@ export interface HeadOfficeItem {
 /** Whether a movement adds to stock. */
 export const addsToStock = (kind: StockMovementKind) => kind !== 'out';
 
+/** What each movement is called on the stock card and in its exports (T.D note 2). */
+export const MOVEMENT_LABEL: Record<StockMovementKind, string> = {
+  opening: 'Opening stock',
+  in: 'Received',
+  kept: 'Kept from challan',
+  out: 'Sent to site',
+  returned: 'Back from site',
+};
+
+/** An item's movements, oldest first, each with the quantity in hand after it. */
+export function withBalance(movements: readonly StockMovement[]): (StockMovement & { balance: number })[] {
+  let balance = 0;
+  return movements.map((m) => {
+    balance = addsToStock(m.kind) ? sumQty([balance, m.qty]) : subtractQty(balance, m.qty);
+    return { ...m, balance };
+  });
+}
+
 /**
  * The Head Office site(s): by id, by its code HO, or by its name. Transport Dept counts as Head Office: the T.D stock
  * IS the Head Office stock (client's note, decision A), so what T.D receives there is in it.

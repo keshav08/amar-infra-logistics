@@ -1,19 +1,24 @@
 'use client';
 
-import React, { useState } from 'react';
-import { ChevronDown, Plus, Warehouse } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ChevronDown, FileSpreadsheet, FileText, Plus, Warehouse } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
-import { todayDateKey } from '@/lib/utils';
+import { toLocalDateKey, todayDateKey } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
+import { MOVEMENT_LABEL, addsToStock, withBalance } from '@/lib/head-office-stock';
+import { seesStockCard } from '@/lib/transport-dept';
+import { downloadCsv } from '@/lib/csv-export';
+import { stockCardCsv, stockCardPdf } from '@/lib/stock-card-export';
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 /**
  * "Head Office stock" on Home (Changes.pdf point 9): each item, its unit, the quantity in hand and the last receipt,
- * A to Z, with a search. A tap opens the item's movements. The Director enters the opening stock, since nothing
- * before the app was recorded.
+ * A to Z, with a search. A tap opens the item's movements, each named and with the balance after it (T.D note 2).
+ * The Director, Purchase Heads and T.D see it, kept up to date as records sync; PDF and Excel exports. The Director
+ * enters the opening stock, since nothing before the app was recorded.
  */
 export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: boolean }) {
   const { currentUser } = useAuth();
@@ -27,12 +32,30 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
   const [asOf, setAsOf] = useState(todayDateKey());
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [, setTick] = useState(0);
+  // A movement synced from another phone shows here without a reload
+  useEffect(() => dbStore.subscribe(() => setTick((v) => v + 1)), []);
 
-  if (!currentUser || (currentUser.role !== 'director' && currentUser.role !== 'purchase_head')) return null;
+  const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
+  if (!currentUser || !seesStockCard(account)) return null;
   const isDirector = currentUser.role === 'director';
   const items = dbStore.getHeadOfficeStock();
   const q = query.trim().toLowerCase();
   const shown = q ? items.filter((i) => i.item.toLowerCase().includes(q)) : items;
+  const exportName = (extension: string) => `AmarInfra_Head_Office_Stock_${toLocalDateKey(new Date().toISOString())}.${extension}`;
+  const exportCsv = () => {
+    const { headers, rows } = stockCardCsv(shown);
+    downloadCsv(exportName('csv'), headers, rows);
+  };
+  const exportPdf = () => {
+    try {
+      stockCardPdf(shown, { filters: q ? [`Search: "${query.trim()}"`] : [] }).save(exportName('pdf'));
+    } catch (err) {
+      console.error('Head Office stock PDF error:', err);
+    }
+  };
+  const exportButton =
+    'h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50';
 
   const saveOpening = (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,14 +148,22 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
             </p>
           ) : (
             <>
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search items"
-                aria-label="Search Head Office items"
-                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search items"
+                  aria-label="Search Head Office items"
+                  className="flex-1 min-w-0 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs"
+                />
+                <button type="button" onClick={exportPdf} disabled={shown.length === 0} className={exportButton} data-testid="ho-stock-pdf">
+                  <FileText className="w-3.5 h-3.5" aria-hidden="true" /> PDF
+                </button>
+                <button type="button" onClick={exportCsv} disabled={shown.length === 0} className={exportButton} data-testid="ho-stock-excel">
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" /> Excel
+                </button>
+              </div>
               <table className="w-full text-xs">
                 <thead className="text-left text-slate-500 dark:text-slate-400">
                   <tr>
@@ -160,16 +191,19 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
                         {isShown && (
                           <tr>
                             <td colSpan={4} className="pb-2">
-                              <ul className="text-xs space-y-0.5 pl-2 border-l-2 border-teal-500/40" aria-label={`Movements of ${i.item}`}>
-                                {i.movements.map((m, n) => (
-                                  <li key={n} className="flex justify-between gap-2">
+                              <ul className="text-xs space-y-1 pl-2 border-l-2 border-teal-500/40" aria-label={`Movements of ${i.item}`} data-testid="ho-stock-movements">
+                                {withBalance(i.movements).map((m, n) => (
+                                  <li key={n} className="grid grid-cols-[1fr_auto_auto] gap-x-3 items-baseline">
                                     <span>
-                                      {day(m.date)}: {m.ref}
+                                      <span className="font-semibold">{MOVEMENT_LABEL[m.kind]}</span>, {day(m.date)}: {m.ref}
                                       {m.detail ? <span className="text-slate-500 dark:text-slate-400">, {m.detail}</span> : null}
                                     </span>
-                                    <span className={`font-mono ${m.kind === 'out' ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                                      {m.kind === 'out' ? '−' : '+'}
+                                    <span className={`font-mono text-right ${addsToStock(m.kind) ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                      {addsToStock(m.kind) ? '+' : '−'}
                                       {formatQty(m.qty)}
+                                    </span>
+                                    <span className="font-mono text-right text-slate-500 dark:text-slate-400" title="In hand after this movement">
+                                      {formatQty(m.balance)}
                                     </span>
                                   </li>
                                 ))}

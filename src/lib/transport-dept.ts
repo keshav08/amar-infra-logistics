@@ -44,6 +44,11 @@ export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): bool
   return Boolean(u && u.role !== 'site_engineer');
 }
 
+/** The Head Office stock card (T.D note 2): the Director, Purchase Heads and T.D see it; engineers do not. */
+export function seesStockCard(u: Account | undefined | null): boolean {
+  return Boolean(u && (u.role === 'director' || u.role === 'purchase_head' || isTransportAccount(u)));
+}
+
 /**
  * Who receives material at a site: its Site Engineer and the Director, as before, and at Transport Dept a T.D
  * account too (case 4: T.D receives what it bought for itself).
