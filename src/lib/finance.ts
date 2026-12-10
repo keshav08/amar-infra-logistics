@@ -12,8 +12,10 @@ import type {
 import { chargesShareByLine, lineAmount, lineTax, lineValueAt, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { formatINR, toLocalDateKey } from './utils';
 
-/** Allowed difference between the vendor bill and the delivered (GRN) value, in percent. */
-export const THREE_WAY_MATCH_TOLERANCE_PCT = 2;
+import { THREE_WAY_MATCH_TOLERANCE_PCT } from './match-tolerance';
+import { closedForInvoicing, invoiceCovers } from './invoice-difference';
+
+export { THREE_WAY_MATCH_TOLERANCE_PCT };
 
 type PriceablePO = Pick<PurchaseOrder, 'items' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'charges'>>;
 
@@ -518,11 +520,12 @@ type SettlingPayment = PaymentAmounts &
 
 /**
  * What is still to be paid on a PO: its value, less the advance, less everything its payments have settled (cash,
- * TDS, retention held and debit notes for goods sent back). The PO's stored balance_payable is only the figure at
- * the time it was raised, so screens use this instead.
+ * TDS, retention held and debit notes for goods sent back). Billed deliveries count at their invoice, and the rest
+ * of a part bill closed for invoicing no longer counts. The PO's stored balance_payable is only the figure at the
+ * time it was raised, so screens use this instead.
  */
 export function poBalancePayable(
-  po: Pick<PurchaseOrder, 'id' | 'grand_total' | 'advance_amount_paid'>,
+  po: Pick<PurchaseOrder, 'id' | 'grand_total' | 'advance_amount_paid'> & Partial<Pick<PurchaseOrder, 'invoicing_closures'>>,
   payments: SettlingPayment[]
 ): number {
   const ofPO = payments.filter((p) => p.po_id === po.id);
@@ -531,7 +534,8 @@ export function poBalancePayable(
   const invoiceDifference = sumMoney(
     ofPO.filter((p) => (p.bill_amount ?? 0) > 0 && p.three_way_match).map((p) => subtractMoney(p.bill_amount ?? 0, deliveredValueOfRow(p)))
   );
-  return Math.max(0, subtractMoney(sumMoney([po.grand_total, invoiceDifference]), sumMoney([po.advance_amount_paid, settled])));
+  const closed = sumMoney((po.invoicing_closures ?? []).map((c) => c.rows_value));
+  return Math.max(0, subtractMoney(sumMoney([po.grand_total, invoiceDifference]), sumMoney([po.advance_amount_paid, settled, closed])));
 }
 
 /**
@@ -1029,10 +1033,14 @@ export function defaultChallanLines(
   });
 }
 
-/** A PO's invoicing position: its value, what vendors have billed, what is settled and what is still owed. */
+/**
+ * A PO's invoicing position: its value, what vendors have billed, what is settled and what is still owed. What is yet
+ * to invoice counts an invoice that closed its deliveries (a difference with a reason other than a part bill) as
+ * covering them, and leaves out the rest of a part bill closed by hand.
+ */
 export function poSettlementSummary(
-  po: Pick<PurchaseOrder, 'id' | 'grand_total'>,
-  invoices: { po_id: string; invoice_number: string; amount: number }[],
+  po: Pick<PurchaseOrder, 'id' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'invoicing_closures'>>,
+  invoices: ({ po_id: string; invoice_number: string; amount: number } & Partial<Pick<Invoice, 'po_amount' | 'difference' | 'difference_reason'>>)[],
   payments: Parameters<typeof invoiceSettlement>[1]
 ): { poValue: number; invoiced: number; settled: number; invoiceBalance: number; yetToInvoice: number } {
   const poInvoices = invoices.filter((inv) => inv.po_id === po.id);
@@ -1043,7 +1051,7 @@ export function poSettlementSummary(
     invoiced,
     settled: sumMoney(settlements.map((s) => s.settled)),
     invoiceBalance: sumMoney(settlements.map((s) => s.balance)),
-    yetToInvoice: Math.max(0, subtractMoney(po.grand_total, invoiced)),
+    yetToInvoice: Math.max(0, subtractMoney(po.grand_total, sumMoney([...poInvoices.map(invoiceCovers), closedForInvoicing(po)]))),
   };
 }
 

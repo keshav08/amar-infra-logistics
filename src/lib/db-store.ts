@@ -20,6 +20,7 @@ import {
   AttachmentTimestamps,
   GRNDiscrepancy,
   Invoice,
+  InvoicingClosure,
   PurchaseReturn,
   PORevision,
   UserItemPermission,
@@ -32,7 +33,14 @@ import {
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
-import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDeliveries } from './invoice-billing';
+import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, deliveryValueOf, foldDeliveries, splitForPartBill } from './invoice-billing';
+import {
+  CLOSING_REASONS,
+  differenceText,
+  invoiceDifferenceProblem,
+  paymentNeedsDirectorForDifference,
+} from './invoice-difference';
+import { posAwaitingInvoice } from './invoice-queue';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
@@ -2962,6 +2970,15 @@ class DatabaseStore {
     // A vendor's invoice number is logged once a financial year, on whichever PO it came
     const earlier = findDuplicateInvoice(entry, loggedBills(this.invoices, this.payments));
     if (earlier) throw new Error(duplicateInvoiceMessage(entry, earlier));
+    // A difference from the PO amount needs its reason (Changes.pdf 5.2), here as well as in the form
+    if (entry.po_amount !== undefined) {
+      const differenceProblem = invoiceDifferenceProblem({
+        difference: entry.difference ?? 0,
+        reason: entry.difference_reason,
+        note: entry.difference_note,
+      });
+      if (differenceProblem) throw new Error(differenceProblem);
+    }
     const id = `INV-${Date.now()}`;
     const newInvoice: Invoice = {
       id,
@@ -2982,7 +2999,7 @@ class DatabaseStore {
       actor_role: actorRole,
       comment: `Vendor Invoice ${entry.invoice_number} uploaded for ₹${entry.amount.toLocaleString('en-IN')}${
         billedPayment && billedPayment.grn_ids.length > 1 ? `, covering ${billedPayment.grn_ids.join(', ')} as one payment` : ''
-      }`,
+      }${differenceText(entry) ? `. ${differenceText(entry)}` : ''}`,
     });
 
     this.notifyPaymentStage(newInvoice, billedPayment, actorName);
@@ -3004,7 +3021,9 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'INVOICE_LOGGED',
         title: `Approve payment: ${invoice.po_number}`,
-        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. Check it against the GRN and approve the payment.${
+        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. ${
+          differenceText(invoice) ? `It is ${differenceText(invoice)}. ` : ''
+        }Check it against the GRN and approve the payment.${
           payment?.receipt_without_photo ? ` The goods were received without documents: ${payment.receipt_without_photo}.` : ''
         }`,
         data: subject,
@@ -3056,15 +3075,91 @@ class DatabaseStore {
     const covered = deliveriesCoveredBy(invoice, this.payments);
     if (covered.length === 0) return undefined;
     const now = new Date().toISOString();
+    let deliveries = foldDeliveries(covered, now);
+    // A part bill covers only part of the deliveries: the rest waits for the next invoice (Changes.pdf 5.4)
+    let rest: PaymentRecord | undefined;
+    const billedValue = subtractMoney(invoice.amount, invoice.returned_in_invoice ?? 0);
+    if (invoice.difference_reason === 'part_bill' && billedValue < deliveryValueOf(deliveries)) {
+      const restId = this.nextNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89);
+      ({ billed: deliveries, rest } = splitForPartBill(deliveries, billedValue, { id: restId, partBill: invoice.invoice_number }, now));
+    }
     // The row owes the invoice, not the goods at PO prices (client item 40)
-    const payment = billPayment(foldDeliveries(covered, now), invoice, now);
+    let payment = billPayment(deliveries, invoice, now);
+    // An invoice above the PO amount beyond the 2% tolerance waits for the Director, even if its deliveries were
+    // approved (Changes.pdf 5.2)
+    if (paymentNeedsDirectorForDifference(payment) && payment.status !== 'Pending') {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { approved_by, approved_at, ...unapproved } = payment;
+      payment = { ...unapproved, status: 'Pending', approval_requested_at: now };
+    }
     const folded = covered.filter((p) => p.id !== payment.id);
     const foldedIds = new Set(folded.map((p) => p.id));
-    this.payments = this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p));
+    this.payments = [
+      ...this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p)),
+      ...(rest ? [rest] : []),
+    ];
     this.removeRecords(STORAGE_KEYS.PAYMENTS, folded);
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
     this.syncInvoiceSettlement(invoice.po_id);
     return payment;
+  }
+
+  /**
+   * Closes a part-billed PO for invoicing (Changes.pdf 5.4): the vendor will not bill the rest. What the part bills
+   * left is written off with the reason, their rest rows leave the Invoice tab, and the PO leaves "POs waiting for an
+   * invoice". Deliveries still waiting for their own invoice are not closed: they keep the PO on the list.
+   */
+  public closePOInvoicing(
+    poId: string,
+    closing: { reason: InvoicingClosure['reason']; note?: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): InvoicingClosure {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('The purchase team closes a PO for invoicing.');
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('PO not found');
+    if (!CLOSING_REASONS.some((r) => r.value === closing.reason)) throw new Error('Pick the reason the rest will not be billed.');
+    if (closing.reason === 'other' && !closing.note?.trim()) throw new Error('Write a note saying why: it is needed for "Other".');
+    const row = posAwaitingInvoice([po], { grns: this.grns, invoices: this.invoices, returns: this.purchaseReturns })[0];
+    const waiting = deliveriesAwaitingInvoice(poId, this.payments);
+    const restRows = waiting.filter((p) => p.rest_of_bill);
+    const otherWaiting = sumMoney(waiting.filter((p) => !p.rest_of_bill).map(deliveryValueOf));
+    const amount = Math.max(0, subtractMoney(row?.balanceToInvoice ?? 0, otherWaiting));
+    if (amount <= 0) throw new Error('Nothing a part bill left is waiting on this PO. Log the invoice for the deliveries still waiting.');
+
+    const now = new Date().toISOString();
+    const closure: InvoicingClosure = {
+      id: `CLOSE-${Date.now()}`,
+      amount,
+      rows_value: Math.min(amount, sumMoney(restRows.map(deliveryValueOf))),
+      reason: closing.reason,
+      ...(closing.note?.trim() ? { note: closing.note.trim() } : {}),
+      closed_by_id: actor.id,
+      closed_by_name: actor.name,
+      closed_at: now,
+    };
+    po.invoicing_closures = [...(po.invoicing_closures ?? []), closure];
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+    if (restRows.length > 0) {
+      const restIds = new Set(restRows.map((p) => p.id));
+      this.payments = this.payments.filter((p) => !restIds.has(p.id));
+      this.removeRecords(STORAGE_KEYS.PAYMENTS, restRows);
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    }
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'PO_INVOICING_CLOSED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${po.po_number} closed for invoicing: ₹${amount.toLocaleString('en-IN')} the part bills left will not be billed. ${
+        [CLOSING_REASONS.find((r) => r.value === closing.reason)?.label, closure.note].filter(Boolean).join(', ')
+      }`,
+    });
+    this.notify();
+    return closure;
   }
 
   public updateInvoiceStatus(id: string, status: Invoice['status']) {

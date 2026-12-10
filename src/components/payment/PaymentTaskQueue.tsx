@@ -59,6 +59,7 @@ import { downloadCsv } from '@/lib/csv-export';
 import { periodDescription } from '@/lib/period-presets';
 import { toLocalDateKey } from '@/lib/utils';
 import { sortNamesAZ } from '@/lib/sort-az';
+import { paymentDifferenceText } from '@/lib/invoice-difference';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -922,6 +923,12 @@ export function PaymentTaskQueue({
                               {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
                             </span>
                           )}
+                          {paymentDifferenceText(p) && (
+                            // The invoice differs from the PO amount: by how much and why (Changes.pdf 5.2)
+                            <span className="block font-sans text-xs text-slate-600 dark:text-slate-300 max-md:whitespace-normal" data-testid={`bill-difference-${p.id}`}>
+                              Invoice {paymentDifferenceText(p)}
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-3 max-md:hidden">
@@ -1122,6 +1129,7 @@ export function PaymentTaskQueue({
       {checklistPOId && (
         <FinalChecklistModal
           poId={checklistPOId}
+          payment={checklistPayment ?? undefined}
           isOpen={Boolean(checklistPOId)}
           onClose={() => setChecklistPayment(null)}
           onProceedToPayment={handleChecklistPassed}

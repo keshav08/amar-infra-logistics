@@ -5,6 +5,8 @@ import { requirementDateOf } from './requirement-date';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
 import { subtractMoney, sumMoney } from './amounts';
 import { poChargesWithGst } from './po-charges';
+import { billInPaymentsLedger } from './payment-ledger';
+import { CLOSING_REASONS, differenceText } from './invoice-difference';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -29,6 +31,8 @@ export interface PurchaseRow {
   invoiced: number;
   paid: number;
   outstanding: number;
+  /** Invoices that differ from the PO amount, with the reason: "INV-7: ₹3,000 less than the PO amount (…): Discount". */
+  invoiceDifferences: string[];
 }
 
 export interface PurchaseTotals {
@@ -82,7 +86,12 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
       sumMoney(payments.filter((p) => p.bill_amount > 0).map(debitNoteAgainstBill))
     ),
     paid: sumMoney(payments.map(paidAmountOf)),
-    outstanding: sumMoney(payments.map(outstandingAmountOf)),
+    // What is owed comes from the vendor's invoices (Changes.pdf 5.3): a delivery still waiting for its invoice owes
+    // nothing yet, as on Payments and Creditors
+    outstanding: sumMoney(payments.filter(billInPaymentsLedger).map(outstandingAmountOf)),
+    invoiceDifferences: data.invoices
+      .filter((inv) => ids.has(inv.po_id) && differenceText(inv))
+      .map((inv) => `${inv.invoice_number}: ${differenceText(inv)}`),
   };
 }
 
@@ -350,8 +359,21 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         title: 'Vendor invoice uploaded',
         at: inv.created_at,
         by: inv.uploaded_by_name,
-        detail: `Invoice ${inv.invoice_number} dated ${formatDate(inv.date)}, ${rupees(inv.amount)}`,
+        detail: `Invoice ${inv.invoice_number} dated ${formatDate(inv.date)}, ${rupees(inv.amount)}${
+          differenceText(inv) ? `. ${differenceText(inv)}` : ''
+        }`,
         ref: inv.invoice_number,
+      });
+    }
+    for (const closure of po.invoicing_closures ?? []) {
+      const reason = [CLOSING_REASONS.find((r) => r.value === closure.reason)?.label, closure.note].filter(Boolean).join(', ');
+      events.push({
+        step: 'invoice',
+        title: 'Closed for invoicing',
+        at: closure.closed_at,
+        by: closure.closed_by_name,
+        detail: `${rupees(closure.amount)} the part bills left will not be billed${reason ? `: ${reason}` : ''}`,
+        ref: po.po_number,
       });
     }
     for (const pay of data.payments.filter((p) => p.po_id === po.id)) {

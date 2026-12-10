@@ -213,6 +213,9 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf }: Inv
                           <span className="block font-bold tabular-nums text-sm text-slate-900 dark:text-slate-100">
                             {formatINR(r.balanceToInvoice)}
                           </span>
+                          {r.partBills.length > 0 && (
+                            <span className="block text-sky-700 dark:text-sky-300">after part bill {r.partBills.join(', ')}</span>
+                          )}
                         </span>
                       </span>
                       <span className="block text-slate-700 dark:text-slate-300">{r.material}</span>
@@ -287,6 +290,11 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf }: Inv
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatINR(r.invoicedSoFar)}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-bold text-slate-900 dark:text-slate-100">
                           {formatINR(r.balanceToInvoice)}
+                          {r.partBills.length > 0 && (
+                            <span className="block font-normal text-sky-700 dark:text-sky-300" data-testid={`part-billed-${r.po.id}`}>
+                              after part bill {r.partBills.join(', ')}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           {r.lastReceivedAt ? formatDate(r.lastReceivedAt) : '—'}

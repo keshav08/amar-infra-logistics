@@ -3,10 +3,12 @@
 import React from 'react';
 import type { GoodsReceiptNote, PaymentRecord } from '@/types';
 import { formatDate, formatINR } from '@/lib/utils';
+import { deliveryValueOf } from '@/lib/invoice-billing';
+import { sumMoney } from '@/lib/amounts';
 
 /** What a delivery was worth as received: the figure the vendor's invoice is checked against. */
 export function deliveryValue(delivery: PaymentRecord): number {
-  return delivery.three_way_match?.grn_calculated_value ?? delivery.amount_to_pay;
+  return deliveryValueOf(delivery);
 }
 
 /**
@@ -25,7 +27,7 @@ export function InvoiceDeliveriesPicker({
   onToggle: (paymentId: string) => void;
 }) {
   const ticked = deliveries.filter((d) => !unticked.has(d.id));
-  const total = ticked.reduce((sum, d) => sum + deliveryValue(d), 0);
+  const total = sumMoney(ticked.map(deliveryValue));
 
   return (
     <fieldset className="space-y-1.5" data-testid="invoice-deliveries">
@@ -50,7 +52,10 @@ export function InvoiceDeliveriesPicker({
                   className="mt-0.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block font-semibold text-slate-900 dark:text-slate-100">{what}</span>
+                  <span className="block font-semibold text-slate-900 dark:text-slate-100">
+                    {/* What a part bill left of these deliveries (Changes.pdf 5.4) */}
+                    {delivery.rest_of_bill ? `Rest after part bill ${delivery.rest_of_bill}: ${what}` : what}
+                  </span>
                   <span className="block text-slate-500 dark:text-slate-400">
                     Received {formatDate(receivedOn)} • {delivery.grn_ids.join(', ')}
                   </span>
@@ -64,7 +69,9 @@ export function InvoiceDeliveriesPicker({
       <p className="text-xs text-slate-600 dark:text-slate-300">
         {ticked.length === 0
           ? 'Tick the deliveries on this invoice.'
-          : `${ticked.length} of ${deliveries.length} ticked, received value ${formatINR(total)}. They become one payment.`}
+          : `${ticked.length} of ${deliveries.length} ticked, received value ${formatINR(total)}${
+              ticked.some((d) => (d.debit_note_adjusted || 0) > 0) ? ' after goods returned' : ''
+            }. They become one payment.`}
       </p>
     </fieldset>
   );

@@ -62,7 +62,8 @@ describe("the Owner's list of purchases", () => {
     expect(row.material).toBe('Steel');
     expect(row.ordered).toBe(po.grand_total);
     expect(row.stage).toBe('Partially Received');
-    expect(row.outstanding).toBeGreaterThan(0); // the delivered steel is now a payment due
+    // Owed only once the vendor's invoice is logged, at the invoice amount (Changes.pdf 5.3)
+    expect(row.outstanding).toBe(0);
     // Every requirement appears, whether or not a PO was raised
     expect(rows.filter((r) => r.requirement).length).toBe(dbStore.getRequirements().length);
   });

@@ -1,6 +1,7 @@
 import type { NotificationRecord, UserProfile } from '@/types';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
+import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { publicUser } from './auth-store';
 import type { PublicUser } from './login';
 
@@ -277,10 +278,23 @@ function paymentWrite(record: Rec, existing: Rec | undefined): WriteDecision {
   const before = str(existing?.status);
   const after = str(record.status);
   const released = (s: string | undefined) => s === 'Paid' || s === 'Partially Paid';
+  // An invoice above the PO amount beyond the tolerance goes back to the Director, even on approved deliveries
+  // (Changes.pdf 5.2): the purchase team cannot bill one onto a row and keep it approved
+  const billChanged = !existing || changedFields(existing, record).some((k) => k === 'bill_amount' || k === 'bill_difference');
+  if (after === 'Approved' && billChanged && overPOAmount(record)) {
+    return DENY('An invoice above the PO amount by more than 2% needs the Director to approve its payment.');
+  }
   if (after === before) return ALLOW;
   if (after === 'Approved') return DENY('Only the Director approves a payment.');
   if (released(after) && before !== 'Approved' && !released(before)) return DENY('A payment is released only once the Director has approved it.');
   return ALLOW;
+}
+
+/** The row's invoice is above the PO amount it was compared with, beyond the 3-way-match tolerance. */
+function overPOAmount(record: Rec): boolean {
+  const poAmount = Number(record.bill_po_amount);
+  if (record.bill_po_amount === undefined || !Number.isFinite(poAmount)) return false;
+  return paymentNeedsDirectorForDifference({ bill_po_amount: poAmount, bill_difference: Number(record.bill_difference) || 0 });
 }
 
 /**
@@ -325,7 +339,18 @@ export function storable(collection: string, record: Rec, existing?: Rec): Rec {
 }
 
 /** What a vendor's invoice writes onto the payment task it bills (see dbStore.billDeliveriesWithInvoice). */
-const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_date', 'three_way_match', 'debit_note_in_bill'] as const;
+const BILLING_FIELDS = [
+  'bill_number',
+  'invoice_number',
+  'bill_amount',
+  'bill_date',
+  'three_way_match',
+  'debit_note_in_bill',
+  'bill_po_amount',
+  'bill_difference',
+  'bill_difference_reason',
+  'bill_difference_note',
+] as const;
 
 /**
  * A billed payment task never goes back to unbilled. A device that has not yet pulled the invoice still holds the

@@ -2,6 +2,7 @@ import { billRefOf, outstandingAmountOf, paymentReleaseAllowed } from './finance
 import { generateListPDF, listPdfMoney, type ListPDFColumn } from './pdf-generator';
 import { advanceLedgerDate, isAdvancePaid, ledgerRowAmounts, ledgerTotals, type LedgerRow } from './payment-ledger';
 import { formatDate } from './utils';
+import { differenceReasonLabel } from './invoice-difference';
 
 /**
  * The Payments list as it leaves the screen (Changes.pdf 6.2 and 6.3): the CSV and the PDF hold the rows shown, in
@@ -52,6 +53,9 @@ export function paymentsLedgerCsv(rows: LedgerRow[], { ownerOf, poValueOf }: Exp
     'Balance O/S',
     'Status',
     'UTR Reference',
+    'PO Amount Billed Against',
+    'Invoice Difference',
+    'Difference Reason',
   ];
   const body = rows.map((row): (string | number)[] => {
     const { bill, paid, balance } = ledgerRowAmounts(row);
@@ -72,10 +76,14 @@ export function paymentsLedgerCsv(rows: LedgerRow[], { ownerOf, poValueOf }: Exp
         balance,
         ledgerStatusText(row),
         p.utr_number || '',
+        // What the invoice was compared with and why it differs (Changes.pdf 5.2)
+        p.bill_po_amount ?? '',
+        p.bill_po_amount !== undefined ? p.bill_difference ?? 0 : '',
+        [differenceReasonLabel(p.bill_difference_reason), p.bill_difference_note].filter(Boolean).join(': '),
       ];
     }
     const a = row.advance;
-    return [...common, 'Advance', '', poValueOf?.(a.po_id) ?? '', '', a.amount, 0, 0, paid, balance, ledgerStatusText(row), a.utr_reference || ''];
+    return [...common, 'Advance', '', poValueOf?.(a.po_id) ?? '', '', a.amount, 0, 0, paid, balance, ledgerStatusText(row), a.utr_reference || '', '', '', ''];
   });
   const totals = ledgerTotals(rows);
   const at = (header: string) => headers.indexOf(header);

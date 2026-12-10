@@ -180,6 +180,22 @@ export interface PurchaseOrder {
   requires_director_reapproval?: boolean;
   /** Last Director-approved grand total; revision increases are measured against this, not the previous revision. */
   approved_grand_total?: number;
+  /** The rest of part bills that someone closed for invoicing, with the reason (Changes.pdf 5.4). */
+  invoicing_closures?: InvoicingClosure[];
+}
+
+/** A part-billed PO closed for invoicing: the vendor will not bill the rest. */
+export interface InvoicingClosure {
+  id: string;
+  /** The balance to invoice written off. */
+  amount: number;
+  /** Of that, the value of the rest-of-part-bill rows that were taken off the Invoice tab. */
+  rows_value: number;
+  reason: Exclude<InvoiceDifferenceReason, 'part_bill'>;
+  note?: string;
+  closed_by_id: string;
+  closed_by_name: string;
+  closed_at: string;
 }
 
 export interface PORevision {
@@ -373,6 +389,16 @@ export interface PaymentRecord {
    */
   debit_note_in_bill?: number;
   debit_note_numbers?: string[];
+  /** The PO amount the bill was compared with, its difference and the reason, from the invoice (Changes.pdf 5.2). */
+  bill_po_amount?: number;
+  bill_difference?: number;
+  bill_difference_reason?: InvoiceDifferenceReason;
+  bill_difference_note?: string;
+  /**
+   * Set on the rest of deliveries a part bill covered only in part (Changes.pdf 5.4): the part bill's invoice number.
+   * The row waits for the vendor's next invoice, worth what the part bill left.
+   */
+  rest_of_bill?: string;
   invoice_number?: string;
   bill_date?: string;
   ageing_days?: number;
@@ -557,6 +583,9 @@ export interface InvoiceFile {
   uploaded_at: string;
 }
 
+/** Why a vendor's invoice differs from the PO amount (Changes.pdf 5.2). */
+export type InvoiceDifferenceReason = 'discount' | 'rate_difference' | 'part_bill' | 'extra_charges' | 'other';
+
 export interface Invoice {
   id: string;
   invoice_number: string;
@@ -576,6 +605,19 @@ export interface Invoice {
    * for it. Unset on older invoices, and where no delivery was waiting: then it covers every delivery still waiting.
    */
   grn_ids?: string[];
+  /**
+   * The PO amount the invoice was compared with when it was logged (Changes.pdf 5.2): what had been received and kept,
+   * after returns, for the deliveries it covers. Unset on invoices logged before this existed.
+   */
+  po_amount?: number;
+  /** Debit notes for returned goods that the invoice still bills: they come off it. */
+  returned_in_invoice?: number;
+  /** The invoice less returned_in_invoice, less po_amount: negative when the invoice is lower. */
+  difference?: number;
+  /** Why the invoice differs from the PO amount; compulsory when it does by a rupee or more. */
+  difference_reason?: InvoiceDifferenceReason;
+  /** A note on the reason; compulsory for "Other". */
+  difference_note?: string;
   files: InvoiceFile[];
   uploaded_by_id: string;
   uploaded_by_name: string;

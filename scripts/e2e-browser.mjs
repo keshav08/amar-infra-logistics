@@ -593,6 +593,21 @@ try {
     dueAtReceipt.length === 0 && awaitingAfterGrn > 0, JSON.stringify({ notices: dueAtReceipt.map((r) => r.payload.type), awaitingAfterGrn }));
 
   const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[data-number-field]')?.value)`);
+  // Changes.pdf 5.2: PO amount | Invoice amount | Difference. A lower amount asks for the reason; back to the PO
+  // amount, it is not asked
+  const diffBox = () => head.ev(`({ po: Number(document.querySelector('#invoice-form [data-testid="invoice-po-amount"]')?.dataset.value), diff: Number(document.querySelector('#invoice-form [data-testid="invoice-difference-value"]')?.dataset.value), reason: Boolean(document.querySelector('#invoice-form [data-testid="invoice-difference-reason"]')) })`);
+  const atPOAmount = await diffBox();
+  await head.type('#invoice-form [data-testid="invoice-amount"]', String(paise(lotBilled - 3000)));
+  await sleep(300);
+  const lower = await diffBox();
+  await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-difference"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await head.shot('11b-head-invoice-difference-reason');
+  await head.type('#invoice-form [data-testid="invoice-amount"]', String(lotBilled));
+  await sleep(300);
+  const back = await diffBox();
+  check('5.2: the invoice form shows the PO amount and the difference, and asks the reason only when they differ',
+    atPOAmount.po === lotBilled && atPOAmount.diff === 0 && !atPOAmount.reason && lower.diff === -3000 && lower.reason && back.diff === 0 && !back.reason,
+    JSON.stringify({ atPOAmount, lower, back, lotBilled }));
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
   // The deliveries waiting for an invoice are listed, ticked: the invoice covers them as one payment
   await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-deliveries"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400);
