@@ -125,7 +125,7 @@ function figures(po: PurchaseOrder) {
       po: vendorOwesBackOnPO(po.id, returns, payments).amount,
       trail: trail.owedBack,
     },
-    netKept: dbStore.getPONetPosition(po.id).netValue,
+    netKept: dbStore.getPONetPosition(po.id)?.netValue,
   };
 }
 
