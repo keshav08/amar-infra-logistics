@@ -713,6 +713,13 @@ export interface AppSettings {
    * (Changes.pdf 2.0). The Director keeps the list in Settings.
    */
   director_names?: string[];
+  /**
+   * On: whoever made an entry, and the Director, can delete it with everything after it (Changes.pdf 3.1). Off by
+   * default; every screen shows a banner while it is on, naming who turned it on and when.
+   */
+  allow_deleting_entries?: boolean;
+  deleting_turned_on_by?: string;
+  deleting_turned_on_at?: string;
   updated_by?: string;
   updated_at: string;
 }

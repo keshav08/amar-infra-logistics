@@ -90,7 +90,8 @@ import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser 
 import { formatINR, formatVehicleNumber, todayDateKey } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
-import { mergeHighestNumbers } from './record-numbers';
+import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
+import { deleteRefusal, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
@@ -1292,6 +1293,19 @@ class DatabaseStore {
     return this.changeAppSettings({ director_names: cleanDirectorNames(names) }, actor);
   }
 
+  /**
+   * Turns deleting on or off (Changes.pdf 3.1). Off by default; it stays on until the Director turns it off, and a
+   * banner on every screen says who turned it on and when.
+   */
+  public setAllowDeletingEntries(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings(
+      allow
+        ? { allow_deleting_entries: true, deleting_turned_on_by: actor.name, deleting_turned_on_at: new Date().toISOString() }
+        : { allow_deleting_entries: false },
+      actor
+    );
+  }
+
   /** Who can be named as the Director who approved: the Director accounts and the Settings list, A to Z. */
   public getDirectorChoices(): DirectorChoice[] {
     this.init();
@@ -1299,7 +1313,17 @@ class DatabaseStore {
   }
 
   private changeAppSettings(
-    change: Partial<Pick<AppSettings, 'allow_past_requirement_dates' | 'grn_photos_required' | 'director_names'>>,
+    change: Partial<
+      Pick<
+        AppSettings,
+        | 'allow_past_requirement_dates'
+        | 'grn_photos_required'
+        | 'director_names'
+        | 'allow_deleting_entries'
+        | 'deleting_turned_on_by'
+        | 'deleting_turned_on_at'
+      >
+    >,
     actor: Pick<UserProfile, 'name' | 'role'>
   ): AppSettings {
     this.init();
@@ -3747,6 +3771,234 @@ class DatabaseStore {
    * The purchase person a requirement's PO is for: the person the site picked, else the Purchase Head account that
    * heads its material on the client's sheet. Undefined when neither has an active account.
    */
+  // --- Deleting a wrong entry (Changes.pdf 3.1) ---
+
+  /** Whether the Director's switch for deleting is on. */
+  public isDeletingOn(): boolean {
+    return Boolean(this.getAppSettings().allow_deleting_entries);
+  }
+
+  /** What deleting this entry takes with it and gives back, for the dialog to list before anything is deleted. */
+  public planDeletion(kind: DeletableKind, id: string): DeletePlan {
+    this.init();
+    const made: string[] = [];
+    return planEntryDeletion(
+      kind,
+      id,
+      {
+        requirements: this.requirements,
+        pos: this.pos,
+        challans: this.challans,
+        grns: this.grns,
+        invoices: this.invoices,
+        payments: this.payments,
+        advances: this.advancePayments,
+        returns: this.purchaseReturns,
+        vendors: this.vendors,
+      },
+      {
+        newPaymentId: () => {
+          const next = this.nextNumber('PAY-2026-', [...this.payments.map((p) => p.id), ...made], 4, this.payments.length + 89);
+          made.push(next);
+          return next;
+        },
+        now: new Date().toISOString(),
+      }
+    );
+  }
+
+  /** Why this person may not delete this entry now, or null when they may. */
+  public deleteRefusal(plan: DeletePlan, user: Pick<UserProfile, 'id' | 'role'>): string | null {
+    return deleteRefusal(plan, user, this.isDeletingOn());
+  }
+
+  /**
+   * Deletes an entry with everything after it and undoes what it did: received quantities and stock, PO and
+   * challan status, what is owed, the site's spend, and a requirement left with no PO goes back to awaiting one.
+   * Nothing is erased: every entry is marked deleted with the remark, and the audit log keeps the full list.
+   */
+  public deleteEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
+    this.init();
+    const note = remark.replace(/\s+/g, ' ').trim();
+    if (!note) throw new Error('Write a remark: why is this entry being deleted?');
+    const plan = this.planDeletion(kind, id);
+    const refusal = this.deleteRefusal(plan, actor);
+    if (refusal) throw new Error(refusal);
+    const now = new Date().toISOString();
+    const mark = {
+      deleted_at: now,
+      updated_at: now,
+      deleted_by_id: actor.id,
+      deleted_by_name: actor.name,
+      delete_remark: note,
+      delete_root: { kind, id },
+    };
+    const lessSpend = (siteId: string, amount: number) => {
+      const site = this.sites.find((s) => s.id === siteId);
+      if (!site || !(amount > 0)) return;
+      site.spent_amount = Math.max(0, subtractMoney(site.spent_amount, amount));
+      this.save(STORAGE_KEYS.SITES, this.sites);
+    };
+
+    if (kind === 'payment') {
+      // Only the payment goes: the bill stays approved and is owed again
+      const p = this.payments.find((r) => r.id === id)!;
+      lessSpend(p.site_id, plan.paid);
+      const reset: PaymentRecord = {
+        ...p,
+        status: p.status === 'Paid' || p.status === 'Partially Paid' ? 'Approved' : p.status,
+        amount_paid: 0,
+        paid_amount: 0,
+        tds_amount: 0,
+        tds_rate: 0,
+        retention_amount: 0,
+        balance_outstanding: p.amount_to_pay,
+        is_partial: false,
+        updated_at: now,
+      };
+      for (const field of ['payment_mode', 'utr_number', 'reference_number', 'payment_proof_url', 'paid_by', 'payment_date'] as const) {
+        delete reset[field];
+      }
+      this.payments = this.payments.map((r) => (r.id === id ? reset : r));
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+      this.syncInvoiceSettlement(p.po_id);
+    } else {
+      const { ids } = plan;
+      const goingGrns = this.grns.filter((g) => ids.grns.has(g.id));
+      const goingChallans = this.challans.filter((c) => ids.challans.has(c.id));
+      const goingPayments = this.payments.filter((p) => ids.payments.has(p.id));
+      const drop = <T extends { id: string }>(key: string, list: T[], set: Set<string>): T[] => {
+        const going = list.filter((r) => set.has(r.id));
+        if (going.length === 0) return list;
+        this.removeRecords(key, going.map((r) => ({ ...r, ...mark })));
+        return list.filter((r) => !set.has(r.id));
+      };
+
+      // Stock received with a GRN that goes comes off again
+      let stockChanged = false;
+      for (const grn of goingGrns) {
+        const stock = this.stockLedger.find(
+          (s) => s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
+        );
+        if (stock) {
+          stock.received_qty = Math.max(0, subtractQty(stock.received_qty, grn.qty_received));
+          this.recomputeClosingStock(stock);
+          stockChanged = true;
+        }
+      }
+      if (stockChanged) this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+
+      // Money paid on rows that go comes off the site's spend
+      for (const p of goingPayments) lessSpend(p.site_id, sumMoney([p.amount_paid, p.tds_amount, p.retention_amount]));
+
+      this.requirements = drop(STORAGE_KEYS.REQUIREMENTS, this.requirements, ids.requirements);
+      this.pos = drop(STORAGE_KEYS.POS, this.pos, ids.pos);
+      this.challans = drop(STORAGE_KEYS.CHALLANS, this.challans, ids.challans);
+      this.grns = drop(STORAGE_KEYS.GRNS, this.grns, ids.grns);
+      this.invoices = drop(STORAGE_KEYS.INVOICES, this.invoices, ids.invoices);
+      this.payments = [...drop(STORAGE_KEYS.PAYMENTS, this.payments, ids.payments), ...plan.rebuilt];
+      this.advancePayments = drop(STORAGE_KEYS.ADVANCE, this.advancePayments, ids.advances);
+      this.purchaseReturns = drop(STORAGE_KEYS.RETURNS, this.purchaseReturns, ids.returns);
+
+      // A requirement's advance stays with it, no longer linked to the PO that went
+      for (const adv of this.advancePayments.filter((a) => plan.unlinkAdvanceIds.includes(a.id))) {
+        delete adv.po_id;
+        delete adv.po_number;
+        adv.updated_at = now;
+      }
+      // A requirement that loses its POs goes back to awaiting a PO
+      for (const req of this.requirements.filter((r) => plan.requirementsLosingPO.includes(r.id))) {
+        const kept = (req.po_ids ?? (req.po_id ? [req.po_id] : [])).filter((poId) => !ids.pos.has(poId));
+        const stillLinked = this.pos.filter((p) => p.requirement_id === req.id).map((p) => p.id);
+        const left = [...new Set([...kept, ...stillLinked])];
+        if (left.length > 0) {
+          req.po_ids = left;
+          req.po_id = left[0];
+        } else {
+          delete req.po_ids;
+          delete req.po_id;
+        }
+        req.updated_at = now;
+      }
+      // A challan whose receipt goes is waiting to be received again
+      for (const challan of this.challans) {
+        const lost = goingGrns.some((g) => g.challan_id === challan.id);
+        const left = this.grns.some((g) => g.challan_id === challan.id);
+        if (lost && !left && (challan.status === 'Received' || challan.status === 'Discrepancy')) {
+          challan.status = 'Dispatched';
+          delete challan.received_at;
+          delete challan.received_by_name;
+          challan.lines = challan.lines.map((l) => {
+            const line = { ...l };
+            delete line.qty_received_site;
+            return line;
+          });
+        }
+      }
+      // A PO that keeps going takes its status from what is still received against it
+      const touchedPOs = new Set([...goingGrns.map((g) => g.po_id), ...goingChallans.map((c) => c.po_id)]);
+      for (const po of this.pos.filter((p) => touchedPOs.has(p.id))) {
+        if (po.status !== 'Issued' && po.status !== 'Partially Received' && po.status !== 'Received') continue;
+        const status = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns)) ?? 'Issued';
+        if (status !== po.status) {
+          po.status = status;
+          po.updated_at = now;
+        }
+      }
+
+      this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
+      this.save(STORAGE_KEYS.POS, this.pos);
+      this.save(STORAGE_KEYS.CHALLANS, this.challans);
+      this.save(STORAGE_KEYS.GRNS, this.grns);
+      this.save(STORAGE_KEYS.INVOICES, this.invoices);
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+      this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+      this.save(STORAGE_KEYS.RETURNS, this.purchaseReturns);
+      const settle = new Set([...plan.rebuilt.map((p) => p.po_id), ...goingPayments.map((p) => p.po_id)]);
+      settle.forEach((poId) => this.pos.some((p) => p.id === poId) && this.syncInvoiceSettlement(poId));
+
+      // Numbers are never used again, though the records holding them leave this device
+      this.rememberHighestNumbers(
+        highestRecordNumbers([
+          ...ids.requirements,
+          ...ids.grns,
+          ...ids.payments,
+          ...goingPayments.map((p) => p.po_number),
+          ...plan.entries.filter((e) => e.kind === 'po').map((e) => e.label),
+          ...(kind === 'po' ? [plan.root.label] : []),
+        ])
+      );
+    }
+
+    this.logAudit({
+      entity_type: kind === 'challan' || kind === 'grn' ? 'grn' : kind === 'invoice' || kind === 'payment' ? 'payment' : kind,
+      entity_id: id,
+      action: 'ENTRY_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${plan.root.label} deleted${plan.entries.length > 0 ? ` with ${plan.entries.length} more` : ''}: ${note}`,
+      metadata: {
+        kind,
+        root: plan.root,
+        entries: plan.entries,
+        remark: note,
+        paid: plan.paid,
+        creditors_fall: plan.creditorsFall,
+        back_to_awaiting_po: plan.backToAwaitingPO,
+        rebuilt_payment_ids: plan.rebuilt.map((p) => p.id),
+      },
+    });
+    this.notify();
+    return plan;
+  }
+
+  /** The deletes made, newest first, from the audit log: the Director's "Deleted entries" list. */
+  public getDeletedEntries(): AuditLog[] {
+    this.init();
+    return this.auditLogs.filter((log) => log.action === 'ENTRY_DELETED');
+  }
+
   public getPurchasePersonForRequirement(req: Pick<SiteRequirement, 'item_category' | 'purchase_person_id' | 'purchase_person_name'>): UserProfile | undefined {
     this.init();
     const persons = purchasePersons(this.users);
