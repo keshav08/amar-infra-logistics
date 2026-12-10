@@ -1,5 +1,6 @@
 'use client';
 
+import { PaymentViewButtons } from '@/components/common/RecordViews';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { AdvancePaymentRecord, PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
@@ -1067,6 +1068,8 @@ export function PaymentTaskQueue({
                               </div>
 
                               <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
+                                {/* View and Download proof (Changes.pdf point 10) */}
+                                <PaymentViewButtons payment={p} />
                                 {p.payment_proof_url && (
                                   <button
                                     onClick={() => openLightbox({ url: p.payment_proof_url!, title: `Bank Proof - ${p.id}` })}

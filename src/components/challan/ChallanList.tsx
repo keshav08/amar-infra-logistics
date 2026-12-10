@@ -1,5 +1,6 @@
 'use client';
 
+import { ChallanViewButton } from '@/components/common/RecordViews';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
@@ -282,6 +283,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                 ) : null}
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
+                                <ChallanViewButton challan={challan} onDownload={() => downloadDeliveryChallanPDF(challan, po)} />
                                 <button
                                   type="button"
                                   onClick={() => downloadDeliveryChallanPDF(challan, po)}
