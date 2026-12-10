@@ -11,6 +11,7 @@ import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
 import { DeletingBanner } from '@/components/common/DeleteEntry';
+import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, ROLE_VISIBLE_TABS, phoneNavEntries } from '@/components/layout/BottomNav';
 import {
@@ -604,6 +605,9 @@ function AppContent() {
                 )}
               </button>
             </div>
+
+            {/* A Purchase Head's first screen also shows what Head Office holds (Changes.pdf point 9) */}
+            {!isCreatingRequirement && currentUser.role === 'purchase_head' && <HeadOfficeStockCard defaultOpen={false} />}
 
             {isCreatingRequirement ? (
               <RequirementForm

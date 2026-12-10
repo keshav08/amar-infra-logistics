@@ -92,6 +92,7 @@ import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
 import { deleteRefusal, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
+import { HEAD_OFFICE_SITE_ID, OPENING_STOCK_CATEGORY, headOfficeSiteIds, headOfficeStock, stockItemKey, type HeadOfficeItem } from './head-office-stock';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
@@ -3771,6 +3772,68 @@ class DatabaseStore {
    * The purchase person a requirement's PO is for: the person the site picked, else the Purchase Head account that
    * heads its material on the client's sheet. Undefined when neither has an active account.
    */
+  // --- Head Office stock (Changes.pdf point 9) ---
+
+  /** What Head Office holds, from its receipts, the in-house store and the challans sent out of it, A to Z. */
+  public getHeadOfficeStock(): HeadOfficeItem[] {
+    this.init();
+    return headOfficeStock({ sites: this.sites, grns: this.grns, pos: this.pos, challans: this.challans, stock: this.stockLedger });
+  }
+
+  /**
+   * The Director's opening stock at Head Office: what it held before anything was recorded in the app. One entry
+   * per item; entering it again replaces the earlier figure.
+   */
+  public addOpeningStock(
+    entry: { itemName: string; unit: string; qty: number; date: string },
+    actor: Pick<UserProfile, 'name' | 'role'>
+  ): StockLedgerEntry {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director enters the opening stock.');
+    const itemName = entry.itemName.replace(/\s+/g, ' ').trim();
+    const unit = entry.unit.replace(/\s+/g, ' ').trim();
+    if (!itemName) throw new Error('Enter the item name.');
+    if (!unit) throw new Error('Enter the unit.');
+    if (!(entry.qty > 0)) throw new Error('Enter the quantity in hand.');
+    if (entry.date && entry.date > todayDateKey()) throw new Error('The opening stock cannot be dated after today.');
+    const hoIds = headOfficeSiteIds(this.sites);
+    const site = this.sites.find((s) => hoIds.has(s.id));
+    const earlier = this.stockLedger.find(
+      (r) => hoIds.has(r.site_id) && r.item_category === OPENING_STOCK_CATEGORY && stockItemKey(r.item_name) === stockItemKey(itemName)
+    );
+    const now = new Date().toISOString();
+    const qty = roundQty(entry.qty);
+    const row: StockLedgerEntry = {
+      id: earlier?.id ?? `HO-OPEN-${Date.now()}`,
+      site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
+      site_name: site?.name ?? 'Head Office',
+      item_category: OPENING_STOCK_CATEGORY,
+      item_name: itemName,
+      unit,
+      opening_stock: qty,
+      received_qty: 0,
+      issued_qty: 0,
+      closing_stock: qty,
+      minimum_threshold: 0,
+      opening_date: entry.date ? `${entry.date}T00:00:00.000Z` : now,
+      opening_entered_by: actor.name,
+      updated_at: now,
+    };
+    this.stockLedger = earlier ? this.stockLedger.map((r) => (r.id === earlier.id ? row : r)) : [row, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'OPENING_STOCK_SET',
+      actor_id: actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Opening stock at Head Office: ${itemName} ${qty} ${unit}${earlier ? ` (was ${earlier.opening_stock} ${earlier.unit})` : ''}`,
+    });
+    this.notify();
+    return row;
+  }
+
   // --- Deleting a wrong entry (Changes.pdf 3.1) ---
 
   /** Whether the Director's switch for deleting is on. */

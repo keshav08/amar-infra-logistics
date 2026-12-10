@@ -1,5 +1,6 @@
 'use client';
 
+import { HeadOfficeStockCard } from './HeadOfficeStockCard';
 import React, { useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
@@ -580,6 +581,9 @@ export function OwnerDashboard({
         onOpenPayments={() => onNavigateTab('payments')}
         onOpenPayment={(id) => (onOpenPaymentRow ? onOpenPaymentRow(id) : onNavigateTab('payments'))}
       />
+
+      {/* What Head Office holds (Changes.pdf point 9) */}
+      <HeadOfficeStockCard />
 
       {/* Inline Pending Approvals Drawer */}
       {showApprovalsDrawer && (

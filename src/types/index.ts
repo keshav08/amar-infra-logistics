@@ -512,6 +512,9 @@ export interface StockLedgerEntry {
   issued_qty: number;
   closing_stock: number;
   minimum_threshold: number;
+  /** Opening stock the Director entered at Head Office (Changes.pdf point 9): when, and by whom. */
+  opening_date?: string;
+  opening_entered_by?: string;
   updated_at: string;
 }
 
