@@ -1,0 +1,156 @@
+import type { POCharge, POLineItem } from '@/types';
+import { advanceAmountFor, advanceRequestProblem } from './finance';
+import { poVehicleNumberProblem } from './diesel-po';
+import { chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
+import { emptyPOLine, poLinesProblem } from './po-lines';
+import { sortNamesAZ } from './sort-az';
+
+/**
+ * The Issue PO form as one PO per party (Changes.pdf 2.1). "Single PO" is one draft; "Multiple POs" asks from how
+ * many parties and makes a draft per party, each a whole PO: material, party, lines, charges, delivery and its own
+ * grand total. The requirement, the site and its in-charge are shared. One submit issues every PO, or none.
+ */
+
+/** From how many parties one Multiple PO can be: 2 up to this. The brief's default, easy to change. */
+export const MAX_PARTIES = 6;
+export const MIN_PARTIES = 2;
+
+export interface PODraft {
+  key: string;
+  /** The material picked first (2.2): one of the person's item heads, their Miscellaneous, or the in-house category. */
+  material: string;
+  vendorId: string;
+  vendorSearch: string;
+  showAllVendors: boolean;
+  lineItems: POLineItem[];
+  charges: POCharge[];
+  deliveryDate: string;
+  remarks: string;
+  challanRequired: boolean;
+  advanceWanted: boolean;
+  advanceBasis: 'amount' | 'percent';
+  advanceValue: string;
+  vehicleNumber: string;
+  terms: string;
+}
+
+export const DEFAULT_TERMS =
+  '1. Material must conform to IS specifications.\n2. GST Invoice, Weighbridge kata slip and Mill Test Certificate mandatory with delivery.\n3. Payment release 30 days after site GRN verification.';
+
+/** The GST a new line starts with until someone changes it: diesel is outside GST, the rest 18%. */
+export function defaultGstFor(material: string | undefined): number {
+  return material === 'Diesel' ? 0 : 18;
+}
+
+export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
+  const material = init.material ?? '';
+  return {
+    key,
+    material,
+    vendorId: '',
+    vendorSearch: '',
+    showAllVendors: false,
+    lineItems: [{ ...emptyPOLine(`${key}-line-1`, defaultGstFor(material)), ...(material ? { category: material } : {}) }],
+    charges: [freightRow()],
+    deliveryDate: '',
+    remarks: '',
+    challanRequired: true,
+    advanceWanted: false,
+    advanceBasis: 'percent',
+    advanceValue: '',
+    vehicleNumber: '',
+    terms: DEFAULT_TERMS,
+    ...init,
+  };
+}
+
+/** The lines with the draft's material on each, so a diesel PO asks for its vehicle and the PO routes by its material. */
+export function withMaterial(lines: POLineItem[], material: string): POLineItem[] {
+  return lines.map((line) => (material ? { ...line, category: material } : line));
+}
+
+/**
+ * The drafts for a new number of parties: the drafts already typed stay as they are, new ones start from `make`, and
+ * the last ones go when the number falls.
+ */
+export function resizeDrafts(drafts: PODraft[], count: number, make: (index: number) => PODraft): PODraft[] {
+  const n = Math.max(1, Math.min(MAX_PARTIES, Math.round(count)));
+  if (n <= drafts.length) return drafts.slice(0, n);
+  return [...drafts, ...Array.from({ length: n - drafts.length }, (_, i) => make(drafts.length + i))];
+}
+
+/** Whether a draft has anything typed that would be lost if it went. */
+export function draftHasWork(draft: PODraft): boolean {
+  return Boolean(
+    draft.vendorId ||
+      draft.lineItems.some((l) => l.item_name.trim() || l.quantity > 0 || l.rate > 0) ||
+      chargesToSave(draft.charges).length > 0
+  );
+}
+
+export function draftTotals(draft: Pick<PODraft, 'lineItems' | 'charges'>) {
+  return poTotalsFields(draft.lineItems, chargesToSave(draft.charges));
+}
+
+function advanceAsk(draft: Pick<PODraft, 'advanceBasis' | 'advanceValue'>) {
+  return draft.advanceBasis === 'percent' ? { percent: Number(draft.advanceValue) } : { amount: Number(draft.advanceValue) };
+}
+
+/** The advance a draft asks the Director for, or undefined when it asks none. */
+export function draftAdvanceAsk(draft: PODraft): { percent?: number; amount?: number } | undefined {
+  return draft.advanceWanted ? advanceAsk(draft) : undefined;
+}
+
+/** What stops one draft being issued, or null when it is complete. */
+export function draftProblem(draft: PODraft, opts: { vendorExists: (id: string) => boolean; needsMaterial: boolean }): string | null {
+  if (opts.needsMaterial && !draft.material) return 'pick the material.';
+  if (!draft.vendorId || !opts.vendorExists(draft.vendorId)) return 'pick the party.';
+  if (!draft.deliveryDate) return 'enter the delivery date.';
+  if (draft.lineItems.length === 0) return 'add at least one line.';
+  const lines = poLinesProblem(draft.lineItems);
+  if (lines) return lines;
+  const charges = chargesProblem(draft.charges);
+  if (charges) return charges;
+  const vehicle = poVehicleNumberProblem({ items: withMaterial(draft.lineItems, draft.material), vehicle_number: draft.vehicleNumber });
+  if (vehicle) return vehicle;
+  if (draft.advanceWanted) {
+    const grandTotal = draftTotals(draft).totals.grandTotal;
+    const ask = advanceAsk(draft);
+    const problem = advanceRequestProblem(
+      { id: 'new', po_number: 'This PO', status: 'Issued', grand_total: grandTotal },
+      advanceAmountFor({ grand_total: grandTotal }, ask),
+      [],
+      ask.percent
+    );
+    if (problem) return `Advance: ${problem}`;
+  }
+  return null;
+}
+
+/** "PO 2" in a set of several, "" for a single PO. */
+export function draftLabel(index: number, count: number): string {
+  return count > 1 ? `PO ${index + 1}` : '';
+}
+
+/** The first draft that cannot be issued, with what it needs, or null when every one can. */
+export function firstDraftProblem(
+  drafts: PODraft[],
+  opts: { vendorExists: (id: string) => boolean; needsMaterial: boolean }
+): { index: number; message: string } | null {
+  for (let i = 0; i < drafts.length; i++) {
+    const problem = draftProblem(drafts[i], opts);
+    if (problem) {
+      const label = draftLabel(i, drafts.length);
+      const message = problem.charAt(0).toUpperCase() + problem.slice(1);
+      return { index: i, message: label ? `${label}: ${problem}` : message };
+    }
+  }
+  return null;
+}
+
+/** The parties picked on more than one draft, by name, A to Z: asked about before issuing. */
+export function repeatedParties(drafts: Pick<PODraft, 'vendorId'>[], nameOf: (vendorId: string) => string): string[] {
+  const seen = new Map<string, number>();
+  for (const d of drafts) if (d.vendorId) seen.set(d.vendorId, (seen.get(d.vendorId) ?? 0) + 1);
+  return sortNamesAZ([...seen.entries()].filter(([, n]) => n > 1).map(([id]) => nameOf(id)));
+}

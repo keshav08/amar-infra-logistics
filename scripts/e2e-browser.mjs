@@ -339,6 +339,8 @@ try {
   await head.tab('POs');
   const formOpened = await head.click('New PO'); // the phone's add button
   await sleep(1500);
+  // The Steel requirement raised before the purchase person came in: it goes to Yogesh Sir by its material
+  await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-003'); await sleep(800);
   await head.shot('8-head-create-po');
   // The requirement's photo can stay beside the form: pinned above it on a phone, zoomable, while the PO is typed
   const besideOpened = await head.click('Keep photo beside the form'); await sleep(600);
@@ -388,13 +390,20 @@ try {
   check('the party dropdown starts with "+ Add", then A to Z; a new party keeps only what was typed, with its creditor owner',
     partiesBefore[0] === '+ Add New Vendor' && ownerBox?.value === 'Yogesh Sir' && ownerBox.readOnly && /already in the party list/.test(repeatRefused) &&
       addedParty?.assigned_owner === 'Yogesh Sir' && addedParty.phone === '' && addedParty.bank_name === '' && addedParty.ifsc === '' && addedParty.email === '' &&
-      JSON.stringify(partiesAfter) === JSON.stringify(['+ Add New Vendor', 'Aarav Party Traders (Yogesh Sir)', 'Test Vendor']) && pickedParty === 'Aarav Party Traders (Yogesh Sir)',
+      JSON.stringify(partiesAfter) === JSON.stringify(['+ Add New Vendor', 'Aarav Party Traders', 'Second Steel Traders', 'Test Vendor']) && pickedParty === 'Aarav Party Traders',
     JSON.stringify({ partiesBefore, ownerBox, repeatRefused, addedParty: addedParty && { owner: addedParty.assigned_owner, phone: addedParty.phone, bank: addedParty.bank_name, ifsc: addedParty.ifsc }, partiesAfter, pickedParty }));
+  // Changes.pdf 2.2, 2.3: the material comes first, from Yogesh Sir's item heads and his Miscellaneous; the parties are
+  // his own only (not Raghav Sir's), A to Z
+  const materialBox = await head.ev(`(() => { const el = document.querySelector('[data-testid="po-material-select"]'); return el && { value: el.value, options: [...el.options].filter((o) => !o.disabled).map((o) => o.value), person: document.querySelector('[data-testid="po-purchase-person"]')?.textContent.trim() }; })()`);
+  check('2.2, 2.3: material first (Yogesh Sir\'s heads, then his Miscellaneous), and only his parties',
+    materialBox?.value === 'Steel' && materialBox.options.includes('Cement') && materialBox.options.at(-1) === 'Miscellaneous (Yogesh Sir)' && !materialBox.options.includes('Diesel') &&
+      /Yogesh Sir/.test(materialBox.person) && !partiesBefore.some((p) => p.includes('Raghav')),
+    JSON.stringify({ materialBox, partiesBefore }));
   // The rest of the run issues this PO to its usual party
   await head.set(vendorSel, 'vendor-1'); await sleep(300);
   // The line comes from the requirement with its name, quantity and unit only: no rate is made up. The line ends at
   // GST: freight is one row under the lines, with its own GST, left empty (Changes.pdf 2.6)
-  const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]'); const charges = document.querySelector('[data-testid="po-charges"]'); return { qty: v('quantity')?.value, unit: v('unit')?.value, rate: v('rate')?.value, lineFreight: Boolean(v('freight')), freightRow: charges?.textContent.includes('(+) Freight'), freightAmount: charges?.querySelector('input[id^="charge-amount-"]')?.value, totals: [...document.querySelectorAll('[data-testid="po-totals"] dt')].map((d) => d.textContent) }; })()`);
+  const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('[aria-label="Line 1 ' + l + '"]'); const charges = document.querySelector('[data-testid="po-charges"]'); return { qty: v('quantity')?.value, unit: v('unit')?.value, rate: v('rate')?.value, lineFreight: Boolean(v('freight')), freightRow: charges?.textContent.includes('(+) Freight'), freightAmount: charges?.querySelector('input[id^="charge-amount-"]')?.value, totals: [...document.querySelectorAll('[data-testid="po-totals"] dt')].map((d) => d.textContent) }; })()`);
   check('a PO line from the requirement keeps its quantity and unit, with the rate left empty and no freight on the line',
     lineStart?.qty === '10' && lineStart?.unit === 'MT' && lineStart?.rate === '' && lineStart?.lineFreight === false, JSON.stringify(lineStart));
   check('2.6: freight is a row under the lines, and the totals end with the grand total',
@@ -403,6 +412,8 @@ try {
       lineStart?.totals?.length === 6 && lineStart.totals[5].startsWith('Grand Total'),
     JSON.stringify(lineStart));
   await head.type('input[aria-label="Line 1 rate"]', '57800.50');
+  // Nothing is filled in for the delivery date either (2.4): typed as DD/MM/YYYY
+  await head.type('#po-delivery-date', '20122026'); await sleep(200);
   // The test site has no incharge on record, so fill them in as the head would
   for (const value of ['Site Incharge', '9826100099']) {
     await head.ev(`document.querySelector('form :invalid')?.focus()`);
@@ -423,6 +434,42 @@ try {
   check('it is marked as having no challan', headPO?.payload.challan_required === false);
   check('a rate with paise is kept: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, not rounded to the rupee',
     headPO?.payload.items?.[0]?.rate === 57800.5 && headPO?.payload.grand_total === 682045.9, JSON.stringify({ rate: headPO?.payload.items?.[0]?.rate, total: headPO?.payload.grand_total }));
+
+  // ---- 5a. Changes.pdf 2.1: the site sent REQ-2026-005 to Yogesh Sir by name; he buys it from two parties in one submit ----
+  await head.go('/'); await sleep(2000);
+  await head.tab('POs');
+  await head.click('New PO'); await sleep(1500);
+  await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-005'); await sleep(800);
+  await head.click('Multiple POs'); await sleep(400);
+  const partyCount = await head.ev(`document.querySelector('[data-testid="po-party-count"]')?.textContent.trim()`);
+  const fillPO = async (party, name, qty, rate) => {
+    await head.set(`document.querySelector('[data-testid="po-material-select"]')`, 'Steel'); await sleep(200);
+    await head.set(vendorSel, party); await sleep(200);
+    await head.type('input[aria-label="Line 1 item name"]', name);
+    await head.type('input[aria-label="Line 1 quantity"]', qty);
+    await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(200);
+    await head.type('input[aria-label="Line 1 rate"]', rate);
+    await head.type('#po-delivery-date', '22122026'); await sleep(200);
+  };
+  await fillPO('vendor-1', 'TMT Steel 16mm', '2', '50000');
+  await head.clickSel('[data-testid="po-party-tab-2"]'); await sleep(400);
+  const po2Start = await head.ev(`({ party: document.querySelector('[data-testid="po-vendor-select"]')?.value, name: document.querySelector('input[aria-label="Line 1 item name"]')?.value, material: document.querySelector('[data-testid="po-material-select"]')?.value })`);
+  await fillPO('vendor-2', 'TMT Steel 20mm', '3', '51000');
+  await head.clickSel('[data-testid="po-party-tab-1"]'); await sleep(400);
+  const po1Kept = await head.ev(`document.querySelector('input[aria-label="Line 1 item name"]')?.value`);
+  for (const value of ['Site Incharge', '9826100099']) {
+    await head.ev(`document.querySelector('form :invalid')?.focus()`);
+    await head.s('Input.insertText', { text: value });
+  }
+  await head.shot('9d-head-multiple-po');
+  const issuedTwo = await head.click('Issue 2 POs', 'button[type="submit"]'); await sleep(3000);
+  const setPOs = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-005').map((r) => r.payload);
+  const setReq = fake.db.payload('siteprocure_requirements', 'REQ-2026-005');
+  check('2.1: Multiple POs for two parties: PO 2 starts empty, PO 1 keeps what was typed, one submit gives two POs',
+    partyCount === '2' && po2Start?.party === '' && po2Start?.name === '' && po1Kept === 'TMT Steel 16mm' && issuedTwo &&
+      setPOs.length === 2 && new Set(setPOs.map((p) => p.po_number)).size === 2 && JSON.stringify(setPOs.map((p) => p.vendor_id).sort()) === JSON.stringify(['vendor-1', 'vendor-2']) &&
+      setPOs.every((p) => p.po_set_size === 2 && p.purchase_person_id === 'user-yogesh' && p.material === 'Steel') && setReq?.po_ids?.length === 2,
+    JSON.stringify({ partyCount, po2Start, po1Kept, issuedTwo, pos: setPOs.map((p) => ({ n: p.po_number, v: p.vendor_id, set: `${p.po_set_index}/${p.po_set_size}`, total: p.grand_total })), poIds: setReq?.po_ids, alert: await head.alert() }));
 
   // ---- 5b. The advance: asked for with the PO, approved by the Director on the PO, paid by the purchase team from Payments ----
   const advanceOf = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_advance' && r.payload.po_id === headPO?.payload.id)?.payload;

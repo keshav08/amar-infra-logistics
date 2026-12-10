@@ -1,0 +1,122 @@
+'use client';
+
+import React from 'react';
+import type { PODraft } from '@/lib/po-drafts';
+import { advanceAmountFor } from '@/lib/finance';
+import { formatINR } from '@/lib/utils';
+import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
+
+/** One PO's delivery date, remarks, challan, advance and terms: each PO of a set has its own. */
+export function POPartyTerms({
+  draft,
+  update,
+  grandTotal,
+  inhouse,
+  labels,
+}: {
+  draft: PODraft;
+  update: (patch: Partial<PODraft>) => void;
+  grandTotal: number;
+  inhouse: boolean;
+  labels: { deliveryDate: string; terms: string };
+}) {
+  const box = 'w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500';
+  const pill = (on: boolean, onClass: string) =>
+    `px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${on ? onClass : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`;
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label htmlFor="po-delivery-date" className="block text-slate-400 mb-1">
+            {labels.deliveryDate} *
+          </label>
+          <DateField id="po-delivery-date" value={draft.deliveryDate} onChange={(v) => update({ deliveryDate: v })} className={box} required />
+        </div>
+        <div>
+          <label htmlFor="po-remarks" className="block text-slate-400 mb-1">
+            Remarks / Dispatch Notes
+          </label>
+          <input id="po-remarks" type="text" value={draft.remarks} onChange={(e) => update({ remarks: e.target.value })} placeholder="Optional" className={box} />
+        </div>
+      </div>
+
+      {!inhouse && (
+        <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="font-bold text-amber-400 block text-xs">6. Is Delivery Challan Required for this PO? *</span>
+              <span className="text-xs text-slate-400">Choose No for service, transport, or direct-invoice POs that skip site challan/kata entry.</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button type="button" onClick={() => update({ challanRequired: true })} className={pill(draft.challanRequired, 'bg-teal-600 text-white border-teal-500 shadow-sm')}>
+                Yes, Required
+              </button>
+              <button type="button" onClick={() => update({ challanRequired: false })} className={pill(!draft.challanRequired, 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm')}>
+                No, Not Required
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Advance to the vendor, approved by the Director before it is paid */}
+      <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2" data-testid="po-advance-ask">
+        <label className="flex items-center gap-2 font-bold text-amber-400 text-xs cursor-pointer">
+          <input type="checkbox" checked={draft.advanceWanted} onChange={(e) => update({ advanceWanted: e.target.checked })} className="w-4 h-4 accent-amber-500" />
+          This PO needs an advance to the vendor
+        </label>
+        {draft.advanceWanted && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="flex gap-2 shrink-0" role="radiogroup" aria-label="Advance as">
+              {(['percent', 'amount'] as const).map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.advanceBasis === b}
+                  onClick={() => update({ advanceBasis: b })}
+                  className={pill(draft.advanceBasis === b, 'bg-teal-600 text-white border-teal-500')}
+                >
+                  {b === 'percent' ? '% of PO value' : 'Amount (₹)'}
+                </button>
+              ))}
+            </div>
+            <NumberField
+              decimals={2}
+              max={draft.advanceBasis === 'percent' ? 100 : undefined}
+              value={Number(draft.advanceValue) || undefined}
+              onValueChange={(v) => update({ advanceValue: v === undefined ? '' : String(v) })}
+              placeholder={draft.advanceBasis === 'percent' ? 'e.g. 20' : 'e.g. 100000'}
+              aria-label={draft.advanceBasis === 'percent' ? 'Advance as a percentage of the PO value' : 'Advance amount in rupees'}
+              className="w-full sm:w-40 h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500"
+            />
+            <span className="text-xs text-slate-400">
+              {Number(draft.advanceValue) > 0 &&
+                `${formatINR(
+                  advanceAmountFor(
+                    { grand_total: grandTotal },
+                    draft.advanceBasis === 'percent' ? { percent: Number(draft.advanceValue) } : { amount: Number(draft.advanceValue) }
+                  )
+                )}. `}
+              The Director approves it before it is paid.
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="po-terms" className="block text-slate-400 mb-1">
+          {labels.terms}
+        </label>
+        <textarea
+          id="po-terms"
+          rows={2}
+          value={draft.terms}
+          onChange={(e) => update({ terms: e.target.value })}
+          className="w-full rounded-xl bg-slate-950 border border-slate-800 p-2 text-slate-100 focus:outline-none focus:border-amber-500 text-xs"
+        />
+      </div>
+    </>
+  );
+}

@@ -45,7 +45,7 @@ import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './in
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { chargesText } from './po-charges';
-import { materialTypeFor } from './material-types';
+import { MATERIAL_TYPES, materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
   INITIAL_ITEMS,
@@ -95,6 +95,7 @@ import { cleanDirectorNames, directorChoices, type DirectorChoice } from './dire
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import { headsToSave, itemHeadsOf } from './item-heads';
+import { itemNameSuggestions, unitsFrom } from './po-units';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
@@ -1825,35 +1826,76 @@ class DatabaseStore {
     return this.pos.find((p) => p.id === id || p.po_number === id);
   }
 
+  private isInHousePOData(poData: Pick<PurchaseOrder, 'is_inhouse_store' | 'requirement_id' | 'items'>): boolean {
+    return (
+      Boolean(poData.is_inhouse_store) ||
+      (!poData.requirement_id &&
+        poData.items.length > 0 &&
+        poData.items.every((it) => isInHouseStoreCategory(it.category || it.item_name)))
+    );
+  }
+
+  /** What stops a PO being created, or null: a site PO needs its approved requirement, a diesel PO its vehicle. */
+  private poDataProblem(poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>): string | null {
+    if (!this.isInHousePOData(poData)) {
+      if (!poData.requirement_id) return 'Purchase Order cannot be created without an approved requirement.';
+      const linkedReq = this.requirements.find((r) => r.id === poData.requirement_id);
+      if (!linkedReq) return `Requirement ${poData.requirement_id} not found.`;
+      if (linkedReq.status !== 'Approved') {
+        return `Purchase Order cannot be created: Requirement ${linkedReq.id} is "${linkedReq.status}" and must be approved by the Purchase Head first.`;
+      }
+    }
+    return poVehicleNumberProblem(poData);
+  }
+
+  /**
+   * Several POs issued in one submit (Changes.pdf 2.1, Multiple PO): one per party, each with its own number and PDF,
+   * marked as PO 1 of 2, 2 of 2. Nothing is created unless every one of them can be.
+   */
+  public createPOSet(
+    orders: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>[],
+    creatorName: string,
+    creatorRole: UserRole
+  ): PurchaseOrder[] {
+    this.init();
+    if (orders.length === 0) throw new Error('There is no PO to issue.');
+    orders.forEach((order, i) => {
+      const problem = this.poDataProblem(order);
+      if (problem) throw new Error(orders.length > 1 ? `PO ${i + 1}: ${problem}` : problem);
+    });
+    if (orders.length === 1) return [this.createPO(orders[0], creatorName, creatorRole)];
+    const setId = `POSET-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    return orders.map((order, i) =>
+      this.createPO({ ...order, po_set_id: setId, po_set_index: i + 1, po_set_size: orders.length }, creatorName, creatorRole)
+    );
+  }
+
+  /** The units already used in the data (item master, material types, PO and requirement lines), A to Z (2.5). */
+  public getUnits(): string[] {
+    this.init();
+    return unitsFrom([
+      ...this.items.map((i) => i.default_unit),
+      ...MATERIAL_TYPES.map((t) => t.unit),
+      ...this.pos.flatMap((po) => po.items.map((l) => l.unit)),
+      ...this.requirements.flatMap((r) => (r.items ?? []).map((l) => l.unit)),
+    ]);
+  }
+
+  /** Item names to suggest on a PO line for a material: the item master's and the names already ordered (2.5). */
+  public getItemNameSuggestions(material: string | undefined): string[] {
+    this.init();
+    return itemNameSuggestions(material, this.items, this.pos);
+  }
+
   public createPO(
     poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>,
     creatorName: string = 'Alok Khandelwal',
     creatorRole: UserRole = 'purchaser'
   ): PurchaseOrder {
     this.init();
-    const isInHousePurchase =
-      Boolean(poData.is_inhouse_store) ||
-      (!poData.requirement_id &&
-        poData.items.length > 0 &&
-        poData.items.every((it) => isInHouseStoreCategory(it.category || it.item_name)));
-
-    if (!isInHousePurchase) {
-      if (!poData.requirement_id) {
-        throw new Error('Purchase Order cannot be created without an approved requirement.');
-      }
-      const linkedReq = this.requirements.find((r) => r.id === poData.requirement_id);
-      if (!linkedReq) {
-        throw new Error(`Requirement ${poData.requirement_id} not found.`);
-      }
-      if (linkedReq.status !== 'Approved') {
-        throw new Error(
-          `Purchase Order cannot be created: Requirement ${linkedReq.id} is "${linkedReq.status}" and must be approved by the Purchase Head first.`
-        );
-      }
-    }
-
-    const vehicleProblem = poVehicleNumberProblem(poData);
-    if (vehicleProblem) throw new Error(vehicleProblem);
+    const problem = this.poDataProblem(poData);
+    if (problem) throw new Error(problem);
+    const isInHousePurchase = this.isInHousePOData(poData);
 
     const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
     const id = poNumber;
@@ -1896,8 +1938,9 @@ class DatabaseStore {
       }
 
       // Also link any advance payment for this requirement to this PO
+      // (Only the first PO: the next ones of a requirement must not take it over)
       const adv = this.advancePayments.find((a) => a.requirement_id === newPO.requirement_id);
-      if (adv) {
+      if (adv && !adv.po_id) {
         adv.po_id = id;
         this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
       }

@@ -49,7 +49,12 @@ const requisitionSheet = `data:image/svg+xml;utf8,${encodeURIComponent(
 )}`;
 db.put('siteprocure_requirements', { ...requirement('REQ-2026-003', sites[0], 'Steel'), status: 'Approved', input_mode: 'photo', media_url: requisitionSheet });
 db.put('siteprocure_requirements', { ...requirement('REQ-2026-004', sites[0], 'Diesel'), status: 'Approved' });
-db.put('siteprocure_vendors', { id: 'vendor-1', name: 'Test Vendor', account_number: '123456789012', ifsc: 'TEST0000001', updated_at: at });
+db.put('siteprocure_vendors', { id: 'vendor-1', name: 'Test Vendor', assigned_owner: 'Yogesh Sir', account_number: '123456789012', ifsc: 'TEST0000001', updated_at: at });
+// Changes.pdf 2.1, 2.3: a second party of Yogesh Sir's, another person's party, and a requirement the site sent to
+// Yogesh Sir by name with no material, for a Multiple PO to two parties
+db.put('siteprocure_vendors', { id: 'vendor-2', name: 'Second Steel Traders', assigned_owner: 'YOGESH SIR', updated_at: at });
+db.put('siteprocure_vendors', { id: 'vendor-3', name: 'Raghav Steel Yard', assigned_owner: 'Raghav Sir', updated_at: at });
+db.put('siteprocure_requirements', { ...requirement('REQ-2026-005', sites[0], ''), categories: [], items: [], status: 'Approved', input_mode: 'photo', media_url: requisitionSheet, purchase_person_id: 'user-yogesh', purchase_person_name: 'Yogesh Sir' });
 db.put('siteprocure_payments', { id: 'PAY-1', po_id: 'PO-1', site_id: 'site-odi', vendor_id: 'vendor-1', amount_to_pay: 90000, status: 'Pending', updated_at: at });
 // Another site's payment, numbered higher than any the engineer's phone can see: their next payment must follow it
 db.put('siteprocure_payments', { id: 'PAY-2026-0150-ZZ', po_id: 'PO-2', site_id: 'site-cg3', vendor_id: 'vendor-1', amount_to_pay: 1000, status: 'Pending', updated_at: at });
