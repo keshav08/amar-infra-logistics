@@ -94,6 +94,7 @@ import { mergeHighestNumbers } from './record-numbers';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
+import { headsToSave, itemHeadsOf } from './item-heads';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
@@ -3668,6 +3669,56 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
+  }
+
+  /**
+   * The Director sets a purchase person's item heads (Changes.pdf point 7): the materials the PO form offers for them,
+   * before their Miscellaneous. An empty list goes back to the client's sheet.
+   */
+  public setItemHeads(userId: string, heads: string[], actor: Pick<UserProfile, 'id' | 'name' | 'role'>): UserProfile {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director sets item heads.');
+    const user = this.users.find((u) => u.id === userId);
+    if (!user || user.role !== 'purchase_head') throw new Error('Item heads are set for a Purchase Head.');
+    const saved = headsToSave(heads);
+    const before = itemHeadsOf(user);
+    user.assigned_materials = saved;
+    user.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.logAudit({
+      entity_type: 'user',
+      entity_id: user.id,
+      action: 'ITEM_HEADS_SET',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Item heads of ${user.name}: ${itemHeadsOf(user).join(', ') || 'none'}${
+        saved.length === 0 ? " (the client's sheet)" : ''
+      } (were ${before.join(', ') || 'none'}).`,
+    });
+    this.notify();
+    return user;
+  }
+
+  /**
+   * The purchase person a requirement's PO is for: the person the site picked, else the Purchase Head account that
+   * heads its material on the client's sheet. Undefined when neither has an active account.
+   */
+  public getPurchasePersonForRequirement(req: Pick<SiteRequirement, 'item_category' | 'purchase_person_id' | 'purchase_person_name'>): UserProfile | undefined {
+    this.init();
+    const persons = purchasePersons(this.users);
+    if (req.purchase_person_id) {
+      const picked = persons.find((u) => u.id === req.purchase_person_id);
+      if (picked) return picked;
+    }
+    const name = this.purchaseHeadForRequirement(req);
+    const key = name ? normaliseName(name) : '';
+    if (!key) return undefined;
+    const named = persons.filter((u) => {
+      const n = normaliseName(u.name);
+      return Boolean(n && (n.includes(key) || key.includes(n)));
+    });
+    return named.length === 1 ? named[0] : undefined;
   }
 
   public updateUserScope(

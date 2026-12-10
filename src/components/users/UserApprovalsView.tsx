@@ -24,9 +24,11 @@ import {
   X,
   KeyRound,
   Trash2,
+  Boxes,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
 import { DeleteUserDialog } from '@/components/users/DeleteUserDialog';
+import { ItemHeadsDialog } from '@/components/users/ItemHeadsDialog';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
@@ -81,6 +83,8 @@ export function UserApprovalsView() {
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [pinFor, setPinFor] = useState<UserProfile | null>(null);
   const [deleteFor, setDeleteFor] = useState<UserProfile | null>(null);
+  // The Director sets a Purchase Head's item heads (Changes.pdf point 7)
+  const [headsFor, setHeadsFor] = useState<UserProfile | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
 
@@ -190,6 +194,14 @@ export function UserApprovalsView() {
           mode={pinFor.id === currentUser.id ? 'change' : 'reset'}
           target={{ id: pinFor.id, name: pinFor.name }}
           onClose={() => setPinFor(null)}
+          onDone={(message) => showToast(message, 'success')}
+        />
+      )}
+      {headsFor && (
+        <ItemHeadsDialog
+          person={headsFor}
+          actor={currentUser}
+          onClose={() => setHeadsFor(null)}
           onDone={(message) => showToast(message, 'success')}
         />
       )}
@@ -411,6 +423,17 @@ export function UserApprovalsView() {
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {isDirector && u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() => setHeadsFor(u)}
+                              aria-label={`Item heads of ${u.name}`}
+                              title="Item heads"
+                              className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                            >
+                              <Boxes className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {isDirector && (
                             <button
                               type="button"
@@ -620,6 +643,17 @@ export function UserApprovalsView() {
                                   className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isDirector && u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setHeadsFor(u)}
+                                  aria-label={`Item heads of ${u.name}`}
+                                  title="Item heads"
+                                  className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                                >
+                                  <Boxes className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {isDirector && (
