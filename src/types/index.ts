@@ -105,9 +105,27 @@ export interface POLineItem {
   rate: number;
   gst_percent: number;
   amount: number;
+  /**
+   * Freight typed on the line by the old PO form. New lines keep 0: freight and other charges are entered once under
+   * the lines (PurchaseOrder.charges). An old PO shows the sum of its line freights as PO freight at 0% GST.
+   */
   freight_amount: number;
   steel_breakdown?: SteelQuantities;
   category?: string;
+}
+
+/**
+ * A charge under a PO's lines (Changes.pdf 2.6): the freight, or another charge whose name is typed (packing,
+ * loading). Each carries its own GST. A PO has at most one freight row and any number of other charges.
+ */
+export interface POCharge {
+  id: string;
+  kind: 'freight' | 'other';
+  /** "Freight" for the freight row; what was typed for another charge. */
+  name: string;
+  /** Before GST. */
+  amount: number;
+  gst_percent: number;
 }
 
 export interface PurchaseOrder {
@@ -127,9 +145,18 @@ export interface PurchaseOrder {
   vendor_phone: string;
   vendor_address: string;
   items: POLineItem[];
+  /** Freight and other charges under the lines. Unset on POs raised before they existed. */
+  charges?: POCharge[];
+  /** Items value: quantity × rate over the lines. */
   total_base_amount: number;
+  /** GST on the items. */
   total_tax_amount: number;
+  /** Freight before GST: the freight row, or on an old PO the sum of its line freights. */
   total_freight: number;
+  /** Other charges before GST. */
+  total_other_charges?: number;
+  /** GST on the freight and other charges. */
+  total_charges_tax?: number;
   grand_total: number;
   advance_amount_paid: number;
   balance_payable: number;

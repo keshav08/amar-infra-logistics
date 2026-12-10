@@ -49,7 +49,7 @@ beforeEach(() => {
 describe('amounts to the paisa', () => {
   it('15.12 × ₹10,000 is ₹1,51,200.00, and the PO adds up to the paisa', () => {
     expect(lineAmount(15.12, 10000)).toBe(151200);
-    expect(poTotals([{ quantity: 15.12, rate: 10000, gst_percent: 18 }])).toEqual({ base: 151200, tax: 27216, freight: 0, grandTotal: 178416 });
+    expect(poTotals([{ quantity: 15.12, rate: 10000, gst_percent: 18 }])).toEqual({ base: 151200, tax: 27216, freight: 0, otherCharges: 0, chargesTax: 0, grandTotal: 178416 });
     // 111.72 CUM at ₹3,456.78 is ₹3,86,191.4616: kept to the paisa, not rounded to the rupee
     expect(lineAmount(111.72, 3456.78)).toBe(386191.46);
     expect(sumMoney([0.1, 0.2])).toBe(0.3);

@@ -100,7 +100,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const exportCsv = () =>
     downloadCsv(
       `purchases-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Purchase', 'Raised', 'Site', 'Material', 'Vendor', 'PO', 'Stage', 'Ordered', 'Received', 'Invoiced', 'Paid', 'Outstanding'],
+      ['Purchase', 'Raised', 'Site', 'Material', 'Vendor', 'PO', 'Stage', 'Ordered', 'Of Which Freight & Charges', 'Received', 'Invoiced', 'Paid', 'Outstanding'],
       rows.map((r) => [
         r.id,
         r.raisedAt.slice(0, 10),
@@ -110,6 +110,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
         r.pos.map((po) => po.po_number).join(' / '),
         r.stage,
         r.ordered,
+        r.charges,
         r.received,
         r.invoiced,
         r.paid,

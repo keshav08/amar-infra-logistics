@@ -12,7 +12,8 @@ import { formatDate, formatDateTime } from './utils';
 import { typedSpecification } from './po-lines';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
-import { formatQty, roundMoney } from './amounts';
+import { formatQty, poTotals, roundMoney } from './amounts';
+import { chargeRowsOf } from './po-charges';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
@@ -324,9 +325,8 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.text('Item Description & Specs', 24, y + 5);
   doc.text('Qty', 96, y + 5, { align: 'right' });
   doc.text('Unit', 102, y + 5);
-  doc.text('Rate (Rs.)', 134, y + 5, { align: 'right' });
-  doc.text('GST %', 150, y + 5, { align: 'right' });
-  doc.text('Freight', 168, y + 5, { align: 'right' });
+  doc.text('Rate (Rs.)', 140, y + 5, { align: 'right' });
+  doc.text('GST %', 160, y + 5, { align: 'right' });
   doc.text('Total (Rs.)', pageWidth - 16, y + 5, { align: 'right' });
 
   y += 7;
@@ -355,9 +355,8 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
 
     doc.text(formatQty(item.quantity), 96, y + 6, { align: 'right' });
     doc.text(item.unit, 102, y + 6);
-    doc.text(pdfMoney(item.rate), 134, y + 6, { align: 'right' });
-    doc.text(`${item.gst_percent}%`, 150, y + 6, { align: 'right' });
-    doc.text(pdfMoney(item.freight_amount), 168, y + 6, { align: 'right' });
+    doc.text(pdfMoney(item.rate), 140, y + 6, { align: 'right' });
+    doc.text(`${item.gst_percent}%`, 160, y + 6, { align: 'right' });
     doc.text(pdfMoney(item.amount), pageWidth - 16, y + 6, { align: 'right' });
 
     y += 9;
@@ -371,17 +370,26 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
 
-  doc.text('Subtotal (Base Value):', totalsX, y);
-  doc.text(formatPdfINR(po.total_base_amount), totalsRightX, y, { align: 'right' });
-  y += 5;
-
-  doc.text('Total GST Tax:', totalsX, y);
-  doc.text(formatPdfINR(po.total_tax_amount), totalsRightX, y, { align: 'right' });
-  y += 5;
-
-  doc.text('Total Freight Charges:', totalsX, y);
-  doc.text(formatPdfINR(po.total_freight), totalsRightX, y, { align: 'right' });
-  y += 6;
+  // Changes.pdf 2.6: items value, GST on items, freight, other charges, GST on charges, the grand total last. An old
+  // PO's line freights print as its freight.
+  const computed = poTotals(po.items, po.charges ?? []);
+  const freightRowOfPO = chargeRowsOf(po)[0];
+  const otherCharges = (po.charges ?? []).filter((c) => c.kind === 'other' && c.amount > 0);
+  const totalsRows: [string, number][] = [
+    ['Items value:', po.total_base_amount],
+    ['GST on items:', po.total_tax_amount],
+    [freightRowOfPO.gst_percent > 0 ? `Freight (GST ${freightRowOfPO.gst_percent}%):` : 'Freight:', po.total_freight],
+    ...(otherCharges.length > 0
+      ? otherCharges.map((c): [string, number] => [`${c.name}${c.gst_percent > 0 ? ` (GST ${c.gst_percent}%)` : ''}:`, c.amount])
+      : [['Other charges:', 0] as [string, number]]),
+    ['GST on charges:', po.total_charges_tax ?? computed.chargesTax],
+  ];
+  for (const [label, amount] of totalsRows) {
+    doc.text(doc.splitTextToSize(label, 44)[0], totalsX, y);
+    doc.text(formatPdfINR(amount), totalsRightX, y, { align: 'right' });
+    y += 5;
+  }
+  y += 1;
 
   // Grand Total Highlight (spans cleanly to right table margin)
   doc.setFillColor(254, 243, 199); // amber-100

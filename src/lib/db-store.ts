@@ -36,6 +36,7 @@ import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDelive
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
+import { chargesText } from './po-charges';
 import { materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
@@ -3213,6 +3214,11 @@ class DatabaseStore {
     }
     if (updatedPO.remarks && updatedPO.remarks !== oldPO.remarks) {
       changes.push({ field: 'Remarks', old_value: oldPO.remarks, new_value: updatedPO.remarks });
+    }
+    if (updatedPO.charges !== undefined) {
+      const before = chargesText(oldPO);
+      const after = chargesText({ items: updatedPO.items ?? oldPO.items, charges: updatedPO.charges });
+      if (before !== after) changes.push({ field: 'Freight & charges', old_value: before, new_value: after });
     }
     if (updatedPO.vehicle_number !== undefined) {
       const vehicleProblem = poVehicleNumberProblem({ items: updatedPO.items ?? oldPO.items, vehicle_number: updatedPO.vehicle_number });

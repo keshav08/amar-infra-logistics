@@ -4,6 +4,7 @@ import { poStage, requirementStage, type LifecycleRecords, type PoStage, type Re
 import { requirementDateOf } from './requirement-date';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
 import { subtractMoney, sumMoney } from './amounts';
+import { poChargesWithGst } from './po-charges';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -22,6 +23,8 @@ export interface PurchaseRow {
   open: boolean;
   vendorNames: string[];
   ordered: number;
+  /** Of what was ordered, the freight and other charges with their GST (Changes.pdf 2.6). */
+  charges: number;
   received: number;
   invoiced: number;
   paid: number;
@@ -71,6 +74,7 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   const payments = data.payments.filter((p) => ids.has(p.po_id));
   return {
     ordered: sumMoney(pos.filter(isCommittedPO).map((po) => po.grand_total)),
+    charges: sumMoney(pos.filter(isCommittedPO).map(poChargesWithGst)),
     received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns))),
     // Net of goods sent back that came off the bills, as received is: invoiced less paid is what is still to pay
     invoiced: subtractMoney(

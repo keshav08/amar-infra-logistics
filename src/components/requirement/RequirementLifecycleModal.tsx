@@ -51,6 +51,7 @@ import {
 } from 'lucide-react';
 import { requirementDateOf } from '@/lib/requirement-date';
 import { formatQty } from '@/lib/amounts';
+import { poChargesWithGst } from '@/lib/po-charges';
 
 interface RequirementLifecycleModalProps {
   isOpen: boolean;
@@ -1144,8 +1145,10 @@ export function RequirementLifecycleModal({
                         <span className="font-mono font-bold text-teal-600 dark:text-teal-400">{formatINR(linkedPO.total_tax_amount)}</span>
                       </div>
                       <div>
-                        <span className="text-xs text-slate-400 block font-semibold">Freight (FOR Site)</span>
-                        <span className="font-mono font-bold">{formatINR(linkedPO.total_freight)}</span>
+                        <span className="text-xs text-slate-400 block font-semibold">Freight &amp; charges (with GST)</span>
+                        <span className="font-mono font-bold">
+                          {formatINR(poChargesWithGst(linkedPO))}
+                        </span>
                       </div>
                       <div>
                         <span className="text-xs text-slate-400 block font-semibold">Balance Payable</span>

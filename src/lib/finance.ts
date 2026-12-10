@@ -9,13 +9,31 @@ import type {
   PurchaseReturnLine,
   ThreeWayMatchResult,
 } from '@/types';
-import { lineAmount, lineTax, lineValueAt, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
+import { chargesShareByLine, lineAmount, lineTax, lineValueAt, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { formatINR, toLocalDateKey } from './utils';
 
 /** Allowed difference between the vendor bill and the delivered (GRN) value, in percent. */
 export const THREE_WAY_MATCH_TOLERANCE_PCT = 2;
 
-type PriceablePO = Pick<PurchaseOrder, 'items' | 'grand_total'>;
+type PriceablePO = Pick<PurchaseOrder, 'items' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'charges'>>;
+
+/**
+ * A PO's lines as deliveries are valued (Changes.pdf 2.6): each line carries its share of the PO's freight and other
+ * charges, with their GST (see chargesShareByLine), on top of any freight an old PO typed on it. A delivery is then
+ * worth its goods, their GST and the charges in proportion to the value received, and the deliveries of a whole PO
+ * add up to its grand total.
+ */
+export function pricedLinesOf(po: Pick<PurchaseOrder, 'items'> & Partial<Pick<PurchaseOrder, 'charges'>>): POLineItem[] {
+  const charges = po.charges ?? [];
+  if (charges.length === 0) return po.items;
+  const shares = chargesShareByLine(po.items, charges);
+  return po.items.map((line, i) => (shares[i] ? { ...line, freight_amount: sumMoney([line.freight_amount, shares[i]]) } : line));
+}
+
+/** The PO with its lines priced for valuing deliveries (see pricedLinesOf). */
+function withChargesShared<P extends Pick<PurchaseOrder, 'items'> & Partial<Pick<PurchaseOrder, 'charges'>>>(po: P): P {
+  return po.charges?.length ? { ...po, items: pricedLinesOf(po) } : po;
+}
 
 function normalise(name: string): string {
   return name.trim().toLowerCase();
@@ -40,7 +58,7 @@ export function poLineOf(po: PriceablePO, itemName: string, poLineId?: string): 
 
 /**
  * Values a goods receipt against its own PO line, to the paisa: quantity × rate, its GST, and the share of the line's
- * freight that the quantity represents. Given what the line had already received, the lot is valued as the step
+ * freight and of the PO's charges that the quantity represents (see pricedLinesOf). Given what the line had already received, the lot is valued as the step
  * from that quantity to the new one, so the lots of a line always add up to exactly the line's value on the PO.
  *
  * Returns `matched: false` (value 0) when the item cannot be tied to a PO line, so callers can flag it
@@ -55,7 +73,7 @@ export function computeGrnValue(
   /** What this line had received before this lot. */
   receivedBefore = 0
 ): { value: number; matched: boolean } {
-  const poLine = poLineOf(po, itemName, poLineId);
+  const poLine = poLineOf(withChargesShared(po), itemName, poLineId);
   if (!poLine) return { value: 0, matched: false };
   const before = Math.max(0, receivedBefore);
   return { value: subtractMoney(lineValueAt(poLine, sumQty([before, qtyReceived])), lineValueAt(poLine, before)), matched: true };
@@ -536,7 +554,7 @@ export function resolveMaterialCategory(item: { category?: string; item_name: st
  * goods sent back to the vendor (valued at their debit notes) are taken off.
  */
 export function deliveredValueOfPO(
-  po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'>,
+  po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'charges'>>,
   grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[],
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[] = []
 ): number {
@@ -550,7 +568,7 @@ export function deliveredValueOfPO(
     const line = poLineOf(po, grn.item_name, grn.po_line_id);
     if (line) receivedOnLine.set(line.id, sumQty([receivedOnLine.get(line.id), grn.qty_received]));
   }
-  const receivedValue = sumMoney(po.items.map((line) => lineValueAt(line, receivedOnLine.get(line.id) ?? 0)));
+  const receivedValue = sumMoney(pricedLinesOf(po).map((line) => lineValueAt(line, receivedOnLine.get(line.id) ?? 0)));
   return Math.max(0, subtractMoney(Math.min(receivedValue, po.grand_total), returnedValue));
 }
 
@@ -560,7 +578,7 @@ function isSameItem(a: string, b: string): boolean {
   return left === right || left.includes(right) || right.includes(left);
 }
 
-/** Credit a vendor owes for returned goods: goods value plus GST (freight is not refunded). */
+/** Credit a vendor owes for returned goods: goods value plus GST (freight and other charges are not refunded). */
 export function computeReturnCredit(po: PriceablePO, itemName: string, qtyReturned: number): number {
   const poLine = findPOLine(po.items, itemName);
   if (!poLine) return 0;
@@ -653,10 +671,10 @@ export interface PONetPosition {
 /**
  * A PO's net position, per line and in total: ordered, delivered, returned to the vendor, and the net the company
  * keeps. Delivered counts received challans and GRNs once each (the larger wins, as for returns); values carry GST
- * and the delivered share of freight, and returns are valued at their debit notes.
+ * and the delivered share of freight and other charges, and returns are valued at their debit notes.
  */
 export function poNetPosition(
-  po: Pick<PurchaseOrder, 'id' | 'items' | 'grand_total'>,
+  po: Pick<PurchaseOrder, 'id' | 'items' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'charges'>>,
   {
     challans,
     grns,
@@ -680,7 +698,7 @@ export function poNetPosition(
   const poReturns = returns.filter((r) => r.po_id === po.id);
   const returnedLines = poReturns.flatMap((r) => r.lines).map((l) => ({ lineId: lineIdFor(l.item_name), qty: l.qty_returned, value: l.total_deduction }));
 
-  const lines = po.items.map((item): NetPositionLine => {
+  const lines = pricedLinesOf(po).map((item): NetPositionLine => {
     const delivered = Math.max(sum(viaGrn, item.id), sum(viaChallan, item.id));
     const returned = Math.min(delivered, sum(returnedLines, item.id));
     const orderedValue = lineValueAt(item, item.quantity);

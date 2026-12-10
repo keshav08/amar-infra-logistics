@@ -69,12 +69,67 @@ export function lineValueAt(line: PricedLine, qty: number): number {
   return sumMoney([lineAmount(qty, line.rate), lineTax(qty, line.rate, line.gst_percent), freight]);
 }
 
-/** A PO's totals from its lines: items value, GST, freight and the grand total, which is exactly their sum. */
-export function poTotals(lines: PricedLine[]): { base: number; tax: number; freight: number; grandTotal: number } {
+/** A charge under a PO's lines, as the totals need it. */
+export interface PricedCharge {
+  kind: 'freight' | 'other';
+  amount: number;
+  gst_percent: number;
+}
+
+/** The GST on a charge, to the paisa. */
+export function chargeTax(charge: Pick<PricedCharge, 'amount' | 'gst_percent'>): number {
+  return roundMoney(((charge.amount || 0) * (charge.gst_percent || 0)) / 100);
+}
+
+/** A charge with its GST. */
+export function chargeTotal(charge: Pick<PricedCharge, 'amount' | 'gst_percent'>): number {
+  return sumMoney([charge.amount, chargeTax(charge)]);
+}
+
+export interface POTotals {
+  /** Items value: quantity × rate. */
+  base: number;
+  /** GST on the items. */
+  tax: number;
+  /** Freight before GST: the freight row, and any freight an old PO typed on its lines. */
+  freight: number;
+  /** Other charges before GST. */
+  otherCharges: number;
+  /** GST on the freight and other charges. */
+  chargesTax: number;
+  grandTotal: number;
+}
+
+/**
+ * A PO's totals (Changes.pdf 2.6), in the order they print: items value, GST on items, freight, other charges, GST
+ * on charges and the grand total, which is exactly their sum. Freight an old PO typed on its lines counts as freight
+ * at 0% GST, so an old PO's grand total does not change.
+ */
+export function poTotals(lines: PricedLine[], charges: PricedCharge[] = []): POTotals {
   const base = sumMoney(lines.map((l) => lineAmount(l.quantity, l.rate)));
   const tax = sumMoney(lines.map((l) => lineTax(l.quantity, l.rate, l.gst_percent)));
-  const freight = sumMoney(lines.map((l) => l.freight_amount));
-  return { base, tax, freight, grandTotal: sumMoney([base, tax, freight]) };
+  const freight = sumMoney([...lines.map((l) => l.freight_amount), ...charges.filter((c) => c.kind === 'freight').map((c) => c.amount)]);
+  const otherCharges = sumMoney(charges.filter((c) => c.kind === 'other').map((c) => c.amount));
+  const chargesTax = sumMoney(charges.map(chargeTax));
+  return { base, tax, freight, otherCharges, chargesTax, grandTotal: sumMoney([base, tax, freight, otherCharges, chargesTax]) };
+}
+
+/**
+ * How a PO's charges are shared across its lines, by items value: each line carries the part of the charges (with
+ * their GST) that its quantity × rate is of the items value, and the last line takes the paisa left by rounding, so
+ * the parts add up to the charges exactly. Within a line the part goes with the quantity, so a part delivery carries
+ * the charges in proportion to the value received. With no items value, the first line carries them all.
+ */
+export function chargesShareByLine(lines: Pick<PricedLine, 'quantity' | 'rate'>[], charges: Pick<PricedCharge, 'amount' | 'gst_percent'>[]): number[] {
+  const total = sumMoney(charges.map(chargeTotal));
+  const values = lines.map((l) => lineAmount(l.quantity, l.rate));
+  const itemsValue = sumMoney(values);
+  if (total === 0 || lines.length === 0) return lines.map(() => 0);
+  if (itemsValue <= 0) return lines.map((_, i) => (i === 0 ? total : 0));
+  const last = values.reduce((at, v, i) => (v > 0 ? i : at), 0);
+  const shares = values.map((v, i) => (i === last ? 0 : roundMoney((total * v) / itemsValue)));
+  shares[last] = subtractMoney(total, sumMoney(shares));
+  return shares;
 }
 
 /**

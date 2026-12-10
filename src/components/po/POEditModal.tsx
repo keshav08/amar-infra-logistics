@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { PurchaseOrder, POLineItem } from '@/types';
+import { PurchaseOrder, POLineItem, POCharge } from '@/types';
 import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
@@ -9,7 +9,9 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
-import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
+import { lineAmount, subtractMoney } from '@/lib/amounts';
+import { chargeRowsOf, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
+import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { poLinesProblem, typedSpecification } from '@/lib/po-lines';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
@@ -49,6 +51,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
 
   // Editable line items
   const [items, setItems] = useState<POLineItem[]>(JSON.parse(JSON.stringify(po.items)));
+  // Freight and other charges under the lines; an old PO shows its line freights as freight at 0% GST (Changes.pdf 2.6)
+  const [chargeRows, setChargeRows] = useState<POCharge[]>(() => chargeRowsOf(po));
 
   if (!isOpen) return null;
 
@@ -56,7 +60,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
     setItems((prev) => {
       const next = [...prev];
       const target = { ...next[index], [field]: value };
-      // A line's amount is quantity × rate, as when the PO was raised; GST and freight are totalled below
+      // A line's amount is quantity × rate, as when the PO was raised; GST and the charges are totalled below
       target.amount = lineAmount(target.quantity, target.rate);
       next[index] = target;
       return next;
@@ -64,7 +68,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   };
 
   // Recalculate totals
-  const { base: totalBase, tax: totalTax, freight: totalFreight, grandTotal: newGrandTotal } = poTotals(items);
+  const edited = editedLinesAndCharges(items, chargeRows);
+  const { totals, fields: totalsFields } = poTotalsFields(edited.items, edited.charges);
+  const newGrandTotal = totals.grandTotal;
   const newBalancePayable = Math.max(0, subtractMoney(newGrandTotal, po.advance_amount_paid || 0));
 
   const threshold = companySettings.reapproval_threshold_percentage ?? DEFAULT_REAPPROVAL_THRESHOLD_PCT;
@@ -83,7 +89,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
     }
 
     // A revised line still needs its quantity and rate; the message says which line
-    const lineProblem = poLinesProblem(items);
+    const lineProblem = poLinesProblem(items) ?? chargesProblem(chargeRows);
     if (lineProblem) {
       setErrorMsg(lineProblem);
       return;
@@ -102,11 +108,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
       dbStore.editPO(
         po.id,
         {
-          items,
-          total_base_amount: totalBase,
-          total_tax_amount: totalTax,
-          total_freight: totalFreight,
-          grand_total: newGrandTotal,
+          items: edited.items,
+          charges: edited.charges,
+          ...totalsFields,
           balance_payable: newBalancePayable,
           delivery_date: deliveryDate,
           remarks,
@@ -212,6 +216,15 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Freight and other charges under the lines, the grand total last (Changes.pdf 2.6) */}
+          <div className="space-y-2">
+            <span className="block text-xs font-bold text-slate-700 dark:text-slate-300">Freight &amp; other charges</span>
+            <POChargesEditor rows={chargeRows} onChange={setChargeRows} />
+            <div className="p-3 rounded-xl bg-surface-muted border border-line">
+              <POTotalsRows totals={totals} grandTotalLabel="New total" />
             </div>
           </div>
 

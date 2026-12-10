@@ -6,7 +6,7 @@ import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
 import { ADD_OPTION_VALUE, canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { SiteRequirement, POLineItem } from '@/types';
+import { SiteRequirement, POLineItem, POCharge } from '@/types';
 import { formatINR, formatDate, playChime, validateIndianGSTIN, calculateRateVariance } from '@/lib/utils';
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
@@ -33,8 +33,10 @@ import {
 import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import confetti from 'canvas-confetti';
 import { requirementDateOf } from '@/lib/requirement-date';
-import { lineAmount, poTotals, subtractMoney } from '@/lib/amounts';
+import { lineAmount, subtractMoney } from '@/lib/amounts';
 import { emptyPOLine, poLinesProblem } from '@/lib/po-lines';
+import { chargesProblem, chargesToSave, freightRow, poTotalsFields } from '@/lib/po-charges';
+import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { pastRateFor } from '@/lib/past-rate';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
@@ -158,8 +160,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const emptyLine = (id: string, category?: string) => emptyPOLine(id, category === 'Diesel' ? 0 : 18);
 
   /**
-   * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. Rate and
-   * freight are left empty for the purchaser (the vendor's last rate for the item shows beside the rate box); a
+   * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. The rate is
+   * left empty for the purchaser (the vendor's last rate for the item shows beside the rate box); a
    * photo or voice requirement gives an empty name and quantity.
    */
   const buildLineItemsForReq = (req: SiteRequirement): POLineItem[] => {
@@ -197,6 +199,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       ? buildLineItemsForReq(activeRequirement)
       : buildInHouseLineItems(inhouseCategories[0] ?? '')
   );
+  // Freight and other charges under the lines (Changes.pdf 2.6)
+  const [charges, setCharges] = useState<POCharge[]>(() => [freightRow()]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -251,13 +255,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
   // Calculations
   const needsVehicleNumber = poNeedsVehicleNumber({ items: lineItems });
-  // Kept to the paisa: the grand total is exactly items + GST + freight, as saved and as printed
-  const {
-    base: totalBaseAmount,
-    tax: totalTaxAmount,
-    freight: totalFreight,
-    grandTotal,
-  } = poTotals(lineItems);
+  // Kept to the paisa: the grand total is exactly items + GST + freight + other charges + their GST, as saved and printed
+  const savedCharges = chargesToSave(charges);
+  const { totals, fields: totalsFields } = poTotalsFields(lineItems, savedCharges);
+  const grandTotal = totals.grandTotal;
   const balancePayable = Math.max(0, subtractMoney(grandTotal, advanceAmount));
 
   // Line item changes
@@ -366,6 +367,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       setErrorMsg(lineProblem);
       return;
     }
+    const chargeProblem = chargesProblem(charges);
+    if (chargeProblem) {
+      setErrorMsg(chargeProblem);
+      return;
+    }
 
     const vehicleProblem = poVehicleNumberProblem({ items: lineItems, vehicle_number: vehicleNumber });
     if (vehicleProblem) {
@@ -406,10 +412,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           vendor_phone: selectedVendor.phone,
           vendor_address: selectedVendor.address,
           items: lineItems,
-          total_base_amount: totalBaseAmount,
-          total_tax_amount: totalTaxAmount,
-          total_freight: totalFreight,
-          grand_total: grandTotal,
+          charges: savedCharges,
+          ...totalsFields,
           advance_amount_paid: advanceAmount,
           balance_payable: balancePayable,
           delivery_date: deliveryDate,
@@ -1018,7 +1022,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
                   <div>
                     <label className="text-xs text-slate-500 block">Quantity</label>
                     <NumberField
@@ -1073,16 +1077,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                       <option value="28">28%</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="text-xs text-slate-500 block">{t('freight')}</label>
-                    <NumberField
-                      decimals={2}
-                      value={item.freight_amount}
-                      onValueChange={(v) => updateLineItem(idx, 'freight_amount', v ?? 0)}
-                      aria-label={`Line ${idx + 1} freight`}
-                      className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-slate-100"
-                    />
-                  </div>
                 </div>
                 {(() => {
                   const matchedMaster = itemsMaster.find((m) =>
@@ -1106,24 +1100,12 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             })}
           </div>
 
+          {/* Freight and other charges under the lines, then the totals with the grand total last (Changes.pdf 2.6) */}
+          <POChargesEditor rows={charges} onChange={setCharges} variant="cart" />
+
           {/* Pricing Totals Box */}
           <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
-            <div className="flex justify-between text-slate-400">
-              <span>Base Value:</span>
-              <span>{formatINR(totalBaseAmount)}</span>
-            </div>
-            <div className="flex justify-between text-slate-400">
-              <span>GST Tax Amount:</span>
-              <span>{formatINR(totalTaxAmount)}</span>
-            </div>
-            <div className="flex justify-between text-slate-400">
-              <span>Freight Charges:</span>
-              <span>{formatINR(totalFreight)}</span>
-            </div>
-            <div className="flex justify-between text-slate-100 font-extrabold text-sm pt-1 border-t border-slate-800">
-              <span>{t('grand_total')}:</span>
-              <span className="text-amber-400">{formatINR(grandTotal)}</span>
-            </div>
+            <POTotalsRows totals={totals} variant="cart" grandTotalLabel={t('grand_total')} />
 
             {advanceAmount > 0 && (
               <>

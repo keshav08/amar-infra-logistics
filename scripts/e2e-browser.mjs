@@ -387,10 +387,16 @@ try {
     JSON.stringify({ partiesBefore, ownerBox, repeatRefused, addedParty: addedParty && { owner: addedParty.assigned_owner, phone: addedParty.phone, bank: addedParty.bank_name, ifsc: addedParty.ifsc }, partiesAfter, pickedParty }));
   // The rest of the run issues this PO to its usual party
   await head.set(vendorSel, 'vendor-1'); await sleep(300);
-  // The line comes from the requirement with its name, quantity and unit only: no rate or freight is made up
-  const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate'), freight: v('freight') }; })()`);
-  check('a PO line from the requirement keeps its quantity and unit, with the rate and freight left empty',
-    lineStart?.qty === '10' && lineStart?.unit === 'MT' && lineStart?.rate === '' && lineStart?.freight === '', JSON.stringify(lineStart));
+  // The line comes from the requirement with its name, quantity and unit only: no rate is made up. The line ends at
+  // GST: freight is one row under the lines, with its own GST, left empty (Changes.pdf 2.6)
+  const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('input[aria-label="Line 1 ' + l + '"]'); const charges = document.querySelector('[data-testid="po-charges"]'); return { qty: v('quantity')?.value, unit: v('unit')?.value, rate: v('rate')?.value, lineFreight: Boolean(v('freight')), freightRow: charges?.textContent.includes('(+) Freight'), freightAmount: charges?.querySelector('input[id^="charge-amount-"]')?.value, totals: [...document.querySelectorAll('[data-testid="po-totals"] dt')].map((d) => d.textContent) }; })()`);
+  check('a PO line from the requirement keeps its quantity and unit, with the rate left empty and no freight on the line',
+    lineStart?.qty === '10' && lineStart?.unit === 'MT' && lineStart?.rate === '' && lineStart?.lineFreight === false, JSON.stringify(lineStart));
+  check('2.6: freight is a row under the lines, and the totals end with the grand total',
+    lineStart?.freightRow === true && lineStart?.freightAmount === '' &&
+      JSON.stringify(lineStart?.totals?.slice(0, 5)) === JSON.stringify(['Items value', 'GST on items', 'Freight', 'Other charges', 'GST on charges']) &&
+      lineStart?.totals?.length === 6 && lineStart.totals[5].startsWith('Grand Total'),
+    JSON.stringify(lineStart));
   await head.type('input[aria-label="Line 1 rate"]', '57800.50');
   // The test site has no incharge on record, so fill them in as the head would
   for (const value of ['Site Incharge', '9826100099']) {

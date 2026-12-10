@@ -6,6 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
 import { poBalancePayable } from '@/lib/finance';
+import { poChargesWithGst } from '@/lib/po-charges';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
@@ -481,6 +482,7 @@ export function POList({
                                   <span className="text-slate-400 block text-xs font-bold mb-1">Financials</span>
                                   <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
                                     <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Grand Total:</span><span className="font-bold text-amber-500">{formatINR(po.grand_total)}</span></div>
+                                    {poChargesWithGst(po) > 0 && <div className="flex justify-between text-slate-500 dark:text-slate-400"><span>of which freight &amp; charges:</span><span>{formatINR(poChargesWithGst(po))}</span></div>}
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
                                     <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-800 pt-1"><span>Balance Payable:</span><span>{formatINR(poBalancePayable(po, allPayments))}</span></div>
                                     {net && (net.deliveredValue > 0 || net.returnCount > 0) && (
