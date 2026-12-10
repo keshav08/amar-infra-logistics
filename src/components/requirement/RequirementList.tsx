@@ -32,6 +32,7 @@ import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
+import { posOfRequirement } from '@/lib/requirement-pos';
 
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -287,17 +288,26 @@ export function RequirementList({
                 )}
               </>
             )}
-            {req.status === 'Approved' && !req.po_id && isDirectorOrPurchaser && (
-              <>
-                {onCreatePO && canCreatePOForRequirement(req, currentUser) && (
-                  <button onClick={() => onCreatePO(req)} className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1 shadow active:scale-95">
-                    <FileSpreadsheet className="w-3.5 h-3.5" /><span>{t('create_po')}</span>
-                  </button>
-                )}
-              </>
+            {/* Every PO of the requirement with its own stage; it can still take another PO later (Changes.pdf 2.1) */}
+            {posOfRequirement(req, stagePOs).length > 0 && (
+              <ul className="w-full space-y-1" aria-label={`POs of ${req.id}`} data-testid={`requirement-pos-${layout}-${req.id}`}>
+                {posOfRequirement(req, stagePOs).map((po) => (
+                  <li key={po.id} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900">
+                    <span className="min-w-0">
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{po.po_number}</span>
+                      <span className="text-slate-500 dark:text-slate-400"> {po.vendor_name}{po.material ? `, ${po.material}` : ''}</span>
+                    </span>
+                    <StageBadge stage={requirementStage(req, po, lifecycleRecords)} />
+                  </li>
+                ))}
+              </ul>
             )}
-            {req.po_id && (
-              <span className="text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">Linked: {req.po_id}</span>
+            {req.status === 'Approved' && isDirectorOrPurchaser && onCreatePO && canCreatePOForRequirement(req, currentUser) && (
+              <button onClick={() => onCreatePO(req)} className={posOfRequirement(req, stagePOs).length > 0
+                ? 'px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1 active:scale-95'
+                : 'px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1 shadow active:scale-95'}>
+                <FileSpreadsheet className="w-3.5 h-3.5" /><span>{posOfRequirement(req, stagePOs).length > 0 ? '+ Add another PO' : t('create_po')}</span>
+              </button>
             )}
             {req.media_url && (
               <button onClick={() => openLightbox({ url: req.media_url!, title: `${req.id} • ${requirementSubject(req)}`, subtitle: req.site_name })} className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
@@ -402,7 +412,7 @@ export function RequirementList({
                         <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">{qty}</td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">{req.requested_by_name}</td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                          <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
+                          <StageBadge stage={requirementStage(req, posOfRequirement(req, stagePOs)[0], lifecycleRecords)} />
                         </td>
                       </tr>
 
@@ -444,7 +454,7 @@ export function RequirementList({
                       {requirementSubject(req)}
                       {req.priority === 'urgent' && <span className="ml-1.5 text-xs font-bold text-rose-600 dark:text-rose-400">Urgent</span>}
                     </p>
-                    <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />
+                    <StageBadge stage={requirementStage(req, posOfRequirement(req, stagePOs)[0], lifecycleRecords)} />
                   </div>
                   <p className="flex items-center gap-1 min-w-0 text-xs text-slate-600 dark:text-slate-300">
                     <MapPin className="w-3 h-3 text-amber-500 shrink-0" />

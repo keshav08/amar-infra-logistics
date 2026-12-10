@@ -23,6 +23,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { MAX_PARTIES, draftHasWork, firstDraftProblem, newDraft, repeatedParties, resizeDrafts, withMaterial, type PODraft } from '@/lib/po-drafts';
 import { itemNameSuggestions, tidyUnit, unitsFrom } from '@/lib/po-units';
+import { posOfRequirement } from '@/lib/requirement-pos';
 import type { POLineItem, PurchaseOrder, SiteRequirement } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
@@ -190,5 +191,18 @@ describe('issuing several POs in one submit', () => {
     // The requirement can still take another PO later
     const later = dbStore.createPO(order(1), 'Yogesh Sir', 'purchase_head');
     expect(dbStore.getRequirements().find((r) => r.id === req.id)!.po_ids).toEqual([po.id, later.id]);
+  });
+});
+
+describe("a requirement's POs", () => {
+  it('are every PO linked to it, old or new, in the order issued', () => {
+    const pos = [
+      { id: 'PO-3', requirement_id: 'REQ-1', created_at: '2026-12-10T10:00:00Z' },
+      { id: 'PO-1', requirement_id: '', created_at: '2026-12-01T10:00:00Z' },
+      { id: 'PO-2', requirement_id: 'REQ-1', created_at: '2026-12-05T10:00:00Z' },
+      { id: 'PO-9', requirement_id: 'REQ-2', created_at: '2026-12-05T10:00:00Z' },
+    ];
+    expect(posOfRequirement({ id: 'REQ-1', po_id: 'PO-1' }, pos).map((p) => p.id)).toEqual(['PO-1', 'PO-2', 'PO-3']);
+    expect(posOfRequirement({ id: 'REQ-3' }, pos)).toEqual([]);
   });
 });
