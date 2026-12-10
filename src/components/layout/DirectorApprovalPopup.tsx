@@ -25,6 +25,7 @@ import {
 import confetti from 'canvas-confetti';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface DirectorApprovalPopupProps {
   item: SiteRequirement | PaymentRecord | null;
@@ -233,7 +234,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
               {/* Title / Category */}
               <h3 className="text-lg font-bold text-slate-100 mt-2">
-                {isRequirement ? req?.item_category : `Vendor Payment: ${pay?.vendor_name}`}
+                {isRequirement ? (req ? requirementSubject(req) : '') : `Vendor Payment: ${pay?.vendor_name}`}
               </h3>
 
               {/* Site & Incharge Details */}
@@ -268,7 +269,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-1.5">
                       <span>Multi-Item Requisition Package ({req.items.length} Materials)</span>
                       <span className="text-amber-400 font-bold">
-                        {req.categories ? req.categories.join(' • ') : req.item_category}
+                        {req.categories?.length ? req.categories.join(' • ') : requirementSubject(req)}
                       </span>
                     </div>
                     <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
@@ -359,7 +360,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                         if (req.media_url) {
                           openLightbox({
                             url: req.media_url,
-                            title: `${req.id} • ${req.item_category} Requisition Slip`,
+                            title: `${req.id} • ${requirementSubject(req)} Requisition Slip`,
                             subtitle: `${req.site_name} • Requested by ${req.requested_by_name}`,
                             timestamp: req.created_at ? formatDateTime(req.created_at) : undefined,
                           });

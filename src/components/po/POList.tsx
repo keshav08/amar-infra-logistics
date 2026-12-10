@@ -33,13 +33,14 @@ import { POAdvanceSection } from './POAdvanceSection';
 import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { requirementSubject } from '@/lib/purchase-person';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
 const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
   // The requirement's own date, then the moment it was entered, so the same day keeps the latest on top
   dateColumn('date', 'Date', (req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
   textColumn('id', 'ID', (req) => req.id),
-  textColumn('material', 'Material / Category', (req) => req.item_category),
+  textColumn('material', 'Material / Category', (req) => requirementSubject(req)),
   textColumn('site', 'Site', (req) => req.site_name),
   waitingColumn((req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
 ];
@@ -274,7 +275,7 @@ export function POList({
               >
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{req.id}</span>
-                  <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {req.item_category}</span>
+                  <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {requirementSubject(req)}</span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
                     {req.site_name} •{' '}
                     {req.confirmed_with_director_name

@@ -202,6 +202,11 @@ try {
   // Changes.pdf point 6: the site list is A to Z, and a site engineer is offered no "+ Add"
   const engSites = await eng.ev(`[...(document.querySelector('[data-testid="requirement-site-select"]')?.options ?? [])].map((o) => o.value)`);
   check('a site engineer is offered no "+ Add" in the site list', engSites.length > 0 && !engSites.includes('__NEW_SITE__'), engSites.join(', '));
+  // Changes.pdf 1.1 and 1.2: the site picks the purchase person (the Purchase Head accounts, A to Z), not a material,
+  // and Required By is off the form
+  const personBox = await eng.ev(`(() => { const el = document.getElementById('requirement-purchase-person'); return el && { options: [...el.options].filter((o) => !o.disabled).map((o) => o.textContent.trim()), label: document.querySelector('label[for="requirement-purchase-person"]')?.textContent.trim(), materialBox: Boolean(document.getElementById('requirement-material-type')), requiredBy: Boolean(document.getElementById('required-by-date')) }; })()`);
+  check('1.1, 1.2: the requirement form asks for the purchase person, not a material, and has no Required By',
+    personBox?.label === 'Purchase person *' && JSON.stringify(personBox.options) === JSON.stringify(['Yogesh Sir']) && !personBox.materialBox && !personBox.requiredBy, JSON.stringify(personBox));
   const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.dataset.dateValue, shown: el.value, min: el.dataset.min, max: el.dataset.max }; })()`);
   const shownKey = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
   check('a new requirement is dated today, shown as DD/MM/YYYY, and can go back only to the 1st of this month',

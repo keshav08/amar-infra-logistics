@@ -1,0 +1,43 @@
+import type { PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
+import { sortAZ } from './sort-az';
+
+/**
+ * The purchase person a requirement is sent to (Changes.pdf 1.1). The site picks a person, not a material: one of the
+ * active Purchase Head accounts. The person then decides who sees the requirement and its POs, who is told, whose
+ * badge rises and whose parties the PO offers. A requirement raised before this has no person and goes by its
+ * material, as before.
+ */
+
+type Person = Pick<UserProfile, 'id' | 'name' | 'role' | 'account_status' | 'deleted_at'>;
+
+/** The people a requirement can be sent to: the active Purchase Head accounts, A to Z. */
+export function purchasePersons<T extends Person>(users: readonly T[]): T[] {
+  return sortAZ(
+    users.filter((u) => u.role === 'purchase_head' && (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at),
+    (u) => u.name
+  );
+}
+
+type Routed = Partial<Pick<SiteRequirement, 'purchase_person_id' | 'purchase_person_name'>>;
+
+/** What a requirement is for, in a line: its material, or "For Yogesh Sir" when the site named only the person. */
+export function requirementSubject(req: Pick<SiteRequirement, 'item_category'> & Routed): string {
+  const material = req.item_category?.trim();
+  if (material) return material;
+  return req.purchase_person_name ? `For ${req.purchase_person_name}` : 'Material';
+}
+
+type Viewer = Pick<UserProfile, 'id' | 'role' | 'reports_to_head_id'>;
+
+/**
+ * Whether a requirement or PO sent to a person is this user's to see and act on: the person, and the associates who
+ * report to them. Undefined when the record names no person, or the user is not on a purchase team that reports to
+ * one: then the material decides, as before.
+ */
+export function isForPurchasePerson(record: Routed | Partial<Pick<PurchaseOrder, 'purchase_person_id'>>, user: Viewer): boolean | undefined {
+  const personId = record.purchase_person_id;
+  if (!personId) return undefined;
+  if (user.role === 'purchase_head') return user.id === personId;
+  if (user.role === 'purchaser' && user.reports_to_head_id) return user.reports_to_head_id === personId;
+  return undefined;
+}

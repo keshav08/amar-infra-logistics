@@ -15,6 +15,7 @@ import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { awaitsPaymentApproval } from '@/lib/finance';
 import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, sortRows } from '@/lib/list-sort';
+import { requirementSubject } from '@/lib/purchase-person';
 
 // Each section of the widget lists its newest item first.
 const SITE_NEWEST = dateColumn<SiteMaster>('date', 'Date', (site) => site.requested_at ?? site.approved_at);
@@ -235,7 +236,7 @@ export function PendingApprovalsWidget({
                 <span className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
                   {req.id}
                 </span>
-                <span className="font-bold text-slate-900 dark:text-slate-200 text-xs">{req.item_category}</span>
+                <span className="font-bold text-slate-900 dark:text-slate-200 text-xs">{requirementSubject(req)}</span>
                 {req.priority === 'urgent' && (
                   <span className="text-xs font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded border border-rose-500/30">
                     Urgent

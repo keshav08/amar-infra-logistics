@@ -93,6 +93,7 @@ import { renameLegacySiteNames } from './legacy-site-names';
 import { mergeHighestNumbers } from './record-numbers';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
+import { purchasePersons, requirementSubject } from './purchase-person';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
@@ -979,12 +980,28 @@ class DatabaseStore {
     }
   }
 
-  /** The Purchase Head responsible for a PO's material, from its requirement, else its first line. */
+  /**
+   * The Purchase Head a PO goes to: its purchase person (Changes.pdf 1.1), else its requirement's, else the head of
+   * its material, from its requirement, else its first line.
+   */
   private purchaseHeadForPO(po: PurchaseOrder): string | undefined {
+    if (po.purchase_person_name) return po.purchase_person_name;
     const linkedRequirement = this.requirements.find((r) => r.id === po.requirement_id);
+    if (linkedRequirement?.purchase_person_name) return linkedRequirement.purchase_person_name;
     return this.getResponsiblePurchaseHead(
-      linkedRequirement?.item_category ?? po.items[0]?.category ?? po.items[0]?.item_name
+      linkedRequirement?.item_category || po.items[0]?.category || po.items[0]?.item_name
     );
+  }
+
+  /** The Purchase Head a requirement goes to: the person the site picked, else the head of its material. */
+  public purchaseHeadForRequirement(req: Pick<SiteRequirement, 'item_category' | 'purchase_person_name'>): string | undefined {
+    return req.purchase_person_name || this.getResponsiblePurchaseHead(req.item_category);
+  }
+
+  /** The people a requirement can be sent to: the active Purchase Head accounts, A to Z (Changes.pdf 1.1). */
+  public getPurchasePersons(): UserProfile[] {
+    this.init();
+    return purchasePersons(this.users);
   }
 
   /**
@@ -1343,15 +1360,15 @@ class DatabaseStore {
       actor_id: newReq.requested_by_id,
       actor_name: newReq.requested_by_name,
       actor_role: actorRole,
-      comment: `Raised requirement for ${newReq.item_category} (${newReq.priority.toUpperCase()})`,
+      comment: `Raised requirement for ${requirementSubject(newReq)} (${newReq.priority.toUpperCase()})`,
     });
 
     // Route requirement notification exclusively to the respective Purchase Head (no other Purchase Head or Admin)
     if (newReq.status !== 'Draft') {
-      const respectiveHead = this.getResponsiblePurchaseHead(newReq.item_category);
+      const respectiveHead = this.purchaseHeadForRequirement(newReq);
       this.broadcastNotification({
         type: 'NEW_REQUIREMENT',
-        title: `New Requirement: ${newReq.item_category}`,
+        title: `New Requirement: ${requirementSubject(newReq)}`,
         message:
           newReq.status === 'Submitted'
             ? `${newReq.requested_by_name} raised request at ${newReq.site_name} (Awaiting Purchase Head Approval)`
@@ -1363,7 +1380,7 @@ class DatabaseStore {
       if (this.directorIsTold('newRequirement')) {
         this.broadcastNotification({
           type: 'NEW_REQUIREMENT',
-          title: `New Requirement: ${newReq.item_category}`,
+          title: `New Requirement: ${requirementSubject(newReq)}`,
           message: `${newReq.requested_by_name} raised a request at ${newReq.site_name}.`,
           data: newReq,
           targetRoles: ['director'],
@@ -1469,13 +1486,13 @@ class DatabaseStore {
     if (newStatus === 'Approved') {
       // Tell the material's Purchase Head (unless they approved it themselves), the Purchase Associates who work
       // under them (or all of them if none are assigned), and the requesting Site Engineer.
-      const responsibleHead = this.getResponsiblePurchaseHead(req.item_category);
+      const responsibleHead = this.purchaseHeadForRequirement(req);
       const headIds = this.headIdsFor(responsibleHead, actorRole === 'purchase_head' ? { name: actorName } : undefined);
       if (headIds.length > 0) {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${req.id}`,
-          message: `${req.item_category} at ${req.site_name} approved by ${actorName}${
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}${
             consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
           }. Your team can raise the PO.`,
           data: req,
@@ -1486,17 +1503,17 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Requirement Approved: ${req.id}`,
-        message: `${req.item_category} approved by ${actorName}${
+        message: `${requirementSubject(req)} approved by ${actorName}${
           consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
         }. Ready for PO creation.`,
         data: req,
         targetRoles: ['purchaser'],
-        targetUserIds: this.associateIdsFor(this.getResponsiblePurchaseHead(req.item_category) ?? actorName),
+        targetUserIds: this.associateIdsFor(this.purchaseHeadForRequirement(req) ?? actorName),
       });
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Your requirement ${req.id} was approved`,
-        message: `${req.item_category} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
+        message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],
@@ -1843,11 +1860,18 @@ class DatabaseStore {
     // Only a diesel PO carries a vehicle number
     const { vehicle_number: vehicleNumber, ...orderData } = poData;
     // The Director who approved the requirement is printed on the PO (Changes.pdf 2.0)
-    const approvingDirector = this.requirements.find((r) => r.id === poData.requirement_id)?.confirmed_with_director_name;
+    const sourceRequirement = this.requirements.find((r) => r.id === poData.requirement_id);
+    const approvingDirector = sourceRequirement?.confirmed_with_director_name;
+    // The PO goes to the requirement's purchase person, like the requirement (Changes.pdf 1.1)
+    const person =
+      sourceRequirement?.purchase_person_id && !orderData.purchase_person_id
+        ? { purchase_person_id: sourceRequirement.purchase_person_id, purchase_person_name: sourceRequirement.purchase_person_name }
+        : {};
     const newPO: PurchaseOrder = {
       id,
       po_number: poNumber,
       ...orderData,
+      ...person,
       ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
       ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
@@ -1863,7 +1887,9 @@ class DatabaseStore {
     if (newPO.requirement_id) {
       const req = this.requirements.find((r) => r.id === newPO.requirement_id);
       if (req) {
-        req.po_id = id;
+        // A requirement can take a PO per party (Changes.pdf 2.1): po_id stays the first, po_ids lists them all
+        req.po_ids = [...new Set([...(req.po_ids ?? (req.po_id ? [req.po_id] : [])), id])];
+        req.po_id = req.po_id || id;
         req.updated_at = newPO.created_at;
         this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
       }
@@ -1922,7 +1948,7 @@ class DatabaseStore {
           targetRoles: ['director'],
         });
       }
-      const headName = this.getResponsiblePurchaseHead(newPO.items[0]?.category);
+      const headName = this.purchaseHeadForPO(newPO);
       this.broadcastNotification({
         type: 'PO_SUBMITTED',
         title: `PO waiting for approval: ${poNumber}`,
@@ -2594,9 +2620,11 @@ class DatabaseStore {
 
     const po = this.pos.find((p) => p.id === challan.po_id);
     const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
-    const headName = this.getResponsiblePurchaseHead(
-      linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
-    );
+    const headName = po
+      ? this.purchaseHeadForPO(po)
+      : linkedRequirement
+        ? this.purchaseHeadForRequirement(linkedRequirement)
+        : this.getResponsiblePurchaseHead(challan.lines[0]?.item_name);
     const message = `${challan.rejection_reason} (rejected by ${input.rejectedByName} at ${challan.site_to_name}). The quantity is outstanding again.`;
     this.broadcastNotification({
       type: 'GRN_CREATED',
@@ -2767,9 +2795,11 @@ class DatabaseStore {
 
     // Tell the Purchase Head responsible for the material and their associates that the goods have arrived.
     const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
-    const headName = this.getResponsiblePurchaseHead(
-      linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
-    );
+    const headName = po
+      ? this.purchaseHeadForPO(po)
+      : linkedRequirement
+        ? this.purchaseHeadForRequirement(linkedRequirement)
+        : this.getResponsiblePurchaseHead(challan.lines[0]?.item_name);
     if (grns.length > 0) {
       this.notifyInvoiceDue(
         po,

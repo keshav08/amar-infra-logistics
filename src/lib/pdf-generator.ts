@@ -15,6 +15,7 @@ import { requirementDateOf } from './requirement-date';
 import { formatQty, poTotals, roundMoney } from './amounts';
 import { chargeRowsOf } from './po-charges';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
+import { requirementSubject } from './purchase-person';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
 const pdfMoney = (amount: number | undefined | null): string =>
@@ -669,7 +670,7 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
     });
   } else {
     doc.text('1', 18, y + 4);
-    doc.text(req.item_details?.item_name || req.item_category, 28, y + 4);
+    doc.text(req.item_details?.item_name || requirementSubject(req), 28, y + 4);
     doc.text(`${req.item_details?.quantity || 1} ${req.item_details?.unit || 'Units'}`, pageWidth - 18, y + 4, { align: 'right' });
     y += 7;
   }

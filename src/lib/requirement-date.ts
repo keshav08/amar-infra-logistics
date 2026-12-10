@@ -38,6 +38,12 @@ export function requirementDateProblem(date: string | undefined, allowPast: bool
   return null;
 }
 
+/**
+ * "Required By" is off the requirement form (Changes.pdf 1.2, a default until the client confirms): a requirement is
+ * saved as required this many days after its date, as the form's own default was.
+ */
+export const REQUIRED_BY_DAYS = 7;
+
 /** Why a required-by date is not allowed for a requirement dated `requirementDate`, or null when it is. */
 export function requiredByProblem(requiredBy: string | undefined, requirementDate: string): string | null {
   if (!requiredBy || !/^\d{4}-\d{2}-\d{2}$/.test(requiredBy)) return 'Pick a required-by date.';

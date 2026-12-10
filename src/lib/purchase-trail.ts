@@ -7,6 +7,7 @@ import { subtractMoney, sumMoney } from './amounts';
 import { poChargesWithGst } from './po-charges';
 import { billInPaymentsLedger } from './payment-ledger';
 import { CLOSING_REASONS, differenceText } from './invoice-difference';
+import { requirementSubject } from './purchase-person';
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -281,7 +282,7 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
       title: 'Requirement raised',
       at: dated,
       by: req.requested_by_name,
-      detail: `${req.item_category || 'Material'} for ${req.site_name}, needed by ${formatDate(req.required_by_date)}${
+      detail: `${requirementSubject(req)} for ${req.site_name}, needed by ${formatDate(req.required_by_date)}${
         entered && entered !== dated ? `. Entered on ${formatDate(entered)}` : ''
       }`,
       ref: req.id,

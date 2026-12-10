@@ -16,6 +16,7 @@ import {
   ArrowRight,
   CreditCard,
 } from 'lucide-react';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -207,7 +208,7 @@ export function GlobalSearchModal({
                     >
                       <div className="min-w-0">
                         <div className="font-bold truncate">
-                          {req.id} • {req.item_details?.item_name || req.item_category}
+                          {req.id} • {req.item_details?.item_name || requirementSubject(req)}
                         </div>
                         <div className="text-xs text-slate-500 truncate">
                           {req.site_name} • {req.status}

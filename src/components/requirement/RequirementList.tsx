@@ -31,6 +31,7 @@ import {
 import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -51,7 +52,7 @@ const REQUIREMENT_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
   // The requirement's own date, then the moment it was entered, so the same day keeps the latest on top
   dateColumn('date', 'Date', (req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
   textColumn('id', 'ID', (req) => req.id),
-  textColumn('material', 'Material / Category', (req) => req.item_category),
+  textColumn('material', 'Material / Category', (req) => requirementSubject(req)),
   textColumn('site', 'Site', (req) => req.site_name),
   textColumn('qty', 'Qty', (req) => requirementQuantityText(req)),
   textColumn('requestedBy', 'Requested By', (req) => req.requested_by_name),
@@ -154,8 +155,18 @@ export function RequirementList({
 
           {/* Meta */}
           <div>
-            <span className="text-slate-400 block text-xs font-bold mb-1">Required By</span>
-            <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
+            {/* A requirement sent to a person had no Required By typed (Changes.pdf 1.1, 1.2): it shows the person instead */}
+            {req.purchase_person_name ? (
+              <>
+                <span className="text-slate-400 block text-xs font-bold mb-1">Purchase person</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300" data-testid="requirement-purchase-person">{req.purchase_person_name}</span>
+              </>
+            ) : (
+              <>
+                <span className="text-slate-400 block text-xs font-bold mb-1">Required By</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">{formatDate(req.required_by_date)}</span>
+              </>
+            )}
             {req.confirmed_with_director_name && req.status !== 'Submitted' && req.status !== 'Rejected' && (
               <span className="block mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400" data-testid="approving-director">
                 Approved by Director {req.confirmed_with_director_name}
@@ -289,7 +300,7 @@ export function RequirementList({
               <span className="text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">Linked: {req.po_id}</span>
             )}
             {req.media_url && (
-              <button onClick={() => openLightbox({ url: req.media_url!, title: `${req.id} • ${req.item_category}`, subtitle: req.site_name })} className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
+              <button onClick={() => openLightbox({ url: req.media_url!, title: `${req.id} • ${requirementSubject(req)}`, subtitle: req.site_name })} className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">
                 <ZoomIn className="w-3.5 h-3.5 text-amber-500" /><span>Photo</span>
               </button>
             )}
@@ -305,6 +316,7 @@ export function RequirementList({
       searchQuery === '' ||
       req.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
       req.item_category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (req.purchase_person_name ?? '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       req.site_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       req.requested_by_name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchStatus && matchSearch;
@@ -382,7 +394,7 @@ export function RequirementList({
                           {req.priority === 'urgent' && <span className="ml-1 text-xs font-bold text-rose-500">Urgent</span>}
                         </td>
                         <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
-                          {req.item_category}
+                          {requirementSubject(req)}
                         </td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[140px] truncate">
                           <div className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500 shrink-0" />{req.site_name}</div>
@@ -429,7 +441,7 @@ export function RequirementList({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="min-w-0 truncate text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {req.item_category}
+                      {requirementSubject(req)}
                       {req.priority === 'urgent' && <span className="ml-1.5 text-xs font-bold text-rose-600 dark:text-rose-400">Urgent</span>}
                     </p>
                     <StageBadge stage={requirementStage(req, stagePOs.find((po) => po.id === req.po_id || po.requirement_id === req.id), lifecycleRecords)} />

@@ -52,6 +52,7 @@ import {
 import { requirementDateOf } from '@/lib/requirement-date';
 import { formatQty } from '@/lib/amounts';
 import { poChargesWithGst } from '@/lib/po-charges';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface RequirementLifecycleModalProps {
   isOpen: boolean;
@@ -352,7 +353,7 @@ export function RequirementLifecycleModal({
     const text =
       `AMAR INFRA REQUISITION ${activeReq.id}\n` +
       `Site: ${activeReq.site_name}\n` +
-      `Category: ${activeReq.item_category}\n` +
+      `Category: ${requirementSubject(activeReq)}\n` +
       `Incharge: ${activeReq.requested_by_name} (${activeReq.requested_by_phone})\n` +
       `Required By: ${formatDate(activeReq.required_by_date)}\n` +
       `Status: ${activeReq.status} (Stage ${currentStep}/6)`;
@@ -637,7 +638,7 @@ export function RequirementLifecycleModal({
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <span className="text-xs text-slate-400 font-semibold block">Category & Mode</span>
-                <span className="font-bold text-slate-900 dark:text-slate-100">{activeReq.item_category}</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">{requirementSubject(activeReq)}</span>
                 <span className="text-xs text-teal-600 dark:text-teal-400 block font-semibold capitalize">
                   Input: {activeReq.input_mode}
                 </span>
@@ -689,7 +690,7 @@ export function RequirementLifecycleModal({
                     </div>
                   ) : (
                     <div className="flex justify-between text-xs">
-                      <span>{activeReq.item_details?.item_name || activeReq.item_category}</span>
+                      <span>{activeReq.item_details?.item_name || requirementSubject(activeReq)}</span>
                       <span className="font-bold text-teal-600">
                         {requirementQuantityText(activeReq)}
                       </span>
@@ -1943,7 +1944,7 @@ export function RequirementLifecycleModal({
                               </>
                             ) : (
                               <tr>
-                                <td className="p-2">{activeReq.item_details?.item_name || activeReq.item_category}</td>
+                                <td className="p-2">{activeReq.item_details?.item_name || requirementSubject(activeReq)}</td>
                                 <td className="p-2 text-right font-mono font-bold text-teal-600">
                                   {requirementQuantityText(activeReq)}
                                 </td>
@@ -2094,7 +2095,7 @@ export function RequirementLifecycleModal({
                       <div>
                         <span className="text-xs text-slate-400 block">Category</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
-                          {activeReq.item_category}
+                          {requirementSubject(activeReq)}
                         </span>
                       </div>
                     </div>

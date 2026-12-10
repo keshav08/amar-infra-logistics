@@ -36,6 +36,7 @@ import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { requirementSubject } from '@/lib/purchase-person';
 
 /** The challans already recorded on the PO, newest first: the challan's date, then the moment it was entered. */
 const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
@@ -488,7 +489,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   <optgroup label="In-House Store Requirements (REQ → Challan → GRN)">
                     {sortAZ(approvedInHouseReqs, (r) => r.id).map((r) => (
                       <option key={`req:${r.id}`} value={`req:${r.id}`}>
-                        {r.id} • {r.item_category} ({r.site_name})
+                        {r.id} • {requirementSubject(r)} ({r.site_name})
                       </option>
                     ))}
                   </optgroup>
@@ -627,7 +628,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                     </span>
                     <span className="text-slate-500 dark:text-slate-400 block text-xs truncate">
                       {linkedRequirement
-                        ? `${linkedRequirement.item_category} • Requested by ${linkedRequirement.requested_by_name}`
+                        ? `${requirementSubject(linkedRequirement)} • Requested by ${linkedRequirement.requested_by_name}`
                         : `Site: ${activePO.site_name}`}
                     </span>
                   </>

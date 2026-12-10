@@ -40,6 +40,7 @@ import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { pastRateFor } from '@/lib/past-rate';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface POCreateFormProps {
   sourceRequirement?: SiteRequirement | null;
@@ -634,7 +635,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           openLightbox({
             url,
             title: `Requirement photo: ${activeRequirement.id}`,
-            subtitle: `${activeRequirement.item_category} at ${activeRequirement.site_name}, from ${activeRequirement.requested_by_name}`,
+            subtitle: `${requirementSubject(activeRequirement)} at ${activeRequirement.site_name}, from ${activeRequirement.requested_by_name}`,
             timestamp: activeRequirement.created_at,
           });
         return (
@@ -646,7 +647,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           >
             <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800">
               <span className="text-xs font-bold text-slate-200 truncate">
-                {activeRequirement.id}: {activeRequirement.item_category}
+                {activeRequirement.id}: {requirementSubject(activeRequirement)}
               </span>
               <span className="flex items-center gap-1 shrink-0">
                 <button
@@ -763,14 +764,14 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               >
                 {sortAZ(approvedRequirements, (r) => r.id).map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.id} • {r.site_name} • {r.item_category} [{r.status}] (Requested by: {r.requested_by_name})
+                    {r.id} • {r.site_name} • {requirementSubject(r)} [{r.status}] (Requested by: {r.requested_by_name})
                   </option>
                 ))}
               </select>
               {activeRequirement && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-300 border-t border-amber-500/20">
                   <span>
-                    Site: <strong className="text-slate-100">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-700 dark:text-amber-300">{activeRequirement.item_category}</strong>
+                    Site: <strong className="text-slate-100">{activeRequirement.site_name}</strong> • Material: <strong className="text-amber-700 dark:text-amber-300">{requirementSubject(activeRequirement)}</strong>
                   </span>
                   <span>
                     Required by: <strong className="text-slate-200">{formatDate(activeRequirement.required_by_date)}</strong>
@@ -1315,7 +1316,7 @@ function RequirementPhotoPanel({
       <div className="min-w-0 flex-1 space-y-1.5">
         <h3 className="text-sm font-bold text-slate-100">Requirement photo</h3>
         <p className="text-xs text-slate-400">
-          {requirement.id}: {requirement.item_category} at {requirement.site_name}, raised by {requirement.requested_by_name} on{' '}
+          {requirement.id}: {requirementSubject(requirement)} at {requirement.site_name}, raised by {requirement.requested_by_name} on{' '}
           {formatDate(requirementDateOf(requirement))}
         </p>
         {photoUrl && (

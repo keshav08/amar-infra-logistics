@@ -83,7 +83,17 @@ export interface SiteRequirement {
    */
   confirmed_with_director_id?: string;
   confirmed_with_director_name?: string;
+  /**
+   * The purchase person the site sent it to (Changes.pdf 1.1): a Purchase Head account, picked on the form instead of
+   * a material. It decides who sees the requirement, who is told, whose badge rises and whose parties show on the PO.
+   * Older requirements have none and go to the Purchase Head their material maps to.
+   */
+  purchase_person_id?: string;
+  purchase_person_name?: string;
+  /** The first PO issued against it. Kept for older screens and records: po_ids lists every one. */
   po_id?: string;
+  /** Every PO issued against it, in the order issued (Changes.pdf 2.1: one PO per party). */
+  po_ids?: string[];
   advance_required?: boolean;
   advance_payment_id?: string;
   created_at: string;
@@ -131,6 +141,15 @@ export interface POCharge {
 export interface PurchaseOrder {
   id: string;
   requirement_id: string;
+  /** The requirement's purchase person (Changes.pdf 1.1), copied when the PO is issued: routes the PO like its requirement. */
+  purchase_person_id?: string;
+  purchase_person_name?: string;
+  /** The material picked first on the PO form (Changes.pdf 2.2): one of the person's item heads, or their Miscellaneous. */
+  material?: string;
+  /** POs issued together in one submit (Changes.pdf 2.1, Multiple PO): the set's id, this PO's place in it and its size. */
+  po_set_id?: string;
+  po_set_index?: number;
+  po_set_size?: number;
   po_number: string;
   site_id: string;
   site_name: string;
