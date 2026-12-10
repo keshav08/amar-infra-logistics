@@ -202,11 +202,11 @@ try {
   // Changes.pdf point 6: the site list is A to Z, and a site engineer is offered no "+ Add"
   const engSites = await eng.ev(`[...(document.querySelector('[data-testid="requirement-site-select"]')?.options ?? [])].map((o) => o.value)`);
   check('a site engineer is offered no "+ Add" in the site list', engSites.length > 0 && !engSites.includes('__NEW_SITE__'), engSites.join(', '));
-  // Changes.pdf 1.1 and 1.2: the site picks the purchase person (the Purchase Head accounts, A to Z), not a material,
-  // and Required By is off the form
+  // Changes.pdf 1.1 and 1.2: the site picks the purchase person (the Purchase Head accounts, A to Z, then the
+  // Transport Department, T.D note), not a material, and Required By is off the form
   const personBox = await eng.ev(`(() => { const el = document.getElementById('requirement-purchase-person'); return el && { options: [...el.options].filter((o) => !o.disabled).map((o) => o.textContent.trim()), label: document.querySelector('label[for="requirement-purchase-person"]')?.textContent.trim(), materialBox: Boolean(document.getElementById('requirement-material-type')), requiredBy: Boolean(document.getElementById('required-by-date')) }; })()`);
-  check('1.1, 1.2: the requirement form asks for the purchase person, not a material, and has no Required By',
-    personBox?.label === 'Purchase person *' && JSON.stringify(personBox.options) === JSON.stringify(['Yogesh Sir']) && !personBox.materialBox && !personBox.requiredBy, JSON.stringify(personBox));
+  check('1.1, 1.2: the requirement form asks for the purchase person (or the Transport Department), not a material, and has no Required By',
+    personBox?.label === 'Purchase person *' && JSON.stringify(personBox.options) === JSON.stringify(['Yogesh Sir', 'Transport Department']) && !personBox.materialBox && !personBox.requiredBy, JSON.stringify(personBox));
   const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.dataset.dateValue, shown: el.value, min: el.dataset.min, max: el.dataset.max }; })()`);
   const shownKey = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
   check('a new requirement is dated today, shown as DD/MM/YYYY, and can go back only to the 1st of this month',
@@ -296,6 +296,13 @@ try {
   await owner.tab('Users'); await sleep(1000);
   await owner.shot('6-users');
   check('the Director sees the pending sign-up', (await owner.text()).includes('Test Engineer Two'));
+  // T.D note, decision B: the Director names the Transport Department's people on Users; nobody is named at first
+  const tdOpened = await owner.clickSel('[data-testid="transport-settings-open"]'); await sleep(600);
+  const tdDialog = await owner.ev(`(() => { const d = document.querySelector('[data-testid="transport-settings-dialog"]'); return d && { text: d.innerText.slice(0, 400), boxes: d.querySelectorAll('input[type="checkbox"]').length, ticked: d.querySelectorAll('input[type="checkbox"]:checked').length }; })()`);
+  await owner.shot('6b-transport-settings');
+  check('T.D decision B: Users has the Director\'s Transport Department settings, with nobody named yet',
+    tdOpened && Boolean(tdDialog) && tdDialog.boxes > 0 && tdDialog.ticked === 0 && /Yogesh Sir/.test(tdDialog.text), JSON.stringify(tdDialog));
+  await owner.clickSel('[data-testid="transport-settings-dialog"] button[aria-label="Close"]'); await sleep(400);
   // The Director deletes the sign-up: the server keeps it as deleted, so it cannot sign in, and it leaves the list
   const deleteOpened = await owner.clickSel('button[aria-label="Delete Test Engineer Two"]'); await sleep(500);
   const ownDeleteOffered = await owner.ev(`!!document.querySelector('button[aria-label="Delete Karan"]')`);
@@ -895,9 +902,22 @@ try {
   check('"Challan due" opens the Challan tab with that PO picked out', dueTapped && rowLit, `${dueTapped} ${rowLit}`);
   await pur.ev(`[...document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)}).querySelectorAll('button')].find((b) => b.textContent.includes('New challan'))?.click(); true`);
   await sleep(1500);
-  // 4.1: Head Office comes first in From; the party of the PO stays picked
-  const fromBox = await pur.ev(`(() => { const sel = [...document.querySelectorAll('select')].find((e) => e.offsetParent && [...e.options].some((o) => o.value === 'Head Office (H.O.)')); return sel ? { first: sel.options[0]?.value, picked: sel.value } : null; })()`);
-  check('4.1: "Head Office (H.O.)" is first in the challan\'s From, with the PO\'s party picked', fromBox?.first === 'Head Office (H.O.)' && fromBox?.picked === chPO?.vendor_name, JSON.stringify(fromBox));
+  // 4.1 and T.D decision C: only T.D (as the Director allows) and the Director send from Head Office stock, so an
+  // associate outside T.D has no "Head Office (H.O.)" in From; the party of the PO stays picked
+  const fromScript = `(() => { const sel = [...document.querySelectorAll('select')].find((e) => e.offsetParent && [...e.options].some((o) => o.value === ${JSON.stringify(chPO?.vendor_name ?? '~')})); return sel ? { options: [...sel.options].map((o) => o.value), first: sel.options[0]?.value, picked: sel.value } : null; })()`;
+  const fromBox = await pur.ev(fromScript);
+  check('4.1, T.D decision C: an associate outside T.D has no "Head Office (H.O.)" in the challan\'s From, with the PO\'s party picked',
+    Boolean(fromBox) && !fromBox.options.includes('Head Office (H.O.)') && fromBox.picked === chPO?.vendor_name, JSON.stringify(fromBox));
+  // The Director has it first
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Challan'); await sleep(1500);
+  const ownerNew = await owner.ev(`(() => { const b = [...(document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)})?.querySelectorAll('button') ?? [])].find((e) => e.textContent.includes('New challan')); b?.click(); return !!b; })()`);
+  await sleep(1500);
+  const ownerFrom = await owner.ev(fromScript);
+  await owner.shot('19b-director-challan-from');
+  check('4.1: "Head Office (H.O.)" is first in the Director\'s challan From, with the PO\'s party picked',
+    ownerFrom?.first === 'Head Office (H.O.)' && ownerFrom?.picked === chPO?.vendor_name, JSON.stringify({ ownerNew, ownerFrom }));
+  await owner.go('/'); await sleep(1500);
   await pur.type('input[placeholder="CG-04-JB-8821"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
   const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
@@ -974,6 +994,10 @@ try {
   // Point 9: the Director's Home shows Head Office stock (nothing recorded there in this test database)
   const hoCard = await owner.ev(`(() => { const c = document.querySelector('[data-testid="head-office-stock"]'); return c && c.textContent; })()`);
   check('point 9: the Director\'s Home shows Head Office stock, with the opening stock entry', /Head Office stock/.test(hoCard ?? '') && /Opening stock/.test(hoCard ?? ''), (hoCard ?? 'no card').slice(0, 200));
+  // T.D note 2: the stock card exports to PDF and Excel, and the Director imports opening stock from a file
+  const hoTools = await owner.ev(`[...document.querySelectorAll('[data-testid="head-office-stock"] button')].map((b) => b.textContent.trim()).filter(Boolean)`);
+  check('T.D note 2 and decision G: the stock card offers Import and Opening stock to the Director (PDF and Excel once it has items)',
+    hoTools.includes('Import') && hoTools.includes('Opening stock'), JSON.stringify(hoTools));
   const deleteBefore = await owner.ev(`Boolean(document.querySelector('[data-testid^="delete-"]'))`);
   await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
   await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
