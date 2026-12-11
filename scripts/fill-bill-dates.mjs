@@ -60,8 +60,17 @@ if (!apply) {
   console.log('Dry run: nothing written. Add --apply to write.');
   process.exit(0);
 }
+/**
+ * Only the bill date (and the time it changed) is added, and only to a row that still has none: anything else written
+ * to the row since it was read above stays as it is.
+ */
+let dated = 0;
 for (const { record_id, payload } of changes) {
-  await sql`UPDATE public.siteprocure_entities SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW()
-    WHERE collection = 'siteprocure_payments' AND record_id = ${record_id}`;
+  const written = await sql`UPDATE public.siteprocure_entities
+    SET payload = payload || jsonb_build_object('bill_date', ${payload.bill_date}::text, 'updated_at', ${payload.updated_at}::text),
+        updated_at = NOW()
+    WHERE collection = 'siteprocure_payments' AND record_id = ${record_id} AND COALESCE(payload->>'bill_date', '') = ''
+    RETURNING record_id`;
+  dated += written.length;
 }
-console.log(`Dated ${changes.length} row(s).`);
+console.log(`Dated ${dated} row(s)${dated < changes.length ? `; ${changes.length - dated} had been dated meanwhile and were left as they are` : ''}.`);
