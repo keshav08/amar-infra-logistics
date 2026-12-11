@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
+import { poDateOf } from '@/lib/step-dates';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
 import { lineAmount, subtractMoney } from '@/lib/amounts';
@@ -250,6 +251,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                 id="po-edit-delivery-date"
                 value={deliveryDate}
                 onChange={setDeliveryDate}
+                min={poDateOf(po)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                 required
               />

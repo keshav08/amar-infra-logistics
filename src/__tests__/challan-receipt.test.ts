@@ -73,7 +73,7 @@ function createTwoLinePO(): PurchaseOrder {
     grand_total: 1180000,
     advance_amount_paid: 0,
     balance_payable: 1180000,
-    delivery_date: '2026-12-10',
+    delivery_date: dateKeyDaysFromToday(10),
     terms_and_conditions: '30 days net',
     status: 'Issued',
     created_by_id: 'user-pur-1',

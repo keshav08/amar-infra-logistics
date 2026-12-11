@@ -143,7 +143,7 @@ describe('the PO', () => {
       grand_total: 708000,
       advance_amount_paid: 0,
       balance_payable: 708000,
-      delivery_date: '2026-12-20',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '',
       status: 'Issued',
       created_by_id: 'user-pur-1',

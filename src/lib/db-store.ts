@@ -139,7 +139,7 @@ import {
 import { headsToSave, itemHeadsOf } from './item-heads';
 import { itemNameSuggestions, unitsFrom } from './po-units';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
-import { mayBackDate, stepBeforeApproval, stepBeforePayment, stepBeforePO, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
+import { deliveryDateProblem, mayBackDate, poDateOf, stepBeforeApproval, stepBeforePayment, stepBeforePO, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
 /** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
@@ -2065,10 +2065,10 @@ class DatabaseStore {
     if (orders.length === 0) throw new Error('There is no PO to issue.');
     orders.forEach((order, i) => {
       let problem = this.poDataProblem(order);
-      // Every PO's date is checked before any is issued (QA 1112, K1)
+      // Every PO's date, and its delivery date after it, is checked before any is issued (QA 1112, K1; item 9)
       if (!problem) {
         try {
-          this.poStepDate(order, creatorRole);
+          problem = deliveryDateProblem(order.delivery_date, this.poStepDate(order, creatorRole));
         } catch (err) {
           problem = err instanceof Error ? err.message : String(err);
         }
@@ -2108,6 +2108,9 @@ class DatabaseStore {
     const problem = this.poDataProblem(poData);
     if (problem) throw new Error(problem);
     const poDate = this.poStepDate(poData, creatorRole);
+    // The goods cannot be due before the PO is placed (client 11 Dec, item 9)
+    const deliveryProblem = deliveryDateProblem(poData.delivery_date, poDate);
+    if (deliveryProblem) throw new Error(deliveryProblem);
     const isInHousePurchase = this.isInHousePOData(poData);
 
     const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
@@ -3825,6 +3828,12 @@ class DatabaseStore {
     }
     if (updatedPO.grand_total !== undefined && !(updatedPO.grand_total > 0)) {
       throw new Error(`A revision cannot take ${oldPO.po_number} to ₹0: enter each line's rate and quantity.`);
+    }
+
+    // A changed delivery date is not before the PO's date (client 11 Dec, item 9); an older one left as it is stays
+    if (updatedPO.delivery_date && updatedPO.delivery_date !== oldPO.delivery_date) {
+      const deliveryProblem = deliveryDateProblem(updatedPO.delivery_date, poDateOf(oldPO));
+      if (deliveryProblem) throw new Error(deliveryProblem);
     }
 
     // Detect field changes for diff

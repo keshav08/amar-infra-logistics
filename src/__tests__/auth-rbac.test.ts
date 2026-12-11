@@ -204,7 +204,7 @@ describe('Account approval and per-role visibility', () => {
           grand_total: 22400,
           advance_amount_paid: 0,
           balance_payable: 22400,
-          delivery_date: '2026-12-05',
+          delivery_date: dateKeyDaysFromToday(10),
           terms_and_conditions: '',
           status: 'Issued',
           created_by_id: assoc.id,

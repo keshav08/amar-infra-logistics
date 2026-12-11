@@ -9,7 +9,7 @@ import { canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyParty
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import type { SiteRequirement, POLineItem, UserProfile } from '@/types';
-import { formatINR, formatDate, playChime } from '@/lib/utils';
+import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
@@ -137,6 +137,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [triedSubmit, setTriedSubmit] = useState(false);
   // The Director entering an old purchase dates the PO, one date for every PO of the set (QA 1112, K1)
   const poDate = useStepDate();
+  // The day the POs are dated: the delivery date cannot be before it (client 11 Dec, item 9)
+  const issueDate = poDate.dateFor() ?? todayDateKey();
+  const draftCheck = { vendorExists: (id: string) => vendors.some((v) => v.id === id), needsMaterial: poFlowMode === 'requirement', poDate: issueDate };
 
   /**
    * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. The rate is
@@ -419,7 +422,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
     }
 
     // Every PO of the set must be complete; the first one that is not is opened and named
-    const problem = firstDraftProblem(drafts, { vendorExists: (id) => vendors.some((v) => v.id === id), needsMaterial: poFlowMode === 'requirement' });
+    const problem = firstDraftProblem(drafts, draftCheck);
     if (problem) {
       setTriedSubmit(true);
       setActive(problem.index);
@@ -969,7 +972,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         {drafts.length > 1 && (
           <div className="flex flex-wrap items-stretch gap-2" role="tablist" aria-label="POs to issue">
             {drafts.map((d, i) => {
-              const ready = !draftProblem(d, { vendorExists: (id) => vendors.some((v) => v.id === id), needsMaterial: poFlowMode === 'requirement' });
+              const ready = !draftProblem(d, draftCheck);
               return (
                 <button
                   key={d.key}
@@ -1088,6 +1091,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             grandTotal={grandTotal}
             inhouse={poFlowMode === 'inhouse'}
             labels={{ deliveryDate: t('delivery_date'), terms: t('terms_conditions') }}
+            poDate={issueDate}
           />
         </div>
 

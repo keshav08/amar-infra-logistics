@@ -101,7 +101,7 @@ function raisePO(siteId: string, category: string, items: POLineItem[], extra: P
       grand_total: total,
       advance_amount_paid: 0,
       balance_payable: total,
-      delivery_date: '2026-12-10',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '30 days net',
       status: 'Issued',
       challan_required: false,

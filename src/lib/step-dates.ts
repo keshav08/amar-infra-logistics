@@ -26,6 +26,15 @@ export function poDateOf(po: Pick<PurchaseOrder, 'po_date' | 'created_at'>): str
   return po.po_date || dayOf(po.created_at);
 }
 
+/**
+ * An expected delivery date before the PO's own date (client 11 Dec, item 9), or null. Checked on a new PO and when
+ * Edit PO changes the date; a date already saved on an older PO is left as it is.
+ */
+export function deliveryDateProblem(deliveryDate: string | undefined, poDate: string): string | null {
+  if (!deliveryDate || !poDate) return null;
+  return deliveryDate.slice(0, 10) < poDate ? `Pick an expected delivery date on or after the PO date (${formatDate(poDate)}).` : null;
+}
+
 /** The day goods were received: as dated, or for older receipts the day the receipt was recorded. */
 export function receivedDateOf(grn: Pick<GoodsReceiptNote, 'received_date' | 'created_at'>): string {
   return grn.received_date || dayOf(grn.created_at);

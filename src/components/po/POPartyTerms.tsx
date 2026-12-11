@@ -14,12 +14,15 @@ export function POPartyTerms({
   grandTotal,
   inhouse,
   labels,
+  poDate,
 }: {
   draft: PODraft;
   update: (patch: Partial<PODraft>) => void;
   grandTotal: number;
   inhouse: boolean;
   labels: { deliveryDate: string; terms: string };
+  /** The PO's date: the delivery date cannot be before it (client 11 Dec, item 9). */
+  poDate: string;
 }) {
   const box = 'w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500';
   const pill = (on: boolean, onClass: string) =>
@@ -31,7 +34,7 @@ export function POPartyTerms({
           <label htmlFor="po-delivery-date" className="block text-slate-400 mb-1">
             {labels.deliveryDate} *
           </label>
-          <DateField id="po-delivery-date" value={draft.deliveryDate} onChange={(v) => update({ deliveryDate: v })} className={box} required />
+          <DateField id="po-delivery-date" value={draft.deliveryDate} onChange={(v) => update({ deliveryDate: v })} min={poDate} className={box} required />
         </div>
         <div>
           <label htmlFor="po-remarks" className="block text-slate-400 mb-1">

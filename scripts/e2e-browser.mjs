@@ -20,6 +20,11 @@ fs.mkdirSync(OUT, { recursive: true });
 const APP_PORT = 3477, CDP_PORT = 9338, DB_PORT = 9411;
 const BASE = `http://localhost:${APP_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A delivery date typed as DDMMYYYY, some days from today: never before the PO date (client 11 Dec, item 9). */
+const typedDateAhead = (days) => {
+  const d = new Date(Date.now() + days * 86400000);
+  return `${String(d.getDate()).padStart(2, '0')}${String(d.getMonth() + 1).padStart(2, '0')}${d.getFullYear()}`;
+};
 
 if (!fs.existsSync(path.join(ROOT, '.next', 'BUILD_ID'))) {
   console.error('No production build found. Run `pnpm build` first.');
@@ -420,7 +425,13 @@ try {
     JSON.stringify(lineStart));
   await head.type('input[aria-label="Line 1 rate"]', '57800.50');
   // Nothing is filled in for the delivery date either (2.4): typed as DD/MM/YYYY
-  await head.type('#po-delivery-date', '20122026'); await sleep(200);
+  // Client 11 Dec, item 9: a day before the PO date (today) is refused in the box
+  await head.type('#po-delivery-date', typedDateAhead(-1)); await sleep(200);
+  await head.ev(`document.querySelector('#po-delivery-date')?.blur()`); await sleep(200);
+  const pastDelivery = await head.ev(`({ min: document.querySelector('#po-delivery-date')?.dataset.min ?? '', problem: document.getElementById('po-delivery-date-problem')?.textContent ?? '', invalid: !document.querySelector('#po-delivery-date')?.validity.valid })`);
+  check('item 9: an expected delivery date before the PO date is refused', /^Pick a date from \d{2}\/\d{2}\/\d{4}/.test(pastDelivery.problem) && pastDelivery.invalid && /^\d{4}-\d{2}-\d{2}$/.test(pastDelivery.min),
+    JSON.stringify(pastDelivery));
+  await head.type('#po-delivery-date', typedDateAhead(9)); await sleep(200);
   // The test site has no incharge on record, so fill them in as the head would
   for (const value of ['Site Incharge', '9826100099']) {
     await head.ev(`document.querySelector('form :invalid')?.focus()`);
@@ -466,7 +477,7 @@ try {
     await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(200);
     await head.type('input[aria-label="Line 1 rate"]', rate);
     await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
-    await head.type('#po-delivery-date', '22122026'); await sleep(200);
+    await head.type('#po-delivery-date', typedDateAhead(11)); await sleep(200);
   };
   await fillPO('vendor-1', 'TMT Steel 16mm', '2', '50000');
   // Item 6: the item suggestions open as a list under the name box, above the Quantity box rather than over it
@@ -930,7 +941,7 @@ try {
   await head.type('input[aria-label="Line 1 rate"]', '1250.50');
   // Item 6: GST is picked, never pre-set
   await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
-  await head.type('#po-delivery-date', '22122026'); await sleep(200);
+  await head.type('#po-delivery-date', typedDateAhead(11)); await sleep(200);
   for (let i = 0; i < 2; i++) {
     const empty = await head.ev(`(() => { const el = document.querySelector('form :invalid'); if (!el || /^Line /.test(el.getAttribute('aria-label') ?? '')) return null; el.focus(); return el.name || el.id || el.placeholder || el.tagName; })()`);
     if (!empty) break;

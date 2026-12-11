@@ -42,7 +42,7 @@ const line = (name: string, quantity: number, rate: number, unit = 'MT'): POLine
 /** A draft filled in, with GST picked on every line (client 11 Dec, item 6) unless the test says otherwise. */
 const complete = (key: string, vendorId: string, init: Partial<PODraft> = {}): PODraft => {
   const lineItems = init.lineItems ?? [line('TMT 16mm', 2, 50000)];
-  return newDraft(key, { material: 'Steel', vendorId, deliveryDate: '2026-12-20', lineItems, gstPicked: lineItems.map((l) => l.id), ...init });
+  return newDraft(key, { material: 'Steel', vendorId, deliveryDate: dateKeyDaysFromToday(10), lineItems, gstPicked: lineItems.map((l) => l.id), ...init });
 };
 const opts = { vendorExists: (id: string) => id.startsWith('vendor-'), needsMaterial: true };
 
@@ -153,7 +153,7 @@ describe('issuing several POs in one submit', () => {
       grand_total: 118000,
       advance_amount_paid: 0,
       balance_payable: 118000,
-      delivery_date: '2026-12-20',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '',
       status: 'Issued' as const,
       created_by_id: 'user-yogesh',

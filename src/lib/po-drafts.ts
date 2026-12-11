@@ -4,6 +4,7 @@ import { poVehicleNumberProblem } from './diesel-po';
 import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
 import { emptyPOLine, linesGstProblem, poLinesProblem } from './po-lines';
 import { sortNamesAZ } from './sort-az';
+import { deliveryDateProblem } from './step-dates';
 
 /**
  * The Issue PO form as one PO per party (Changes.pdf 2.1). "Single PO" is one draft; "Multiple POs" asks from how
@@ -102,11 +103,20 @@ export function draftAdvanceAsk(draft: PODraft): { percent?: number; amount?: nu
   return draft.advanceWanted ? advanceAsk(draft) : undefined;
 }
 
+export interface DraftCheckOptions {
+  vendorExists: (id: string) => boolean;
+  needsMaterial: boolean;
+  /** The PO's date (today, or the day the Director back-dates it to): the delivery date cannot be before it (item 9). */
+  poDate?: string;
+}
+
 /** What stops one draft being issued, or null when it is complete. */
-export function draftProblem(draft: PODraft, opts: { vendorExists: (id: string) => boolean; needsMaterial: boolean }): string | null {
+export function draftProblem(draft: PODraft, opts: DraftCheckOptions): string | null {
   if (opts.needsMaterial && !draft.material) return 'pick the material.';
   if (!draft.vendorId || !opts.vendorExists(draft.vendorId)) return 'pick the party.';
   if (!draft.deliveryDate) return 'enter the delivery date.';
+  const dateProblem = opts.poDate ? deliveryDateProblem(draft.deliveryDate, opts.poDate) : null;
+  if (dateProblem) return dateProblem.charAt(0).toLowerCase() + dateProblem.slice(1);
   if (draft.lineItems.length === 0) return 'add at least one line.';
   const lines = poLinesProblem(draft.lineItems);
   if (lines) return lines;
@@ -137,10 +147,7 @@ export function draftLabel(index: number, count: number): string {
 }
 
 /** The first draft that cannot be issued, with what it needs, or null when every one can. */
-export function firstDraftProblem(
-  drafts: PODraft[],
-  opts: { vendorExists: (id: string) => boolean; needsMaterial: boolean }
-): { index: number; message: string } | null {
+export function firstDraftProblem(drafts: PODraft[], opts: DraftCheckOptions): { index: number; message: string } | null {
   for (let i = 0; i < drafts.length; i++) {
     const problem = draftProblem(drafts[i], opts);
     if (problem) {

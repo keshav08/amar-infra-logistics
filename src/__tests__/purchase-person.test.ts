@@ -84,7 +84,7 @@ function issue(req: SiteRequirement, vendorIndex = 0) {
       grand_total: 1180,
       advance_amount_paid: 0,
       balance_payable: 1180,
-      delivery_date: '2026-12-20',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '',
       status: 'Issued',
       created_by_id: piyush.id,
