@@ -100,8 +100,14 @@ export function fakeNeon() {
     }
     if (q.includes('collection = ANY(')) {
       const [collections] = values as [string[]];
-      return rows()
-        .filter((r) => collections.includes(r.collection))
+      const matching = rows().filter((r) => collections.includes(r.collection));
+      // The sync route's stock check reads whole records, deleted ones left out
+      if (q.includes('SELECT collection, payload FROM')) {
+        return matching
+          .filter((r) => !q.includes("(payload->>'deleted_at') IS NULL") || r.payload.deleted_at == null)
+          .map((r) => ({ collection: r.collection, payload: r.payload }));
+      }
+      return matching
         .map((r) => ({
           collection: r.collection,
           record_id: r.record_id,

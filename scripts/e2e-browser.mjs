@@ -1220,13 +1220,20 @@ try {
     .map((r) => r.payload).sort((a, b) => (a.po_set_index ?? 0) - (b.po_set_index ?? 0));
   const wrongPO = setOf5()[1];
   await owner.go('/'); await sleep(2500);
-  // Point 9: the Director's Home shows Head Office stock (nothing recorded there in this test database)
-  const hoCard = await owner.ev(`(() => { const c = document.querySelector('[data-testid="head-office-stock"]'); return c && c.textContent; })()`);
-  check('point 9: the Director\'s Home shows Head Office stock, with the opening stock entry', /Head Office stock/.test(hoCard ?? '') && /Opening stock/.test(hoCard ?? ''), (hoCard ?? 'no card').slice(0, 200));
-  // T.D note 2: the stock card exports to PDF and Excel, and the Director imports opening stock from a file
-  const hoTools = await owner.ev(`[...document.querySelectorAll('[data-testid="head-office-stock"] button')].map((b) => b.textContent.trim()).filter(Boolean)`);
-  check('T.D note 2 and decision G: the stock card offers Import and Opening stock to the Director (PDF and Excel once it has items)',
-    hoTools.includes('Import') && hoTools.includes('Opening stock'), JSON.stringify(hoTools));
+  // Point 9 and client 11 Dec, item 2.5: the Director's Home shows a short Head Office stock card (nothing recorded
+  // there in this test database); "View stock" opens the Stock page
+  const hoCard = await owner.ev(`(() => { const c = document.querySelector('[data-testid="head-office-stock"]'); return c && c.innerText.replace(/\\s+/g, ' ').trim(); })()`);
+  await owner.clickSel('[data-testid="view-stock"]'); await sleep(1500);
+  const onStockPage = await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`);
+  check('point 9 and item 2.5: the Director\'s Home shows a short Head Office stock card, and View stock opens the Stock page',
+    hoCard === 'Head Office stock nothing recorded yet View stock' && onStockPage, JSON.stringify({ hoCard, onStockPage }));
+  // T.D note 2 and decision G: opening stock and its import moved under Manage on the Stock page
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  const manageMenu = await owner.ev(`[...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim())`);
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(300);
+  check('T.D note 2 and decision G: the Stock page\'s Manage menu offers the Director Add opening stock and Import opening stock',
+    manageMenu.includes('Add opening stock') && manageMenu.includes('Import opening stock'), JSON.stringify(manageMenu));
+  await owner.go('/'); await sleep(2500);
   const deleteBefore = await owner.ev(`Boolean(document.querySelector('[data-testid^="delete-"]'))`);
   await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
   await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
@@ -1291,6 +1298,155 @@ try {
       rev?.reason === 'Site asked for sand at the shop' && rev?.previous_items?.length === added - 1 &&
       rev?.changes_json?.some((c) => c.field === 'Line added') && /Revisions \(1\)/.test(historyText ?? '') && /Added River Sand: 10/.test(historyText ?? ''),
     JSON.stringify({ editOpened, nextRev, addedStart, editGstRefused, po: revisedPO && { n: revisedPO.po_number, rev: revisedPO.revision_number, items: revisedPO.items?.map((l) => [l.item_name, l.quantity, l.unit, l.rate, l.gst_percent]) }, rev: rev && { reason: rev.reason, prev: rev.previous_items?.length, changes: rev.changes_json }, historyText }));
+
+  // ---- 12. Client 11 Dec, item 2: Head Office stock moves quantities only (2.1); Issue from stock is full screen on a
+  // phone, lists what is in hand A to Z and shows Stock after (2.2); the saved screen offers the PO for the rest (2.3) ----
+  const stockAt = new Date().toISOString();
+  const openingRow = (id, item, unit, qty) => ({
+    id, site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: item, unit, opening_stock: qty,
+    received_qty: 0, issued_qty: 0, closing_stock: qty, minimum_threshold: 0, opening_date: `${todayKey()}T00:00:00.000Z`, opening_entered_by: 'Karan', updated_at: stockAt,
+  });
+  fake.db.put('siteprocure_stock', openingRow('HO-OPEN-E2E-TYRE', 'QA Tyre 1112', 'Nos', 22));
+  fake.db.put('siteprocure_stock', openingRow('HO-OPEN-E2E-TUBE', 'QA Tube 1112', 'Nos', 0.75));
+  fake.db.put('siteprocure_stock', openingRow('HO-OPEN-E2E-BOLT', 'Bolt M16', 'PC', 120));
+  // His case 3: the site asked T.D for 50 tyres and 50 tubes
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-080', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+    items: [
+      { id: 'REQ-2026-080-1', category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: 50, unit: 'Nos' },
+      { id: 'REQ-2026-080-2', category: 'Spare Parts', item_name: 'QA Tube 1112', quantity: 50, unit: 'Nos' },
+    ],
+    input_mode: 'typed', priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: stockAt, updated_at: stockAt,
+  });
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
+  await sleep(600);
+  const issueOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent); b?.click(); return !!b; })()`);
+  await sleep(800);
+  const dialogLook = await owner.ev(`(() => {
+    const d = document.querySelector('[data-testid="stock-issue-dialog"]');
+    if (!d) return null;
+    const text = d.innerText;
+    return {
+      width: Math.round(d.getBoundingClientRect().width), viewport: window.innerWidth,
+      pick: [...d.querySelectorAll('ul[aria-label="Items in hand"] button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
+      lines: [...d.querySelectorAll('[data-testid^="stock-line-"]')].map((l) => l.querySelector('input')?.value),
+      charge: /Charge to site|Rate \\(/.test(text),
+    };
+  })()`);
+  await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '5'); await sleep(300);
+  const tyreAfter = await owner.ev(`document.querySelector('[data-testid="stock-after-qa tyre 1112"]')?.innerText.replace(/\\s+/g, ' ').trim()`);
+  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8821');
+  await owner.shot('26-issue-from-stock-phone');
+  await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(2500);
+  // The challan reaches the database with the next sync: wait up to 10 seconds for it
+  let stockChallan;
+  for (let i = 0; i < 20 && !stockChallan; i++) {
+    stockChallan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload?.stock_issue && r.payload.requirement_id === 'REQ-2026-080')?.payload;
+    if (!stockChallan) await sleep(500);
+  }
+  const restText = await owner.ev(`document.querySelector('[data-testid="stock-issue-rest"]')?.innerText.trim() ?? null`);
+  const savedButtons = await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-saved"] button')].map((b) => b.innerText.trim())`);
+  await owner.shot('27-stock-issue-saved');
+  check('item 2.1 and 2.2: Issue from stock is full screen on a phone, with no charge or rate; it lists what is in hand A to Z, starts each asked line at what is in hand, and shows Stock after',
+    issueOpened && dialogLook && dialogLook.width === dialogLook.viewport && !dialogLook.charge && JSON.stringify(dialogLook.pick) === JSON.stringify(['Bolt M16 120 PC']) &&
+      JSON.stringify(dialogLook.lines) === JSON.stringify(['22', '0.75']) && /17/.test(tyreAfter ?? '') &&
+      stockChallan && stockChallan.charge_to_site === undefined && stockChallan.lines.every((l) => l.rate === undefined) &&
+      JSON.stringify(stockChallan.lines.map((l) => [l.item_name, l.qty_sent_site])) === JSON.stringify([['QA Tyre 1112', 5], ['QA Tube 1112', 0.75]]),
+    JSON.stringify({ issueOpened, dialogLook, tyreAfter, challan: stockChallan && { n: stockChallan.challan_number, charge: stockChallan.charge_to_site, lines: stockChallan.lines.map((l) => [l.item_name, l.qty_sent_site, l.rate]) }, alert: await owner.alert() }));
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-raise-po"]')].find((b) => b.offsetParent)?.click(); true`);
+  await sleep(1800);
+  const restPO = await owner.ev(`(() => { const v = (n, l) => document.querySelector('[aria-label="Line ' + n + ' ' + l + '"]')?.value; return { linked: document.body.innerText.includes('Linked to REQ-2026-080'), lines: [[v(1, 'item name'), v(1, 'quantity')], [v(2, 'item name'), v(2, 'quantity')]] }; })()`);
+  await owner.shot('28-raise-po-for-the-rest');
+  check('item 2.3: after the stock challan, the saved screen says 45 tyres and 49.25 tubes are still to find, and "Raise PO for the rest" opens Issue PO on the requirement with those quantities',
+    restText === '45 Nos QA Tyre 1112 and 49.25 Nos QA Tube 1112 still to find.' && savedButtons.includes('Raise PO for the rest') && savedButtons.includes('Download challan PDF') &&
+      restPO.linked && JSON.stringify(restPO.lines) === JSON.stringify([['QA Tyre 1112', '45'], ['QA Tube 1112', '49.25']]),
+    JSON.stringify({ restText, savedButtons, restPO }));
+
+  // ---- 12c. Item 2.5: the Stock page. On a phone GRN and Stock share one button with a switch (B2); the list, an item's
+  // trail from the balance brought forward, real .xlsx exports (B3), and merging with a confirmation (QA defect 27) ----
+  const downloads = path.join(OUT, 'downloads');
+  fs.mkdirSync(downloads, { recursive: true });
+  try { await owner.s('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }); } catch { /* checked below */ }
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Stock'); await sleep(1200);
+  const stockSwitch = await owner.ev(`[...document.querySelectorAll('[data-section-tab]')].filter((b) => b.offsetParent).map((b) => b.dataset.sectionTab)`);
+  const line = `(e) => e ? e.innerText.replace(/\\s+/g, ' ').trim() : null`;
+  const stockList = await owner.ev(`(() => ({
+    count: document.querySelector('[data-testid="stock-count"]')?.innerText.trim(),
+    rows: [...document.querySelectorAll('[data-testid="stock-list"] tbody tr')].map(${line}).filter((t) => /^(Bolt M16|QA Tube 1112|QA Tyre 1112) /.test(t)),
+  }))()`);
+  await owner.clickSel('[data-testid="stock-xlsx"]'); await sleep(1500);
+  await owner.shot('29-stock-page-phone');
+  const fileText = (name) => { const f = path.join(downloads, name); return fs.existsSync(f) ? fs.readFileSync(f).toString('latin1') : null; };
+  const listXlsx = fileText(`AmarInfra_Head_Office_Stock_${todayKey()}.xlsx`);
+  check('item 2.5 and B2: on a phone GRN and Stock share one button with a switch; the Stock page lists each item A to Z with what is in hand and its last movement',
+    JSON.stringify(stockSwitch) === JSON.stringify(['grn', 'stock']) && /items? in hand/.test(stockList.count ?? '') && stockList.rows.length === 3 &&
+      /^Bolt M16 \d{2} \w{3}, opening stock 120 PC$/.test(stockList.rows[0]) && /^QA Tube 1112 \d{2} \w{3}, issued to \S+ 0 Nos$/.test(stockList.rows[1]) &&
+      /^QA Tyre 1112 \d{2} \w{3}, issued to \S+ 17 Nos$/.test(stockList.rows[2]),
+    JSON.stringify({ stockSwitch, stockList }));
+  check('item 2.5 and B3: the current stock downloads as a real .xlsx workbook (a zip of the Excel parts) with the items in it',
+    Boolean(listXlsx && listXlsx.startsWith('PK\x03\x04') && listXlsx.includes('xl/workbook.xml') && listXlsx.includes('QA Tyre 1112') && listXlsx.includes('Last movement')),
+    listXlsx ? `${listXlsx.length} bytes` : `no file in ${downloads}: ${JSON.stringify(fs.readdirSync(downloads))}`);
+
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-list"] tbody tr button')].find((b) => b.offsetParent && b.textContent.trim() === 'QA Tyre 1112')?.click(); true`);
+  await sleep(800);
+  const dmy = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+  const trailLook = await owner.ev(`(() => {
+    const t = document.querySelector('[data-testid="stock-trail"]');
+    if (!t) return null;
+    const line = ${line};
+    return {
+      from: t.querySelector('[data-testid="stock-trail-from"]')?.value, to: t.querySelector('[data-testid="stock-trail-to"]')?.value,
+      bf: line(t.querySelector('[data-testid="stock-trail-bf"]')),
+      rows: [...t.querySelectorAll('[data-testid="stock-trail-row"]')].map(line),
+      closing: line(t.querySelector('[data-testid="stock-trail-closing"]')),
+    };
+  })()`);
+  await owner.clickSel('[data-testid="stock-trail-xlsx"]'); await sleep(1500);
+  await owner.shot('30-stock-trail-phone');
+  const monthStartKey = `${todayKey().slice(0, 8)}01`;
+  const trailXlsx = fileText(`AmarInfra_Stock_Trail_QA_Tyre_1112_${monthStartKey}_${todayKey()}.xlsx`);
+  check('item 2.5: tapping an item opens its trail for this month, from the balance brought forward: the opening stock, the issue to the site, and 17 in hand at the end; it exports as .xlsx',
+    trailLook && trailLook.from === dmy(monthStartKey) && trailLook.to === dmy(todayKey()) && /Brought forward 0$/.test(trailLook.bf ?? '') && trailLook.rows.length === 2 &&
+      /Opening stock Karan \+22 22$/.test(trailLook.rows[0]) && /Issued to \S+ CHAL\S+ −5 17$/.test(trailLook.rows[1]) && /In hand at the end 17$/.test(trailLook.closing ?? '') &&
+      Boolean(trailXlsx && trailXlsx.startsWith('PK\x03\x04') && trailXlsx.includes('Brought forward')),
+    JSON.stringify({ trailLook, trailXlsx: Boolean(trailXlsx) }));
+
+  // QA defect 27: merging asks which name to keep, shows both quantities and the total, and changes nothing until confirmed
+  await owner.clickSel('[data-testid="stock-trail-back"]'); await sleep(500);
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Merge two items', '[role="menuitem"]'); await sleep(500);
+  await owner.set(`document.querySelector('[data-testid="stock-merge-first"]')`, 'qa tube 1112'); await sleep(300);
+  await owner.set(`document.querySelector('[data-testid="stock-merge-second"]')`, 'qa tyre 1112'); await sleep(300);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-merge"] input[type="radio"]')][1]?.click(); true`); await sleep(300);
+  const mergePreviewText = await owner.ev(`document.querySelector('[data-testid="stock-merge-preview"]')?.innerText.trim() ?? null`);
+  await owner.clickSel('[data-testid="stock-merge-next"]'); await sleep(400);
+  const beforeYes = await owner.ev(`({ confirm: document.querySelector('[data-testid="stock-merge-confirm"]')?.innerText.trim() ?? null, tubeRow: Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]')) })`);
+  await owner.shot('31-stock-merge-confirm');
+  await owner.clickSel('[data-testid="stock-merge-yes"]'); await sleep(1200);
+  const afterYes = await owner.ev(`({ tubeRow: Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]')), tyre: (${line})(document.querySelector('[data-testid="stock-row-qa tyre 1112"]')), status: document.querySelector('[data-testid="stock-page"] [role="status"]')?.innerText.trim() })`);
+  check('QA defect 27: Merge two items shows both quantities and the total under the name kept, asks to confirm, and only then counts QA Tube 1112 as QA Tyre 1112',
+    mergePreviewText === 'QA Tube 1112 (0 Nos) will count as QA Tyre 1112 (17 Nos): 17 Nos in hand together.' && /^Merge QA Tube 1112 into QA Tyre 1112\?/.test(beforeYes.confirm ?? '') && beforeYes.tubeRow &&
+      !afterYes.tubeRow && /17 Nos$/.test(afterYes.tyre ?? '') && /^QA Tube 1112 now counts as QA Tyre 1112: 17 Nos in hand/.test(afterYes.status ?? ''),
+    JSON.stringify({ mergePreviewText, beforeYes, afterYes }));
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Merged names', '[role="menuitem"]'); await sleep(500);
+  await owner.click('Separate', '[data-testid="stock-merged-names"] button'); await sleep(1200);
+  const separated = await owner.ev(`Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]'))`);
+  check('QA defect 27: Merged names separates the two items again', separated, JSON.stringify({ separated, alert: await owner.alert() }));
+
+  // B2: on a tablet or desktop the Stock page is its own tab
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await owner.go('/'); await sleep(2500);
+  const ownTab = await owner.ev(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Primary navigation"] button[aria-label="Head Office stock"]')].find((e) => e.offsetParent); b?.click(); return Boolean(b); })()`);
+  await sleep(1200);
+  const desktopStock = await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`);
+  check('item 2.5 and B2: on a desktop, Head Office stock is its own tab', ownTab && desktopStock, JSON.stringify({ ownTab, desktopStock }));
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
