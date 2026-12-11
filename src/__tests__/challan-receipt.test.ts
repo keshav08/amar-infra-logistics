@@ -27,7 +27,7 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import type { Challan, GRNAttachments, PurchaseOrder } from '@/types';
+import type { Challan, GRNAttachments, PurchaseOrder, ShortReceiptChoice } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
 const PHOTO = 'data:image/jpeg;base64,AAA';
@@ -123,13 +123,20 @@ function dispatch(
   );
 }
 
-const receiveAll = (challan: Challan, overrides: Record<number, number> = {}, attachments = ALL_REQUIRED_PHOTOS) =>
-  dbStore.receiveChallan(challan.id, {
-    lines: challan.lines.map((line, i) => ({ line_id: line.id, qty_received: overrides[i] ?? line.qty_sent_site })),
+/** Receives a challan as sent, or with the quantities given; a short line says the rest will come (item 10b). */
+const receiveAll = (challan: Challan, overrides: Record<number, number> = {}, attachments = ALL_REQUIRED_PHOTOS, short: ShortReceiptChoice = 'more_to_come') => {
+  const lines = challan.lines.map((line, i) => {
+    const qty = overrides[i] ?? line.qty_sent_site;
+    return { line_id: line.id, qty_received: qty, ...(qty < line.qty_sent_site ? { short_choice: short } : {}) };
+  });
+  return dbStore.receiveChallan(challan.id, {
+    lines,
     attachments,
+    ...(lines.some((l) => l.short_choice) ? { remarks: 'Truck came part loaded' } : {}),
     receivedById: 'user-se-1',
     receivedByName: 'Raju Goyal',
   });
+};
 
 describe('dispatching a challan', () => {
   beforeEach(() => {

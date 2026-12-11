@@ -44,7 +44,8 @@ beforeEach(() => {
 const receiveDirect = (poId: string, vehicleNumber?: string) =>
   dbStore.receivePODirect(poId, {
     ...(vehicleNumber === undefined ? {} : { vehicleNumber }),
-    lines: [{ line_id: 'cem', qty_received: 124.78 }],
+    lines: [{ line_id: 'cem', qty_received: 124.78, short_choice: 'more_to_come' }],
+    remarks: 'Two bags torn',
     attachments: REQUIRED_PHOTOS,
     receivedById: ENGINEER.id,
     receivedByName: ENGINEER.name,

@@ -69,9 +69,11 @@ const issue = (req: SiteRequirement, lines: { itemName: string; unit?: string; q
   );
 
 const inHand = (name: string) => dbStore.getHeadOfficeStock().find((i) => i.key === stockItemKey(name))?.inHand ?? 0;
+/** Receives a stock challan; a line short of what was sent says the rest will come (client 11 Dec, item 10b). */
 const receive = (challan: Challan, qty: number[]) =>
   dbStore.receiveChallan(challan.id, {
-    lines: challan.lines.map((l, i) => ({ line_id: l.id, qty_received: qty[i] })),
+    lines: challan.lines.map((l, i) => ({ line_id: l.id, qty_received: qty[i], ...(qty[i] < l.qty_sent_site ? { short_choice: 'more_to_come' as const } : {}) })),
+    ...(challan.lines.some((l, i) => qty[i] < l.qty_sent_site) ? { remarks: 'One tyre stayed on the truck' } : {}),
     attachments: PHOTOS,
     receivedById: 'user-engineer',
     receivedByName: 'Ramesh Mohanty',

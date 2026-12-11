@@ -22,6 +22,8 @@ import {
   GRNDiscrepancy,
   Invoice,
   InvoicingClosure,
+  POShortClosure,
+  ShortReceiptChoice,
   PurchaseReturn,
   PORevision,
   UserItemPermission,
@@ -86,7 +88,8 @@ import {
   type DeliveryMatrixLine,
   type PONetPosition,
 } from './finance';
-import { formatQty, roundMoney, roundQty, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
+import { formatQty, lineValueAt, roundMoney, roundQty, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
+import { shortBy, shortLineText, shortReceiptProblem, type ReceiptLineCheck } from './short-receipt';
 import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { formatDate, formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from './utils';
@@ -2328,6 +2331,82 @@ class DatabaseStore {
    * Goods have arrived at site: the purchase team for the material uploads the vendor's invoice for the PO, and the
    * Director is told the invoice is now awaited.
    */
+  /**
+   * Closes a PO line short at receipt (client 11 Dec, item 10b): the site said the shortfall will not come, so the line
+   * is complete at what arrived and the shortfall, at the line's price with GST, is not owed.
+   */
+  private closePOLineShort(
+    po: PurchaseOrder,
+    short: { lineId?: string; itemName: string; unit: string; qty: number; grnId?: string; challanId?: string; remark: string; byName: string; byId: string; byRole: UserRole }
+  ): void {
+    const line = (short.lineId ? po.items.find((it) => it.id === short.lineId) : undefined) ?? findPOLine(po.items, short.itemName);
+    if (!line || !(short.qty > 0)) return;
+    const closure: POShortClosure = {
+      po_line_id: line.id,
+      item_name: line.item_name,
+      unit: line.unit || short.unit,
+      qty: short.qty,
+      value: lineValueAt(line, short.qty),
+      ...(short.grnId ? { grn_id: short.grnId } : {}),
+      ...(short.challanId ? { challan_id: short.challanId } : {}),
+      remark: short.remark.trim(),
+      closed_by_name: short.byName,
+      closed_at: new Date().toISOString(),
+    };
+    po.short_closures = [...(po.short_closures ?? []), closure];
+    po.updated_at = closure.closed_at;
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'LINE_CLOSED_SHORT',
+      actor_id: short.byId,
+      actor_name: short.byName,
+      actor_role: short.byRole,
+      comment: `${line.item_name}: ${formatQty(short.qty)} ${closure.unit} will not come. The line is complete at what arrived; ${formatINR(closure.value)} is not owed. Remark: ${closure.remark}`,
+    });
+  }
+
+  /** A PO's status from what has been received and closed short on its lines, once a receipt is saved. */
+  private refreshPOReceiptStatus(po: PurchaseOrder | undefined): void {
+    if (!po || (po.status !== 'Issued' && po.status !== 'Partially Received' && po.status !== 'Received')) return;
+    const status = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns));
+    if (status && status !== po.status) {
+      po.status = status;
+      po.updated_at = new Date().toISOString();
+    }
+    this.save(STORAGE_KEYS.POS, this.pos);
+  }
+
+  /**
+   * A receipt short of what was due, however small (client 11 Dec, item 10c): the purchase person of the requirement
+   * (T.D for T.D) and the Director are told the PO, each short line with what was due and what arrived, the site's
+   * choice and its remark. Whoever received it is not told what they just did.
+   */
+  private notifyShortReceipt(
+    subject: { title: string; where: string; data: unknown },
+    lines: ReceiptLineCheck[],
+    remark: string,
+    actor: { id: string; name: string },
+    headName: string | undefined
+  ): void {
+    const short = lines.filter((l) => shortBy(l.due, l.arrived) > 0);
+    if (short.length === 0) return;
+    const note = {
+      type: 'SHORT_RECEIPT' as const,
+      title: subject.title,
+      message: `${subject.where} arrived short. ${short.map(shortLineText).join('; ')}. Remark: "${remark.trim()}" (${actor.name}).`,
+      data: subject.data,
+    };
+    this.notifyPurchaseTeam(note, headName);
+    // T.D with nobody set up passes its notices to the Directors already
+    const toldByTD = headName === TD_PERSON_NAME && !transportAccounts(this.users).some((u) => u.role === 'purchase_head' || u.role === 'purchaser');
+    if (toldByTD) return;
+    const directors = this.users
+      .filter((u) => u.role === 'director' && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && u.id !== actor.id)
+      .map((u) => u.id);
+    if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors });
+  }
+
   private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined): void {
     if (!po) return;
     this.notifyPurchaseTeam(
@@ -2983,7 +3062,8 @@ class DatabaseStore {
   public receiveChallan(
     challanId: string,
     input: {
-      lines: { line_id: string; qty_received: number }[];
+      /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
+      lines: { line_id: string; qty_received: number; short_choice?: ShortReceiptChoice }[];
       attachments: GRNAttachments;
       attachment_timestamps?: AttachmentTimestamps;
       /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
@@ -3018,6 +3098,17 @@ class DatabaseStore {
       if (roundQty(entered) !== entered) throw new Error(`${line.item_name}: the quantity can have up to 3 decimals.`);
       receivedByLine.set(line.id, entered);
     }
+    // A line short of what the challan sent says whether the rest will come, with a remark (item 10b)
+    const choices = new Map<string, ShortReceiptChoice | undefined>(input.lines.map((l) => [l.line_id, l.short_choice]));
+    const checks: ReceiptLineCheck[] = challan.lines.map((line) => ({
+      itemName: line.item_name,
+      unit: line.unit ?? this.pos.find((p) => p.id === challan.po_id)?.items.find((it) => it.id === line.po_line_id)?.unit,
+      due: line.qty_sent_site,
+      arrived: receivedByLine.get(line.id) ?? 0,
+      choice: choices.get(line.id),
+    }));
+    const shortProblem = shortReceiptProblem(checks, input.remarks);
+    if (shortProblem) throw new Error(shortProblem);
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
@@ -3028,6 +3119,10 @@ class DatabaseStore {
     challan.lines.forEach((line) => {
       const qtyReceived = receivedByLine.get(line.id) ?? 0;
       line.qty_received_site = qtyReceived;
+      const shortQty = shortBy(line.qty_sent_site, qtyReceived);
+      const choice = shortQty > 0 ? choices.get(line.id) : undefined;
+      if (choice) line.short_choice = choice;
+      else delete line.short_choice;
       if (qtyReceived <= 0) return;
 
       // The challan line names its PO line; older challans are matched by the item's name
@@ -3062,7 +3157,10 @@ class DatabaseStore {
             discrepancy_notes:
               flag === 'exact'
                 ? `Received in full against challan ${challan.challan_number}.`
-                : `${flag === 'short' ? 'Short' : 'Excess'} against challan ${challan.challan_number}: sent ${line.qty_sent_site}, received ${qtyReceived}.`,
+                : `${flag === 'short' ? 'Short' : 'Excess'} against challan ${challan.challan_number}: sent ${formatQty(line.qty_sent_site)}, received ${formatQty(qtyReceived)}.${
+                    choice ? ` ${choice === 'will_not_come' ? 'The rest will not come.' : 'More will come later.'}` : ''
+                  }`,
+            ...(choice ? { short_choice: choice, short_qty: shortQty } : {}),
             // Only the paperwork of the option chosen is kept
             attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
             attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
@@ -3088,6 +3186,27 @@ class DatabaseStore {
     challan.received_at = now;
     challan.received_by_name = input.receivedByName;
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
+
+    // "Short: will not come" on a PO's challan closes the PO line at what arrived (item 10b). On a stock challan the
+    // shortfall is back in Head Office stock either way, and the requirement line closes at what arrived
+    if (po) {
+      for (const line of challan.lines.filter((l) => l.short_choice === 'will_not_come')) {
+        const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
+        this.closePOLineShort(po, {
+          lineId: poLine?.id,
+          itemName: line.item_name,
+          unit: poLine?.unit ?? line.unit ?? '',
+          qty: shortBy(line.qty_sent_site, line.qty_received_site ?? 0),
+          grnId: grns.find((g) => g.challan_id === challan.id && g.item_name === line.item_name)?.id,
+          challanId: challan.id,
+          remark: input.remarks ?? '',
+          byName: input.receivedByName,
+          byId: input.receivedById,
+          byRole: actorRole,
+        });
+      }
+      this.refreshPOReceiptStatus(po);
+    }
 
     this.logAudit({
       entity_type: 'grn',
@@ -3118,6 +3237,16 @@ class DatabaseStore {
         headName
       );
     }
+    // Every short line, however small, is told to the purchase person and the Director (item 10c)
+    this.notifyShortReceipt(
+      challan.stock_issue
+        ? { title: `Stock challan received short: ${challan.challan_number}`, where: `${challan.challan_number} from Head Office stock at ${challan.site_to_name}`, data: challan }
+        : { title: `Received short: ${challan.po_number}`, where: `Challan ${challan.challan_number} from ${challan.vendor_name} at ${challan.site_to_name}`, data: po ?? challan },
+      checks,
+      input.remarks ?? '',
+      { id: input.receivedById, name: input.receivedByName },
+      headName
+    );
     // Sent from stock (T.D case 1): no invoice follows, so T.D is told here, with anything short back in stock
     if (challan.stock_issue) {
       const qty = (n: number, l: Challan['lines'][number]) => `${formatQty(n)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ').trim();
@@ -3152,7 +3281,8 @@ class DatabaseStore {
       unit: row.unit,
       ordered: row.ordered,
       received: row.received,
-      toReceive: Math.max(0, subtractQty(row.ordered, row.received)),
+      // A shortfall the site said will not come is no longer to receive (item 10b)
+      toReceive: Math.max(0, subtractQty(row.ordered, sumQty([row.received, row.closedShort]))),
     }));
   }
 
@@ -3175,7 +3305,8 @@ class DatabaseStore {
   public receivePODirect(
     poId: string,
     input: {
-      lines: { line_id: string; qty_received: number }[];
+      /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
+      lines: { line_id: string; qty_received: number; short_choice?: ShortReceiptChoice }[];
       attachments: GRNAttachments;
       attachment_timestamps?: AttachmentTimestamps;
       /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
@@ -3209,6 +3340,7 @@ class DatabaseStore {
 
     const lines = this.getDirectReceiptLines(po.id);
     const entered = new Map<string, number>();
+    const choices = new Map<string, ShortReceiptChoice | undefined>(input.lines.map((l) => [l.line_id, l.short_choice]));
     for (const line of input.lines) {
       if (!Number.isFinite(line.qty_received) || line.qty_received < 0) {
         throw new Error('Enter the received quantity (zero or more) for every line.');
@@ -3217,6 +3349,13 @@ class DatabaseStore {
       entered.set(line.line_id, line.qty_received);
     }
     if (![...entered.values()].some((qty) => qty > 0)) throw new Error('Enter the quantity that arrived.');
+    // A line that arrived short of what was still to come says whether the rest will come, with a remark (item 10b).
+    // A line with nothing on this delivery stays open, as before.
+    const checks = lines
+      .filter((line) => (entered.get(line.lineId) ?? 0) > 0)
+      .map((line) => ({ lineId: line.lineId, itemName: line.itemName, unit: line.unit, due: line.toReceive, arrived: entered.get(line.lineId) ?? 0, choice: choices.get(line.lineId) }));
+    const shortProblem = shortReceiptProblem(checks, input.remarks);
+    if (shortProblem) throw new Error(shortProblem);
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
@@ -3228,6 +3367,8 @@ class DatabaseStore {
       if (qtyReceived <= 0) continue;
       const difference = subtractQty(qtyReceived, line.toReceive);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
+      const shortQty = shortBy(line.toReceive, qtyReceived);
+      const choice = shortQty > 0 ? choices.get(line.lineId) : undefined;
       const lotNumber = this.grns.filter((g) => g.po_id === po.id && (g.po_line_id ? g.po_line_id === line.lineId : g.item_name === line.itemName)).length + 1;
       grns.push(
         this.createGRN(
@@ -3251,8 +3392,11 @@ class DatabaseStore {
               flag === 'exact'
                 ? 'Received in full at site (PO without challan).'
                 : flag === 'short'
-                  ? `Part delivery: ${formatQty(subtractQty(line.toReceive, qtyReceived))} ${line.unit} still to come.`
+                  ? choice === 'will_not_come'
+                    ? `Short by ${formatQty(shortQty)} ${line.unit}: will not come. The line is complete at what arrived.`
+                    : `Part delivery: ${formatQty(shortQty)} ${line.unit} still to come.`
                   : `Excess: ${formatQty(difference)} ${line.unit} more than was outstanding.`,
+            ...(choice ? { short_choice: choice, short_qty: shortQty } : {}),
             // Only the paperwork of the option chosen is kept
             attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
             attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
@@ -3271,6 +3415,12 @@ class DatabaseStore {
       );
     }
 
+    // "Short: will not come": each such line closes at what arrived, and the shortfall is not owed (item 10b)
+    for (const grn of grns.filter((g) => g.short_choice === 'will_not_come' && (g.short_qty ?? 0) > 0)) {
+      this.closePOLineShort(po, { lineId: grn.po_line_id, itemName: grn.item_name, unit: grn.unit, qty: grn.short_qty!, grnId: grn.id, remark: input.remarks ?? '', byName: input.receivedByName, byId: input.receivedById, byRole: actorRole });
+    }
+    this.refreshPOReceiptStatus(po);
+
     this.logAudit({
       entity_type: 'grn',
       entity_id: po.id,
@@ -3283,6 +3433,14 @@ class DatabaseStore {
     this.logReceiptProof(po.id, po.po_number, proof, input.receivedById, input.receivedByName, actorRole);
 
     this.notifyInvoiceDue(po, `${grns.map((g) => `${g.qty_received} ${g.unit} ${g.item_name}`).join(', ')} received at ${po.site_name} by ${input.receivedByName}.`, this.purchaseHeadForPO(po));
+    // Every short line, however small, is told to the purchase person and the Director (item 10c)
+    this.notifyShortReceipt(
+      { title: `Received short: ${po.po_number}`, where: `${po.vendor_name}'s delivery at ${po.site_name}`, data: po },
+      checks,
+      input.remarks ?? '',
+      { id: input.receivedById, name: input.receivedByName },
+      this.purchaseHeadForPO(po)
+    );
 
     this.notify();
     return grns;
@@ -4798,6 +4956,7 @@ class DatabaseStore {
         req.updated_at = now;
       }
       // A challan whose receipt goes is waiting to be received again
+      const reopenedChallans = new Set<string>();
       for (const challan of this.challans) {
         const lost = goingGrns.some((g) => g.challan_id === challan.id);
         const left = this.grns.some((g) => g.challan_id === challan.id);
@@ -4808,12 +4967,25 @@ class DatabaseStore {
           challan.lines = challan.lines.map((l) => {
             const line = { ...l };
             delete line.qty_received_site;
+            delete line.short_choice;
             return line;
           });
+          reopenedChallans.add(challan.id);
         }
       }
+      // A shortfall closed by a receipt that goes is open again (client 11 Dec, item 10b)
+      const reopenedShort: string[] = [];
+      for (const po of this.pos.filter((p) => (p.short_closures ?? []).length > 0)) {
+        const kept = po.short_closures!.filter(
+          (c) => !(c.grn_id && ids.grns.has(c.grn_id)) && !(c.challan_id && (ids.challans.has(c.challan_id) || reopenedChallans.has(c.challan_id)))
+        );
+        if (kept.length === po.short_closures!.length) continue;
+        po.short_closures = kept;
+        po.updated_at = now;
+        reopenedShort.push(po.id);
+      }
       // A PO that keeps going takes its status from what is still received against it
-      const touchedPOs = new Set([...goingGrns.map((g) => g.po_id), ...goingChallans.map((c) => c.po_id)]);
+      const touchedPOs = new Set([...goingGrns.map((g) => g.po_id), ...goingChallans.map((c) => c.po_id), ...reopenedShort]);
       for (const po of this.pos.filter((p) => touchedPOs.has(p.id))) {
         if (po.status !== 'Issued' && po.status !== 'Partially Received' && po.status !== 'Received') continue;
         const status = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns)) ?? 'Issued';

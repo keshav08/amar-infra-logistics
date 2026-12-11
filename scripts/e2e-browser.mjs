@@ -1007,7 +1007,18 @@ try {
   await sleep(1200);
   // Item 5: the box starts empty; the engineer types what arrived
   const receivedStart = await site.ev(`document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]')?.value ?? null`);
-  await site.type('input[aria-label="Received quantity for TMT Steel 12mm"]', '111.72');
+  // Items 10b/10c: a line short of the challan asks whether the rest will come, and the remark becomes compulsory
+  await site.type('input[aria-label="Received quantity for TMT Steel 12mm"]', '100'); await sleep(500);
+  const shortAsk = await site.ev(`({ choice: !!document.querySelector('[data-testid="short-choice"]'), status: document.body.innerText.includes('Short by 11.72'), remark: document.body.innerText.includes('Receiving remarks *') })`);
+  await site.ev(`document.querySelector('[data-testid="short-choice"]')?.scrollIntoView({ block: 'center' })`);
+  await site.shot('20c-site-receipt-short-choice');
+  await site.click('Mark as received'); await sleep(600);
+  const shortRefused = await site.alert();
+  await site.type('input[aria-label="Received quantity for TMT Steel 12mm"]', '111.72'); await sleep(500);
+  const shortCleared = await site.ev(`!document.querySelector('[data-testid="short-choice"]') && !document.body.innerText.includes('Receiving remarks *')`);
+  check('items 10b/10c: a short line asks "More will come later" or "Short: will not come", and the remark becomes compulsory',
+    shortAsk.choice && shortAsk.status && shortAsk.remark && /TMT Steel 12mm: 11\.72( \S+)? short\. Choose/.test(shortRefused) && shortCleared,
+    JSON.stringify({ shortAsk, shortRefused, shortCleared }));
   const receivedBox = await site.ev(`(() => { const el = document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]'); return el && { value: el.value, valid: el.validity.valid }; })()`);
   for (let i = 0; i < 3; i++) {
     await site.upload('input[type=file][accept="image/*"]', photo);

@@ -7,6 +7,7 @@ import type {
   PurchaseOrder,
   PurchaseReturn,
   PurchaseReturnLine,
+  ShortReceiptChoice,
   ThreeWayMatchResult,
 } from '@/types';
 import { chargesShareByLine, lineAmount, lineTax, lineValueAt, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
@@ -557,7 +558,7 @@ type SettlingPayment = PaymentAmounts &
  * time it was raised, so screens use this instead.
  */
 export function poBalancePayable(
-  po: Pick<PurchaseOrder, 'id' | 'grand_total' | 'advance_amount_paid'> & Partial<Pick<PurchaseOrder, 'invoicing_closures'>>,
+  po: Pick<PurchaseOrder, 'id' | 'grand_total' | 'advance_amount_paid'> & Partial<Pick<PurchaseOrder, 'invoicing_closures' | 'short_closures'>>,
   payments: SettlingPayment[]
 ): number {
   const ofPO = payments.filter((p) => p.po_id === po.id);
@@ -567,7 +568,15 @@ export function poBalancePayable(
     ofPO.filter((p) => (p.bill_amount ?? 0) > 0 && p.three_way_match).map((p) => subtractMoney(p.bill_amount ?? 0, deliveredValueOfRow(p)))
   );
   const closed = sumMoney((po.invoicing_closures ?? []).map((c) => c.rows_value));
-  return Math.max(0, subtractMoney(sumMoney([po.grand_total, invoiceDifference]), sumMoney([po.advance_amount_paid, settled, closed])));
+  return Math.max(
+    0,
+    subtractMoney(sumMoney([po.grand_total, invoiceDifference]), sumMoney([po.advance_amount_paid, settled, closed, shortClosedValue(po)]))
+  );
+}
+
+/** What the shortfalls closed at receipt are worth: goods that will not come are not owed (client 11 Dec, item 10b). */
+export function shortClosedValue(po: Partial<Pick<PurchaseOrder, 'short_closures'>>): number {
+  return sumMoney((po.short_closures ?? []).map((c) => c.value));
 }
 
 /**
@@ -990,6 +999,8 @@ export interface DeliveryMatrixLine {
   inTransit: number;
   /** Ordered quantity not yet dispatched on any challan. */
   outstandingToSend: number;
+  /** Short at receipt and closed: the site said it will not come (client 11 Dec, item 10b). */
+  closedShort: number;
 }
 
 /**
@@ -997,11 +1008,11 @@ export interface DeliveryMatrixLine {
  * challans, so every figure is a running total across all of them.
  */
 export function poDeliveryMatrix(
-  po: Pick<PurchaseOrder, 'id' | 'items'>,
+  po: Pick<PurchaseOrder, 'id' | 'items'> & Partial<Pick<PurchaseOrder, 'short_closures'>>,
   challans: {
     po_id: string;
     status?: string;
-    lines: { po_line_id?: string; item_name: string; qty_sent_site: number }[];
+    lines: { po_line_id?: string; item_name: string; qty_sent_site: number; qty_received_site?: number; short_choice?: ShortReceiptChoice }[];
   }[],
   grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'kept_from_challan_id'>>)[]
 ): DeliveryMatrixLine[] {
@@ -1014,6 +1025,7 @@ export function poDeliveryMatrix(
     received: 0,
     inTransit: 0,
     outstandingToSend: 0,
+    closedShort: 0,
   }));
   const rowFor = (lineId: string | undefined, itemName: string) => {
     const byId = rows.find((row) => row.lineId === lineId);
@@ -1029,7 +1041,10 @@ export function poDeliveryMatrix(
       challan.lines.forEach((line) => {
         const row = rowFor(line.po_line_id, line.item_name);
         if (!row) return;
-        row.sent = sumQty([row.sent, line.qty_sent_site]);
+        // Received short, with the site's word on the rest (item 10b): only what arrived counts as sent. The rest is
+        // to send again, or closed below; a receipt from before the choice keeps counting all of it as sent
+        const arrivedShort = challan.status !== 'Dispatched' && line.short_choice !== undefined && line.qty_received_site !== undefined;
+        row.sent = sumQty([row.sent, arrivedShort ? Math.min(line.qty_sent_site, line.qty_received_site!) : line.qty_sent_site]);
         if (challan.status === 'Dispatched') row.inTransit = sumQty([row.inTransit, line.qty_sent_site]);
       })
     );
@@ -1044,13 +1059,19 @@ export function poDeliveryMatrix(
       if (grn.kept_from_challan_id) row.sent = sumQty([row.sent, grn.qty_received]);
     });
 
-  return rows.map((row) => ({ ...row, outstandingToSend: Math.max(0, subtractQty(row.ordered, row.sent)) }));
+  // What the site said will not come is closed on its line
+  for (const closure of po.short_closures ?? []) {
+    const row = rowFor(closure.po_line_id, closure.item_name);
+    if (row) row.closedShort = sumQty([row.closedShort, closure.qty]);
+  }
+
+  return rows.map((row) => ({ ...row, outstandingToSend: Math.max(0, subtractQty(row.ordered, sumQty([row.sent, row.closedShort]))) }));
 }
 
-/** PO status implied by what has been received: every line in full, some of it, or nothing yet. */
+/** PO status implied by what has been received: every line in full (or closed short), some of it, or nothing yet. */
 export function poReceiptStatus(matrix: DeliveryMatrixLine[]): 'Received' | 'Partially Received' | undefined {
   if (matrix.length === 0) return undefined;
-  if (matrix.every((line) => line.received >= line.ordered)) return 'Received';
+  if (matrix.every((line) => sumQty([line.received, line.closedShort ?? 0]) >= line.ordered)) return 'Received';
   if (matrix.some((line) => line.received > 0)) return 'Partially Received';
   return undefined;
 }
@@ -1107,7 +1128,7 @@ export function defaultChallanLines(
  * covering them, and leaves out the rest of a part bill closed by hand.
  */
 export function poSettlementSummary(
-  po: Pick<PurchaseOrder, 'id' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'invoicing_closures'>>,
+  po: Pick<PurchaseOrder, 'id' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'invoicing_closures' | 'short_closures'>>,
   invoices: ({ po_id: string; invoice_number: string; amount: number } & Partial<Pick<Invoice, 'po_amount' | 'difference' | 'difference_reason'>>)[],
   payments: Parameters<typeof invoiceSettlement>[1]
 ): { poValue: number; invoiced: number; settled: number; invoiceBalance: number; yetToInvoice: number } {
@@ -1119,7 +1140,7 @@ export function poSettlementSummary(
     invoiced,
     settled: sumMoney(settlements.map((s) => s.settled)),
     invoiceBalance: sumMoney(settlements.map((s) => s.balance)),
-    yetToInvoice: Math.max(0, subtractMoney(po.grand_total, sumMoney([...poInvoices.map(invoiceCovers), closedForInvoicing(po)]))),
+    yetToInvoice: Math.max(0, subtractMoney(po.grand_total, sumMoney([...poInvoices.map(invoiceCovers), closedForInvoicing(po), shortClosedValue(po)]))),
   };
 }
 

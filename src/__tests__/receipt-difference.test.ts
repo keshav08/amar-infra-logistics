@@ -26,7 +26,9 @@ describe('what arrived against what was due', () => {
     const receive = readFileSync('src/components/grn/ChallanReceiveView.tsx', 'utf8');
     expect(receive).not.toMatch(/line\.toReceive - entered|entered - line\.qty_sent_site/);
     expect(receive).toContain('{formatQty(short)} still to come later');
-    expect(receive).toContain('`Short by ${formatQty(short)}`');
+    // The short text, with the site's choice once made (client 11 Dec, item 10b), is worked out in one place
+    expect(receive).toContain('shortStatusText(short, choice)');
+    expect(readFileSync('src/lib/short-receipt.ts', 'utf8')).toContain('`Short by ${formatQty(short)}`');
     expect(readFileSync('src/components/po/POList.tsx', 'utf8')).not.toMatch(/sentSoFar \+=|orderedQty - sentSoFar/);
     expect(readFileSync('src/components/challan/POOutstandingView.tsx', 'utf8')).not.toMatch(/rec - sent|sum \+ l\.qty_received_shop/);
   });

@@ -448,10 +448,12 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
 });
 
 /** Receives material for a PO that has no challan, as the Site Engineer of its site. */
+/** A delivery of `qty`; when that is short of what is due, the rest will come (item 10b), with the remark. */
 const receiveDirect = (po: PurchaseOrder, qty: number, by: UserProfile = cast.engA) =>
   dbStore.receivePODirect(po.id, {
     vehicleNumber: 'CG07LY4441',
-    lines: [{ line_id: 'steel', qty_received: qty }],
+    lines: [{ line_id: 'steel', qty_received: qty, short_choice: 'more_to_come' }],
+    remarks: 'Rest on the next truck',
     attachments: REQUIRED_PHOTOS,
     receivedById: by.id,
     receivedByName: by.name,

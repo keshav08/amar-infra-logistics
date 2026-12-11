@@ -72,6 +72,8 @@ export interface ServingLine {
   asked: number;
   fromStock: number;
   ordered: number;
+  /** Sent from stock, arrived short, and the site said the rest will not come (client 11 Dec, item 10b). */
+  closedShort: number;
   left: number;
 }
 
@@ -111,6 +113,14 @@ export function requirementServing(
         sending.flatMap((c) => c.lines.filter((cl) => sameItem(cl.item_name, l.item_name, aliases)).map((cl) => acceptedQty(c, cl)))
       );
       const ordered = sumQty(pos.flatMap((po) => po.items.filter((pl) => sameItem(pl.item_name, l.item_name, aliases)).map((pl) => pl.quantity)));
+      // What arrived short and will not come: the line closes at what arrived (the rest is back in stock)
+      const closedShort = sumQty(
+        sending.flatMap((c) =>
+          c.lines
+            .filter((cl) => cl.short_choice === 'will_not_come' && sameItem(cl.item_name, l.item_name, aliases))
+            .map((cl) => Math.max(0, subtractQty(cl.qty_sent_site, acceptedQty(c, cl))))
+        )
+      );
       return {
         key: stockItemKey(l.item_name),
         item: l.item_name,
@@ -118,7 +128,8 @@ export function requirementServing(
         asked: l.quantity,
         fromStock,
         ordered,
-        left: Math.max(0, subtractQty(l.quantity, sumQty([fromStock, ordered]))),
+        closedShort,
+        left: Math.max(0, subtractQty(l.quantity, sumQty([fromStock, ordered, closedShort]))),
       };
     });
   const completeBy: Serving['completeBy'] = req.served_complete_at

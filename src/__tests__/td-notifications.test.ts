@@ -92,9 +92,11 @@ function order(req: SiteRequirement, lines: { id: string; item: string; qty: num
   );
 }
 
+/** Receives a stock challan; a line short of what was sent says the rest will come (client 11 Dec, item 10b). */
 const receive = (challan: Challan, qty: number[]) =>
   dbStore.receiveChallan(challan.id, {
-    lines: challan.lines.map((l, i) => ({ line_id: l.id, qty_received: qty[i] })),
+    lines: challan.lines.map((l, i) => ({ line_id: l.id, qty_received: qty[i], ...(qty[i] < l.qty_sent_site ? { short_choice: 'more_to_come' as const } : {}) })),
+    ...(challan.lines.some((l, i) => qty[i] < l.qty_sent_site) ? { remarks: 'One tyre stayed on the truck' } : {}),
     attachments: PHOTOS,
     receivedById: 'user-engineer',
     receivedByName: 'Ramesh Mohanty',
@@ -150,7 +152,14 @@ describe('T.D notices reach T.D, not the other purchase people (client note, che
     const ch = issue(req.id, 4, sandeep);
     expect(told()).toEqual([expect.objectContaining({ title: `Challan dispatched: ${ch.challan_number}`, to: ['Ramesh Mohanty'] })]);
     receive(ch, [3]);
+    // Arrived short (client 11 Dec, item 10c): T.D, the requirement's purchase person, and the Director are told
+    const short = {
+      title: `Stock challan received short: ${ch.challan_number}`,
+      message: `${ch.challan_number} from Head Office stock at OD-01 Narbhangpur Odisha arrived short. Tyre 10.00-20: due 4 Nos, arrived 3, short 1 (More will come later). Remark: "One tyre stayed on the truck" (Ramesh Mohanty).`,
+    };
     expect(told()).toEqual([
+      { ...short, to: ['Sandeep'] },
+      { ...short, to: ['Karan'] },
       {
         title: `Stock challan received: ${ch.challan_number}`,
         message: 'OD-01 Narbhangpur Odisha received 3 Nos Tyre 10.00-20 (Ramesh Mohanty). 1 Nos Tyre 10.00-20 went back into Head Office stock.',

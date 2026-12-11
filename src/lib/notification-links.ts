@@ -31,6 +31,9 @@ export function notificationTab(
       return role === 'site_engineer' || (role === 'director' && notification.title.startsWith('Challan dispatched'))
         ? 'grn'
         : 'challan';
+    case 'SHORT_RECEIPT':
+      // A PO that arrived short opens on the POs tab; a stock challan has no PO, so its requirement opens
+      return notification.title.startsWith('Stock challan') ? 'requirements' : 'pos';
     case 'INVOICE_LOGGED':
     case 'PAYMENT_READY':
     case 'PAYMENT_DUE':

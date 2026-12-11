@@ -238,6 +238,31 @@ export interface PurchaseOrder {
   approved_grand_total?: number;
   /** The rest of part bills that someone closed for invoicing, with the reason (Changes.pdf 5.4). */
   invoicing_closures?: InvoicingClosure[];
+  /** Shortfalls the site said will not come (client 11 Dec, item 10b): each line is complete at what arrived. */
+  short_closures?: POShortClosure[];
+}
+
+/**
+ * What the site said of a shortfall at receipt (client 11 Dec, item 10b): the rest will still come and stays open,
+ * or it will not come and the line closes at what arrived.
+ */
+export type ShortReceiptChoice = 'more_to_come' | 'will_not_come';
+
+/** A PO line closed short at receipt: that quantity will not come, and is not owed. */
+export interface POShortClosure {
+  po_line_id: string;
+  item_name: string;
+  unit: string;
+  /** The quantity that will not come. */
+  qty: number;
+  /** What it is worth at the PO line's rate with GST: taken off what is owed and what is still to invoice. */
+  value: number;
+  /** The receipt that closed it: its GRN, or the challan whose line arrived short (an empty line makes no GRN). */
+  grn_id?: string;
+  challan_id?: string;
+  remark: string;
+  closed_by_name: string;
+  closed_at: string;
 }
 
 /** A part-billed PO closed for invoicing: the vendor will not bill the rest. */
@@ -328,6 +353,9 @@ export interface GoodsReceiptNote {
   balance_remaining: number;
   discrepancy_flag: GRNDiscrepancy;
   discrepancy_notes?: string;
+  /** On a short receipt: what the site said of the shortfall (client 11 Dec, item 10b), and how much was short. */
+  short_choice?: ShortReceiptChoice;
+  short_qty?: number;
   kata_weight_gross?: number;
   kata_weight_tare?: number;
   kata_weight_net?: number;
@@ -647,6 +675,11 @@ export interface ChallanLine {
   qty_sent_site: number;
   /** Quantity the Site Engineer confirmed on receipt; unset until the challan is received. */
   qty_received_site?: number;
+  /**
+   * Received short: whether the rest will still come (it is to send again) or will not (the line closes at what
+   * arrived; on a stock challan it is back in stock either way). Client 11 Dec, item 10b.
+   */
+  short_choice?: ShortReceiptChoice;
   outstanding_qty: number;
   stock_qty: number;
   /** On a challan issued from Head Office stock (case 1): the item's unit, and its rate when charged to the site. */
@@ -877,6 +910,8 @@ export type NotificationType =
   /** A PO that takes a challan was issued: the purchase team enters the challan when the vendor dispatches. */
   | 'CHALLAN_DUE'
   | 'GRN_CREATED'
+  /** Goods arrived at site short of what was due: the purchase person and the Director are told (client 11 Dec, 10c). */
+  | 'SHORT_RECEIPT'
   /** Goods were received at site: the purchase team uploads the vendor's invoice for that PO. */
   | 'INVOICE_DUE'
   /** The vendor's invoice was logged: the Director approves the payment it belongs to, if not approved yet. */

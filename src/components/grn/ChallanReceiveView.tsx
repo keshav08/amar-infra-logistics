@@ -15,11 +15,12 @@ import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { useLightbox } from '@/context/LightboxContext';
-import type { Challan, PurchaseOrder, ReceiptProof, UserProfile } from '@/types';
+import type { Challan, PurchaseOrder, ReceiptProof, ShortReceiptChoice, UserProfile } from '@/types';
 import { receivesAtSite } from '@/lib/transport-dept';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, Maximize2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
 import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
+import { SHORT_CHOICE_HINT, SHORT_CHOICE_LABEL, STOCK_SHORT_CHOICE_HINT, shortBy, shortReceiptProblem, shortStatusText } from '@/lib/short-receipt';
 
 /** Only the Site Engineer (and the Director) receive goods at site. */
 /** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
@@ -320,6 +321,67 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
   );
 }
 
+/**
+ * A line that arrived short asks whether the rest is still coming or will not come (client 11 Dec, item 10b). The
+ * choice decides whether the line stays open, so it is never assumed.
+ */
+function ShortChoice({
+  name,
+  itemName,
+  value,
+  onChange,
+  fromStock,
+}: {
+  name: string;
+  itemName: string;
+  value: ShortReceiptChoice | undefined;
+  onChange: (choice: ShortReceiptChoice) => void;
+  fromStock?: boolean;
+}) {
+  const hints = fromStock ? STOCK_SHORT_CHOICE_HINT : SHORT_CHOICE_HINT;
+  return (
+    <fieldset data-testid="short-choice" className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 pb-2 pt-1 space-y-1">
+      <legend className="px-1 text-xs font-bold text-amber-700 dark:text-amber-300">Will the rest of {itemName} come?</legend>
+      {(['more_to_come', 'will_not_come'] as const).map((choice) => (
+        <label key={choice} className="flex items-start gap-2 py-1 text-xs cursor-pointer">
+          <input
+            type="radio"
+            name={name}
+            value={choice}
+            checked={value === choice}
+            onChange={() => onChange(choice)}
+            className="mt-0.5 w-4 h-4 shrink-0 accent-teal-600"
+          />
+          <span>
+            <span className="block font-bold text-slate-900 dark:text-slate-100">{SHORT_CHOICE_LABEL[choice]}</span>
+            <span className="block text-slate-500 dark:text-slate-400">{hints[choice]}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** The receiving remark: optional on a full receipt, compulsory once a line arrived short (client 11 Dec, item 10b). */
+function ReceivingRemarks({ id, value, onChange, required }: { id: string; value: string; onChange: (value: string) => void; required: boolean }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+        {required ? 'Receiving remarks *' : 'Receiving remarks'}
+      </label>
+      <input
+        id={id}
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-required={required}
+        placeholder={required ? 'What arrived short, and why' : 'Condition of material, gate notes'}
+        className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+      />
+    </div>
+  );
+}
+
 function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
@@ -327,12 +389,23 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const matrix = dbStore.getPODeliveryMatrix(challan.po_id);
   // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived, 0 if none of a line came
   const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(challan.lines.map((line) => [line.id, ''])));
+  const [choiceByLine, setChoiceByLine] = useState<Record<string, ShortReceiptChoice>>({});
   const docs = useReceiptDocuments(challan.site_to_name);
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
+  const unitOf = (line: Challan['lines'][number]) =>
+    line.unit ?? matrix.find((row) => row.lineId === line.po_line_id || row.itemName === line.item_name)?.unit;
+  // A line short of what the challan sent, and the choice made for it
+  const shortChecks = challan.lines.map((line) => {
+    const typed = parseNumberInput(qtyByLine[line.id]);
+    const arrived = typed ?? 0;
+    const short = typed === undefined || !Number.isFinite(arrived) || arrived < 0 ? 0 : shortBy(line.qty_sent_site, arrived);
+    return { lineId: line.id, itemName: line.item_name, unit: unitOf(line), due: line.qty_sent_site, arrived, short, choice: short > 0 ? choiceByLine[line.id] : undefined };
+  });
+  const anyShort = shortChecks.some((check) => check.short > 0);
   const [rejectReason, setRejectReason] = useState('');
   // The Director entering an old purchase dates the receipt (QA 1112, K1)
   const receivedDate = useStepDate();
@@ -342,6 +415,11 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
     const untyped = challan.lines.find((line) => parseNumberInput(qtyByLine[line.id]) === undefined);
     if (untyped) {
       setErrorMsg(`${untyped.item_name}: enter what arrived (0 if none of it came).`);
+      return;
+    }
+    const shortProblem = shortReceiptProblem(shortChecks, remarks);
+    if (shortProblem) {
+      setErrorMsg(shortProblem);
       return;
     }
     const proofProblem = docs.problem();
@@ -355,7 +433,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
     try {
       const proofFields = await docs.proofInput();
       dbStore.receiveChallan(challan.id, {
-        lines: challan.lines.map((line) => ({ line_id: line.id, qty_received: (parseNumberInput(qtyByLine[line.id]) ?? 0) })),
+        lines: shortChecks.map((check) => ({ line_id: check.lineId, qty_received: check.arrived, ...(check.choice ? { short_choice: check.choice } : {}) })),
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
@@ -428,6 +506,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
           // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
           const { short, excess } = typed === undefined ? { short: 0, excess: 0 } : receiptDifference(line.qty_sent_site, entered);
           const isInvalid = !Number.isFinite(entered) || entered < 0;
+          const choice = choiceByLine[line.id];
           return (
             <li
               key={line.id}
@@ -466,11 +545,20 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                   />
                   {!isInvalid && (short > 0 || excess > 0) && (
                     <span className={`block text-xs font-bold mt-0.5 ${short > 0 ? 'text-amber-600' : 'text-rose-600'}`}>
-                      {short > 0 ? `Short by ${formatQty(short)}` : `Excess by ${formatQty(excess)}`}
+                      {short > 0 ? shortStatusText(short, choice) : `Excess by ${formatQty(excess)}`}
                     </span>
                   )}
                 </div>
               </div>
+              {!isInvalid && short > 0 && (
+                <ShortChoice
+                  name={`short-${line.id}`}
+                  itemName={line.item_name}
+                  value={choice}
+                  onChange={(next) => setChoiceByLine((prev) => ({ ...prev, [line.id]: next }))}
+                  fromStock={challan.stock_issue}
+                />
+              )}
             </li>
           );
         })}
@@ -488,16 +576,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
       )}
       <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`challan-${challan.id}`} />
 
-      <div>
-        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Receiving remarks (optional)</label>
-        <input
-          type="text"
-          value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
-          placeholder="Condition of material, shortage reason, gate notes"
-          className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-        />
-      </div>
+      <ReceivingRemarks id={`challan-remarks-${challan.id}`} value={remarks} onChange={setRemarks} required={anyShort} />
 
       {isRejecting && (
         <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/5 space-y-2">
@@ -563,15 +642,28 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
   // The Director entering an old purchase dates the receipt (QA 1112, K1)
   const receivedDate = useStepDate();
   const docs = useReceiptDocuments(po.site_name);
+  const [choiceByLine, setChoiceByLine] = useState<Record<string, ShortReceiptChoice>>({});
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // A line with something on this delivery, short of what is still to come; a line left at 0 stays open as before
+  const shortChecks = lines.map((line) => {
+    const arrived = parseNumberInput(qtyByLine[line.lineId]) ?? 0;
+    const short = Number.isFinite(arrived) && arrived > 0 ? shortBy(line.toReceive, arrived) : 0;
+    return { lineId: line.lineId, itemName: line.itemName, unit: line.unit, due: line.toReceive, arrived, short, choice: short > 0 ? choiceByLine[line.lineId] : undefined };
+  });
+  const anyShort = shortChecks.some((check) => check.short > 0);
 
   const handleReceive = async () => {
     setErrorMsg('');
     if (!lines.some((line) => (parseNumberInput(qtyByLine[line.lineId]) ?? 0) > 0)) {
       setErrorMsg('Enter the quantity that arrived.');
+      return;
+    }
+    const shortProblem = shortReceiptProblem(shortChecks, remarks);
+    if (shortProblem) {
+      setErrorMsg(shortProblem);
       return;
     }
     const vehicleProblem = vehicleNumberProblem(vehicle);
@@ -589,7 +681,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     try {
       const proofFields = await docs.proofInput();
       dbStore.receivePODirect(po.id, {
-        lines: lines.map((line) => ({ line_id: line.lineId, qty_received: (parseNumberInput(qtyByLine[line.lineId]) ?? 0) })),
+        lines: shortChecks.map((check) => ({ line_id: check.lineId, qty_received: check.arrived, ...(check.choice ? { short_choice: check.choice } : {}) })),
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
@@ -642,6 +734,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
           const isInvalid = !Number.isFinite(entered) || entered < 0;
           // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
           const { short, excess } = typed === undefined ? { short: 0, excess: 0 } : receiptDifference(line.toReceive, entered);
+          const choice = choiceByLine[line.lineId];
           return (
             <li key={line.lineId} className="rounded-xl border border-line bg-slate-50/70 dark:bg-elevated/40 p-3 space-y-2.5">
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.itemName}</p>
@@ -676,13 +769,23 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
                     }`}
                   />
                   {!isInvalid && short > 0 && (
-                    <span className="block text-xs font-bold mt-0.5 text-amber-600">{formatQty(short)} still to come later</span>
+                    <span className="block text-xs font-bold mt-0.5 text-amber-600">
+                      {entered > 0 ? shortStatusText(short, choice) : `${formatQty(short)} still to come later`}
+                    </span>
                   )}
                   {!isInvalid && excess > 0 && (
                     <span className="block text-xs font-bold mt-0.5 text-rose-600">Excess by {formatQty(excess)}</span>
                   )}
                 </div>
               </div>
+              {!isInvalid && entered > 0 && short > 0 && (
+                <ShortChoice
+                  name={`direct-short-${line.lineId}`}
+                  itemName={line.itemName}
+                  value={choice}
+                  onChange={(next) => setChoiceByLine((prev) => ({ ...prev, [line.lineId]: next }))}
+                />
+              )}
             </li>
           );
         })}
@@ -714,19 +817,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
       )}
       <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`direct-${po.id}`} />
 
-      <div>
-        <label htmlFor={`direct-remarks-${po.id}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-          Receiving remarks (optional)
-        </label>
-        <input
-          id={`direct-remarks-${po.id}`}
-          type="text"
-          value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
-          placeholder="Condition of material, shortage reason, gate notes"
-          className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-        />
-      </div>
+      <ReceivingRemarks id={`direct-remarks-${po.id}`} value={remarks} onChange={setRemarks} required={anyShort} />
 
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
