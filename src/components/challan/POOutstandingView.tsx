@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { poDateOf } from '@/lib/step-dates';
 
 interface OutstandingRow {
   poId: string;
@@ -67,7 +68,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
 
   allPOs.forEach((po) => {
     if (po.status === 'Cancelled' || po.status === 'Pending Approval' || po.challan_required === false) return;
-    if (!isDateInRange(po.created_at)) return;
+    if (!isDateInRange(poDateOf(po))) return;
 
     const poChallans = allChallans.filter((c) => c.po_id === po.id && c.status !== 'Rejected');
     const matrix = dbStore.getPODeliveryMatrix(po.id);
@@ -97,7 +98,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           cumulativeSentQty: sent,
           outstandingQty: outstanding,
           stockQty: stock,
-          poDate: po.created_at,
+          poDate: poDateOf(po),
         });
       }
     });

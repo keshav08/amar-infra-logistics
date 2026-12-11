@@ -7,7 +7,10 @@ import { dbStore } from '@/lib/db-store';
 import { isGRNVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatDate, formatDateTime, playChime } from '@/lib/utils';
+import { formatDate, formatDateTime, playChime, toLocalDateKey } from '@/lib/utils';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
+import { receivedDateOf } from '@/lib/step-dates';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import {
@@ -27,6 +30,11 @@ import { NoPhotoTag } from './ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
+/** A receipt the Director dated before the day it was recorded (QA 1112, K1). */
+const backDated = (grn: GoodsReceiptNote) => Boolean(grn.received_date) && grn.received_date !== toLocalDateKey(grn.created_at);
+/** When the goods came: the day as dated, or for a receipt made that day the time it was recorded. */
+const receivedOnText = (grn: GoodsReceiptNote) => (backDated(grn) ? formatDate(grn.received_date) : formatDateTime(grn.created_at));
+
 interface GRNListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
   selectedSiteId?: string;
@@ -36,6 +44,7 @@ interface GRNListProps {
 
 export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListProps) {
   const { currentUser } = useAuth();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
   const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
@@ -64,7 +73,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   // How the receipts can be sorted: newest first unless a header or the phone menu says otherwise
   const poOfGRN = (grn: GoodsReceiptNote) => allPOs.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
   const grnSortColumns: SortColumn<GoodsReceiptNote>[] = [
-    dateColumn('date', 'Date & GRN / Lot', (grn) => grn.created_at),
+    dateColumn('date', 'Date & GRN / Lot', (grn) => `${receivedDateOf(grn)} ${grn.created_at}`),
     textColumn('requirement', 'Requirement', (grn) => grn.requirement_id || poOfGRN(grn)?.requirement_id),
     textColumn('po', 'PO Approved', (grn) => grn.po_number),
     textColumn('challan', 'Challan Created', (grn) => {
@@ -77,7 +86,9 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   ];
   const sort = useListSort(grnSortColumns, 'date');
 
-  const filteredGRNs = sort.apply(allGRNs).filter((g) => {
+  // The header's period, by the day the goods were received as entered (QA 1112, K2)
+  const grnsInPeriod = allGRNs.filter((g) => isDateInRange(receivedDateOf(g)));
+  const filteredGRNs = sort.apply(grnsInPeriod).filter((g) => {
     return (
       searchQuery === '' ||
       g.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -195,7 +206,11 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
       {filteredGRNs.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
       {filteredGRNs.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
-          <p className="text-sm font-medium">No Goods Receipt Notes found.</p>
+          {allGRNs.length > grnsInPeriod.length && grnsInPeriod.length === 0 ? (
+            <PeriodEmptyState message={`No goods received in ${presetLabel}. ${allGRNs.length} received in other periods.`} showAllTime />
+          ) : (
+            <p className="text-sm font-medium">No Goods Receipt Notes found.</p>
+          )}
         </div>
       ) : (
         <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
@@ -255,7 +270,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                               <span className="hidden max-md:inline" aria-hidden="true"> • </span>
                               <span className="text-xs text-purple-600 dark:text-purple-400 font-bold">Lot #{grn.lot_number}</span>
                               <span className="md:hidden"> • <span className="font-mono">{grn.po_number}</span></span>
-                              <span className="text-xs text-slate-400 block max-md:hidden">{formatDateTime(grn.created_at)}</span>
+                              <span className="text-xs text-slate-400 block max-md:hidden">{receivedOnText(grn)}</span>
                             </div>
                           </div>
                         </td>
@@ -302,7 +317,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                             {linkedPO?.vehicle_number && (
                               <span title="Vehicle the diesel is for"> • <span className="font-mono">{linkedPO.vehicle_number}</span></span>
                             )}
-                            <span className="md:hidden"> • {formatDate(grn.created_at)}</span>
+                            <span className="md:hidden"> • {formatDate(receivedDateOf(grn))}</span>
                           </span>
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:qty] text-right whitespace-nowrap">
@@ -371,7 +386,10 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                                   {grn.vehicle_number ? ` • ${grn.vehicle_number}` : ''}
                                 </dd>
                                 <dt className="text-slate-400">Received on</dt>
-                                <dd>{formatDateTime(grn.created_at)}</dd>
+                                <dd>
+                                  {receivedOnText(grn)}
+                                  {backDated(grn) && <span className="block text-slate-400">Recorded {formatDateTime(grn.created_at)}</span>}
+                                </dd>
                               </dl>
                               {/* Quantities */}
                               <div>

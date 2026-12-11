@@ -42,6 +42,10 @@ import {
 import { authorizeWrite, indiaDateKey, stepDateWrite } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
 import { todayDateKey } from '@/lib/utils';
+import { ageingDays } from '@/lib/finance';
+import { posAwaitingInvoice } from '@/lib/invoice-queue';
+import { pendingWork } from '@/lib/pending-work';
+import { receivedAtOf } from '@/lib/step-dates';
 import type { PurchaseOrder, SiteRequirement } from '@/types';
 import { DIRECTOR, REQUIRED_PHOTOS } from './helpers/lifecycle-fixtures';
 
@@ -253,5 +257,37 @@ describe('the server checks a step date when it changes (QA 1112, K1)', () => {
     const tomorrow = addDaysToDateKey(indiaDateKey(), 1);
     expect(authorizeWrite(director, { collection: 'siteprocure_grns', record: { id: 'G', received_date: tomorrow } }, undefined).ok).toBe(false);
     expect(authorizeWrite(director, { collection: 'siteprocure_grns', record: { id: 'G', received_date: indiaDateKey() } }, undefined).ok).toBe(true);
+  });
+});
+
+describe('an old purchase waits from the dates it was entered with (QA 1112, K2)', () => {
+  beforeEach(() => {
+    dbStore.setAllowPastRequirementDates(true, KARAN);
+  });
+
+  it('ages an invoice still to come from the day the goods came, not the day it was entered', () => {
+    const req = oldRequirement(daysAgo(15));
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', KARAN.name, 'director', undefined, KARAN.id, { date: daysAgo(14) });
+    const po = poFor(dbStore.getRequirementById(req.id)!, daysAgo(13));
+    const [grn] = dbStore.receivePODirect(po.id, {
+      lines: [{ line_id: 'cement', qty_received: 10 }],
+      attachments: REQUIRED_PHOTOS,
+      receivedById: KARAN.id,
+      receivedByName: KARAN.name,
+      actorRole: 'director',
+      receivedDate: daysAgo(12),
+    });
+    expect(receivedAtOf(grn)).toBe(daysAgo(12));
+
+    const data = { pos: dbStore.getPOs(), grns: dbStore.getGRNs(), invoices: dbStore.getInvoices(), returns: dbStore.getPurchaseReturns(), payments: dbStore.getPayments() };
+    expect(posAwaitingInvoice([dbStore.getPOs().find((p) => p.id === po.id)!], data)[0].firstReceivedAt).toBe(daysAgo(12));
+    const due = pendingWork(data, 'all').invoices.rows.find((r) => r.poId === po.id);
+    expect(due?.days).toBe(ageingDays(daysAgo(12)));
+    expect(due!.days).toBeGreaterThanOrEqual(11);
+  });
+
+  it('keeps the time of a receipt recorded on the day', () => {
+    expect(receivedAtOf({ received_date: '2026-12-11', created_at: '2026-12-11T09:30:00+05:30' })).toBe('2026-12-11T09:30:00+05:30');
+    expect(receivedAtOf({ created_at: '2026-12-11T09:30:00+05:30' })).toBe('2026-12-11T09:30:00+05:30');
   });
 });

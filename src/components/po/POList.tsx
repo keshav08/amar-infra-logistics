@@ -36,6 +36,7 @@ import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type 
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
 import { ReceiveIntoStockButton } from './ReceiveIntoStockButton';
+import { poDateOf } from '@/lib/step-dates';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
 const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
@@ -117,7 +118,7 @@ export function POList({
 
   /** How the PO list can be sorted: by the PO's date (newest first) unless a header or the phone menu says otherwise. */
   const poSortColumns: SortColumn<PurchaseOrder>[] = [
-    dateColumn('date', 'Date', (po) => po.created_at),
+    dateColumn('date', 'Date', (po) => `${poDateOf(po)} ${po.created_at}`),
     textColumn('poNumber', 'PO Number', (po) => po.po_number),
     textColumn('vendor', 'Vendor', (po) => po.vendor_name),
     textColumn('site', 'Site', (po) => po.site_name),
@@ -130,7 +131,7 @@ export function POList({
   const awaitingSort = useListSort(AWAITING_PO_SORT_COLUMNS, 'date');
 
   const pendingApprovalPOs = allPOs.filter(
-    (po) => po.status === 'Pending Approval' && isDateInRange(po.created_at)
+    (po) => po.status === 'Pending Approval' && isDateInRange(poDateOf(po))
   );
   // Requirements the Purchase Head approved that still need a PO: they wait here for the Purchase Associate
   // (A requirement for T.D waits until it is served, from stock, on POs or both: T.D note, cases 1–3)
@@ -139,7 +140,7 @@ export function POList({
     .filter((req) => dbStore.isForTD(req) || !allPOs.some((po) => po.requirement_id === req.id && po.status !== 'Cancelled'))
     .filter((req) => isRequirementVisibleToUser(req, currentUser, dbStore.getUsers()));
   const approvedPOs = allPOs.filter(
-    (po) => po.status !== 'Pending Approval' && isDateInRange(po.created_at)
+    (po) => po.status !== 'Pending Approval' && isDateInRange(poDateOf(po))
   );
   const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
   /** Editing, invoicing and returning a PO is the purchase team's work; a Site Engineer only receives against it. */
@@ -396,7 +397,7 @@ export function POList({
                         <td className="p-3 max-md:p-0 max-md:[grid-area:date] max-md:justify-self-end text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0 max-md:hidden" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 max-md:hidden" />}
-                            <span>{formatDate(po.created_at)}</span>
+                            <span>{formatDate(poDateOf(po))}</span>
                           </div>
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:po] max-md:min-w-0 max-md:truncate">

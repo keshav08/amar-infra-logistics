@@ -65,6 +65,7 @@ const OwnerPurchasesTab = dynamic(
 );
 import { PendingWorkChecklist } from './PendingWorkChecklist';
 import { pendingWork } from '@/lib/pending-work';
+import { challanDateOf, poDateOf } from '@/lib/step-dates';
 
 const PendingApprovalsWidget = dynamic(
   () => import('./PendingApprovalsWidget').then((m) => m.PendingApprovalsWidget),
@@ -157,8 +158,9 @@ export function OwnerDashboard({
   const allItems = dbStore.getItems();
 
   // 2. Period Filtered Collections
-  const posInPeriod = allPOs.filter((p) => isCommittedPO(p) && isDateInRange(p.created_at));
-  const challansInPeriod = allChallans.filter((c) => isDateInRange(c.created_at || c.challan_date));
+  const posInPeriod = allPOs.filter((p) => isCommittedPO(p) && isDateInRange(poDateOf(p)));
+  // Each step by its own date as entered, not the day it was logged (QA 1112, K2)
+  const challansInPeriod = allChallans.filter((c) => isDateInRange(challanDateOf(c)));
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
   // What each site spent: its POs less what Head Office kept off them, and what Head Office stock charged it (T.D note)

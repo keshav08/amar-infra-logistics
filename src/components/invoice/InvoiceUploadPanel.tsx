@@ -46,6 +46,8 @@ import {
 import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
 
 interface InvoiceUploadPanelProps {
   mode?: 'modal' | 'tab';
@@ -65,6 +67,7 @@ export function InvoiceUploadPanel({
   selectedSiteId,
 }: InvoiceUploadPanelProps) {
   const { currentUser } = useAuth();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
   const { openLightbox } = useLightbox();
 
   const isModal = mode === 'modal';
@@ -183,7 +186,9 @@ export function InvoiceUploadPanel({
     textColumn('status', 'Status', (inv) => invoiceSettlement(inv, allPayments).status),
   ];
   const invoiceSort = useListSort(invoiceSortColumns, 'date');
-  const sortedInvoices = invoiceSort.apply(allInvoices);
+  // The log follows the header's period, by the invoice's own date (QA 1112, K2)
+  const invoicesInPeriod = allInvoices.filter((inv) => isDateInRange(inv.date || inv.created_at));
+  const sortedInvoices = invoiceSort.apply(invoicesInPeriod);
   // Goods returned after a PO's bills were paid: its newest invoice says what the vendor owes back (Changes.pdf 3.2)
   const allReturns = dbStore.getPurchaseReturns();
   const newestInvoiceOfPO = new Map<string, string>();
@@ -912,7 +917,7 @@ export function InvoiceUploadPanel({
         <div className="bg-surface border border-line rounded-2xl p-4 sm:p-5 shadow-sm space-y-3 text-xs">
           <div className="flex items-center justify-between border-b border-line pb-2.5">
             <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
-              Uploaded Vendor Invoices ({allInvoices.length})
+              Uploaded Vendor Invoices ({invoicesInPeriod.length})
             </span>
             <span className="text-xs font-mono text-teal-600 dark:text-teal-400 font-semibold">
               3-Way Payment Ready Ledger
@@ -923,6 +928,8 @@ export function InvoiceUploadPanel({
             <p className="py-6 text-center text-slate-500 dark:text-slate-400">
               No vendor invoices uploaded yet. Use the form above to attach and log an invoice.
             </p>
+          ) : invoicesInPeriod.length === 0 ? (
+            <PeriodEmptyState message={`No invoices dated in ${presetLabel}. ${allInvoices.length} in other periods.`} showAllTime />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">

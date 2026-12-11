@@ -1,6 +1,7 @@
 import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn } from '@/types';
 import { ageingDays, isAwaitingInvoice, outstandingAmountOf, paymentAgeDays } from './finance';
 import { posAwaitingInvoice } from './invoice-queue';
+import { receivedAtOf } from './step-dates';
 
 /**
  * The Director's pending-work checklist on the home page: invoices not uploaded for goods already received, and
@@ -63,7 +64,7 @@ export interface PendingWork {
 
 interface PendingWorkData {
   pos: PurchaseOrder[];
-  grns: Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'>[];
+  grns: (Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'> & Partial<Pick<GoodsReceiptNote, 'received_date'>>)[];
   invoices: Pick<Invoice, 'po_id' | 'amount'>[];
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
   payments: PaymentRecord[];
@@ -85,9 +86,13 @@ export function pendingWork(data: PendingWorkData, period: PendingPeriod, now: D
   const invoices = posAwaitingInvoice(data.pos, data)
     .map((row): InvoiceDue => {
       // From the oldest receipt still waiting for an invoice; else (all receipts billed, an amount short) the latest
+      // (each from the day its goods came, as dated: QA 1112, K2)
       const waiting = data.payments
         .filter((p) => p.po_id === row.po.id && isAwaitingInvoice(p))
-        .map((p) => p.created_at)
+        .map((p) => {
+          const received = data.grns.filter((g) => (p.grn_ids ?? []).includes(g.id)).map(receivedAtOf).sort();
+          return received[0] ?? p.created_at;
+        })
         .sort();
       const since = waiting[0] ?? row.lastReceivedAt ?? row.po.updated_at ?? row.po.created_at;
       return {

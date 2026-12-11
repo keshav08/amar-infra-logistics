@@ -12,6 +12,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { formatDate, todayDateKey } from '@/lib/utils';
 import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { stepBeforeApproval } from '@/lib/step-dates';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { RequirementLifecycleModal } from './RequirementLifecycleModal';
@@ -88,6 +90,7 @@ export function RequirementList({
   const [approvalDirectorId, setApprovalDirectorId] = useState('');
   // The Director entering an old purchase dates the approval (QA 1112, K1)
   const approvalDate = useStepDate();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
   // Which Director approved, asked on every Approve, the Director's own login too (Changes.pdf 2.0)
   const directors = dbStore.getDirectorChoices();
 
@@ -349,7 +352,9 @@ export function RequirementList({
   };
 
   const sort = useListSort(REQUIREMENT_SORT_COLUMNS, 'date');
-  const filteredRequirements = sort.apply(allRequirements).filter((req) => {
+  // The header's period, by the requirement's own date (QA 1112, K2)
+  const requirementsInPeriod = allRequirements.filter((req) => isDateInRange(requirementDateOf(req)));
+  const filteredRequirements = sort.apply(requirementsInPeriod).filter((req) => {
     const matchStatus = activeStatusFilter === 'all' || req.status === activeStatusFilter;
     const matchSearch =
       searchQuery === '' ||
@@ -393,7 +398,11 @@ export function RequirementList({
       {/* List Table */}
       {filteredRequirements.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
-          <p className="text-sm font-medium">No material requirements match the criteria.</p>
+          {requirementsInPeriod.length === 0 && allRequirements.length > 0 ? (
+            <PeriodEmptyState message={`No requirements in ${presetLabel}. ${allRequirements.length} in other periods.`} showAllTime />
+          ) : (
+            <p className="text-sm font-medium">No material requirements match the criteria.</p>
+          )}
         </div>
       ) : (
         <>

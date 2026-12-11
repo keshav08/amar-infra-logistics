@@ -31,6 +31,14 @@ export function receivedDateOf(grn: Pick<GoodsReceiptNote, 'received_date' | 'cr
   return grn.received_date || dayOf(grn.created_at);
 }
 
+/**
+ * When goods were received, for ageing and sorting: the time the receipt was recorded, or for a receipt the Director
+ * dated on an earlier day, that day.
+ */
+export function receivedAtOf(grn: Pick<GoodsReceiptNote, 'received_date' | 'created_at'>): string {
+  return grn.received_date && grn.received_date !== dayOf(grn.created_at) ? grn.received_date : grn.created_at;
+}
+
 /** A challan's date: as typed on it, else the day it was made. */
 export function challanDateOf(challan: Partial<Pick<Challan, 'challan_date' | 'date'>> & { created_at?: string }): string {
   return challan.challan_date || dayOf(challan.date) || dayOf(challan.created_at);

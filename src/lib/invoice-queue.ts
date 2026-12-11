@@ -3,6 +3,7 @@ import { isPOVisibleToUser } from './access-scope';
 import { deliveredValueOfPO, THREE_WAY_MATCH_TOLERANCE_PCT } from './finance';
 import { formatQty, subtractMoney, sumMoney, sumQty } from './amounts';
 import { closedForInvoicing, invoiceCovers } from './invoice-difference';
+import { receivedAtOf } from './step-dates';
 
 /** One PO on the Invoice tab: what has arrived at site and been kept, against what the vendor has billed so far. */
 export interface InvoiceQueueRow {
@@ -28,7 +29,7 @@ export interface InvoiceQueueRow {
 }
 
 interface QueueData {
-  grns: Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'>[];
+  grns: (Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'> & Partial<Pick<GoodsReceiptNote, 'received_date'>>)[];
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
   invoices: (Pick<Invoice, 'po_id' | 'amount'> & Partial<Pick<Invoice, 'invoice_number' | 'po_amount' | 'difference' | 'difference_reason'>>)[];
 }
@@ -58,7 +59,8 @@ export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): Invoi
       }
       const material =
         [...totals.values()].map((t) => `${formatQty(t.qty)} ${t.unit} ${t.name}`).join(', ') || po.items.map((it) => it.item_name).join(', ');
-      const receivedAt = grns.map((g) => g.created_at).filter(Boolean).sort();
+      // A receipt waits from the day the goods came, as dated (QA 1112, K2)
+      const receivedAt = grns.map(receivedAtOf).filter(Boolean).sort();
       const lastReceivedAt = receivedAt[receivedAt.length - 1];
       return {
         po,

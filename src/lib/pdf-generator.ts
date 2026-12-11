@@ -16,6 +16,7 @@ import { formatQty, poTotals, roundMoney } from './amounts';
 import { chargeRowsOf } from './po-charges';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 import { requirementSubject } from './purchase-person';
+import { poDateOf } from './step-dates';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
 const pdfMoney = (amount: number | undefined | null): string =>
@@ -252,7 +253,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   let y = 14;
 
   const revText = po.revision_number ? ` (Rev. ${po.revision_number})` : '';
-  drawLetterhead(doc, { title: 'PURCHASE ORDER', number: `${po.po_number}${revText}`, dateLine: `Date: ${formatDate(po.created_at)}` });
+  drawLetterhead(doc, { title: 'PURCHASE ORDER', number: `${po.po_number}${revText}`, dateLine: `Date: ${formatDate(poDateOf(po))}` });
 
   y = 36;
 
