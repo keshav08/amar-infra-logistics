@@ -727,6 +727,13 @@ try {
   await head.type('#invoice-form [data-testid="invoice-amount"]', String(lotBilled));
   await sleep(300);
   const back = await diffBox();
+  // Client 11 Dec, item 1: the advance on this bill comes off with its number, and the net payable shows
+  const advanceOnBill = await head.ev(`(() => { const box = document.querySelector('#invoice-form [data-testid="invoice-advance"]'); return box && { text: box.innerText, advance: Number(box.querySelector('[data-testid="invoice-advance-amount"]')?.dataset.value), net: Number(box.querySelector('[data-testid="invoice-net-payable"]')?.dataset.value) }; })()`);
+  await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-advance"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await head.shot('11b2-head-invoice-advance-net');
+  check('item 1: the invoice screen shows the advance paid on this PO with its number, and the net payable',
+    advanceOnBill?.advance === tenPercent && advanceOnBill?.text.includes(advanceOf()?.id ?? '?') && advanceOnBill?.net === lotValue,
+    JSON.stringify({ advanceOnBill, tenPercent, lotValue, id: advanceOf()?.id }));
   check('5.2 and item 5: the invoice form shows the PO amount, no difference until an amount is typed, and asks the reason only when they differ',
     atPOAmount.po === lotBilled && atPOAmount.text === '—' && !atPOAmount.reason && lower.diff === -3000 && lower.reason && back.diff === 0 && !back.reason,
     JSON.stringify({ atPOAmount, lower, back, lotBilled }));

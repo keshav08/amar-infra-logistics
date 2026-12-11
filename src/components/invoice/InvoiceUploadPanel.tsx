@@ -33,7 +33,7 @@ import {
   Eye,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { sumMoney } from '@/lib/amounts';
+import { subtractMoney, sumMoney } from '@/lib/amounts';
 import {
   CLOSING_REASONS,
   INVOICE_DIFFERENCE_REASONS,
@@ -44,6 +44,7 @@ import {
   invoiceDifferenceProblem,
 } from '@/lib/invoice-difference';
 import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
+import { billAdvance, billNetPayable } from '@/lib/invoice-advance';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
@@ -157,6 +158,14 @@ export function InvoiceUploadPanel({
   const difference = amountEntered ? invoiceDifference({ poAmount, amount: invoiceAmount, returnedInInvoice }) : 0;
   const needsReason = Boolean(activePO) && amountEntered && differenceNeedsReason(difference);
   const needsDirector = Boolean(activePO) && amountEntered && differenceNeedsDirector({ poAmount, difference });
+  // The advance on this bill, and what is left to pay once it comes off (client 11 Dec, item 1)
+  const advanceHere = activePO
+    ? billAdvance(tickedDeliveries, dbStore.getAdvancesForPO(activePO.id), {
+        partBill: differenceReason === 'part_bill',
+        billedValue: subtractMoney(invoiceAmount ?? 0, returnedInInvoice),
+      })
+    : null;
+  const netHere = amountEntered && advanceHere ? billNetPayable({ amount: invoiceAmount, advance: advanceHere.advance, returnedInInvoice }) : null;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
@@ -667,6 +676,50 @@ export function InvoiceUploadPanel({
                         ? 'This invoice closes these deliveries for invoicing: the amount owed is the invoice amount.'
                         : 'The amount owed is the invoice amount.'}
                   </p>
+                </div>
+              )}
+
+              {advanceHere && (advanceHere.advance > 0 || advanceHere.unpaid.length > 0) && (
+                <div className="p-2.5 rounded-xl bg-sky-500/5 border border-sky-500/30 text-xs space-y-1 tabular-nums" data-testid="invoice-advance">
+                  {advanceHere.advance > 0 && (
+                    <div className="flex justify-between gap-2 text-slate-700 dark:text-slate-200">
+                      <span>
+                        Advance paid on this PO{advanceHere.advanceIds.length > 0 ? ` (${advanceHere.advanceIds.join(', ')})` : ''}
+                      </span>
+                      <span className="font-bold font-mono" data-testid="invoice-advance-amount" data-value={advanceHere.advance}>
+                        −{formatINR(advanceHere.advance)}
+                      </span>
+                    </div>
+                  )}
+                  {advanceHere.advance > 0 && returnedInInvoice > 0 && (
+                    <div className="flex justify-between gap-2 text-slate-700 dark:text-slate-200">
+                      <span>Debit note for goods sent back</span>
+                      <span className="font-bold font-mono">−{formatINR(returnedInInvoice)}</span>
+                    </div>
+                  )}
+                  {advanceHere.advance > 0 && netHere && (
+                    <div
+                      className="flex justify-between gap-2 border-t border-sky-500/20 pt-1 font-bold text-slate-900 dark:text-slate-100"
+                      data-testid="invoice-net-payable"
+                      data-value={netHere.net}
+                      data-owes-back={netHere.owesBack}
+                    >
+                      <span>Net payable</span>
+                      <span className="font-mono text-teal-700 dark:text-teal-300">{formatINR(netHere.net)}</span>
+                    </div>
+                  )}
+                  {netHere && netHere.owesBack > 0 && advanceHere.advance > 0 && (
+                    <p className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      The advance is more than this bill: the vendor owes back {formatINR(netHere.owesBack)}.
+                    </p>
+                  )}
+                  {advanceHere.unpaid.map((a) => (
+                    <p key={a.id} className="font-semibold text-amber-800 dark:text-amber-200" data-testid="invoice-advance-unpaid">
+                      Advance {a.id} of {formatINR(a.amount)}
+                      {a.status === 'Requested' ? ' is still waiting for the Director' : ' is still to be paid'}. Logging this invoice closes it: the bill is
+                      owed in full.
+                    </p>
+                  ))}
                 </div>
               )}
 

@@ -263,3 +263,42 @@ describe('the form', () => {
     expect(readFileSync('src/components/po/AdvancePayForm.tsx', 'utf8')).toContain('max={todayDateKey()}');
   });
 });
+
+describe('the invoice screen (part 2)', () => {
+  it('his case: shows the ₹20,000 advance with its number, and a net payable of ₹25,000, as the bill row owes', async () => {
+    const { billAdvance, billNetPayable } = await import('@/lib/invoice-advance');
+    const po = cementPO();
+    const advance = paidAt(po);
+    receiveLines(dispatchLines(po, [{ lineId: 'cem', qty: 100 }]));
+    const ticked = dbStore.getDeliveriesAwaitingInvoice(po.id);
+    const shown = billAdvance(ticked, advancesOf(po), { partBill: false, billedValue: 45000 });
+    expect(shown).toEqual({ advance: 20000, advanceIds: [advance.id], unpaid: [] });
+    expect(billNetPayable({ amount: 45000, advance: shown.advance })).toEqual({ net: 25000, owesBack: 0 });
+
+    invoice(po, 'INV-4500', 45000, { difference_reason: 'discount' });
+    expect(outstandingAmountOf(billsOf(po)[0])).toBe(25000);
+  });
+
+  it('says when an advance is still to be paid, and an advance bigger than the bill leaves the vendor owing back', async () => {
+    const { billAdvance, billNetPayable } = await import('@/lib/invoice-advance');
+    const po = cementPO();
+    const toPay = dbStore.recordPOAdvance(po.id, { amount: 3000, directorKey: KARAN.id, paid: false }, PURCHASER);
+    receiveLines(dispatchLines(po, [{ lineId: 'cem', qty: 100 }]));
+    const shown = billAdvance(dbStore.getDeliveriesAwaitingInvoice(po.id), advancesOf(po), { partBill: false, billedValue: 47200 });
+    expect(shown.advance).toBe(0);
+    expect(shown.unpaid.map((a) => a.id)).toEqual([toPay.id]);
+
+    expect(billNetPayable({ amount: 15000, advance: 20000 })).toEqual({ net: 0, owesBack: 5000 });
+    expect(billNetPayable({ amount: 45000, advance: 20000, returnedInInvoice: 1180 })).toEqual({ net: 23820, owesBack: 0 });
+    // A part bill takes no more of the advance than it bills
+    expect(billAdvance([{ advance_adjusted: 20000 }], [], { partBill: true, billedValue: 12000 }).advance).toBe(12000);
+  });
+
+  it('the panel shows the advance lines and the net payable once an amount is typed', () => {
+    const src = readFileSync('src/components/invoice/InvoiceUploadPanel.tsx', 'utf8');
+    expect(src).toContain('Advance paid on this PO');
+    expect(src).toContain('data-testid="invoice-net-payable"');
+    expect(src).toContain('const netHere = amountEntered && advanceHere');
+    expect(src).toContain('Logging this invoice closes it: the bill is');
+  });
+});
