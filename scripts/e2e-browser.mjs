@@ -536,7 +536,7 @@ try {
     /Approved by Karan: to pay/.test(ownerAdvance.text) && !ownerAdvance.approve, `${JSON.stringify(ownerAdvance)} | badge ${ownerPOBadge}`);
   // The approved advance waits on the purchase team's Payments tab, with a Pay button
   const advanceRow = async () =>
-    head.ev(`(() => { const r = document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]'); return r ? { status: r.dataset.status, text: r.innerText } : null; })()`);
+    head.ev(`(() => { const r = document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]'); return r ? { status: r.dataset.status, stage: r.dataset.stage, text: r.innerText } : null; })()`);
   await head.go('/'); await sleep(2000);
   await head.tab('Payments'); await sleep(1200);
   const toPay = await advanceRow();
@@ -553,8 +553,10 @@ try {
   const paidRow = await advanceRow();
   await head.shot('9c-head-advance-paid');
   const paidPO = fake.db.payload('siteprocure_pos', headPO?.payload.id);
-  check('the purchase team pays it with its UTR from Payments; it stays there as paid, and the PO has it as advance paid',
-    advanceOf()?.status === 'Paid' && advanceOf()?.utr_reference === 'UTRADV0001' && paidPO?.advance_amount_paid === tenPercent && paidRow?.status === 'Paid' && /Advance paid/.test(paidRow.text),
+  // Client 11 Dec, item 1: paid before the goods came, it waits as "Advance, not yet billed", owing nothing
+  check('the purchase team pays it with its UTR from Payments; it stays there as an advance not yet billed, and the PO has it as advance paid',
+    advanceOf()?.status === 'Paid' && advanceOf()?.utr_reference === 'UTRADV0001' && paidPO?.advance_amount_paid === tenPercent && paidRow?.status === 'Paid' &&
+      paidRow?.stage === 'unbilled' && /Advance, not yet billed/.test(paidRow.text) && /Comes off the bill/.test(paidRow.text),
     `${advanceOf()?.status} ${advanceOf()?.utr_reference} | PO advance ${paidPO?.advance_amount_paid} | row ${JSON.stringify(paidRow)} | ${await head.alert()}`);
   const yesterdayKey = (() => { const d = new Date(Date.now() - 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
   check('item 1, A3: the date paid refuses tomorrow and keeps an earlier day', futurePaid && advanceOf()?.paid_on === yesterdayKey,
@@ -768,6 +770,10 @@ try {
   const afterInvoice = await creditors();
   check('the invoice makes the vendor a creditor: what is owed rises by the bill less the advance, the same on both screens',
     afterInvoice.dashboard === afterInvoice.payments && paise(afterInvoice.dashboard - afterGrn.dashboard) === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
+  // Client 11 Dec, item 1: one row per bill. The advance sits in the bill's Advance column, and has no row of its own.
+  const billColumns = await owner.ev(`(() => { const n = (id) => Number(document.querySelector('[data-testid="' + id + '"]')?.dataset.value); return { bill: Boolean(document.getElementById(${JSON.stringify('payment-row-' + payId)})), advance: n('row-advance-${payId}'), credit: n('row-credit-${payId}'), paid: n('row-paid-${payId}'), advanceRow: Boolean(document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]')) }; })()`);
+  check("item 1: once billed, the advance shows in the bill row's Advance column and has no row of its own",
+    billColumns.bill && billColumns.advance === tenPercent && billColumns.credit === 0 && billColumns.paid === 0 && !billColumns.advanceRow, JSON.stringify({ billColumns, tenPercent }));
   check('once invoiced, the PO leaves the owner\'s "awaiting invoice" figure',
     lastAwaitingInvoice === awaitingAfterGrn - 1, JSON.stringify({ before: awaitingAfterGrn, after: lastAwaitingInvoice }));
 

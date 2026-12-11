@@ -686,7 +686,7 @@ export function InvoiceUploadPanel({
                       <span>
                         Advance paid on this PO{advanceHere.advanceIds.length > 0 ? ` (${advanceHere.advanceIds.join(', ')})` : ''}
                       </span>
-                      <span className="font-bold font-mono" data-testid="invoice-advance-amount" data-value={advanceHere.advance}>
+                      <span className="font-bold font-mono whitespace-nowrap" data-testid="invoice-advance-amount" data-value={advanceHere.advance}>
                         −{formatINR(advanceHere.advance)}
                       </span>
                     </div>
@@ -694,7 +694,7 @@ export function InvoiceUploadPanel({
                   {advanceHere.advance > 0 && returnedInInvoice > 0 && (
                     <div className="flex justify-between gap-2 text-slate-700 dark:text-slate-200">
                       <span>Debit note for goods sent back</span>
-                      <span className="font-bold font-mono">−{formatINR(returnedInInvoice)}</span>
+                      <span className="font-bold font-mono whitespace-nowrap">−{formatINR(returnedInInvoice)}</span>
                     </div>
                   )}
                   {advanceHere.advance > 0 && netHere && (
@@ -705,7 +705,7 @@ export function InvoiceUploadPanel({
                       data-owes-back={netHere.owesBack}
                     >
                       <span>Net payable</span>
-                      <span className="font-mono text-teal-700 dark:text-teal-300">{formatINR(netHere.net)}</span>
+                      <span className="font-mono whitespace-nowrap text-teal-700 dark:text-teal-300">{formatINR(netHere.net)}</span>
                     </div>
                   )}
                   {netHere && netHere.owesBack > 0 && advanceHere.advance > 0 && (

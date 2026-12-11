@@ -27,6 +27,9 @@ const bill = (id: string, vendor: string, amount: number, paid = 0, extra: Parti
 const advance = (id: string, amount: number, paid: boolean): LedgerRow => ({
   kind: 'advance',
   id,
+  // Client 11 Dec, item 1: one to pay is owed; a paid one shows only while no bill has taken it
+  stage: paid ? 'unbilled' : 'to_pay',
+  amount,
   advance: {
     id,
     po_id: `po-${id}`,
@@ -52,8 +55,10 @@ const owners: Record<string, string> = { 'BAJAJ TRADING': 'Yogesh', 'SHRI MARUTI
 const ownerOf = (row: LedgerRow) => owners[(row.kind === 'bill' ? row.payment : row.advance).vendor_name ?? ''];
 
 describe('the Total row of the Payments list', () => {
-  it('adds the bill, paid and balance columns of the rows, advances included', () => {
-    expect(ledgerTotals(rows)).toEqual({ rows: 5, bills: 3, bill: 392608, paid: 60000, balance: 367608, advancesToPay: 25000 });
+  it('adds the bill, advance, credit note, paid and balance columns of the rows, advances included', () => {
+    expect(ledgerTotals(rows)).toEqual({
+      rows: 5, bills: 3, bill: 392608, advance: 35000, creditNote: 0, paid: 50000, balance: 367608, owesBack: 0, advancesToPay: 25000, advancesUnbilled: 10000,
+    });
   });
 
   it('adds to the paisa', () => {
@@ -61,7 +66,7 @@ describe('the Total row of the Payments list', () => {
   });
 
   it('owes nothing on an empty list', () => {
-    expect(ledgerTotals([])).toEqual({ rows: 0, bills: 0, bill: 0, paid: 0, balance: 0, advancesToPay: 0 });
+    expect(ledgerTotals([])).toEqual({ rows: 0, bills: 0, bill: 0, advance: 0, creditNote: 0, paid: 0, balance: 0, owesBack: 0, advancesToPay: 0, advancesUnbilled: 0 });
   });
 });
 
@@ -75,7 +80,11 @@ describe('the Payments CSV', () => {
     expect(lines[3][col('Bill Amount')]).toBe('');
     const total = lines[lines.length - 1];
     expect(total[0]).toBe('Total');
-    expect([total[col('Bill Amount')], total[col('Amount Paid')], total[col('Balance O/S')]]).toEqual([392608, 60000, 367608]);
+    expect([total[col('Bill Amount')], total[col('Advance Adjusted')], total[col('Credit Note')], total[col('Paid (incl. TDS, retention)')], total[col('Balance O/S')]]).toEqual([
+      392608, 35000, 0, 50000, 367608,
+    ]);
+    expect(lines[3][col('Bill Number')]).toBe('Advance to pay (71)');
+    expect(lines[4][col('Bill Number')]).toBe('Advance, not yet billed (72)');
   });
 });
 
@@ -85,7 +94,7 @@ describe('the Payments PDF', () => {
     expect(pdf).toContain('/Subtype /Image');
     expect(pdf).toContain('PAYMENTS LEDGER');
     expect(pdf).toContain('Filters: Period: All Time; Creditor owner: Piyush');
-    for (const figure of ['1,77,600.00', '3,92,608.00', '60,000.00', '3,67,608.00', 'Rs. 25,000.00 of approved advances']) {
+    for (const figure of ['1,77,600.00', '3,92,608.00', '35,000.00', '50,000.00', '3,67,608.00', 'Rs. 25,000.00 of approved advances', 'Rs. 10,000.00 of advances paid is not yet billed']) {
       expect(pdf).toContain(figure);
     }
     expect(pdf).not.toContain('undefined');

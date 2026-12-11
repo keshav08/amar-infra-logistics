@@ -29,6 +29,8 @@ interface CreditorBalanceRow {
   /** What the vendor owes back for goods returned after its bills were paid. */
   credit: number;
   creditNotes: string[];
+  /** Advances approved and still to pay: part of the balance, not of what was billed (client 11 Dec, item 1). */
+  advanceToPay: number;
   ageingDays: number;
   ageingCategory: '0-30' | '31-60' | '61+';
   /** The vendor's latest bill: the list opens newest first by it. */
@@ -114,14 +116,20 @@ export function OwnerCreditorsTab({
   // With a status picked, a vendor's row adds up only the bills in that status, and a vendor with none drops out.
   const creditorRows: CreditorBalanceRow[] = creditors.vendors.flatMap((vendor) => {
     const bills = statusFilter === 'all' ? vendor.bills : vendor.bills.filter((b) => creditorBillStatus(b, allPayments) === statusFilter);
-    if (statusFilter !== 'all' && bills.length === 0) return [];
+    // An advance approved and still to pay is owed, ready to pay (client 11 Dec, item 1)
+    const advancesDue = statusFilter === 'all' || statusFilter === 'Approved' ? vendor.advancesDue : [];
+    const advanceToPay = sumMoney(advancesDue.map((a) => a.amount));
+    if (statusFilter !== 'all' && bills.length === 0 && advancesDue.length === 0) return [];
     const vendorObj = allVendors.find(
       (v) => v.id === vendor.vendorKey || v.name.trim().toLowerCase() === vendor.vendorName.trim().toLowerCase()
     );
     const firstPO = allPOs.find((po) => po.id === bills[0]?.poId);
-    const ageingDays = oldestOpenAgeingDays(bills.map((b) => ({ date: b.date, balance: b.balance })));
+    const ageingDays = oldestOpenAgeingDays([
+      ...bills.map((b) => ({ date: b.date, balance: b.balance })),
+      ...advancesDue.map((a) => ({ date: a.date, balance: a.amount })),
+    ]);
     const billDates = bills.map((b) => b.date).filter(Boolean).sort();
-    const openBillDates = bills.filter((b) => b.balance > 0).map((b) => b.date).filter(Boolean).sort();
+    const openBillDates = [...bills.filter((b) => b.balance > 0).map((b) => b.date), ...advancesDue.map((a) => a.date)].filter(Boolean).sort();
     const owner = vendorObj?.assigned_owner && vendorObj.assigned_owner !== 'General' ? vendorObj.assigned_owner : undefined;
     return {
       partyId: vendor.vendorKey,
@@ -132,9 +140,10 @@ export function OwnerCreditorsTab({
       destinationSites: [...new Set(bills.map((b) => b.siteName).filter(Boolean))],
       billedAmount: statusFilter === 'all' ? vendor.invoiced : sumMoney(bills.map((b) => b.amount)),
       paidAmount: statusFilter === 'all' ? vendor.settled : sumMoney(bills.map((b) => subtractMoney(b.amount, b.balance))),
-      balanceOS: statusFilter === 'all' ? vendor.balance : sumMoney(bills.map((b) => b.balance)),
+      balanceOS: statusFilter === 'all' ? vendor.balance : sumMoney([...bills.map((b) => b.balance), advanceToPay]),
       credit: vendor.credit,
       creditNotes: vendor.creditNotes,
+      advanceToPay,
       ageingDays,
       ageingCategory: ageingBucket(ageingDays),
       latestBillDate: billDates[billDates.length - 1],
@@ -149,7 +158,19 @@ export function OwnerCreditorsTab({
         paid: bill.amount - bill.balance,
         balance: bill.balance,
         status: bill.balance <= 0 ? 'Paid' : bill.balance < bill.amount ? 'Partially Paid' : 'Unpaid',
-      })),
+      })).concat(
+        advancesDue.map((a) => ({
+          id: `${a.poId}|${a.advanceId}`,
+          invoiceNumber: `Advance to pay (${a.advanceId})`,
+          date: a.date,
+          poNumber: a.poNumber,
+          siteName: a.siteName,
+          amount: a.amount,
+          paid: 0,
+          balance: a.amount,
+          status: 'Advance to pay',
+        }))
+      ),
     };
   });
 
@@ -500,6 +521,11 @@ export function OwnerCreditorsTab({
                                 </td>
                                 <td className="p-3.5 font-bold tabular-nums text-amber-600 dark:text-amber-400">
                                   {formatINR(row.balanceOS)}
+                                  {row.advanceToPay > 0 && (
+                                    <div className="text-xs font-semibold text-sky-700 dark:text-sky-300" data-testid="vendor-advance-to-pay">
+                                      incl. {formatINR(row.advanceToPay)} advance to pay
+                                    </div>
+                                  )}
                                   {row.credit > 0 && (
                                     <div
                                       className="text-xs font-semibold text-emerald-700 dark:text-emerald-400"

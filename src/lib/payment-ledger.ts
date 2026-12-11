@@ -1,14 +1,23 @@
 import type { AdvancePaymentRecord, PaymentRecord } from '@/types';
-import { sumMoney } from './amounts';
-import { isAwaitingInvoice, outstandingAmountOf } from './finance';
+import { subtractMoney, sumMoney } from './amounts';
+import { advanceOverBill, debitNoteAgainstBill, isAwaitingInvoice, outstandingAmountOf } from './finance';
 
 /**
- * What the Payments tab lists. A receipt's payment task waits on the Invoice tab until the vendor's invoice is logged,
- * so only billed tasks show. Advances show once the Director has approved them: to pay, then paid.
+ * What the Payments tab lists (client 11 Dec, item 1): one row per bill, with its advance and credit note in their
+ * own columns. A receipt's payment task waits on the Invoice tab until the vendor's invoice is logged, so only billed
+ * tasks show. An advance has a row of its own only while it is not set against a bill: approved and still to pay
+ * (owed), or paid with no bill yet to take it ("Advance, not yet billed", nothing owed).
  */
 export type LedgerRow =
   | { kind: 'bill'; id: string; payment: PaymentRecord }
-  | { kind: 'advance'; id: string; advance: AdvancePaymentRecord };
+  | {
+      kind: 'advance';
+      id: string;
+      advance: AdvancePaymentRecord;
+      /** To pay: approved, not paid. Unbilled: paid, and this much of it is not set against any bill yet. */
+      stage: 'to_pay' | 'unbilled';
+      amount: number;
+    };
 
 /** A payment task belongs on the Payments tab once its invoice is logged. */
 export function billInPaymentsLedger(payment: Partial<Pick<PaymentRecord, 'bill_amount' | 'chain_deleted'>>): boolean {
@@ -35,11 +44,37 @@ export function advanceShownInPeriod(
   return advance.status !== 'Paid' || isDateInRange(advanceLedgerDate(advance));
 }
 
-/** The bills and approved advances of the Payments tab, as one list. */
+/**
+ * How much of each paid advance no bill has taken yet: the advance the PO's bills carry is set against its paid
+ * advances, oldest first, and what is left of each waits for the next bill.
+ */
+export function unbilledAdvances(payments: PaymentRecord[], advances: AdvancePaymentRecord[]): Map<string, number> {
+  const billedByPO = new Map<string, number>();
+  for (const p of payments) {
+    if (!billInPaymentsLedger(p) || p.chain_deleted) continue;
+    billedByPO.set(p.po_id, sumMoney([billedByPO.get(p.po_id), p.advance_adjusted]));
+  }
+  const left = new Map<string, number>();
+  const paid = advances.filter(isAdvancePaid).sort((a, b) => advanceLedgerDate(a).localeCompare(advanceLedgerDate(b)) || a.id.localeCompare(b.id));
+  for (const advance of paid) {
+    const key = advance.po_id ?? '';
+    const taken = Math.min(advance.amount, billedByPO.get(key) ?? 0);
+    billedByPO.set(key, subtractMoney(billedByPO.get(key) ?? 0, taken));
+    left.set(advance.id, subtractMoney(advance.amount, taken));
+  }
+  return left;
+}
+
+/** The bills, and the advances not set against a bill, of the Payments tab, as one list. */
 export function paymentsLedgerRows(payments: PaymentRecord[], advances: AdvancePaymentRecord[]): LedgerRow[] {
+  const unbilled = unbilledAdvances(payments, advances);
   return [
     ...payments.filter(billInPaymentsLedger).map((payment): LedgerRow => ({ kind: 'bill', id: payment.id, payment })),
-    ...advances.filter(advanceInPaymentsLedger).map((advance): LedgerRow => ({ kind: 'advance', id: advance.id, advance })),
+    ...advances.filter(advanceInPaymentsLedger).flatMap((advance): LedgerRow[] => {
+      if (!isAdvancePaid(advance)) return [{ kind: 'advance', id: advance.id, advance, stage: 'to_pay', amount: advance.amount }];
+      const left = unbilled.get(advance.id) ?? 0;
+      return left > 0 ? [{ kind: 'advance', id: advance.id, advance, stage: 'unbilled', amount: left }] : [];
+    }),
   ];
 }
 
@@ -55,23 +90,52 @@ export const paymentStatusFilterLabel = (value: string): string => PAYMENT_STATU
 /** An advance is paid once its slip is logged. */
 export const isAdvancePaid = (advance: Pick<AdvancePaymentRecord, 'status'>): boolean => advance.status === 'Paid';
 
-/** What a row shows under Bill Amount, Paid and Balance O/S. An advance has no bill: it is paid, or still to pay. */
-export function ledgerRowAmounts(row: LedgerRow): { bill?: number; paid: number; balance: number } {
+/** A row's columns. On a bill, Balance O/S = Bill − Advance − Credit note − Paid, never below nothing. */
+export interface LedgerAmounts {
+  bill?: number;
+  advance: number;
+  /** Debit notes for goods sent back that come off the bill (and, later, the vendor's credit notes). */
+  creditNote: number;
+  /** Paid in money, with TDS and retention held. */
+  paid: number;
+  balance: number;
+  /** An advance bigger than its bill: the rest the vendor owes back. */
+  owesBack: number;
+}
+
+/**
+ * What a row shows under Bill, Advance, Credit note, Paid and Balance O/S. An advance to pay is owed in full; an
+ * advance not yet billed owes nothing (the vendor holds the money until the bill takes it).
+ */
+export function ledgerRowAmounts(row: LedgerRow): LedgerAmounts {
   if (row.kind === 'bill') {
-    return { bill: row.payment.bill_amount, paid: row.payment.amount_paid || 0, balance: outstandingAmountOf(row.payment) };
+    const p = row.payment;
+    return {
+      bill: p.bill_amount,
+      advance: p.advance_adjusted || 0,
+      creditNote: debitNoteAgainstBill(p),
+      paid: sumMoney([p.amount_paid, p.tds_amount, p.retention_amount]),
+      balance: outstandingAmountOf(p),
+      owesBack: advanceOverBill(p),
+    };
   }
-  const paid = isAdvancePaid(row.advance);
-  return { paid: paid ? row.advance.amount : 0, balance: paid ? 0 : row.advance.amount };
+  return { advance: row.amount, creditNote: 0, paid: 0, balance: row.stage === 'to_pay' ? row.amount : 0, owesBack: 0 };
 }
 
 export interface LedgerTotals {
   rows: number;
   bills: number;
   bill: number;
+  advance: number;
+  creditNote: number;
   paid: number;
   balance: number;
+  /** What vendors owe back where an advance was bigger than its bill. */
+  owesBack: number;
   /** The part of the balance that is approved advances still to pay, not bills. */
   advancesToPay: number;
+  /** Paid advances no bill has taken yet: in the Advance column, owing nothing. */
+  advancesUnbilled: number;
 }
 
 /**
@@ -80,12 +144,17 @@ export interface LedgerTotals {
  */
 export function ledgerTotals(rows: LedgerRow[]): LedgerTotals {
   const amounts = rows.map(ledgerRowAmounts);
+  const stage = (want: 'to_pay' | 'unbilled') => sumMoney(rows.map((r) => (r.kind === 'advance' && r.stage === want ? r.amount : 0)));
   return {
     rows: rows.length,
     bills: rows.filter((r) => r.kind === 'bill').length,
     bill: sumMoney(amounts.map((a) => a.bill)),
+    advance: sumMoney(amounts.map((a) => a.advance)),
+    creditNote: sumMoney(amounts.map((a) => a.creditNote)),
     paid: sumMoney(amounts.map((a) => a.paid)),
     balance: sumMoney(amounts.map((a) => a.balance)),
-    advancesToPay: sumMoney(rows.map((r, i) => (r.kind === 'advance' ? amounts[i].balance : 0))),
+    owesBack: sumMoney(amounts.map((a) => a.owesBack)),
+    advancesToPay: stage('to_pay'),
+    advancesUnbilled: stage('unbilled'),
   };
 }

@@ -182,7 +182,13 @@ export function OwnerDashboard({
   const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
   // Owed to creditors: invoiced less settled. The same function, over the same records, as the Payments screen and
   // the Creditors tab, so the three always agree.
-  const creditors = creditorsForOwner({ pos: allPOs, invoices: dbStore.getInvoices(), payments: allPayments, returns: dbStore.getPurchaseReturns() });
+  const creditors = creditorsForOwner({
+    pos: allPOs,
+    invoices: dbStore.getInvoices(),
+    payments: allPayments,
+    returns: dbStore.getPurchaseReturns(),
+    advances: dbStore.getAdvancePayments(),
+  });
   const totalOutstandingPayables = creditors.total;
   // Received at site, not yet invoiced: not owed to creditors until the invoice is in, shown so the Director sees it
   const awaitingInvoice = posAwaitingInvoice(dbStore.getPOs(), {

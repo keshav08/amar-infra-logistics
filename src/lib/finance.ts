@@ -348,14 +348,34 @@ export interface CreditorBill {
   balance: number;
 }
 
+/** An advance approved and still to pay: owed to the vendor until it is paid (client 11 Dec, item 1). */
+export interface CreditorAdvanceDue {
+  advanceId: string;
+  poId: string;
+  poNumber: string;
+  vendorKey: string;
+  vendorName: string;
+  siteName: string;
+  date: string;
+  amount: number;
+}
+
+/** An advance as the creditors ledger needs it. */
+type CreditorAdvance = Pick<AdvancePaymentRecord, 'id' | 'amount' | 'status' | 'created_at'> &
+  Partial<Pick<AdvancePaymentRecord, 'po_id' | 'po_number' | 'vendor_id' | 'vendor_name' | 'site_name' | 'approved_at'>>;
+
 /** One vendor's position: everything they have invoiced, what is settled, and what is still owed. */
 export interface CreditorVendor {
   vendorKey: string;
   vendorName: string;
   invoiced: number;
   settled: number;
+  /** What is owed on the vendor's bills, and any advance approved and still to pay. */
   balance: number;
   bills: CreditorBill[];
+  /** Advances approved and still to pay: part of the balance, not of what was invoiced. */
+  advanceToPay: number;
+  advancesDue: CreditorAdvanceDue[];
   /**
    * What the vendor owes back: debit notes for goods returned after their bills were paid, which no bill has taken
    * off yet. Shown against the vendor, not taken off what is owed (it comes off the PO's next delivery).
@@ -366,7 +386,10 @@ export interface CreditorVendor {
 }
 
 export interface CreditorsLedger {
+  /** Owed on bills, and advances approved and still to pay. */
   total: number;
+  /** The part of the total that is advances still to pay. */
+  advancesToPay: number;
   /** What vendors owe back in all (see CreditorVendor.credit). */
   credit: number;
   buckets: Record<AgeingBucket, number>;
@@ -395,6 +418,7 @@ export function creditorsLedger({
   invoices,
   payments,
   returns = [],
+  advances = [],
   now = new Date(),
 }: {
   pos: CreditorPO[];
@@ -402,6 +426,8 @@ export function creditorsLedger({
   payments: LedgerPayment[];
   /** Goods sent back: credit no bill could take off is what the vendor owes back. */
   returns?: CreditorReturn[];
+  /** Advances on the POs: one approved and still to pay is owed (client 11 Dec, item 1). */
+  advances?: CreditorAdvance[];
   now?: Date;
 }): CreditorsLedger {
   const poById = new Map(pos.map((po) => [po.id, po]));
@@ -445,8 +471,11 @@ export function creditorsLedger({
   const poBalances = new Map<string, number>();
   for (const [poId, raw] of billsByPO) {
     const poPayments = payments.filter((p) => p.po_id === poId);
-    const po = poById.get(poId);
-    const advance = po ? po.advance_amount_paid || 0 : sumMoney(poPayments.map((p) => p.advance_adjusted));
+    // The advance set against the PO's bills (client 11 Dec, item 1): an advance no bill has taken yet waits for one,
+    // and the part of an advance bigger than its bill is owed back, not set against the PO's other bills
+    const advance = sumMoney(
+      poPayments.filter((p) => !p.chain_deleted && (p.bill_amount ?? 0) > 0).map((p) => subtractMoney(p.advance_adjusted || 0, advanceOverBill(p)))
+    );
     let pool = sumMoney([
       advance,
       ...poPayments.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, debitNoteAgainstBill(p)]),
@@ -464,7 +493,9 @@ export function creditorsLedger({
 
   const vendorMap = new Map<string, CreditorVendor>();
   const vendorRow = (vendorKey: string, vendorName: string) => {
-    const row = vendorMap.get(vendorKey) ?? { vendorKey, vendorName, invoiced: 0, settled: 0, balance: 0, bills: [], credit: 0, creditNotes: [] };
+    const row =
+      vendorMap.get(vendorKey) ??
+      { vendorKey, vendorName, invoiced: 0, settled: 0, balance: 0, bills: [], advanceToPay: 0, advancesDue: [], credit: 0, creditNotes: [] };
     vendorMap.set(vendorKey, row);
     return row;
   };
@@ -486,6 +517,38 @@ export function creditorsLedger({
     row.credit = sumMoney([row.credit, credit]);
     row.creditNotes.push(...returnsOfPO.map((r) => r.debit_note_number).filter((n): n is string => Boolean(n)));
   }
+  // An advance bigger than its bill: the vendor owes the rest back (client 11 Dec, item 1)
+  for (const pay of payments) {
+    const over = advanceOverBill(pay);
+    if (!(over > 0)) continue;
+    const po = poById.get(pay.po_id);
+    const vendorName = pay.vendor_name || po?.vendor_name || 'Vendor';
+    const row = vendorRow(vendorKeyOf(pay.vendor_id || po?.vendor_id, vendorName), vendorName);
+    row.credit = sumMoney([row.credit, over]);
+    row.creditNotes.push(`${pay.bill_number || pay.invoice_number || pay.po_number || 'bill'} (advance more than the bill)`);
+  }
+  // Advances approved and still to pay: owed until paid (item 1). One unpaid when its bill came is closed (A2).
+  const advancesDue: CreditorAdvanceDue[] = [];
+  for (const a of advances) {
+    if (a.status !== 'Approved' || !(a.amount > 0)) continue;
+    const po = a.po_id ? poById.get(a.po_id) : undefined;
+    const vendorName = a.vendor_name || po?.vendor_name || 'Vendor';
+    const due: CreditorAdvanceDue = {
+      advanceId: a.id,
+      poId: a.po_id ?? '',
+      poNumber: a.po_number || po?.po_number || a.po_id || '',
+      vendorKey: vendorKeyOf(a.vendor_id || po?.vendor_id, vendorName),
+      vendorName,
+      siteName: a.site_name || po?.site_name || '',
+      date: a.approved_at || a.created_at,
+      amount: a.amount,
+    };
+    advancesDue.push(due);
+    const row = vendorRow(due.vendorKey, vendorName);
+    row.advanceToPay = sumMoney([row.advanceToPay, due.amount]);
+    row.balance = sumMoney([row.balance, due.amount]);
+    row.advancesDue.push(due);
+  }
   // Money paid on a chain the Director deleted: the vendor owes it back (QA 1112, J5)
   for (const pay of payments) {
     const owed = chainDeletedCredit(pay);
@@ -495,10 +558,12 @@ export function creditorsLedger({
     row.creditNotes.push(`${pay.id ?? pay.po_number ?? 'payment'} (chain deleted)`);
   }
 
-  const aged = bills.map((b) => ({ date: b.date, balance: b.balance }));
+  const aged = [...bills.map((b) => ({ date: b.date, balance: b.balance })), ...advancesDue.map((a) => ({ date: a.date, balance: a.amount }))];
   const vendors = [...vendorMap.values()];
+  const advancesToPay = sumMoney(advancesDue.map((a) => a.amount));
   return {
-    total: sumMoney(bills.map((b) => b.balance)),
+    total: sumMoney([...bills.map((b) => b.balance), advancesToPay]),
+    advancesToPay,
     credit: sumMoney(vendors.map((v) => v.credit)),
     buckets: bucketOutstanding(aged, now),
     oldestDays: oldestOpenAgeingDays(aged, now),
@@ -540,6 +605,19 @@ export function owedOnBill(
   payment: Pick<PaymentRecord, 'bill_amount'> & Partial<Pick<PaymentRecord, 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill'>>
 ): number {
   return Math.max(0, subtractMoney(payment.bill_amount, sumMoney([payment.advance_adjusted, debitNoteAgainstBill(payment)])));
+}
+
+/**
+ * An advance bigger than the bill it was set against (client 11 Dec, item 1): the bill owes nothing, and the vendor
+ * owes the rest back. Only the advance counts here; goods returned after payment have their own credit.
+ */
+export function advanceOverBill(
+  payment: Partial<Pick<PaymentRecord, 'bill_amount' | 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'chain_deleted'>>
+): number {
+  const advance = payment.advance_adjusted || 0;
+  if (!(advance > 0) || !(payment.bill_amount && payment.bill_amount > 0) || payment.chain_deleted) return 0;
+  const room = Math.max(0, subtractMoney(payment.bill_amount, debitNoteAgainstBill(payment)));
+  return Math.max(0, subtractMoney(advance, room));
 }
 
 /** What a row's deliveries were worth at their PO prices, before any goods went back. */

@@ -1,4 +1,4 @@
-import type { Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, UserProfile } from '@/types';
+import type { AdvancePaymentRecord, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, UserProfile } from '@/types';
 import { isPOVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { creditorsLedger, type CreditorsLedger } from './finance';
 
@@ -8,11 +8,13 @@ interface CreditorRecords {
   payments: PaymentRecord[];
   /** Goods sent back: what a vendor owes back after its bills were paid shows against it. */
   returns?: PurchaseReturn[];
+  /** Advances: one approved and still to pay is owed (client 11 Dec, item 1). */
+  advances?: AdvancePaymentRecord[];
 }
 
 /** What the business owes its vendors: every invoice less what settled it. The Owner dashboard and Creditors tab. */
-export function creditorsForOwner({ pos, invoices, payments, returns }: CreditorRecords): CreditorsLedger {
-  return creditorsLedger({ pos, invoices, payments, returns });
+export function creditorsForOwner({ pos, invoices, payments, returns, advances }: CreditorRecords): CreditorsLedger {
+  return creditorsLedger({ pos, invoices, payments, returns, advances });
 }
 
 /**
@@ -22,7 +24,7 @@ export function creditorsForOwner({ pos, invoices, payments, returns }: Creditor
 export function creditorsVisibleTo(
   user: UserProfile,
   allUsers: UserProfile[],
-  { pos, invoices, payments, returns = [] }: CreditorRecords,
+  { pos, invoices, payments, returns = [], advances = [] }: CreditorRecords,
   siteId?: string
 ): CreditorsLedger {
   const poIds = new Set(
@@ -38,5 +40,6 @@ export function creditorsVisibleTo(
     invoices: invoices.filter((inv) => poIds.has(inv.po_id)),
     payments: payments.filter((p) => poIds.has(p.po_id) || keptFromDeletedChain(p)),
     returns: returns.filter((r) => poIds.has(r.po_id)),
+    advances: advances.filter((a) => a.po_id && poIds.has(a.po_id)),
   });
 }

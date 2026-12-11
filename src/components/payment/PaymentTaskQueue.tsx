@@ -54,6 +54,7 @@ import {
   advanceShownInPeriod,
   billInPaymentsLedger,
   isAdvancePaid,
+  ledgerRowAmounts,
   ledgerTotals,
   PAYMENT_STATUS_FILTERS,
   paymentStatusFilterLabel,
@@ -95,16 +96,18 @@ const PAYMENT_SORT_COLUMNS: SortColumn<LedgerRow>[] = [
   textColumn('ref', 'Invoice / PO', (r) =>
     r.kind === 'bill' ? `${billRefText(r.payment)} ${r.payment.po_number ?? ''}` : `Advance ${r.advance.po_number ?? ''}`
   ),
-  textColumn('mode', 'Cash / Credit', (r) => (r.kind === 'bill' ? 'Credit' : 'Advance')),
-  numberColumn('bill', 'Bill Amount', (r) => (r.kind === 'bill' ? r.payment.bill_amount : undefined)),
-  numberColumn('paid', 'Paid', (r) => (r.kind === 'bill' ? r.payment.amount_paid || 0 : isAdvancePaid(r.advance) ? r.advance.amount : 0)),
-  numberColumn('balance', 'Balance O/S', (r) => (r.kind === 'bill' ? outstandingAmountOf(r.payment) : isAdvancePaid(r.advance) ? 0 : r.advance.amount)),
+  // One row per bill: Bill | Advance | Credit note | Paid | Balance O/S (client 11 Dec, item 1)
+  numberColumn('bill', 'Bill', (r) => ledgerRowAmounts(r).bill),
+  numberColumn('advance', 'Advance', (r) => ledgerRowAmounts(r).advance),
+  numberColumn('credit', 'Credit note', (r) => ledgerRowAmounts(r).creditNote),
+  numberColumn('paid', 'Paid', (r) => ledgerRowAmounts(r).paid),
+  numberColumn('balance', 'Balance O/S', (r) => ledgerRowAmounts(r).balance),
   textColumn('status', 'Status / Action', (r) =>
-    r.kind === 'bill' ? paymentStatusText(r.payment) : isAdvancePaid(r.advance) ? 'Advance paid' : 'Pay advance'
+    r.kind === 'bill' ? paymentStatusText(r.payment) : r.stage === 'to_pay' ? 'Pay advance' : 'Comes off the bill'
   ),
   // Bills and advances still to pay, oldest first
   waitingColumn((r) =>
-    r.kind === 'bill' ? (outstandingAmountOf(r.payment) > 0 ? r.payment.created_at : undefined) : isAdvancePaid(r.advance) ? undefined : advanceLedgerDate(r.advance)
+    r.kind === 'bill' ? (outstandingAmountOf(r.payment) > 0 ? r.payment.created_at : undefined) : r.stage === 'to_pay' ? advanceLedgerDate(r.advance) : undefined
   ),
 ];
 
@@ -253,7 +256,13 @@ export function PaymentTaskQueue({
   const creditors = creditorsVisibleTo(
     currentUser,
     allUsers,
-    { pos: allPOs, invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all'), returns: dbStore.getPurchaseReturns() },
+    {
+      pos: allPOs,
+      invoices: dbStore.getInvoices(),
+      payments: dbStore.getPayments('all'),
+      returns: dbStore.getPurchaseReturns(),
+      advances: dbStore.getAdvancePayments(),
+    },
     selectedSiteId
   );
   const totalOutstanding = creditors.total;
@@ -865,7 +874,7 @@ export function PaymentTaskQueue({
 
       {filteredRows.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
 
-      {/* Ledger Table: Date | Party Name | Invoice / PO | Cash / Credit | Bill Amount | Paid | Balance O/S */}
+      {/* Ledger Table: Date | Party Name | Invoice / PO | Bill | Advance | Credit note | Paid | Balance O/S | Status */}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
           <PeriodEmptyState
@@ -885,8 +894,9 @@ export function PaymentTaskQueue({
                   <SortableTh sort={sort} column="date" className="p-3" />
                   <SortableTh sort={sort} column="party" className="p-3" />
                   <SortableTh sort={sort} column="ref" className="p-3" />
-                  <SortableTh sort={sort} column="mode" className="p-3" />
                   <SortableTh sort={sort} column="bill" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="advance" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="credit" className="p-3 text-right" />
                   <SortableTh sort={sort} column="paid" className="p-3 text-right" />
                   <SortableTh sort={sort} column="balance" className="p-3 text-right" />
                   <SortableTh sort={sort} column="status" className="p-3 text-center" />
@@ -901,6 +911,8 @@ export function PaymentTaskQueue({
                       <AdvanceLedgerRow
                         key={a.id}
                         advance={a}
+                        stage={row.stage}
+                        amount={row.amount}
                         owner={owner && owner !== 'General' ? owner : undefined}
                         expanded={expandedPaymentIds.has(a.id)}
                         highlighted={highlightedPaymentId === a.id}
@@ -915,6 +927,7 @@ export function PaymentTaskQueue({
                   const isPaid = p.status === 'Paid';
                   const balanceOS = outstandingAmountOf(p);
                   const billRef = billRefOf(p);
+                  const amounts = ledgerRowAmounts(row);
 
                   return (
                     <React.Fragment key={p.id}>
@@ -966,6 +979,16 @@ export function PaymentTaskQueue({
                               {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
                             </span>
                           )}
+                          {amounts.advance > 0 && (
+                            <span className="md:hidden block font-sans text-xs text-sky-700 dark:text-sky-300" data-testid={`bill-advance-${p.id}`}>
+                              Advance: -{formatINR(amounts.advance)}
+                            </span>
+                          )}
+                          {amounts.owesBack > 0 && (
+                            <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`advance-owed-back-${p.id}`}>
+                              Vendor owes back {formatINR(amounts.owesBack)}: the advance is more than this bill
+                            </span>
+                          )}
                           {p.chain_deleted && (
                             // Paid on a chain the Director deleted: the money stays in Paid, owed back (QA 1112, J5)
                             <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`chain-deleted-${p.id}`}>
@@ -989,18 +1012,20 @@ export function PaymentTaskQueue({
                           )}
                         </td>
 
-                        <td className="p-3 max-md:hidden">
-                          <span className="px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                            Credit
-                          </span>
-                        </td>
-
                         <td className="p-3 max-md:hidden text-right font-mono font-bold text-slate-800 dark:text-slate-200">
                           {formatINR(p.bill_amount)}
                         </td>
 
-                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                          {formatINR(p.amount_paid || 0)}
+                        <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-testid={`row-advance-${p.id}`} data-value={amounts.advance}>
+                          {formatINR(amounts.advance)}
+                        </td>
+
+                        <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-testid={`row-credit-${p.id}`} data-value={amounts.creditNote}>
+                          {formatINR(amounts.creditNote)}
+                        </td>
+
+                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400" data-testid={`row-paid-${p.id}`} data-value={amounts.paid}>
+                          {formatINR(amounts.paid)}
                         </td>
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-600 dark:text-amber-400 max-md:text-sm whitespace-nowrap">
@@ -1065,7 +1090,7 @@ export function PaymentTaskQueue({
                       {/* Expandable Row Details */}
                       {isExpanded && (
                         <tr className="max-md:block">
-                          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+                          <td colSpan={9} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                               {(() => {
                                 // A bill paid in parts shows each part (QA 1112, E6)
@@ -1154,12 +1179,18 @@ export function PaymentTaskQueue({
               {/* The Total row: the sums of the rows above, the same as the tile and the exports (Changes.pdf 6.3) */}
               <tfoot className="border-t-2 border-slate-300 dark:border-slate-600 bg-amber-50/70 dark:bg-amber-500/5 font-bold max-md:block" data-testid="ledger-total">
                 <tr className="max-md:grid max-md:grid-cols-3 max-md:gap-x-3 max-md:gap-y-1 max-md:p-3">
-                  <td colSpan={4} className="p-3 max-md:p-0 max-md:col-span-3 text-slate-900 dark:text-slate-100">
+                  <td colSpan={3} className="p-3 max-md:p-0 max-md:col-span-3 text-slate-900 dark:text-slate-100">
                     Total <span className="font-normal text-slate-500 dark:text-slate-400">({totals.rows === 1 ? '1 row' : `${totals.rows} rows`})</span>
                   </td>
                   <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-slate-800 dark:text-slate-200" data-testid="ledger-total-bill" data-value={totals.bill}>
-                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Bill amount</span>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Bill</span>
                     {formatINR(totals.bill)}
+                  </td>
+                  <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-testid="ledger-total-advance" data-value={totals.advance}>
+                    {formatINR(totals.advance)}
+                  </td>
+                  <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-testid="ledger-total-credit" data-value={totals.creditNote}>
+                    {formatINR(totals.creditNote)}
                   </td>
                   <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-emerald-700 dark:text-emerald-400" data-testid="ledger-total-paid" data-value={totals.paid}>
                     <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Paid</span>
@@ -1169,8 +1200,14 @@ export function PaymentTaskQueue({
                     <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Balance O/S</span>
                     {formatINR(totals.balance)}
                   </td>
-                  <td className="p-3 max-md:p-0 max-md:col-span-3 text-xs font-normal text-slate-500 dark:text-slate-400">
-                    {totals.advancesToPay > 0 ? `Includes ${formatINR(totals.advancesToPay)} of advances to pay` : ''}
+                  <td className="p-3 max-md:p-0 max-md:col-span-3 text-xs font-normal text-slate-500 dark:text-slate-400" data-testid="ledger-total-note">
+                    {[
+                      totals.advancesToPay > 0 && `Includes ${formatINR(totals.advancesToPay)} of advances to pay`,
+                      totals.advancesUnbilled > 0 && `${formatINR(totals.advancesUnbilled)} advance not yet billed`,
+                      totals.owesBack > 0 && `Vendors owe back ${formatINR(totals.owesBack)}`,
+                    ]
+                      .filter(Boolean)
+                      .join('. ')}
                   </td>
                 </tr>
               </tfoot>
@@ -1427,9 +1464,15 @@ function PaymentAge({ payment }: { payment: PaymentRecord }) {
   );
 }
 
-/** An advance on a PO in the payments ledger: approved and to pay (payable here), or paid. A tap shows its trail. */
+/**
+ * An advance on a PO in the payments ledger, while no bill has taken it (client 11 Dec, item 1): approved and still to
+ * pay (owed, payable here), or paid and not yet billed (owing nothing; it comes off the vendor's next bill). A tap shows
+ * its trail.
+ */
 function AdvanceLedgerRow({
   advance: a,
+  stage,
+  amount,
   owner,
   expanded,
   highlighted,
@@ -1438,6 +1481,9 @@ function AdvanceLedgerRow({
   onViewSlip,
 }: {
   advance: AdvancePaymentRecord;
+  stage: 'to_pay' | 'unbilled';
+  /** The whole advance to pay, or the part of a paid one no bill has taken yet. */
+  amount: number;
   owner?: string;
   expanded: boolean;
   highlighted: boolean;
@@ -1445,13 +1491,15 @@ function AdvanceLedgerRow({
   onPay?: () => void;
   onViewSlip: (url: string) => void;
 }) {
-  const paid = a.status === 'Paid';
+  const toPay = stage === 'to_pay';
+  const paidDay = a.paid_on || a.paid_at;
   return (
     <>
       <tr
         id={`payment-row-${a.id}`}
         data-testid={`advance-row-${a.id}`}
         data-status={a.status}
+        data-stage={stage}
         onClick={onToggle}
         aria-current={highlighted ? 'true' : undefined}
         className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors scroll-mt-24 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'party_balance'_'ref_action'_'date_action'] ${
@@ -1474,37 +1522,44 @@ function AdvanceLedgerRow({
         </td>
 
         <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
-          <span className="font-sans font-semibold text-sky-700 dark:text-sky-300 block max-md:inline">Advance</span>
+          <span className="font-sans font-semibold text-sky-700 dark:text-sky-300 block max-md:inline">{toPay ? 'Advance to pay' : 'Advance, not yet billed'}</span>
           <span className="hidden max-md:inline" aria-hidden="true"> • </span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">{a.po_number ?? a.id}</span>
-        </td>
-
-        <td className="p-3 max-md:hidden">
-          <span className="px-2 py-0.5 rounded text-xs font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300">Advance</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {a.po_number ?? a.id}
+            <span className="max-md:hidden"> ({a.id})</span>
+          </span>
         </td>
 
         <td className="p-3 max-md:hidden text-right font-mono text-slate-400" aria-label="No bill">
           —
         </td>
 
-        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatINR(paid ? a.amount : 0)}</td>
+        <td className="p-3 max-md:hidden text-right font-mono font-bold text-sky-700 dark:text-sky-300" data-value={amount}>
+          {formatINR(amount)}
+        </td>
+
+        <td className="p-3 max-md:hidden text-right font-mono text-slate-400" aria-label="No credit note">
+          —
+        </td>
+
+        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">{toPay ? formatINR(0) : '—'}</td>
 
         <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-600 dark:text-amber-400 max-md:text-sm whitespace-nowrap">
-          {paid ? (
+          {toPay ? (
+            formatINR(amount)
+          ) : (
             <>
-              <span className="md:hidden text-emerald-700 dark:text-emerald-400">{formatINR(a.amount)}</span>
+              <span className="md:hidden text-sky-700 dark:text-sky-300">{formatINR(amount)}</span>
               <span className="max-md:hidden">{formatINR(0)}</span>
             </>
-          ) : (
-            formatINR(a.amount)
           )}
-          <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">{paid ? 'advance paid' : 'advance to pay'}</span>
+          <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">{toPay ? 'advance to pay' : 'advance paid'}</span>
         </td>
 
         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
-          {paid ? (
-            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-              Advance paid
+          {!toPay ? (
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap">
+              Comes off the bill
             </span>
           ) : onPay ? (
             <button
@@ -1525,13 +1580,13 @@ function AdvanceLedgerRow({
 
       {expanded && (
         <tr className="max-md:block">
-          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+          <td colSpan={9} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
               <div>
                 <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
-                {paid && a.paid_at ? (
+                {!toPay && paidDay ? (
                   <>
-                    <span className="font-semibold block">{formatDate(a.paid_at)}</span>
+                    <span className="font-semibold block">{formatDate(paidDay)}</span>
                     <span className="text-slate-500 block">Mode: {a.payment_mode}</span>
                   </>
                 ) : (
@@ -1544,21 +1599,27 @@ function AdvanceLedgerRow({
                 {a.paid_by && <span className="text-slate-500 block">Paid by: {a.paid_by}</span>}
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Director approval</span>
+                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Approved by</span>
                 <span className="font-semibold block">
                   {a.approved_by_name ?? 'Approved'}
                   {a.approved_at ? `, ${formatDate(a.approved_at)}` : ''}
                 </span>
                 {a.requested_by_name && (
                   <span className="text-slate-500 block">
-                    Asked by {a.requested_by_name}
+                    {a.recorded_at_po ? 'Recorded by' : 'Asked by'} {a.requested_by_name}
                     {a.percent_of_po !== undefined ? ` (${a.percent_of_po}% of PO)` : ''}
                   </span>
                 )}
                 {a.notes && <span className="text-slate-500 block">{a.notes}</span>}
               </div>
               <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
-                <span className="text-slate-500 dark:text-slate-400">Comes off this PO&apos;s bills once paid</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {toPay
+                    ? 'Owed until paid. If the bill comes first, this advance closes and the bill is owed in full.'
+                    : amount < a.amount
+                      ? `${formatINR(subtractMoney(a.amount, amount))} of ${formatINR(a.amount)} already off a bill; the rest comes off the next one`
+                      : 'Comes off this PO\'s next bill'}
+                </span>
                 {a.proof_url && (
                   <button
                     type="button"
