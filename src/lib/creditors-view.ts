@@ -1,5 +1,5 @@
 import type { Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, UserProfile } from '@/types';
-import { isPOVisibleToUser } from './access-scope';
+import { isPOVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { creditorsLedger, type CreditorsLedger } from './finance';
 
 interface CreditorRecords {
@@ -30,10 +30,13 @@ export function creditorsVisibleTo(
       .filter((po) => (!siteId || siteId === 'all' || po.site_id === siteId) && isPOVisibleToUser(po, user, allUsers))
       .map((po) => po.id)
   );
+  // A paid row kept from a deleted chain has no PO any more: it counts by its site (QA 1112, J5)
+  const keptFromDeletedChain = (p: PaymentRecord) =>
+    Boolean(p.chain_deleted) && (!siteId || siteId === 'all' || p.site_id === siteId) && (user.role === 'director' || isSiteVisibleToUser(p.site_id, user));
   return creditorsLedger({
     pos,
     invoices: invoices.filter((inv) => poIds.has(inv.po_id)),
-    payments: payments.filter((p) => poIds.has(p.po_id)),
+    payments: payments.filter((p) => poIds.has(p.po_id) || keptFromDeletedChain(p)),
     returns: returns.filter((r) => poIds.has(r.po_id)),
   });
 }

@@ -16,7 +16,7 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
-import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
+import { ageingBucket, billRefOf, billRefText, chainDeletedRef, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -89,7 +89,7 @@ const PAYMENT_SORT_COLUMNS: SortColumn<LedgerRow>[] = [
   dateColumn('date', 'Date', (r) => (r.kind === 'bill' ? r.payment.created_at : advanceLedgerDate(r.advance))),
   textColumn('party', 'Party Name', (r) => recordOf(r).vendor_name),
   textColumn('ref', 'Invoice / PO', (r) =>
-    r.kind === 'bill' ? `${billRefOf(r.payment) ?? 'No invoice yet'} ${r.payment.po_number ?? ''}` : `Advance ${r.advance.po_number ?? ''}`
+    r.kind === 'bill' ? `${billRefText(r.payment)} ${r.payment.po_number ?? ''}` : `Advance ${r.advance.po_number ?? ''}`
   ),
   textColumn('mode', 'Cash / Credit', (r) => (r.kind === 'bill' ? 'Credit' : 'Advance')),
   numberColumn('bill', 'Bill Amount', (r) => (r.kind === 'bill' ? r.payment.bill_amount : undefined)),
@@ -923,6 +923,8 @@ export function PaymentTaskQueue({
                         <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
                           {billRef ? (
                             <span className="font-semibold block max-md:inline">{billRef}</span>
+                          ) : p.chain_deleted ? (
+                            <span className="font-sans italic text-slate-500 dark:text-slate-400 block max-md:inline">{chainDeletedRef(p)}</span>
                           ) : (
                             <span className="font-sans italic text-slate-500 dark:text-slate-400 block max-md:inline">No invoice yet</span>
                           )}
@@ -932,6 +934,12 @@ export function PaymentTaskQueue({
                             <span className="block font-sans text-xs text-rose-600 dark:text-rose-400" data-testid={`debit-note-${p.id}`}>
                               Returned: -{formatINR(debitNoteAgainstBill(p))}
                               {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
+                            </span>
+                          )}
+                          {p.chain_deleted && (
+                            // Paid on a chain the Director deleted: the money stays in Paid, owed back (QA 1112, J5)
+                            <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`chain-deleted-${p.id}`}>
+                              Vendor owes back {formatINR(p.chain_deleted.owed_back)}: {p.chain_deleted.root_label} was deleted by {p.chain_deleted.by_name}
                             </span>
                           )}
                           {(() => {
@@ -980,7 +988,11 @@ export function PaymentTaskQueue({
                         </td>
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
-                          {isPaid ? (
+                          {p.chain_deleted ? (
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap">
+                              Owed back
+                            </span>
+                          ) : isPaid ? (
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                               Paid &amp; Closed
                             </span>
@@ -1052,7 +1064,7 @@ export function PaymentTaskQueue({
                                 ) : (
                                   <span className="font-semibold block text-amber-600 dark:text-amber-400">Awaiting approval</span>
                                 )}
-                                {(() => {
+                                {!p.chain_deleted && (() => {
                                   const checklist = dbStore.getFinalChecklistStatus(p.po_id);
                                   return checklist.is_all_passed ? (
                                     <span className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
@@ -1078,7 +1090,8 @@ export function PaymentTaskQueue({
                                     <Eye className="w-3 h-3" /> View Bank Slip Scan
                                   </button>
                                 )}
-                                <DeleteEntryButton kind="payment" record={p as unknown as { id: string } & Record<string, unknown>} />
+                                {/* Deleting a kept row's payment would make its money owed again: it stays as it is */}
+                                {!p.chain_deleted && <DeleteEntryButton kind="payment" record={p as unknown as { id: string } & Record<string, unknown>} />}
                               </div>
                             </div>
                           </td>

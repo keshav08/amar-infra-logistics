@@ -21,7 +21,11 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import { creditorsPosition } from '@/lib/finance';
+import { CHAIN_DELETED_PO_ID, billRefText, creditorsLedger, creditorsPosition, paidAmountOf } from '@/lib/finance';
+import { billInPaymentsLedger } from '@/lib/payment-ledger';
+import { creditorsVisibleTo } from '@/lib/creditors-view';
+import { ledgerStatusText } from '@/lib/payments-ledger-export';
+import { authorizeWrite } from '@/lib/server/access-policy';
 import type { PurchaseOrder } from '@/types';
 import { createTwoLinePO, dispatch, receiveAll } from './helpers/lifecycle-fixtures';
 
@@ -131,7 +135,8 @@ describe('deleting a PO', () => {
     const site = () => dbStore.getSites().find((s) => s.id === po.site_id)!.spent_amount;
     const spent = site();
     dbStore.deleteEntry('po', po.id, 'Duplicate PO', director);
-    expect(site()).toBeCloseTo(spent - 700000);
+    // The money paid stays paid, so it stays in the site's spend (QA 1112, J5)
+    expect(site()).toBeCloseTo(spent);
   });
 
   it('keeps the requirement on its other PO when one of two goes', () => {
@@ -219,5 +224,108 @@ describe('deleting a payment', () => {
     expect(row).toMatchObject({ status: 'Approved', amount_paid: 0, bill_number: 'JSPL/12', bill_amount: 708000 });
     expect(row.utr_number).toBeUndefined();
     expect(creditorsPosition([row]).total).toBe(708000);
+  });
+});
+
+describe('money paid in a chain the Director deletes (QA 1112, J5, defect 3)', () => {
+  beforeEach(() => void dbStore.setAllowDeletingEntries(true, director));
+  const paidTotal = () => dbStore.getPayments().reduce((sum, p) => sum + paidAmountOf(p), 0);
+  const ledger = () =>
+    creditorsLedger({ pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments(), returns: dbStore.getPurchaseReturns() });
+
+  const partPaidPO = () => {
+    const po = createTwoLinePO();
+    const { grns } = receiveAll(dispatch(po, [{ lineId: 'steel', qty: 10 }]));
+    logInvoice(po, 'JSPL/9', 708000, grns.map((g) => g.id));
+    const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
+    dbStore.markPaymentPaid(task.id, 1000, 'NEFT/RTGS', 'UTR-J5', '', true, 'Alok');
+    return { po, task };
+  };
+
+  it('keeps the ₹1,000 paid in Paid, on a row the vendor owes back, and the chain still goes in one step', () => {
+    const { po, task } = partPaidPO();
+    const paidBefore = paidTotal();
+    const owedBefore = ledger();
+
+    const plan = dbStore.planDeletion('po', po.id);
+    expect(plan.paid).toBe(1000);
+    expect(plan.keptAsCredit).toEqual([{ id: task.id, vendorName: po.vendor_name, amount: 1000 }]);
+    // The row is not in the list of what goes, and Creditors falls by what was still owed
+    expect(plan.entries.map((e) => e.kind)).toEqual(['challan', 'grn', 'invoice']);
+    expect(plan.creditorsFall).toBe(707000);
+
+    dbStore.deleteEntry('po', po.id, 'Raised on the wrong party', director);
+
+    expect(dbStore.getPOs().some((p) => p.id === po.id)).toBe(false);
+    expect(dbStore.getPayments().some((p) => p.po_id === po.id)).toBe(false);
+    expect(paidTotal()).toBe(paidBefore);
+    const kept = dbStore.getPayments().find((p) => p.id === task.id)!;
+    expect(kept).toMatchObject({ po_id: CHAIN_DELETED_PO_ID, status: 'Paid', amount_paid: 1000, bill_amount: 0, balance_outstanding: 0, utr_number: 'UTR-J5' });
+    expect(kept.chain_deleted).toMatchObject({ po_id: po.id, bill_amount: 708000, bill_number: 'JSPL/9', owed_back: 1000, root_label: po.po_number, remark: 'Raised on the wrong party', by_name: 'Karan' });
+
+    // Payments lists it, paid, as owed back; Creditors shows the vendor owing it back and nothing owed to them
+    expect(billInPaymentsLedger(kept)).toBe(true);
+    expect(billRefText(kept)).toBe('Chain deleted (was invoice JSPL/9)');
+    expect(ledgerStatusText({ kind: 'bill', id: kept.id, payment: kept })).toBe('Paid, vendor owes back (chain deleted)');
+    const { total, credit, vendors } = ledger();
+    expect(total).toBeCloseTo(owedBefore.total - 707000, 2);
+    expect(credit).toBeCloseTo(owedBefore.credit + 1000, 2);
+    expect(vendors.find((v) => v.vendorName === po.vendor_name)?.creditNotes).toContain(`${task.id} (chain deleted)`);
+    // The Payments screen's figure, over the POs a user may see, still counts it though its PO has gone
+    const records = { pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments(), returns: dbStore.getPurchaseReturns() };
+    const karan = dbStore.getUsers().find((u) => u.role === 'director')!;
+    expect(creditorsVisibleTo(karan, dbStore.getUsers(), records).credit).toBeCloseTo(credit, 2);
+    expect(creditorsVisibleTo(karan, dbStore.getUsers(), records, po.site_id).credit).toBeGreaterThanOrEqual(1000);
+
+    const [log] = dbStore.getDeletedEntries();
+    expect((log.metadata as { kept_as_credit: unknown }).kept_as_credit).toEqual(plan.keptAsCredit);
+  });
+
+  it('keeps a paid advance of the PO in Payments, no longer tied to it', () => {
+    const po = createTwoLinePO();
+    const adv = dbStore.createAdvancePayment({
+      po_id: po.id,
+      po_number: po.po_number,
+      site_id: po.site_id,
+      site_name: po.site_name,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      amount: 5000,
+      payment_mode: 'NEFT/RTGS',
+      utr_reference: 'UTR-ADV-J5',
+      paid_at: '2026-12-11',
+      paid_by: 'Alok',
+      status: 'Paid',
+    } as never);
+    const plan = dbStore.planDeletion('po', po.id);
+    expect(plan.keptAdvances).toEqual([{ id: adv.id, amount: 5000 }]);
+    expect(plan.entries.some((e) => e.kind === 'advance')).toBe(false);
+    dbStore.deleteEntry('po', po.id, 'Duplicate PO', director);
+    const left = dbStore.getAdvancePayments().find((a) => a.id === adv.id)!;
+    expect(left).toMatchObject({ status: 'Paid', amount: 5000 });
+    expect(left.po_id).toBeUndefined();
+  });
+
+  it('a row with nothing paid still goes with its chain', () => {
+    const po = createTwoLinePO();
+    const { grns } = receiveAll(dispatch(po, [{ lineId: 'steel', qty: 10 }]));
+    logInvoice(po, 'JSPL/13', 708000, grns.map((g) => g.id));
+    const plan = dbStore.planDeletion('po', po.id);
+    expect(plan.keptAsCredit).toEqual([]);
+    expect(plan.entries.map((e) => e.kind)).toContain('payment');
+  });
+
+  it('on the server, only the Director turns a paid row into what the vendor owes back', () => {
+    const { po, task } = partPaidPO();
+    const before = dbStore.getPayments().find((p) => p.id === task.id)!;
+    dbStore.deleteEntry('po', po.id, 'Raised on the wrong party', director);
+    const after = dbStore.getPayments().find((p) => p.id === task.id)!;
+    const item = { collection: 'siteprocure_payments', record: after as unknown as Record<string, unknown> };
+    const existing = before as unknown as Record<string, unknown>;
+    const user = (role: 'director' | 'purchase_head' | 'purchaser') => ({ id: `u-${role}`, name: role, role, site_id: 'all' }) as never;
+    expect(authorizeWrite(user('director'), item, existing)).toMatchObject({ ok: true });
+    expect(authorizeWrite(user('purchaser'), item, existing)).toMatchObject({ ok: false });
+    expect(authorizeWrite(user('purchase_head'), item, existing)).toMatchObject({ ok: false });
   });
 });

@@ -11,7 +11,7 @@ export type LedgerRow =
   | { kind: 'advance'; id: string; advance: AdvancePaymentRecord };
 
 /** A payment task belongs on the Payments tab once its invoice is logged. */
-export function billInPaymentsLedger(payment: Partial<Pick<PaymentRecord, 'bill_amount'>>): boolean {
+export function billInPaymentsLedger(payment: Partial<Pick<PaymentRecord, 'bill_amount' | 'chain_deleted'>>): boolean {
   return !isAwaitingInvoice(payment);
 }
 

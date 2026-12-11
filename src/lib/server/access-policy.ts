@@ -336,6 +336,8 @@ function openingStockWrite(user: PublicUser, record: Rec, existing: Rec | undefi
  * money, but cannot approve one themselves or record money paid on one the Director has not approved.
  */
 function paymentWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+  // Keeping paid money as a vendor credit happens only in the Director's delete of its chain (QA 1112, J5)
+  if (record.chain_deleted && !existing?.chain_deleted) return DENY('Money has been paid in this chain. Only the Director can delete it.');
   const before = str(existing?.status);
   const after = str(record.status);
   const released = (s: string | undefined) => s === 'Paid' || s === 'Partially Paid';
@@ -424,6 +426,8 @@ const BILLING_FIELDS = [
  */
 function keepBilling(record: Rec, existing: Rec | undefined): Rec {
   const billed = (r: Rec | undefined) => Number(r?.bill_amount) > 0;
+  // A paid row kept from a chain the Director deleted (QA 1112, J5): its bill went with the chain, on purpose
+  if (record.chain_deleted) return record;
   if (!existing || !billed(existing) || billed(record)) return record;
   const kept: Rec = { ...record };
   for (const field of BILLING_FIELDS) {

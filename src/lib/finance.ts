@@ -201,8 +201,30 @@ export function isPaymentOpen(payment: Pick<PaymentRecord, 'status'>): boolean {
  * A task raised when goods were received, with no vendor invoice yet. The payment stage starts with the invoice: until
  * then nobody is asked to approve or release it, and it raises no badge or notice.
  */
-export function isAwaitingInvoice(payment: Partial<Pick<PaymentRecord, 'bill_amount'>>): boolean {
+export function isAwaitingInvoice(payment: Partial<Pick<PaymentRecord, 'bill_amount' | 'chain_deleted'>>): boolean {
+  // A row kept from a deleted chain waits for nothing: its bill went with the chain
+  if (payment.chain_deleted) return false;
   return !((payment.bill_amount || 0) > 0);
+}
+
+/** The po_id of a paid row kept when the Director deleted its chain (see PaymentRecord.chain_deleted). */
+export const CHAIN_DELETED_PO_ID = 'CHAIN-DELETED';
+
+/** A kept row's reference, in place of the bill that went with its chain: "Chain deleted (was invoice X)". */
+export function chainDeletedRef(payment: Partial<Pick<PaymentRecord, 'chain_deleted'>>): string | null {
+  const c = payment.chain_deleted;
+  if (!c) return null;
+  return c.bill_number ? `Chain deleted (was invoice ${c.bill_number})` : 'Chain deleted';
+}
+
+/** A payment row's reference as a list shows it: the invoice, "Chain deleted …", or "No invoice yet". */
+export function billRefText(payment: Partial<Pick<PaymentRecord, 'bill_number' | 'bill_amount' | 'chain_deleted'>>): string {
+  return billRefOf(payment) ?? chainDeletedRef(payment) ?? 'No invoice yet';
+}
+
+/** What the vendor owes back on a paid row kept from a deleted chain; 0 on any other row. */
+export function chainDeletedCredit(payment: Partial<Pick<PaymentRecord, 'chain_deleted'>>): number {
+  return payment.chain_deleted?.owed_back ?? 0;
 }
 
 /** Billed and waiting for the Director's approval. */
@@ -307,6 +329,8 @@ type LedgerPayment = PaymentAmounts &
       | 'invoice_number'
       | 'bill_date'
       | 'created_at'
+      | 'id'
+      | 'chain_deleted'
     >
   >;
 
@@ -402,7 +426,7 @@ export function creditorsLedger({
   }
   for (const pay of payments) {
     const number = pay.invoice_number || pay.bill_number || '';
-    if (!(pay.bill_amount && pay.bill_amount > 0) || recorded.has(`${pay.po_id}|${number}`)) continue;
+    if (pay.chain_deleted || !(pay.bill_amount && pay.bill_amount > 0) || recorded.has(`${pay.po_id}|${number}`)) continue;
     const po = poById.get(pay.po_id);
     addBill({
       poId: pay.po_id,
@@ -460,6 +484,14 @@ export function creditorsLedger({
     const row = vendorRow(vendorKeyOf(returnsOfPO[0].vendor_id || po?.vendor_id, vendorName), vendorName);
     row.credit = sumMoney([row.credit, credit]);
     row.creditNotes.push(...returnsOfPO.map((r) => r.debit_note_number).filter((n): n is string => Boolean(n)));
+  }
+  // Money paid on a chain the Director deleted: the vendor owes it back (QA 1112, J5)
+  for (const pay of payments) {
+    const owed = chainDeletedCredit(pay);
+    if (!(owed > 0)) continue;
+    const row = vendorRow(vendorKeyOf(pay.vendor_id, pay.vendor_name), pay.vendor_name);
+    row.credit = sumMoney([row.credit, owed]);
+    row.creditNotes.push(`${pay.id ?? pay.po_number ?? 'payment'} (chain deleted)`);
   }
 
   const aged = bills.map((b) => ({ date: b.date, balance: b.balance }));

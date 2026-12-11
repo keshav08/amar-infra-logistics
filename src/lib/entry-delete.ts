@@ -12,7 +12,7 @@ import type {
   UserProfile,
   VendorMaster,
 } from '@/types';
-import { outstandingAmountOf } from './finance';
+import { CHAIN_DELETED_PO_ID, outstandingAmountOf, paidAmountOf } from './finance';
 import { buildReceiptPayment } from './receipt-payment';
 import { formatQty, subtractMoney, sumMoney } from './amounts';
 import { requirementSubject } from './purchase-person';
@@ -36,6 +36,8 @@ import { stockChallanValue } from './stock-issue';
  * waiting for an invoice.
  * A delete that would leave Head Office having sent out stock it never held (a receipt into stock whose goods were
  * issued since) is refused: what was sent from it goes first (QA 1112, T17).
+ * Money actually paid never leaves the books (QA 1112, J5; the user's choice of 11 Dec): a payment row with money paid
+ * on it stays in Payments, paid, out of its chain, as what the vendor owes back; a paid advance stays, with no PO.
  */
 export type DeletableKind = 'requirement' | 'po' | 'challan' | 'grn' | 'invoice' | 'payment';
 
@@ -96,6 +98,13 @@ export interface DeletePlan {
   backToAwaitingPO: string[];
   /** Money actually paid in the chain: payment rows and advances that go, or the payment itself. */
   paid: number;
+  /**
+   * Payment rows with money paid that stay in Payments, paid, out of the chain: the vendor owes that money back
+   * (see keptCreditRow). Not in ids.payments.
+   */
+  keptAsCredit: { id: string; vendorName: string; amount: number }[];
+  /** Paid advances that stay in Payments, paid, no longer tied to a PO that goes. Not in ids.advances. */
+  keptAdvances: { id: string; amount: number }[];
   /** What Creditors falls by: what is owed on the rows that go, less what the rebuilt rows owe. */
   creditorsFall: number;
   /** Whoever made the entry (empty for a payment, which only the Director deletes). */
@@ -178,6 +187,8 @@ export function planEntryDeletion(
       requirementsLosingPO: [],
       backToAwaitingPO: [],
       paid,
+      keptAsCredit: [],
+      keptAdvances: [],
       creditorsFall: -paid,
       creatorId: '',
       stockChanges: [],
@@ -262,6 +273,22 @@ export function planEntryDeletion(
     );
   }
 
+  // Everything that leaves the chain, before paid money is kept back out of it
+  const leavingPayments = data.payments.filter((p) => ids.payments.has(p.id));
+  const leavingAdvances = data.advances.filter((a) => ids.advances.has(a.id));
+  const paid = sumMoney([
+    ...leavingPayments.map((p) => sumMoney([p.amount_paid, p.tds_amount, p.retention_amount])),
+    ...leavingAdvances.filter((a) => a.status === 'Paid').map((a) => a.amount),
+  ]);
+  const creditorsFall = subtractMoney(sumMoney(leavingPayments.map(outstandingAmountOf)), sumMoney(rebuilt.map(outstandingAmountOf)));
+  // Money actually paid stays: the row is kept as what the vendor owes back, the advance with no PO
+  const keptAsCredit = leavingPayments
+    .filter((p) => paidAmountOf(p) > 0)
+    .map((p) => ({ id: p.id, vendorName: p.vendor_name, amount: paidAmountOf(p) }));
+  keptAsCredit.forEach((k) => ids.payments.delete(k.id));
+  const keptAdvances = leavingAdvances.filter((a) => a.status === 'Paid').map((a) => ({ id: a.id, amount: a.amount }));
+  keptAdvances.forEach((a) => ids.advances.delete(a.id));
+
   const unlinkAdvanceIds = data.advances
     .filter((a) => a.po_id && ids.pos.has(a.po_id) && !ids.advances.has(a.id))
     .map((a) => a.id);
@@ -274,12 +301,6 @@ export function planEntryDeletion(
   });
 
   const goingPayments = data.payments.filter((p) => ids.payments.has(p.id));
-  const goingAdvances = data.advances.filter((a) => ids.advances.has(a.id));
-  const paid = sumMoney([
-    ...goingPayments.map((p) => sumMoney([p.amount_paid, p.tds_amount, p.retention_amount])),
-    ...goingAdvances.filter((a) => a.status === 'Paid').map((a) => a.amount),
-  ]);
-  const creditorsFall = subtractMoney(sumMoney(goingPayments.map(outstandingAmountOf)), sumMoney(rebuilt.map(outstandingAmountOf)));
 
   // The list the dialog shows, in chain order, the entry itself first
   const entries: PlannedEntry[] = [];
@@ -372,6 +393,8 @@ export function planEntryDeletion(
     requirementsLosingPO,
     backToAwaitingPO,
     paid,
+    keptAsCredit,
+    keptAdvances,
     creditorsFall,
     creatorId: entryCreatorId(kind, root),
     stockChanges,
@@ -401,4 +424,41 @@ export function deleteRefusal(
     return 'This delivery is already invoiced. Ask the purchase team or the Director to delete it.';
   }
   return null;
+}
+
+/**
+ * A payment row with money paid, kept when the Director deletes its chain (QA 1112, J5): paid and closed, its bill
+ * gone with the chain, no longer tied to the PO or its deliveries (po_id becomes CHAIN_DELETED_PO_ID), so it is never
+ * set against the PO's bills. What was paid stays in Paid, and the vendor owes it back. The old PO and bill are kept
+ * in chain_deleted.
+ */
+export function keptCreditRow(
+  payment: PaymentRecord,
+  deleted: { rootLabel: string; remark: string; at: string; byName: string }
+): PaymentRecord {
+  const owed = paidAmountOf(payment);
+  return {
+    ...payment,
+    po_id: CHAIN_DELETED_PO_ID,
+    grn_ids: [],
+    status: 'Paid',
+    bill_amount: 0,
+    amount_to_pay: owed,
+    amount_paid: owed,
+    paid_amount: owed,
+    balance_outstanding: 0,
+    retention_amount: 0,
+    is_partial: false,
+    chain_deleted: {
+      po_id: payment.po_id,
+      bill_amount: payment.bill_amount,
+      ...(payment.bill_number || payment.invoice_number ? { bill_number: payment.bill_number || payment.invoice_number } : {}),
+      owed_back: owed,
+      root_label: deleted.rootLabel,
+      remark: deleted.remark,
+      at: deleted.at,
+      by_name: deleted.byName,
+    },
+    updated_at: deleted.at,
+  };
 }

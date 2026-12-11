@@ -5,6 +5,7 @@ import { Download, Eye, FileDown, X } from 'lucide-react';
 import type { Challan, PaymentRecord } from '@/types';
 import { formatINR } from '@/lib/utils';
 import { formatQty } from '@/lib/amounts';
+import { chainDeletedRef } from '@/lib/finance';
 import { useLightbox } from '@/context/LightboxContext';
 
 /**
@@ -168,7 +169,14 @@ export function PaymentViewButtons({ payment }: { payment: PaymentRecord }) {
             rows={[
               ['Party', payment.vendor_name],
               ['PO', payment.po_number],
-              ['Bill', payment.bill_number ? `${payment.bill_number}, ${formatINR(payment.bill_amount)}` : 'Waiting for the invoice'],
+              [
+                'Bill',
+                payment.chain_deleted
+                  ? `${chainDeletedRef(payment)}${payment.chain_deleted.bill_amount > 0 ? `, ${formatINR(payment.chain_deleted.bill_amount)}` : ''}: vendor owes back ${formatINR(payment.chain_deleted.owed_back)}`
+                  : payment.bill_number
+                    ? `${payment.bill_number}, ${formatINR(payment.bill_amount)}`
+                    : 'Waiting for the invoice',
+              ],
               ['Amount paid', paid ? formatINR(payment.amount_paid) : 'Nothing paid yet'],
               ['Date', paid ? day(payment.payment_date) : ''],
               ['Mode', paid ? payment.payment_mode : ''],

@@ -450,6 +450,21 @@ export interface PaymentRecord {
    * The row waits for the vendor's next invoice, worth what the part bill left.
    */
   rest_of_bill?: string;
+  /**
+   * Set when the Director deleted this row's chain after money was paid on it (QA 1112, J5; user's choice of 11 Dec):
+   * the row stays in Payments, paid, and is no longer tied to the PO (po_id becomes CHAIN_DELETED_PO_ID). What was
+   * paid stays in Paid and the vendor owes it back. The bill and the PO it had are kept here.
+   */
+  chain_deleted?: {
+    po_id: string;
+    bill_amount: number;
+    bill_number?: string;
+    owed_back: number;
+    root_label: string;
+    remark: string;
+    at: string;
+    by_name: string;
+  };
   invoice_number?: string;
   bill_date?: string;
   ageing_days?: number;

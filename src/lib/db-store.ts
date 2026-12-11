@@ -92,7 +92,7 @@ import { formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } fr
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
-import { deleteRefusal, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
+import { deleteRefusal, keptCreditRow, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
 import {
   HEAD_OFFICE_FROM,
   HEAD_OFFICE_SITE_ID,
@@ -4684,6 +4684,12 @@ class DatabaseStore {
       this.grns = drop(STORAGE_KEYS.GRNS, this.grns, ids.grns);
       this.invoices = drop(STORAGE_KEYS.INVOICES, this.invoices, ids.invoices);
       this.payments = [...drop(STORAGE_KEYS.PAYMENTS, this.payments, ids.payments), ...plan.rebuilt];
+      // Money actually paid stays in Payments, paid, as what the vendor owes back (QA 1112, J5)
+      const keptIds = new Set(plan.keptAsCredit.map((k) => k.id));
+      const keptFromPOs = this.payments.filter((p) => keptIds.has(p.id)).map((p) => p.po_id);
+      this.payments = this.payments.map((p) =>
+        keptIds.has(p.id) ? keptCreditRow(p, { rootLabel: plan.root.label, remark: note, at: now, byName: actor.name }) : p
+      );
       this.advancePayments = drop(STORAGE_KEYS.ADVANCE, this.advancePayments, ids.advances);
       this.purchaseReturns = drop(STORAGE_KEYS.RETURNS, this.purchaseReturns, ids.returns);
 
@@ -4741,7 +4747,7 @@ class DatabaseStore {
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
       this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
       this.save(STORAGE_KEYS.RETURNS, this.purchaseReturns);
-      const settle = new Set([...plan.rebuilt.map((p) => p.po_id), ...goingPayments.map((p) => p.po_id)]);
+      const settle = new Set([...plan.rebuilt.map((p) => p.po_id), ...goingPayments.map((p) => p.po_id), ...keptFromPOs]);
       settle.forEach((poId) => this.pos.some((p) => p.id === poId) && this.syncInvoiceSettlement(poId));
 
       // Numbers are never used again, though the records holding them leave this device
@@ -4771,6 +4777,7 @@ class DatabaseStore {
         entries: plan.entries,
         remark: note,
         paid: plan.paid,
+        kept_as_credit: plan.keptAsCredit,
         creditors_fall: plan.creditorsFall,
         back_to_awaiting_po: plan.backToAwaitingPO,
         rebuilt_payment_ids: plan.rebuilt.map((p) => p.id),

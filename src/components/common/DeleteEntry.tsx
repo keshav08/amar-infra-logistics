@@ -216,6 +216,22 @@ export function DeleteEntryDialog({
           </p>
         )}
 
+        {plan && (plan.keptAsCredit.length > 0 || plan.keptAdvances.length > 0) && (
+          // Money paid is not undone by a delete: it stays in Paid (QA 1112, J5)
+          <ul className="text-xs text-slate-700 dark:text-slate-300 space-y-1 list-disc pl-4" data-testid="delete-entry-kept">
+            {plan.keptAsCredit.map((k) => (
+              <li key={k.id}>
+                {formatINR(k.amount)} paid on {k.id} stays in Paid: {k.vendorName} owes it back, and the row stays in Payments.
+              </li>
+            ))}
+            {plan.keptAdvances.map((a) => (
+              <li key={a.id}>
+                Advance {a.id}, {formatINR(a.amount)} paid, stays in Payments.
+              </li>
+            ))}
+          </ul>
+        )}
+
         {refusal ? (
           <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
             {refusal}

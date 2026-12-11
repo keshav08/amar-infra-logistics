@@ -1,4 +1,4 @@
-import { billRefOf, outstandingAmountOf, paymentReleaseAllowed } from './finance';
+import { billRefOf, billRefText, chainDeletedRef, outstandingAmountOf, paymentReleaseAllowed } from './finance';
 import { generateListPDF, listPdfMoney, type ListPDFColumn } from './pdf-generator';
 import { advanceLedgerDate, isAdvancePaid, ledgerRowAmounts, ledgerTotals, type LedgerRow } from './payment-ledger';
 import { formatDate } from './utils';
@@ -16,6 +16,7 @@ export const ledgerRowDate = (row: LedgerRow): string => (row.kind === 'bill' ? 
 export function ledgerStatusText(row: LedgerRow): string {
   if (row.kind === 'advance') return isAdvancePaid(row.advance) ? 'Advance paid' : 'Advance to pay';
   const p = row.payment;
+  if (p.chain_deleted) return 'Paid, vendor owes back (chain deleted)';
   if (p.status === 'Paid') return 'Paid';
   if (outstandingAmountOf(p) <= 0) return 'Nothing due';
   if (!paymentReleaseAllowed(p)) return 'Awaiting approval';
@@ -24,7 +25,7 @@ export function ledgerStatusText(row: LedgerRow): string {
 
 const recordOf = (row: LedgerRow) => (row.kind === 'bill' ? row.payment : row.advance);
 const refOf = (row: LedgerRow) =>
-  row.kind === 'bill' ? `${billRefOf(row.payment) ?? 'No invoice yet'} / ${row.payment.po_number ?? ''}` : `Advance / ${row.advance.po_number ?? ''}`;
+  row.kind === 'bill' ? `${billRefText(row.payment)} / ${row.payment.po_number ?? ''}` : `Advance / ${row.advance.po_number ?? ''}`;
 
 interface ExportLookups {
   /** The vendor's creditor owner, if it has one. */
@@ -65,7 +66,7 @@ export function paymentsLedgerCsv(rows: LedgerRow[], { ownerOf, poValueOf }: Exp
       const p = row.payment;
       return [
         ...common,
-        billRefOf(p) ?? '',
+        billRefOf(p) ?? chainDeletedRef(p) ?? '',
         bill ?? '',
         p.po_value,
         p.advance_adjusted,
