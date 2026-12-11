@@ -361,18 +361,49 @@ function overPOAmount(record: Rec): boolean {
 }
 
 /**
- * The Director approves every advance. The purchase team asks for one and pays it once approved; they can neither
- * approve or reject one, nor record one as paid that the Director has not approved.
+ * An advance is recorded once (client 11 Dec, item 1): it names the Director who approved it, and is paid already
+ * (mode, bank reference and the day it went, never after today) or to be paid. One asked for the old way still waits
+ * for the Director, and the purchase team can neither approve nor reject it. They pay one to be paid, and one still
+ * unpaid when the vendor's bill arrives closes (A2). An advance's amount never changes.
  */
-function advanceWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+function advanceWrite(record: Rec, existing: Rec | undefined, now: Date = new Date()): WriteDecision {
   const before = str(existing?.status);
   const after = str(record.status);
-  if (!existing) return after === 'Requested' ? ALLOW : DENY('An advance is asked for first, and paid once the Director approves it.');
-  if (Number(record.amount) !== Number(existing.amount)) return DENY('The amount of an advance cannot be changed once asked for.');
+  if (!existing) {
+    if (after === 'Requested') return ALLOW;
+    const recorded = advanceRecordProblem(record, undefined, now);
+    if (recorded) return recorded;
+    return after === 'Approved' || after === 'Paid' ? ALLOW : DENY('An advance is recorded as paid already or to be paid.');
+  }
+  if (Number(record.amount) !== Number(existing.amount)) return DENY('The amount of an advance cannot be changed once recorded.');
   if (after === before) return ALLOW;
+  // Still unpaid when the bill arrived: the bill is owed in full (A2)
+  if (after === 'Closed') return before === 'Requested' || before === 'Approved' ? ALLOW : DENY('Only an unpaid advance closes.');
   if (after === 'Approved' || after === 'Rejected') return DENY('Only the Director approves or rejects an advance.');
   if (after === 'Paid' && before !== 'Approved') return DENY('An advance is paid only once the Director has approved it.');
-  return after === 'Paid' ? ALLOW : DENY('That change to an advance is not allowed.');
+  if (after !== 'Paid') return DENY('That change to an advance is not allowed.');
+  return advanceRecordProblem(record, existing, now) ?? ALLOW;
+}
+
+/**
+ * What the server checks on any advance recorded with its Director (item 1), whoever saves it: the Director named,
+ * and for a paid one the mode, the bank reference and a day paid that is not after today in India. Paying one recorded
+ * as to be paid needs the reference, and a day paid if the phone sends one (a phone on the older app sends none).
+ */
+export function advanceRecordProblem(record: Rec, existing: Rec | undefined, now: Date = new Date()): WriteDecision | null {
+  const creating = !existing;
+  if (creating && record.recorded_at_po !== true) {
+    return str(record.status) === 'Requested' ? null : DENY('An advance is recorded with the Director who approved it.');
+  }
+  if (creating && !str(record.approved_by_name)?.trim()) return DENY('Name the Director who approved the advance.');
+  if (str(record.status) !== 'Paid' || str(existing?.status) === 'Paid') return null;
+  if (creating && !str(record.payment_mode)) return DENY('Say how the advance was paid.');
+  if (!str(record.utr_reference)?.trim()) return DENY('Enter the bank UTR / reference of the advance.');
+  const paidOn = str(record.paid_on);
+  if (!paidOn) return creating ? DENY('Enter the date the advance was paid.') : null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return DENY('That date is not a day.');
+  if (paidOn > indiaDateKey(now)) return DENY('The date paid cannot be after today.');
+  return null;
 }
 
 /** The field each step is dated by (QA 1112, K1). */
@@ -418,6 +449,10 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
   if (dated) return dated;
   if (user.role === 'director') {
     if (item.collection === C.AUDIT) return insertOnly(existing);
+    if (item.collection === C.ADVANCE) {
+      const advance = advanceRecordProblem(item.record, existing);
+      if (advance) return advance;
+    }
     // A Director who deleted their own account would lock themselves out
     if (item.collection === C.USERS && item.record.id === user.id && item.record.deleted_at) return DENY('You cannot delete your own account.');
     if (item.collection !== C.USERS) {

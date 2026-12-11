@@ -281,9 +281,9 @@ describe('the purchase team and the Director', () => {
     expect(neon.current.payload('siteprocure_users', 'user-new')?.pin).toBeUndefined();
   });
 
-  it('the Director approves every advance: the purchase team asks for it, and pays it only once approved', async () => {
+  it('an advance asked for the old way: the Director approves it, and the purchase team pays it only once approved', async () => {
     const asked = { id: 'ADV-9', po_id: 'PO-ODI', site_id: 'site-odi', amount: 50000, status: 'Requested', utr_reference: '', updated_at: '2026-12-09T00:00:00Z' };
-    // Recording an advance as paid, or approved, straight away is refused
+    // Not recorded as paid, or approved, without the Director who approved it
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1' })).rejected).toHaveLength(1);
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Approved' })).rejected).toHaveLength(1);
     expect((await save('alok', 'siteprocure_advance', asked)).syncedCount).toBe(1);
@@ -295,6 +295,31 @@ describe('the purchase team and the Director', () => {
     expect((await save('karan', 'siteprocure_advance', { ...asked, status: 'Approved', approved_by_name: 'Karan', updated_at: '2026-12-09T00:02:00Z' })).syncedCount).toBe(1);
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1', updated_at: '2026-12-09T00:03:00Z' })).syncedCount).toBe(1);
     expect(neon.current.payload('siteprocure_advance', 'ADV-9')).toMatchObject({ status: 'Paid', utr_reference: 'UTR1' });
+    // A paid advance does not close
+    expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Closed', updated_at: '2026-12-09T00:04:00Z' })).rejected).toHaveLength(1);
+  });
+
+  it('an advance recorded once at the PO names its Director; a paid one has its mode, reference and a day not after today (client 11 Dec, item 1)', async () => {
+    const day = (offset: number) => new Date(Date.now() + 330 * 60_000 + offset * 86_400_000).toISOString().slice(0, 10);
+    const paid = {
+      id: 'ADV-10', po_id: 'PO-ODI', site_id: 'site-odi', amount: 20000, status: 'Paid', recorded_at_po: true, approved_by_name: 'Karan', approved_by_id: 'user-karan',
+      payment_mode: 'Cash', utr_reference: '168196541', paid_on: day(-2), updated_at: '2026-12-11T00:00:00Z',
+    };
+    const without = (field: string) => Object.fromEntries(Object.entries(paid).filter(([k]) => k !== field));
+    for (const field of ['approved_by_name', 'payment_mode', 'utr_reference', 'paid_on']) {
+      expect((await save('alok', 'siteprocure_advance', without(field))).rejected, field).toHaveLength(1);
+    }
+    expect((await save('alok', 'siteprocure_advance', { ...paid, paid_on: day(1) })).rejected).toHaveLength(1);
+    // The Director's own record is checked the same way
+    expect((await save('karan', 'siteprocure_advance', without('utr_reference'))).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', paid)).syncedCount).toBe(1);
+
+    // To be paid: recorded as approved by the Director named, then paid with its day, or closed when the bill came first
+    const toPay = { id: 'ADV-11', po_id: 'PO-ODI', site_id: 'site-odi', amount: 5000, status: 'Approved', recorded_at_po: true, approved_by_name: 'Karan', utr_reference: '', updated_at: '2026-12-11T00:00:00Z' };
+    expect((await save('alok', 'siteprocure_advance', { ...toPay, approved_by_name: '' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', toPay)).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_advance', { ...toPay, status: 'Paid', utr_reference: 'UPI-1', paid_on: day(1), updated_at: '2026-12-11T00:01:00Z' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', { ...toPay, status: 'Closed', closed_reason: 'Not paid when invoice X arrived', updated_at: '2026-12-11T00:02:00Z' })).syncedCount).toBe(1);
   });
 
   it('the Director approves every bill: the purchase team cannot approve one, or pay one before it is approved', async () => {
