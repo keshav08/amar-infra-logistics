@@ -39,9 +39,12 @@ const dayOf = (date: string) => toLocalDateKey(date);
 const inOrder = <M extends Pick<StockMovement, 'kind' | 'date'>>(movements: readonly M[]): M[] =>
   [...movements].sort((a, b) => Number(b.kind === 'opening') - Number(a.kind === 'opening') || String(a.date).localeCompare(String(b.date)));
 
-/** An item's latest movement, for the list's "Last movement": "11 Dec, issued to OD-01". */
+/**
+ * An item's latest movement, for the list's "Last movement": "11 Dec, issued to OD-01". Counted as the stock card
+ * counts, so the opening stock is never later than a movement after it, whatever time of day it is dated.
+ */
 export function lastMovement(item: Pick<HeadOfficeItem, 'movements'>): { date: string; text: string } | undefined {
-  const last = [...item.movements].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1);
+  const last = inOrder(item.movements).at(-1);
   if (!last) return undefined;
   const what = movementWhat(last);
   return { date: last.date, text: `${shortDay(last.date)}, ${what.charAt(0).toLowerCase()}${what.slice(1)}` };

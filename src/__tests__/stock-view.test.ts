@@ -86,6 +86,19 @@ describe('the current stock', () => {
     expect(lastMovement(items[0])?.text).toBe('20 Nov, opening stock');
   });
 
+  it('never calls the opening stock the last movement when something moved after it, even earlier the same day', () => {
+    // Opening stock as of 12 Dec is stored at midnight UTC (5:30 am in India); an issue at 12:20 am comes after it
+    const [early] = headOfficeStock({
+      sites,
+      pos: [],
+      stock: [{ id: 'os3', site_id: 'site-transport-dept', item_name: 'QA Tube 1112', unit: 'Nos', item_category: 'Opening stock', opening_stock: 0.75, opening_date: '2026-12-12T00:00:00.000Z', updated_at: '2026-12-11T18:45:00.000Z' }] as never,
+      grns: [],
+      challans: [issue('CHAL/HO/2026-080/1', 'QA Tube 1112', 0.75, '2026-12-11T18:50:00.000Z')],
+    });
+    expect(lastMovement(early)?.text).toMatch(/issued to OD-01$/);
+    expect(stockTrail(early, '2026-12-01', '2026-12-12').rows.map((r) => r.what)).toEqual(['Opening stock', 'Issued to OD-01']);
+  });
+
   it('names each kind of movement and its reference as the trail shows them', () => {
     expect(tyre.movements.map((m) => [movementWhat(m), movementReference(m)])).toEqual([
       ['Opening stock', 'Karan'],
