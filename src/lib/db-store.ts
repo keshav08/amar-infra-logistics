@@ -88,7 +88,7 @@ import {
 import { formatQty, roundMoney, roundQty, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
-import { formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from './utils';
+import { formatDate, formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
@@ -135,6 +135,7 @@ import {
 import { headsToSave, itemHeadsOf } from './item-heads';
 import { itemNameSuggestions, unitsFrom } from './po-units';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
+import { mayBackDate, stepBeforeApproval, stepBeforePayment, stepBeforePO, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
 /** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
@@ -1544,11 +1545,14 @@ class DatabaseStore {
     actorName: string = 'Yogesh Sir',
     actorRole: UserRole = 'purchase_head',
     confirmedWithDirector?: { id?: string; name: string },
-    actorId?: string
+    actorId?: string,
+    /** An approval's date: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+    options?: { date?: string }
   ): SiteRequirement | undefined {
     this.init();
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
+    const approvalDate = newStatus === 'Approved' ? this.stepDate(options?.date, 'approval date', actorRole, stepBeforeApproval(req)) : undefined;
 
     // T.D's own requirement (case 4, decision D): approved by the account the Director named, else the Director.
     // Their approval is final: no Director step, no "which Director" question.
@@ -1603,6 +1607,7 @@ class DatabaseStore {
     req.approval_comment = comment || req.approval_comment;
     req.reviewed_by = actorName;
     req.reviewed_at = new Date().toISOString();
+    if (approvalDate) req.approval_date = approvalDate;
     if (consultedDirector) {
       req.confirmed_with_director_id = consultedDirector.id;
       req.confirmed_with_director_name = consultedDirector.name;
@@ -1631,7 +1636,7 @@ class DatabaseStore {
       actor_id: actorAccount?.id ?? 'actor',
       actor_name: actorName,
       actor_role: actorRole,
-      comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote,
+      comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote + this.datedNote(approvalDate),
     });
 
     if (newStatus === 'Approved' && this.purchaseHeadForRequirement(req) === TD_PERSON_NAME) {
@@ -2024,6 +2029,29 @@ class DatabaseStore {
    * Several POs issued in one submit (Changes.pdf 2.1, Multiple PO): one per party, each with its own number and PDF,
    * marked as PO 1 of 2, 2 of 2. Nothing is created unless every one of them can be.
    */
+  /**
+   * A step's date (QA 1112, K1): today, or the day given, which only the Director with past dates on may set before
+   * today, never after today and never before the step before it. Throws why a date is not allowed.
+   */
+  private stepDate(given: string | undefined, label: string, actorRole: UserRole | undefined, before?: StepBefore): string {
+    const today = todayDateKey();
+    if (!given || given === today) return today;
+    const problem = stepDateProblem(given, label, { backDating: mayBackDate(actorRole, this.getAppSettings()), before, today });
+    if (problem) throw new Error(problem);
+    return given;
+  }
+
+  /** ", dated 26 Nov 2026" for a step dated before today, for its audit entry. */
+  private datedNote(date: string | undefined): string {
+    return date && date < todayDateKey() ? `, dated ${formatDate(date)}` : '';
+  }
+
+  /** A new PO's date: after its requirement's approval. */
+  private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'>, creatorRole: UserRole): string {
+    const req = poData.requirement_id ? this.requirements.find((r) => r.id === poData.requirement_id) : undefined;
+    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req));
+  }
+
   public createPOSet(
     orders: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>[],
     creatorName: string,
@@ -2032,7 +2060,15 @@ class DatabaseStore {
     this.init();
     if (orders.length === 0) throw new Error('There is no PO to issue.');
     orders.forEach((order, i) => {
-      const problem = this.poDataProblem(order);
+      let problem = this.poDataProblem(order);
+      // Every PO's date is checked before any is issued (QA 1112, K1)
+      if (!problem) {
+        try {
+          this.poStepDate(order, creatorRole);
+        } catch (err) {
+          problem = err instanceof Error ? err.message : String(err);
+        }
+      }
       if (problem) throw new Error(orders.length > 1 ? `PO ${i + 1}: ${problem}` : problem);
     });
     if (orders.length === 1) return [this.createPO(orders[0], creatorName, creatorRole)];
@@ -2067,6 +2103,7 @@ class DatabaseStore {
     this.init();
     const problem = this.poDataProblem(poData);
     if (problem) throw new Error(problem);
+    const poDate = this.poStepDate(poData, creatorRole);
     const isInHousePurchase = this.isInHousePOData(poData);
 
     const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
@@ -2095,6 +2132,7 @@ class DatabaseStore {
       ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
       challan_required: isInHousePurchase ? false : tdOwn && poData.challan_required === undefined ? false : poData.challan_required,
+      po_date: poDate,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -2391,6 +2429,7 @@ class DatabaseStore {
     const newGRN: GoodsReceiptNote = {
       id,
       ...grnData,
+      received_date: grnData.received_date || todayDateKey(),
       created_at: new Date().toISOString(),
     };
 
@@ -2534,7 +2573,9 @@ class DatabaseStore {
     isPartial: boolean,
     paidBy: string,
     remarks?: string,
-    deductions?: { tdsRate?: number; retentionAmount?: number }
+    deductions?: { tdsRate?: number; retentionAmount?: number },
+    /** The payment's date: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+    options?: { date?: string; actorRole?: UserRole }
   ): PaymentRecord | undefined {
     this.init();
     const payment = this.payments.find((p) => p.id === id);
@@ -2552,7 +2593,7 @@ class DatabaseStore {
     const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
     const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
-    const paidOn = todayDateKey();
+    const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO));
     const now = new Date().toISOString();
     // Every part keeps its own details: the fields below hold only the latest (QA 1112, E6)
     payment.payment_parts = withPaymentPart(payment, {
@@ -2607,7 +2648,7 @@ class DatabaseStore {
       actor_id: 'purchaser',
       actor_name: paidBy,
       actor_role: 'purchaser',
-      comment: `Disbursed ${formatINR(amount)} via ${mode} (UTR: ${utr}). Remaining: ${formatINR(payment.balance_outstanding)}${
+      comment: `Disbursed ${formatINR(amount)} via ${mode} (UTR: ${utr})${this.datedNote(paidOn)}. Remaining: ${formatINR(payment.balance_outstanding)}${
         leftOpen && !isPartial ? ' (recorded as full payment; the balance stays open)' : ''
       }`,
     });
@@ -2945,6 +2986,8 @@ class DatabaseStore {
       receivedById: string;
       receivedByName: string;
       actorRole?: UserRole;
+      /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+      receivedDate?: string;
     }
   ): { challan: Challan; grns: GoodsReceiptNote[] } {
     this.init();
@@ -2971,6 +3014,7 @@ class DatabaseStore {
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
     const po = this.pos.find((p) => p.id === challan.po_id);
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan));
     const grns: GoodsReceiptNote[] = [];
 
     challan.lines.forEach((line) => {
@@ -3021,6 +3065,7 @@ class DatabaseStore {
             site_validation_status: 'Validated',
             validated_by_name: input.receivedByName,
             validated_at: now,
+            received_date: receivedDate,
           },
           input.receivedByName,
           actorRole
@@ -3045,7 +3090,7 @@ class DatabaseStore {
       actor_role: actorRole,
       comment: `Challan ${challan.challan_number} received at ${challan.site_to_name}${
         hasDiscrepancy ? ' with a quantity discrepancy' : ' in full'
-      }.`,
+      }${this.datedNote(receivedDate)}.`,
     });
     this.logReceiptProof(challan.id, `challan ${challan.challan_number}`, proof, input.receivedById, input.receivedByName, actorRole);
 
@@ -3134,6 +3179,8 @@ class DatabaseStore {
       receivedById: string;
       receivedByName: string;
       actorRole?: UserRole;
+      /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+      receivedDate?: string;
     }
   ): GoodsReceiptNote[] {
     this.init();
@@ -3162,6 +3209,7 @@ class DatabaseStore {
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po));
     const vehicle = input.vehicleNumber?.trim().toUpperCase() || 'Not recorded';
     const grns: GoodsReceiptNote[] = [];
     for (const line of lines) {
@@ -3204,6 +3252,7 @@ class DatabaseStore {
             site_validation_status: 'Validated',
             validated_by_name: input.receivedByName,
             validated_at: now,
+            received_date: receivedDate,
           },
           input.receivedByName,
           actorRole
@@ -3218,7 +3267,7 @@ class DatabaseStore {
       actor_id: input.receivedById,
       actor_name: input.receivedByName,
       actor_role: actorRole,
-      comment: `Material for ${po.po_number} received at ${po.site_name} without a challan (${grns.length} line(s)).`,
+      comment: `Material for ${po.po_number} received at ${po.site_name} without a challan (${grns.length} line(s))${this.datedNote(receivedDate)}.`,
     });
     this.logReceiptProof(po.id, po.po_number, proof, input.receivedById, input.receivedByName, actorRole);
 

@@ -375,6 +375,38 @@ function advanceWrite(record: Rec, existing: Rec | undefined): WriteDecision {
   return after === 'Paid' ? ALLOW : DENY('That change to an advance is not allowed.');
 }
 
+/** The field each step is dated by (QA 1112, K1). */
+const STEP_DATE_FIELDS: Record<string, string> = {
+  [C.REQUIREMENTS]: 'approval_date',
+  [C.POS]: 'po_date',
+  [C.GRNS]: 'received_date',
+  [C.PAYMENTS]: 'payment_date',
+};
+/** A phone that was offline still saves a step it dated on the day, this many days later. */
+export const OFFLINE_GRACE_DAYS = 3;
+
+/** Today in India, where every phone is, as YYYY-MM-DD: the server's clock is UTC. */
+export function indiaDateKey(now: Date = new Date()): string {
+  return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/**
+ * A step's date (approval, PO, receipt, payment) is never after today, and only the Director dates one before today:
+ * anyone else's is today's, or a day or two earlier from a phone that was offline (QA 1112, K1). Checked only when it
+ * changes, so records saved before are untouched.
+ */
+export function stepDateWrite(user: Pick<PublicUser, 'role'>, item: WriteItem, existing: Rec | undefined, now: Date = new Date()): WriteDecision | null {
+  const field = STEP_DATE_FIELDS[item.collection];
+  const date = field ? item.record[field] : undefined;
+  if (typeof date !== 'string' || !date || date === existing?.[field]) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return DENY('That date is not a day.');
+  const today = indiaDateKey(now);
+  if (date > today) return DENY('A date cannot be after today.');
+  const earliest = indiaDateKey(new Date(now.getTime() - OFFLINE_GRACE_DAYS * 86_400_000));
+  if (user.role !== 'director' && date < earliest) return DENY('Only the Director dates a step before today.');
+  return null;
+}
+
 /**
  * Whether one record may be saved by this user.
  * @param existing The stored copy, if any: a record's current site and fields are checked, not only the new ones.
@@ -382,6 +414,8 @@ function advanceWrite(record: Rec, existing: Rec | undefined): WriteDecision {
 export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext = NO_DELETING): WriteDecision {
   if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
   if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
+  const dated = stepDateWrite(user, item, existing);
+  if (dated) return dated;
   if (user.role === 'director') {
     if (item.collection === C.AUDIT) return insertOnly(existing);
     // A Director who deleted their own account would lock themselves out

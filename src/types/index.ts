@@ -90,6 +90,11 @@ export interface SiteRequirement {
   reviewed_by?: string;
   reviewed_at?: string;
   /**
+   * The day it was approved (YYYY-MM-DD), as the approver dated it: today, or an earlier day the Director picks with
+   * past dates on (QA 1112, K1). Older records have none: their day is reviewed_at's.
+   */
+  approval_date?: string;
+  /**
    * The Director who approved it, picked at Approve by the Purchase Head or the Director (Changes.pdf 2.0): recorded,
    * not a second approval step. The id is set when that Director has an account.
    */
@@ -212,6 +217,11 @@ export interface PurchaseOrder {
   is_inhouse_store?: boolean;
   approved_by_name?: string;
   approved_at?: string;
+  /**
+   * The PO's date (YYYY-MM-DD): the day it was issued, or an earlier day the Director picks with past dates on
+   * (QA 1112, K1). Older POs have none: their date is the day they were created.
+   */
+  po_date?: string;
   /** The Director who approved its requirement, printed on the PO above the signatory line (Changes.pdf 2.0). */
   approving_director_name?: string;
   /** For T.D's own requirement (case 4): the T.D approver who approved it, printed in place of the Director. */
@@ -336,6 +346,11 @@ export interface GoodsReceiptNote {
   validated_by_name?: string;
   validated_at?: string;
   validation_notes?: string;
+  /**
+   * The day the goods were received (YYYY-MM-DD): the day it was recorded, or an earlier day the Director picks with
+   * past dates on (QA 1112, K1). Older receipts have none: their day is created_at's.
+   */
+  received_date?: string;
   created_at: string;
   is_offline_pending?: boolean;
 }

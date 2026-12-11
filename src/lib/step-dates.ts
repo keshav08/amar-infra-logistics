@@ -1,0 +1,101 @@
+import type { AppSettings, Challan, GoodsReceiptNote, PaymentRecord, PurchaseOrder, SiteRequirement, UserRole } from '@/types';
+import { formatDate, toLocalDateKey, todayDateKey } from './utils';
+import { requirementDateOf } from './requirement-date';
+
+/**
+ * The dates of a purchase's steps as they happened (QA 1112, K1). With past dates on in Settings, the Director enters
+ * old purchases with their real dates: the approval, the PO, the receipt and the payment each get a date box, today
+ * by default, never after today and never before the step before it. Everyone else's steps are dated today.
+ */
+
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const dayOf = (iso: string | undefined) => (iso ? toLocalDateKey(iso) : '');
+
+/** Whether this person dates steps before today: the Director, with past dates on. */
+export function mayBackDate(role: UserRole | undefined, settings: Pick<AppSettings, 'allow_past_requirement_dates'>): boolean {
+  return role === 'director' && Boolean(settings.allow_past_requirement_dates);
+}
+
+/** The day a requirement was approved: as dated, or for older records the day it was reviewed. */
+export function approvalDateOf(req: Pick<SiteRequirement, 'approval_date' | 'reviewed_at'>): string {
+  return req.approval_date || dayOf(req.reviewed_at);
+}
+
+/** A PO's date: as dated, or for older POs the day it was created. */
+export function poDateOf(po: Pick<PurchaseOrder, 'po_date' | 'created_at'>): string {
+  return po.po_date || dayOf(po.created_at);
+}
+
+/** The day goods were received: as dated, or for older receipts the day the receipt was recorded. */
+export function receivedDateOf(grn: Pick<GoodsReceiptNote, 'received_date' | 'created_at'>): string {
+  return grn.received_date || dayOf(grn.created_at);
+}
+
+/** A challan's date: as typed on it, else the day it was made. */
+export function challanDateOf(challan: Partial<Pick<Challan, 'challan_date' | 'date'>> & { created_at?: string }): string {
+  return challan.challan_date || dayOf(challan.date) || dayOf(challan.created_at);
+}
+
+/** The step a date may not come before: its day and what it is called. */
+export interface StepBefore {
+  date: string;
+  label: string;
+}
+
+/** The later of two steps before, so a step comes after both. */
+function laterOf(...steps: (StepBefore | undefined)[]): StepBefore | undefined {
+  return steps.filter((s): s is StepBefore => Boolean(s?.date)).reduce<StepBefore | undefined>((a, b) => (!a || b.date > a.date ? b : a), undefined);
+}
+
+/** An approval comes after the requirement's date. */
+export function stepBeforeApproval(req: Pick<SiteRequirement, 'requirement_date' | 'created_at'>): StepBefore {
+  return { date: requirementDateOf(req), label: 'requirement date' };
+}
+
+/** A PO comes after its requirement's approval (or, with none recorded, the requirement's date). */
+export function stepBeforePO(req: Pick<SiteRequirement, 'requirement_date' | 'created_at' | 'approval_date' | 'reviewed_at' | 'status'> | undefined): StepBefore | undefined {
+  if (!req) return undefined;
+  const approved = req.status !== 'Submitted' && req.status !== 'Query' && req.status !== 'Rejected' ? approvalDateOf(req) : '';
+  return approved ? { date: approved, label: 'approval date' } : stepBeforeApproval(req);
+}
+
+/** A receipt comes after its PO and the challan the goods came on. */
+export function stepBeforeReceipt(
+  po: Pick<PurchaseOrder, 'po_date' | 'created_at'> | undefined,
+  challan?: Partial<Pick<Challan, 'challan_date' | 'date'>> & { created_at?: string }
+): StepBefore | undefined {
+  return laterOf(po ? { date: poDateOf(po), label: 'PO date' } : undefined, challan ? { date: challanDateOf(challan), label: 'challan date' } : undefined);
+}
+
+/** A payment comes after its invoice, else after the goods it pays for were received, else after its PO. */
+export function stepBeforePayment(
+  payment: Pick<PaymentRecord, 'grn_ids'> & Partial<Pick<PaymentRecord, 'bill_date' | 'bill_amount'>>,
+  grns: Pick<GoodsReceiptNote, 'id' | 'received_date' | 'created_at'>[],
+  po: Pick<PurchaseOrder, 'po_date' | 'created_at'> | undefined
+): StepBefore | undefined {
+  if ((payment.bill_amount || 0) > 0 && payment.bill_date) return { date: payment.bill_date, label: 'invoice date' };
+  const received = grns.filter((g) => (payment.grn_ids ?? []).includes(g.id)).map(receivedDateOf).filter(Boolean).sort();
+  if (received.length > 0) return { date: received[received.length - 1], label: 'received date' };
+  return po ? { date: poDateOf(po), label: 'PO date' } : undefined;
+}
+
+/** The days a step's date box offers: from the step before it (when there is one) to today. */
+export function stepDateWindow(before: StepBefore | undefined, today: string = todayDateKey()): { min?: string; max: string } {
+  return { min: before?.date && before.date <= today ? before.date : undefined, max: today };
+}
+
+/**
+ * Why `date` cannot be a step's date, or null when it can. `label` names the step ("approval date"); `before` is the
+ * step it may not come before; `backDating` is whether this person may date it before today.
+ */
+export function stepDateProblem(
+  date: string | undefined,
+  label: string,
+  { backDating, before, today = todayDateKey() }: { backDating: boolean; before?: StepBefore; today?: string }
+): string | null {
+  if (!date || !DATE_KEY.test(date)) return `Pick the ${label}.`;
+  if (date > today) return `The ${label} cannot be after today.`;
+  if (date < today && !backDating) return `Only the Director dates this before today, with past dates on in Settings.`;
+  if (before?.date && date < before.date) return `The ${label} cannot be before the ${before.label} (${formatDate(before.date)}).`;
+  return null;
+}

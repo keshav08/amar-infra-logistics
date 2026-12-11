@@ -7,6 +7,8 @@ import { grnPhotosRequired, receiptProofProblem } from '@/lib/grn-rules';
 import { MAX_RECEIPT_PAGES, imageSize, isTooBigToUpload, photosToPdf, type ReceiptPage } from '@/lib/receipt-pdf';
 import { dateColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforeReceipt } from '@/lib/step-dates';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
@@ -315,6 +317,8 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  // The Director entering an old purchase dates the receipt (QA 1112, K1)
+  const receivedDate = useStepDate();
 
   const handleReceive = async () => {
     setErrorMsg('');
@@ -336,6 +340,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         receivedById: currentUser.id,
         receivedByName: currentUser.name,
         actorRole: currentUser.role,
+        receivedDate: receivedDate.dateFor(),
       });
       if (!offlineSyncManager.isOnline()) {
         offlineSyncManager.enqueue('CREATE_GRN', { challan_id: challan.id });
@@ -446,6 +451,16 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         })}
       </ul>
 
+      {receivedDate.show && (
+        <StepDateField
+          id={`received-date-challan-${challan.id}`}
+          label="Received date"
+          value={receivedDate.date}
+          onChange={receivedDate.setDate}
+          before={stepBeforeReceipt(dbStore.getPOs().find((p) => p.id === challan.po_id), challan)}
+          className="sm:w-64"
+        />
+      )}
       <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`challan-${challan.id}`} />
 
       <div>
@@ -521,6 +536,8 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     Object.fromEntries(lines.map((line) => [line.lineId, String(line.toReceive)]))
   );
   const [vehicle, setVehicle] = useState('');
+  // The Director entering an old purchase dates the receipt (QA 1112, K1)
+  const receivedDate = useStepDate();
   const docs = useReceiptDocuments(po.site_name);
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -551,6 +568,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         receivedById: currentUser.id,
         receivedByName: currentUser.name,
         actorRole: currentUser.role,
+        receivedDate: receivedDate.dateFor(),
       });
       if (!offlineSyncManager.isOnline()) offlineSyncManager.enqueue('CREATE_GRN', { po_id: po.id });
       playChime('success');
@@ -652,6 +670,16 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         />
       </div>
 
+      {receivedDate.show && (
+        <StepDateField
+          id={`received-date-direct-${po.id}`}
+          label="Received date"
+          value={receivedDate.date}
+          onChange={receivedDate.setDate}
+          before={stepBeforeReceipt(po)}
+          className="sm:w-64"
+        />
+      )}
       <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`direct-${po.id}`} />
 
       <div>

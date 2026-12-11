@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforePO } from '@/lib/step-dates';
 import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
 import { canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
 import { useAuth } from '@/context/AuthContext';
@@ -134,6 +136,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [inchargeName, setInchargeName] = useState<string>(initialSite?.incharge_name || '');
   const [inchargeMobile, setInchargeMobile] = useState<string>(initialSite?.incharge_phone || '');
   const [triedSubmit, setTriedSubmit] = useState(false);
+  // The Director entering an old purchase dates the PO, one date for every PO of the set (QA 1112, K1)
+  const poDate = useStepDate();
 
   /**
    * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. The rate is
@@ -460,6 +464,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         challan_required: poFlowMode === 'inhouse' ? false : d.challanRequired,
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
+        ...(poDate.dateFor() ? { po_date: poDate.dateFor() } : {}),
       };
     });
 
@@ -943,6 +948,18 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               />
             </div>
           </div>
+
+          {poDate.show && (
+            <StepDateField
+              id="po-date"
+              label="PO date"
+              tone="dark"
+              value={poDate.date}
+              onChange={poDate.setDate}
+              before={poFlowMode === 'requirement' ? stepBeforePO(activeRequirement) : undefined}
+              className="sm:w-1/2 sm:pr-1.5"
+            />
+          )}
 
         </div>
 

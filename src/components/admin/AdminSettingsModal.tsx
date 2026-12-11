@@ -644,7 +644,10 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 {allowPastDates
                   ? 'On: a requirement can be dated any day up to today, including earlier months.'
                   : 'Off: a requirement can be dated only from the 1st of the current month to today.'}{' '}
-                Applies to everyone who raises requirements.
+                Applies to everyone who raises requirements.{' '}
+                {allowPastDates
+                  ? 'You can also date an approval, PO, receipt or payment on an earlier day, to enter old purchases: never after today, never before the step before it.'
+                  : 'On, it also lets you date an approval, PO, receipt or payment on an earlier day, to enter old purchases.'}
               </p>
               {pastDatesSetting.updated_by && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">

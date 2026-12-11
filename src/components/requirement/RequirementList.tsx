@@ -10,7 +10,9 @@ import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge'
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
-import { formatDate } from '@/lib/utils';
+import { formatDate, todayDateKey } from '@/lib/utils';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforeApproval } from '@/lib/step-dates';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { RequirementLifecycleModal } from './RequirementLifecycleModal';
 import { DirectorSelect } from './DirectorSelect';
@@ -84,6 +86,8 @@ export function RequirementList({
   const [queryComment, setQueryComment] = useState('');
   const [approvingReqId, setApprovingReqId] = useState<string | null>(null);
   const [approvalDirectorId, setApprovalDirectorId] = useState('');
+  // The Director entering an old purchase dates the approval (QA 1112, K1)
+  const approvalDate = useStepDate();
   // Which Director approved, asked on every Approve, the Director's own login too (Changes.pdf 2.0)
   const directors = dbStore.getDirectorChoices();
 
@@ -111,7 +115,9 @@ export function RequirementList({
           : `Approved by Director ${director.name}, recorded by ${currentUser.name}`
         : `Approved by ${currentUser.name}, confirmed with Director ${director.name}`;
     try {
-      dbStore.updateRequirementStatus(req.id, 'Approved', note, currentUser.name, currentUser.role, { id: director.userId, name: director.name });
+      dbStore.updateRequirementStatus(req.id, 'Approved', note, currentUser.name, currentUser.role, { id: director.userId, name: director.name }, undefined, {
+        date: approvalDate.dateFor(),
+      });
       setApprovingReqId(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
@@ -206,6 +212,16 @@ export function RequirementList({
                       value={approvalDirectorId}
                       onChange={setApprovalDirectorId}
                     />
+                    {approvalDate.show && (
+                      <StepDateField
+                        id={`approval-date-${layout}-${req.id}`}
+                        label="Approval date"
+                        value={approvalDate.date}
+                        onChange={approvalDate.setDate}
+                        before={stepBeforeApproval(req)}
+                        className="w-full sm:w-56"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => approveRequirement(req, approvalDirectorId)}
@@ -226,6 +242,7 @@ export function RequirementList({
                     type="button"
                     onClick={() => {
                       setApprovalDirectorId(defaultDirectorKey(directors, currentUser));
+                      approvalDate.setDate(todayDateKey());
                       setApprovingReqId(req.id);
                     }}
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"

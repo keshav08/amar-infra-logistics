@@ -4,6 +4,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { posOfRequirement } from '@/lib/requirement-pos';
 import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
 import { DirectorSelect } from './DirectorSelect';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforeApproval } from '@/lib/step-dates';
 import { defaultDirectorKey } from '@/lib/directors';
 import { dbStore } from '@/lib/db-store';
 import { formatDate, formatDateTime, formatINR, playChime, toLocalDateKey } from '@/lib/utils';
@@ -98,6 +100,8 @@ export function RequirementLifecycleModal({
     'Sanctioned & approved for field procurement under Amar Infra site budget.'
   );
   const [rejectionReason, setRejectionReason] = useState<string>('');
+  // The Director entering an old purchase dates the approval (QA 1112, K1)
+  const approvalDate = useStepDate();
   const [showRejectForm, setShowRejectForm] = useState<boolean>(false);
 
   const [expandedStages, setExpandedStages] = useState<Record<number, boolean>>({
@@ -389,7 +393,9 @@ export function RequirementLifecycleModal({
         approvalNote,
         currentUser.name,
         currentUser.role,
-        { id: director.userId, name: director.name }
+        { id: director.userId, name: director.name },
+        undefined,
+        { date: approvalDate.dateFor() }
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
@@ -405,6 +411,7 @@ export function RequirementLifecycleModal({
             confirmed_with_director_id: director.userId,
             confirmed_with_director_name: director.name,
             reviewed_at: new Date().toISOString(),
+            approval_date: approvalDate.dateFor() ?? toLocalDateKey(new Date().toISOString()),
             approval_comment: approvalNote,
           }
         : null
@@ -967,6 +974,15 @@ export function RequirementLifecycleModal({
                           className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
                         />
                       </div>
+                      {approvalDate.show && (
+                        <StepDateField
+                          id={`approval-date-inline-${activeReq.id}`}
+                          label="Approval date"
+                          value={approvalDate.date}
+                          onChange={approvalDate.setDate}
+                          before={stepBeforeApproval(activeReq)}
+                        />
+                      )}
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
@@ -2199,6 +2215,15 @@ export function RequirementLifecycleModal({
                           className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-amber-500/50"
                         />
                       </div>
+                      {approvalDate.show && (
+                        <StepDateField
+                          id={`approval-date-modal-${activeReq.id}`}
+                          label="Approval date"
+                          value={approvalDate.date}
+                          onChange={approvalDate.setDate}
+                          before={stepBeforeApproval(activeReq)}
+                        />
+                      )}
 
                       {/* Quick Remarks Chips */}
                       <div className="flex flex-wrap gap-1.5 pt-1">

@@ -10,7 +10,9 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
-import { formatINR, formatDate, compressAndWatermarkImage } from '@/lib/utils';
+import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforePayment } from '@/lib/step-dates';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
@@ -148,6 +150,8 @@ export function PaymentTaskQueue({
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payMode, setPayMode] = useState<PaymentMode>('NEFT/RTGS');
   const [utrNumber, setUtrNumber] = useState<string>('');
+  // The Director entering an old purchase dates the payment (QA 1112, K1)
+  const paymentDate = useStepDate();
   const [proofUrl, setProofUrl] = useState<string>('');
   const [tdsRate, setTdsRate] = useState<number>(0);
   const [retentionAmount, setRetentionAmount] = useState<number>(0);
@@ -332,6 +336,7 @@ export function PaymentTaskQueue({
     setUtrNumber('');
     setProofUrl('');
     setPayAmount(outstandingAmountOf(pay));
+    paymentDate.setDate(todayDateKey());
     setActivePaymentForModal(pay);
   };
 
@@ -396,7 +401,8 @@ export function PaymentTaskQueue({
         payLeavesOpen(activePaymentForModal) > 0,
         currentUser.name,
         remarks,
-        { tdsRate, retentionAmount }
+        { tdsRate, retentionAmount },
+        { date: paymentDate.dateFor(), actorRole: currentUser.role }
       );
 
       try {
@@ -1312,6 +1318,21 @@ export function PaymentTaskQueue({
                   required
                 />
               </div>
+
+              {paymentDate.show && (
+                <StepDateField
+                  id={`payment-date-${activePaymentForModal.id}`}
+                  label="Payment date"
+                  value={paymentDate.date}
+                  onChange={paymentDate.setDate}
+                  before={stepBeforePayment(
+                    activePaymentForModal,
+                    dbStore.getGRNs(),
+                    dbStore.getPOs().find((po) => po.id === activePaymentForModal.po_id)
+                  )}
+                  className="sm:w-64"
+                />
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
