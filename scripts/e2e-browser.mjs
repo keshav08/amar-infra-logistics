@@ -928,6 +928,8 @@ try {
   // The party and the delivery date start empty (Changes.pdf 2.4): picked and typed as the head would
   await head.set(vendorSel, 'vendor-1'); await sleep(200);
   await head.type('input[aria-label="Line 1 rate"]', '1250.50');
+  // Item 6: GST is picked, never pre-set
+  await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
   await head.type('#po-delivery-date', '22122026'); await sleep(200);
   for (let i = 0; i < 2; i++) {
     const empty = await head.ev(`(() => { const el = document.querySelector('form :invalid'); if (!el || /^Line /.test(el.getAttribute('aria-label') ?? '')) return null; el.focus(); return el.name || el.id || el.placeholder || el.tagName; })()`);
