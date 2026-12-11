@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { UserRole } from '@/types';
+import { dbStore } from '@/lib/db-store';
+import { seesStockCard } from '@/lib/transport-dept';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -15,19 +17,31 @@ import {
   UserCheck,
   Package,
   ReceiptIndianRupee,
+  Warehouse,
 } from 'lucide-react';
 import { badgeText } from '@/lib/badges';
 
-export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'invoice' | 'payments' | 'users';
+export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'stock' | 'invoice' | 'payments' | 'users';
 
 // Visible options for each role, strictly adhering to the Master Owner Sequence:
 // 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Upload Invoice -> 7. Payments -> 8. Users (Approvers only)
+// Stock (client 11 Dec, item 2.5) is for the Director, Purchase Heads and T.D accounts: a purchaser outside T.D does
+// not get it (see tabsForAccount), and a site engineer never does.
 export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
-  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'invoice', 'payments', 'users'],
+  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
   site_engineer: ['requirements', 'pos', 'grn'],
-  purchase_head: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments', 'users'],
-  purchaser: ['requirements', 'pos', 'challan', 'grn', 'invoice', 'payments'],
+  purchase_head: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
+  purchaser: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
 };
+
+/** The tabs one account sees: its role's, less Stock for anyone who does not see Head Office stock. */
+export function tabsForAccount(role: UserRole, account?: Parameters<typeof seesStockCard>[0]): ActiveTab[] {
+  const tabs = ROLE_VISIBLE_TABS[role] || [];
+  return tabs.filter((tab) => tab !== 'stock' || seesStockCard(account ?? { id: '', role }));
+}
+
+/** The signed-in account as the store holds it, with the Transport Department settings the Director gave it. */
+const storedAccount = (user: { id: string; role: UserRole }) => dbStore.getUsers().find((u) => u.id === user.id) ?? user;
 
 /** The most buttons the phone bar shows; more do not fit at 390 px without cutting labels. */
 export const PHONE_NAV_MAX = 5;
@@ -35,6 +49,8 @@ export const PHONE_NAV_MAX = 5;
 /** Tabs that share one button on the phone bar, with a switch at the top of the page between them. */
 export const PHONE_NAV_GROUPS = [
   { id: 'orders', tabs: ['pos', 'challan'] as ActiveTab[] },
+  // "GRN | Stock" (client 11 Dec, B2): the Director already has five buttons
+  { id: 'store', tabs: ['grn', 'stock'] as ActiveTab[] },
   { id: 'bills', tabs: ['invoice', 'payments'] as ActiveTab[] },
 ] as const;
 
@@ -118,6 +134,7 @@ export function BottomNav({
     { id: 'pos' as ActiveTab, label: t('nav_pos'), shortLabel: t('nav_short_pos'), icon: FileSpreadsheet, badge: pendingPOsCount },
     { id: 'challan' as ActiveTab, label: t('nav_challan'), shortLabel: t('nav_short_challan'), icon: FilePlus2, badge: pendingChallansCount },
     { id: 'grn' as ActiveTab, label: t('nav_grn'), shortLabel: t('nav_short_grn'), icon: Truck, badge: pendingReceiptsCount },
+    { id: 'stock' as ActiveTab, label: t('nav_stock'), shortLabel: t('nav_short_stock'), icon: Warehouse },
     { id: 'invoice' as ActiveTab, label: t('nav_invoice'), shortLabel: t('nav_short_invoice'), icon: FileUp, badge: pendingInvoicesCount },
     { id: 'payments' as ActiveTab, label: t('nav_payments'), shortLabel: t('nav_short_payments'), icon: CreditCard, badge: pendingPaymentsCount },
     { id: 'users' as ActiveTab, label: t('nav_users'), shortLabel: t('nav_short_users'), icon: UserCheck, badge: pendingUsersCount },
@@ -126,13 +143,14 @@ export function BottomNav({
   // Filter visible tabs strictly according to role while preserving the exact Owner sequence
   // Use 'director' during SSR/hydration so server and initial client render match, then switch to currentUser.role after mount
   const effectiveRole = mounted ? currentUser.role : 'director';
-  const allowedTabs = ROLE_VISIBLE_TABS[effectiveRole] || ROLE_VISIBLE_TABS.director;
+  const allowedTabs = mounted ? tabsForAccount(currentUser.role, storedAccount(currentUser)) : ROLE_VISIBLE_TABS[effectiveRole] || ROLE_VISIBLE_TABS.director;
   const navItems = masterNavItems.filter((item) => allowedTabs.includes(item.id));
   const itemFor = (tab: ActiveTab) => masterNavItems.find((item) => item.id === tab)!;
 
   // Phone bar: at most five buttons, grouped tabs share one
   const groupLook: Record<PhoneNavGroupId, { label: string; icon: typeof Package }> = {
     orders: { label: t('nav_short_orders'), icon: Package },
+    store: { label: t('nav_short_grn'), icon: Truck },
     bills: { label: t('nav_short_bills'), icon: ReceiptIndianRupee },
   };
   const phoneItems = phoneNavEntries(allowedTabs).entries.map((entry) => {
@@ -257,12 +275,14 @@ export function PhoneSectionSwitch({
     () => false
   );
   if (!mounted) return null;
-  const allowedTabs = ROLE_VISIBLE_TABS[currentUser.role] || [];
+  const allowedTabs = tabsForAccount(currentUser.role, storedAccount(currentUser));
   const group = phoneGroupOf(activeTab, allowedTabs);
   if (!group) return null;
   const labels: Partial<Record<ActiveTab, string>> = {
     pos: t('nav_short_pos'),
     challan: t('nav_short_challan'),
+    grn: t('nav_short_grn'),
+    stock: t('nav_short_stock'),
     invoice: t('nav_short_invoice'),
     payments: t('nav_short_payments'),
   };

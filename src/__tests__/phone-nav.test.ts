@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ROLE_VISIBLE_TABS, PHONE_NAV_MAX, badgeText, phoneGroupOf, phoneNavEntries } from '@/components/layout/BottomNav';
+import { ROLE_VISIBLE_TABS, PHONE_NAV_MAX, badgeText, phoneGroupOf, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
 
 const keys = (tabs: Parameters<typeof phoneNavEntries>[0]) => phoneNavEntries(tabs).entries.map((e) => e.key);
 
@@ -10,14 +10,26 @@ describe('phone bottom bar', () => {
     }
   });
 
-  it('groups POs with Challans and Invoices with Payments', () => {
-    expect(keys(ROLE_VISIBLE_TABS.purchaser)).toEqual(['requirements', 'orders', 'grn', 'bills']);
-    expect(keys(ROLE_VISIBLE_TABS.purchase_head)).toEqual(['requirements', 'orders', 'grn', 'bills', 'users']);
+  it('groups POs with Challans, GRN with Stock, and Invoices with Payments', () => {
+    expect(keys(ROLE_VISIBLE_TABS.purchaser)).toEqual(['requirements', 'orders', 'store', 'bills']);
+    expect(keys(ROLE_VISIBLE_TABS.purchase_head)).toEqual(['requirements', 'orders', 'store', 'bills', 'users']);
+    expect(phoneGroupOf('stock', ROLE_VISIBLE_TABS.director)?.tabs).toEqual(['grn', 'stock']);
+  });
+
+  it('gives the Stock tab only to the Director, Purchase Heads and T.D accounts (client 11 Dec, item 2.5)', () => {
+    expect(tabsForAccount('director')).toContain('stock');
+    expect(tabsForAccount('purchase_head')).toContain('stock');
+    expect(tabsForAccount('site_engineer')).not.toContain('stock');
+    // A Purchase Associate sees it only when the Director made the account a T.D account
+    const associate = tabsForAccount('purchaser', { id: 'user-purchaser', role: 'purchaser' });
+    expect(associate).not.toContain('stock');
+    expect(keys(associate)).toEqual(['requirements', 'orders', 'grn', 'bills']);
+    expect(tabsForAccount('purchaser', { id: 'transport-department', role: 'purchaser', transport_department: true })).toContain('stock');
   });
 
   it('moves the Director’s Users tab to the account menu, keeping every other tab reachable', () => {
     const { entries, inAccountMenu } = phoneNavEntries(ROLE_VISIBLE_TABS.director);
-    expect(entries.map((e) => e.key)).toEqual(['dashboard', 'requirements', 'orders', 'grn', 'bills']);
+    expect(entries.map((e) => e.key)).toEqual(['dashboard', 'requirements', 'orders', 'store', 'bills']);
     expect(inAccountMenu).toEqual(['users']);
     const reachable = [...entries.flatMap((e) => e.tabs), ...inAccountMenu].sort();
     expect(reachable).toEqual([...ROLE_VISIBLE_TABS.director].sort());

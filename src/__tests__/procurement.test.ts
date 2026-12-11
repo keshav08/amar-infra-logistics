@@ -592,6 +592,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'pos',
       'challan',
       'grn',
+      'stock',
       'invoice',
       'payments',
       'users',
@@ -606,6 +607,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'pos',
       'challan',
       'grn',
+      'stock',
       'invoice',
       'payments',
       'users',
@@ -620,6 +622,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'pos',
       'challan',
       'grn',
+      'stock',
       'invoice',
       'payments',
     ]);

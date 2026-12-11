@@ -13,7 +13,9 @@ import { LightboxProvider } from '@/context/LightboxContext';
 import { DeletingBanner } from '@/components/common/DeleteEntry';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { Navbar } from '@/components/layout/Navbar';
-import { BottomNav, ActiveTab, PhoneSectionSwitch, ROLE_VISIBLE_TABS, phoneNavEntries } from '@/components/layout/BottomNav';
+import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
+import { StockPage } from '@/components/stock/StockPage';
+import { OPEN_TAB_EVENT } from '@/lib/open-tab';
 import {
   resolveTabForRole,
   getDefaultTabForRole,
@@ -183,6 +185,15 @@ function AppContent() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, [currentUser.role]);
+  // "View stock" and other links inside a screen open a tab as its button would (client 11 Dec, item 2.5)
+  useEffect(() => {
+    const handleOpenTab = (e: Event) => {
+      const tab = (e as CustomEvent<string>).detail;
+      if (tab) navigateToTab(tab as ActiveTab);
+    };
+    window.addEventListener(OPEN_TAB_EVENT, handleOpenTab);
+    return () => window.removeEventListener(OPEN_TAB_EVENT, handleOpenTab);
+  }, [navigateToTab]);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
   const [highlightedPOId, setHighlightedPOId] = useState<string | null>(null);
   // A requirement for the Requests tab to open (from a notification or the dashboard's pending list)
@@ -486,7 +497,7 @@ function AppContent() {
     setIsCreatingGRN(false);
   };
   // On a phone the bar holds five buttons; the Director's Users tab moves to the account menu
-  const usersInAccountMenu = phoneNavEntries(ROLE_VISIBLE_TABS[currentUser.role] ?? []).inAccountMenu.includes('users');
+  const usersInAccountMenu = phoneNavEntries(tabsForAccount(currentUser.role, dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser)).inAccountMenu.includes('users');
 
   if (!mounted || !isLoggedIn) {
     return (
@@ -552,7 +563,7 @@ function AppContent() {
         <PhoneSectionSwitch
           activeTab={activeTab}
           onTabChange={handleNavTabChange}
-          badges={{ pos: tabBadges.pos, challan: pendingChallansCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
+          badges={{ pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
         {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director') && (
@@ -868,6 +879,9 @@ function AppContent() {
             )}
           </div>
         )}
+
+        {/* Head Office stock: the current stock and each item's trail (client 11 Dec, item 2.5) */}
+        {activeTab === 'stock' && <StockPage />}
 
         {/* TAB 4B: UPLOAD VENDOR INVOICE (POST GRN) */}
         {activeTab === 'invoice' && (
