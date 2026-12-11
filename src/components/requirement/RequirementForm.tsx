@@ -5,6 +5,7 @@ import { dbStore } from '@/lib/db-store';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useLightbox } from '@/context/LightboxContext';
 import { compressAndWatermarkImage, formatDate, playChime, todayDateKey } from '@/lib/utils';
 import { REQUIRED_BY_DAYS, addDaysToDateKey, requirementDateProblem, requirementDateWindow } from '@/lib/requirement-date';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
@@ -68,6 +69,7 @@ import {
   ShieldCheck,
   Table as TableIcon,
   Boxes,
+  Maximize2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NumberField } from '@/components/common/NumberField';
@@ -494,6 +496,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Media & Voice
   const [mediaUrl, setMediaUrl] = useState<string>('');
+  // The photo opens full screen, with zoom, to check it came out right before sending (client 11 Dec, item 4)
+  const { openLightbox } = useLightbox();
+  const previewPhoto = () => mediaUrl && openLightbox({ url: mediaUrl, title: 'Requirement photo', subtitle: 'Check it reads clearly before you send the requirement.' });
   const [isCompressing, setIsCompressing] = useState<boolean>(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
   const [voiceSeconds, setVoiceSeconds] = useState<number>(0);
@@ -1459,13 +1464,27 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             </label>
 
             {mediaUrl && (
-              <div className="relative mt-2 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 max-h-72 bg-black/40">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={mediaUrl}
-                  alt="Site Slip Preview"
-                  className="w-full h-full object-contain mx-auto"
-                />
+              <div className="mt-2 space-y-1.5">
+                {/* The whole photo, not cropped at the box's height; a tap or "Preview" opens it full screen with zoom
+                    before the requirement is sent (client 11 Dec, item 4) */}
+                <button
+                  type="button"
+                  onClick={previewPhoto}
+                  aria-label="Preview the photo full screen"
+                  className="block w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black/40"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={mediaUrl} alt="Site Slip Preview" className="w-full max-h-72 object-contain mx-auto" />
+                </button>
+                <button
+                  type="button"
+                  onClick={previewPhoto}
+                  data-testid="requirement-photo-preview"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-500/10 border border-teal-500/30 hover:bg-teal-500/20 flex items-center gap-1.5"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Preview full screen
+                </button>
               </div>
             )}
           </div>

@@ -14,9 +14,10 @@ import { compressAndWatermarkImage, formatDate, playChime, vehicleNumberProblem 
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { useLightbox } from '@/context/LightboxContext';
 import type { Challan, PurchaseOrder, ReceiptProof, UserProfile } from '@/types';
 import { receivesAtSite } from '@/lib/transport-dept';
-import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, PackageCheck, Truck, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, Maximize2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
 import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
 
@@ -167,6 +168,10 @@ const PROOF_OPTIONS: { value: ReceiptProof; label: string }[] = [
 /** How the paperwork is recorded: one PDF of the documents, or none with the reason. */
 function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<typeof useReceiptDocuments>; showErrors: boolean; idPrefix: string }) {
   const missing = showErrors && docs.documentsRequired && !docs.hasDocuments;
+  // Each photo opens full screen, with zoom, before the receipt is saved (client 11 Dec, item 4)
+  const { openLightbox } = useLightbox();
+  const preview = (i: number) =>
+    openLightbox({ url: docs.pages[i].dataUrl, title: `Receipt photo ${i + 1} of ${docs.pages.length}`, subtitle: 'Check it reads clearly before you receive.' });
   return (
     <div className="space-y-2">
       <fieldset>
@@ -240,10 +245,17 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
               {docs.pages.length > 0 && (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {docs.pages.map((page, i) => (
-                    <div key={i} className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-20 bg-black">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={page.dataUrl} alt={`Page ${i + 1}`} className="w-full h-full object-cover" />
-                      <span className="absolute bottom-0 left-0 px-1 text-xs font-bold bg-black/70 text-white">{i + 1}</span>
+                    <div key={i} className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-24 bg-black">
+                      {/* The whole photo, not cropped; a tap opens it full screen */}
+                      <button type="button" onClick={() => preview(i)} aria-label={`Preview photo ${i + 1} full screen`} className="block w-full h-full" data-testid="receipt-photo-preview">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={page.dataUrl} alt={`Page ${i + 1}`} className="w-full h-full object-contain" />
+                      </button>
+                      <span className="absolute bottom-0 left-0 px-1 text-xs font-bold bg-black/70 text-white pointer-events-none">{i + 1}</span>
+                      <span className="absolute bottom-0 right-0 px-1 text-xs font-bold bg-black/70 text-white flex items-center gap-0.5 pointer-events-none">
+                        <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                        Preview
+                      </span>
                       <button
                         type="button"
                         aria-label={`Remove page ${i + 1}`}
@@ -276,7 +288,7 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
               </div>
               {docs.pages.length > 0 && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {docs.pages.length} {docs.pages.length === 1 ? 'photo' : 'photos'}, joined into one PDF when you receive.
+                  {docs.pages.length} {docs.pages.length === 1 ? 'photo' : 'photos'}, joined into one PDF when you receive. Tap a photo to see it full screen.
                 </p>
               )}
             </>

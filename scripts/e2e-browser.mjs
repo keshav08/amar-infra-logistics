@@ -578,6 +578,14 @@ try {
     if (nodeId) await site.s('DOM.setFileInputFiles', { nodeId, files: [photo] });
     for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.ev('document.body.innerText'))) break; }
   }
+  // Item 4: each receipt photo shows whole, and a tap opens it full screen before the receipt is saved
+  await site.clickSel('[data-testid="receipt-photo-preview"]'); await sleep(600);
+  const photoPreview = await site.ev(`({ open: document.body.innerText.includes('Receipt photo 1 of 3'), fit: getComputedStyle(document.querySelector('[data-testid="receipt-photo-preview"] img')).objectFit })`);
+  await site.shot('9e-site-receipt-photo-full-screen');
+  await site.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await sleep(600);
+  const previewClosed = await site.ev(`!document.body.innerText.includes('Receipt photo 1 of 3')`);
+  check('item 4: a receipt photo shows whole, and opens full screen before receiving', photoPreview.open && photoPreview.fit === 'contain' && previewClosed,
+    JSON.stringify({ ...photoPreview, previewClosed }));
   await site.ev(`document.querySelector('[data-testid="receipt-documents"]')?.scrollIntoView({ block: 'center' })`);
   await site.shot('9d-site-receipt-pdf');
   await site.click('Mark as received');
