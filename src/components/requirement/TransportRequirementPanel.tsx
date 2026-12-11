@@ -53,7 +53,14 @@ function StockChallanRow({ challan }: { challan: Challan }) {
  *    its stage, and per typed line what was asked, sent from stock, ordered and left, until it is served in full or
  *    marked complete.
  */
-export function TransportRequirementPanel({ req }: { req: SiteRequirement }) {
+export function TransportRequirementPanel({
+  req,
+  onRaisePO,
+}: {
+  req: SiteRequirement;
+  /** Issue PO on this requirement, offered after a stock challan that leaves some still to find (client 11 Dec, item 2.3). */
+  onRaisePO?: (req: SiteRequirement) => void;
+}) {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
   const [issuing, setIssuing] = useState(false);
@@ -212,7 +219,7 @@ export function TransportRequirementPanel({ req }: { req: SiteRequirement }) {
           </div>
         </>
       )}
-      {issuing && <StockIssueDialog req={req} onClose={() => setIssuing(false)} />}
+      {issuing && <StockIssueDialog req={req} onClose={() => setIssuing(false)} onRaisePO={onRaisePO} />}
     </div>
   );
 }

@@ -22,6 +22,7 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import { stockItemKey } from '@/lib/head-office-stock';
+import { stillToFind, stockPickList } from '@/lib/stock-issue';
 import { authorizeWrite, filterForRead } from '@/lib/server/access-policy';
 import { stockRefusals } from '@/lib/server/stock-check';
 import type { PublicUser } from '@/lib/server/login';
@@ -216,5 +217,43 @@ describe('the server', () => {
       { collection: 'siteprocure_stock', payload: { id: 's', site_id: 'site-odi', item_category: 'Cement' } },
     ];
     expect((filterForRead(engineer, rows).siteprocure_stock ?? []).map((r) => r.id)).toEqual(['s']);
+  });
+});
+
+describe('the bigger Issue from stock (client 11 Dec, items 2.2 and 2.3)', () => {
+  const stock = [
+    { key: 'tyre', item: 'QA Tyre 1112', inHand: 22 },
+    { key: 'bolt', item: 'Bolt M16', inHand: 120 },
+    { key: 'tube', item: 'QA Tube 1112', inHand: 0.75 },
+    { key: 'oil', item: 'hydraulic oil', inHand: 40 },
+    { key: 'none', item: 'Grease', inHand: 0 },
+  ];
+
+  it('lists every item in hand A to Z, leaves out what is on the challan, and narrows by the search', () => {
+    expect(stockPickList(stock, [], '').map((i) => i.item)).toEqual(['Bolt M16', 'hydraulic oil', 'QA Tube 1112', 'QA Tyre 1112']);
+    expect(stockPickList(stock, ['tyre'], '').map((i) => i.key)).toEqual(['bolt', 'oil', 'tube']);
+    expect(stockPickList(stock, [], ' qa t').map((i) => i.key)).toEqual(['tube', 'tyre']);
+    expect(stockPickList(stock, [], 'grease')).toEqual([]);
+  });
+
+  it('says what is still to find after a challan, for "Raise PO for the rest"', () => {
+    // His case 3: asked 50 of each, sent 5 tyre and 0.75 tube
+    const lines = [
+      { item: 'QA Tyre 1112', unit: 'Nos', left: 45 },
+      { item: 'QA Tube 1112', unit: 'Nos', left: 49.25 },
+      { item: 'Bolt M16', unit: 'PC', left: 0 },
+    ];
+    expect(stillToFind(lines)).toBe('45 Nos QA Tyre 1112 and 49.25 Nos QA Tube 1112');
+    expect(stillToFind(lines.slice(0, 1))).toBe('45 Nos QA Tyre 1112');
+    expect(stillToFind([...lines, { item: 'Grease', unit: 'Kg', left: 2 }])).toBe('45 Nos QA Tyre 1112, 49.25 Nos QA Tube 1112 and 2 Kg Grease');
+    expect(stillToFind([{ item: 'Bolt M16', unit: 'PC', left: 0 }])).toBe('');
+  });
+
+  it('after a challan that leaves some still wanted, the requirement is open and Issue PO asks only for the rest', () => {
+    const req = raise([{ name: 'Tyre 10.00-20', qty: 12 }]);
+    issue(req, [{ itemName: 'Tyre 10.00-20', qty: 10 }]);
+    const after = dbStore.getServing(dbStore.getRequirementById(req.id)!);
+    expect(after.complete).toBe(false);
+    expect(stillToFind(after.lines)).toBe('2 Nos Tyre 10.00-20');
   });
 });

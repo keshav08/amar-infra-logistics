@@ -1,6 +1,6 @@
 import type { Challan, PurchaseOrder, SiteRequirement } from '@/types';
-import { subtractQty, sumQty } from './amounts';
-import { acceptedQty, mergedItemKey, stockItemKey } from './head-office-stock';
+import { formatQty, subtractQty, sumQty } from './amounts';
+import { acceptedQty, mergedItemKey, stockItemKey, type HeadOfficeItem } from './head-office-stock';
 import { posOfRequirement } from './requirement-pos';
 
 export { acceptedQty };
@@ -8,6 +8,27 @@ export { acceptedQty };
 /**
  * Issuing from Head Office stock and serving a requirement both ways (T.D note, cases 1–3).
  */
+
+/**
+ * What "Issue from stock" lists to pick from (client 11 Dec, item 2.2): every item in hand, A to Z, without those
+ * already on the challan, narrowed by the search.
+ */
+export function stockPickList<I extends Pick<HeadOfficeItem, 'key' | 'item' | 'inHand'>>(stock: readonly I[], picked: readonly string[], query: string): I[] {
+  const q = query.trim().toLowerCase();
+  const taken = new Set(picked);
+  return stock
+    .filter((i) => i.inHand > 0 && !taken.has(i.key) && (!q || i.item.toLowerCase().includes(q)))
+    .sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base', numeric: true }));
+}
+
+/**
+ * What a requirement still needs once a stock challan is saved (item 2.3), for "Raise PO for the rest": "45 Nos QA
+ * Tyre 1112 and 49.25 Nos QA Tube 1112". Empty when nothing typed is left.
+ */
+export function stillToFind(lines: readonly Pick<ServingLine, 'item' | 'unit' | 'left'>[]): string {
+  const parts = lines.filter((l) => l.left > 0).map((l) => `${formatQty(l.left)} ${l.unit} ${l.item}`.replace(/\s+/g, ' ').trim());
+  return parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
 
 export interface ServingLine {
   key: string;

@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2, FileDown, PackageOpen, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle2, FileDown, FileSpreadsheet, PackageOpen, Plus, Trash2, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
-import { formatQty, sumQty } from '@/lib/amounts';
+import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from '@/lib/head-office-stock';
+import { stillToFind, stockPickList } from '@/lib/stock-issue';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
@@ -22,11 +23,22 @@ interface Line {
 const INPUT = 'w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs';
 
 /**
- * "Issue from stock" on a requirement for the Transport Department (T.D note, case 1): items picked from Head Office
- * stock with a search, each showing what is in hand. It moves quantities only: no charge to the site and no rate
- * (client 11 Dec, item 2.1). Saving makes a challan from Head Office (H.O.) with no PO, and stock falls at once.
+ * "Issue from stock" on a requirement for the Transport Department (T.D note, case 1). It moves quantities only: no
+ * charge to the site and no rate (client 11 Dec, item 2.1). Full screen on a phone, wide elsewhere (item 2.2): the
+ * requirement's lines first, then every item in hand A to Z with a search, and each line to send with what is in
+ * hand, what it sends and what stock is left after. Saving makes a challan from Head Office (H.O.) with no PO, and
+ * stock falls at once; the saved screen offers "Raise PO for the rest" when the requirement is not served (item 2.3).
  */
-export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClose: () => void }) {
+export function StockIssueDialog({
+  req,
+  onClose,
+  onRaisePO,
+}: {
+  req: SiteRequirement;
+  onClose: () => void;
+  /** Opens Issue PO on this requirement, with each line at what is left: given only to whoever may raise one. */
+  onRaisePO?: (req: SiteRequirement) => void;
+}) {
   const { currentUser } = useAuth();
   const stock = dbStore.getHeadOfficeStock();
   const aliases = dbStore.stockAliases();
@@ -52,8 +64,8 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan | null>(null);
 
-  const q = query.trim().toLowerCase();
-  const matches = stock.filter((i) => i.inHand > 0 && !lines.some((l) => l.key === i.key) && (!q || i.item.toLowerCase().includes(q))).slice(0, 8);
+  const pickList = stockPickList(stock, lines.map((l) => l.key), query);
+  const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === key)?.left;
 
   const setLine = (key: string, change: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)));
   const addItem = (item: HeadOfficeItem) => {
@@ -93,7 +105,7 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-stretch sm:items-center justify-center sm:p-4 bg-slate-950/60" onClick={onClose}>
       <form
         role="dialog"
         aria-modal="true"
@@ -101,7 +113,7 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
         data-testid="stock-issue-dialog"
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-4 space-y-3 text-slate-900 dark:text-slate-100 text-xs"
+        className="w-full h-full sm:h-auto sm:max-w-4xl sm:max-h-[92vh] overflow-y-auto sm:rounded-2xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-800 shadow-2xl p-4 space-y-4 text-slate-900 dark:text-slate-100 text-xs"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold flex items-center gap-2">
@@ -114,21 +126,52 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
         </div>
 
         {saved ? (
-          <div className="space-y-3" data-testid="stock-issue-saved">
-            <p className="flex items-start gap-2 text-sm font-semibold">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-              Challan {saved.challan_number} saved: {saved.lines.map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`).join(', ')} to{' '}
-              {saved.site_to_name}. Head Office stock is lower now; the site receives it with a GRN.
-            </p>
-            <div className="flex flex-wrap gap-2 justify-end">
-              <button type="button" onClick={() => downloadDeliveryChallanPDF(saved)} className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
-                <FileDown className="w-3.5 h-3.5" aria-hidden="true" /> Download challan (PDF)
-              </button>
-              <button type="button" onClick={onClose} className="h-9 px-3 rounded-lg bg-teal-600 text-white font-bold">
-                Done
-              </button>
-            </div>
-          </div>
+          (() => {
+            const now = dbStore.getRequirementById(req.id) ?? req;
+            const after = dbStore.getServing(now);
+            const rest = stillToFind(after.lines);
+            const openStill = !after.complete;
+            return (
+              <div className="space-y-3" data-testid="stock-issue-saved">
+                <p className="flex items-start gap-2 text-sm font-semibold">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    {saved.challan_number} saved
+                    <span className="block font-normal text-slate-600 dark:text-slate-300">
+                      {saved.lines.map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ')).join(', ')} to {saved.site_to_name}. Head
+                      Office stock is lower now; the site receives it with a GRN.
+                    </span>
+                  </span>
+                </p>
+                {openStill && (
+                  <p className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 font-semibold" data-testid="stock-issue-rest">
+                    {rest ? `${rest} still to find.` : 'More is to follow for this requirement.'}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2 justify-end">
+                  {openStill && onRaisePO && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onRaisePO(now);
+                      }}
+                      data-testid="stock-issue-raise-po"
+                      className="h-10 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black flex items-center gap-1.5"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" /> Raise PO for the rest
+                    </button>
+                  )}
+                  <button type="button" onClick={() => downloadDeliveryChallanPDF(saved)} className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
+                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" /> Download challan PDF
+                  </button>
+                  <button type="button" onClick={onClose} className="h-10 px-3 rounded-xl bg-teal-600 text-white font-bold">
+                    Done
+                  </button>
+                </div>
+              </div>
+            );
+          })()
         ) : (
           <>
             <p className="text-slate-600 dark:text-slate-300">
@@ -159,48 +202,107 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
               </table>
             )}
 
-            <fieldset className="space-y-2">
-              <legend className="font-bold mb-1">Items from stock</legend>
-              {lines.length > 0 && (
-                <ul className="space-y-2">
-                  {lines.map((l) => {
-                    const held = inHand(l.key);
-                    return (
-                      <li key={l.key} className="grid grid-cols-[1fr_6rem_auto] gap-2 items-end p-2 rounded-xl border border-slate-200 dark:border-slate-800">
-                        <div className="min-w-0">
-                          <span className="font-semibold block truncate">{l.itemName}</span>
-                          <span className={`block ${l.qty > held ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
-                            In hand {formatQty(held)} {l.unit}
-                          </span>
-                        </div>
-                        <label className="font-bold">
-                          Send ({l.unit || 'qty'})
-                          <NumberField value={l.qty} onValueChange={(v) => setLine(l.key, { qty: v ?? 0 })} decimals={3} aria-label={`Quantity of ${l.itemName} to send`} className={`mt-1 ${INPUT}`} />
-                        </label>
-                        <button type="button" onClick={() => setLines((prev) => prev.filter((x) => x.key !== l.key))} aria-label={`Remove ${l.itemName}`} className="h-9 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
-                          <Trash2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search Head Office stock" aria-label="Search Head Office stock" className={INPUT} />
-              {matches.length > 0 ? (
-                <ul className="flex flex-wrap gap-1.5" aria-label="Items in hand">
-                  {matches.map((i) => (
+            <section className="space-y-1.5" aria-label="Head Office stock">
+              <h3 className="font-bold">Head Office stock, A to Z</h3>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search stock: tyre, tube, bolt…"
+                aria-label="Search Head Office stock"
+                className={INPUT}
+              />
+              {pickList.length > 0 ? (
+                <ul className="max-h-48 sm:max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Items in hand">
+                  {pickList.map((i) => (
                     <li key={i.key}>
-                      <button type="button" onClick={() => addItem(i)} className="px-2 py-1 rounded-lg border border-teal-500/40 bg-teal-500/5 font-semibold flex items-center gap-1">
-                        <Plus className="w-3 h-3" aria-hidden="true" />
-                        {i.item} <span className="font-normal text-slate-500 dark:text-slate-400">({formatQty(i.inHand)} {i.unit})</span>
+                      <button
+                        type="button"
+                        onClick={() => addItem(i)}
+                        className="w-full min-h-10 px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-teal-500/5 active:bg-teal-500/10"
+                      >
+                        <span className="flex items-center gap-1.5 font-semibold min-w-0">
+                          <Plus className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                          <span className="truncate">{i.item}</span>
+                        </span>
+                        <span className="font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          {formatQty(i.inHand)} {i.unit}
+                        </span>
                       </button>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-slate-500 dark:text-slate-400">{stock.some((i) => i.inHand > 0) ? `No item in hand matches “${query}”.` : 'Head Office holds nothing yet.'}</p>
+                <p className="text-slate-500 dark:text-slate-400">
+                  {stock.some((i) => i.inHand > 0)
+                    ? query.trim()
+                      ? `No item in hand matches “${query}”.`
+                      : 'Everything in hand is on the challan.'
+                    : 'Head Office holds nothing yet.'}
+                </p>
               )}
-            </fieldset>
+            </section>
+
+            <section className="space-y-1.5" aria-label="Items to send">
+              <h3 className="font-bold">To send</h3>
+              {lines.length === 0 ? (
+                <p className="text-slate-500 dark:text-slate-400">Tap an item above to add it.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_6rem_6rem_7.5rem_6rem_2.5rem] gap-2 px-2 text-slate-500 dark:text-slate-400 font-semibold" aria-hidden="true">
+                    <span>Item</span>
+                    <span className="text-right">Still wanted</span>
+                    <span className="text-right">In hand</span>
+                    <span>Send</span>
+                    <span className="text-right">Stock after</span>
+                    <span />
+                  </div>
+                  <ul className="space-y-1.5">
+                    {lines.map((l) => {
+                      const held = inHand(l.key);
+                      const wanted = wantedOf(l.key);
+                      const left = subtractQty(held, l.qty);
+                      return (
+                        <li
+                          key={l.key}
+                          data-testid={`stock-line-${l.key}`}
+                          className="grid grid-cols-[1fr_1fr_6.5rem_1fr_2.25rem] sm:grid-cols-[minmax(0,1fr)_6rem_6rem_7.5rem_6rem_2.5rem] gap-x-2 gap-y-1 items-center p-2 rounded-xl border border-slate-200 dark:border-slate-800"
+                        >
+                          <span className="col-span-5 sm:col-span-1 font-semibold truncate">{l.itemName}</span>
+                          <span className="sm:text-right font-mono">
+                            <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">Wanted</span>
+                            {wanted !== undefined ? formatQty(wanted) : '—'}
+                          </span>
+                          <span className="sm:text-right font-mono">
+                            <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">In hand</span>
+                            {formatQty(held)} {l.unit}
+                          </span>
+                          <NumberField
+                            value={l.qty}
+                            onValueChange={(v) => setLine(l.key, { qty: v ?? 0 })}
+                            decimals={3}
+                            aria-label={`Quantity of ${l.itemName} to send`}
+                            className={INPUT}
+                          />
+                          <span className={`sm:text-right font-mono ${left < 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`} data-testid={`stock-after-${l.key}`}>
+                            <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">After</span>
+                            {formatQty(left)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
+                            aria-label={`Remove ${l.itemName}`}
+                            className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <Trash2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </section>
 
             {typedLines.length === 0 && (
               <fieldset className="flex flex-wrap items-center gap-3">
