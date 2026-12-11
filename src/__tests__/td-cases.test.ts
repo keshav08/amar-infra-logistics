@@ -313,6 +313,21 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
       sandeep
     );
 
+  it('names every challan that sent out the stock a deleted receipt had put in (QA defect 4)', () => {
+    const req = raise([{ name: 'Battery 12V', qty: 2 }]);
+    const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
+    dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'bat', qty_received: 2, short_choice: 'more_to_come' }], remarks: '3 go to Head Office', attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
+    const [intoStock] = dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, sandeep);
+    const first = sendFromStock(raise([{ name: 'Battery 12V', qty: 2 }]), 'Battery 12V', 2);
+    const second = sendFromStock(raise([{ name: 'Battery 12V', qty: 1 }]), 'Battery 12V', 1);
+    dbStore.setAllowDeletingEntries(true, karan);
+    const plan = dbStore.planDeletion('grn', intoStock.id);
+    expect(plan.stockChanges[0].belowZero?.usedBy).toEqual([first.challan_number, second.challan_number]);
+    expect(plan.stockProblem).toBe(
+      `Part of the Battery 12V this put into Head Office stock has been sent out since, on challans ${first.challan_number} and ${second.challan_number}: without it, stock would fall to -3 Nos. Delete those challans first.`
+    );
+  });
+
   it('refuses, for the Director too, to delete a receipt into stock whose goods were sent out since', () => {
     const req = raise([{ name: 'Battery 12V', qty: 2 }]);
     const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
@@ -324,7 +339,9 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
 
     const plan = dbStore.planDeletion('grn', intoStock.id);
     expect(plan.stockChanges).toEqual([expect.objectContaining({ item: 'Battery 12V', before: 1, after: -2, belowZero: expect.objectContaining({ balance: -2 }) })]);
-    expect(plan.stockProblem).toMatch(/Battery 12V this put into Head Office stock has been sent out since/);
+    expect(plan.stockProblem).toBe(
+      `Part of the Battery 12V this put into Head Office stock has been sent out since, on challan ${sent.challan_number}: without it, stock would fall to -2 Nos. Delete that challan first.`
+    );
     expect(dbStore.deleteRefusal(plan, karan)).toBe(plan.stockProblem);
     expect(() => dbStore.deleteEntry('grn', intoStock.id, 'Wrong quantity', karan)).toThrow(/sent out since/);
     expect(inHand('Battery 12V')).toBe(1);

@@ -235,9 +235,10 @@ export interface StockChange {
   after: number;
   /**
    * Set when, without those entries, the item's balance would fall below 0 at some movement (lower than it already
-   * falls today): stock sent out of what the deleted entries had put in. Such a delete is refused.
+   * falls today): stock sent out of what the deleted entries had put in. Such a delete is refused. `usedBy` names
+   * every challan that sent out what would no longer be there (client 11 Dec, QA defect 4).
    */
-  belowZero?: { balance: number; ref: string; date: string };
+  belowZero?: { balance: number; ref: string; date: string; usedBy: string[] };
 }
 
 type StockInputs = Parameters<typeof headOfficeStock>[0];
@@ -283,12 +284,14 @@ export function stockChangeWithout(records: StockInputs, going: { grns: Readonly
     const inAfter = now?.inHand ?? 0;
     if (Math.abs(inAfter - inBefore) < 1e-9 && !dips) continue;
     const named = (now ?? was)!;
+    // Every challan out of this item that would leave it below 0: each sent stock the deleted entries had put in
+    const usedBy = dips && now ? [...new Set(withBalance(now.movements).filter((m) => m.kind === 'out' && m.balance < -1e-9).map((m) => m.ref.replace(/^Challan /, '')))] : [];
     changes.push({
       item: named.item,
       unit: named.unit,
       before: inBefore,
       after: inAfter,
-      ...(dips ? { belowZero: { balance: low.balance, ref: low.ref, date: low.date } } : {}),
+      ...(dips ? { belowZero: { balance: low.balance, ref: low.ref, date: low.date, usedBy } } : {}),
     });
   }
   return changes.sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base' }));
@@ -299,7 +302,10 @@ export function stockDeleteProblem(changes: readonly StockChange[], fmt: (n: num
   const c = changes.find((x) => x.belowZero);
   if (!c?.belowZero) return null;
   const unit = c.unit ? ` ${c.unit}` : '';
-  return `Part of the ${c.item} this put into Head Office stock has been sent out since: without it, stock would fall to ${fmt(c.belowZero.balance)}${unit} at ${c.belowZero.ref}. Delete what was sent from it first.`;
+  const used = c.belowZero.usedBy;
+  const named = used.length === 0 ? '' : used.length === 1 ? `, on challan ${used[0]}` : `, on challans ${used.slice(0, -1).join(', ')} and ${used[used.length - 1]}`;
+  const deleteFirst = used.length === 0 ? 'what was sent from it' : used.length === 1 ? 'that challan' : 'those challans';
+  return `Part of the ${c.item} this put into Head Office stock has been sent out since${named}: without it, stock would fall to ${fmt(c.belowZero.balance)}${unit}. Delete ${deleteFirst} first.`;
 }
 
 /** The opening stock row already entered for an item, if any (merged names count as the item). */
