@@ -93,6 +93,7 @@ import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
 import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
 import { deleteRefusal, keptCreditRow, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
+import { withPaymentPart } from './payment-parts';
 import {
   HEAD_OFFICE_FROM,
   HEAD_OFFICE_SITE_ID,
@@ -2551,6 +2552,20 @@ class DatabaseStore {
     const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
     const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
+    const paidOn = todayDateKey();
+    const now = new Date().toISOString();
+    // Every part keeps its own details: the fields below hold only the latest (QA 1112, E6)
+    payment.payment_parts = withPaymentPart(payment, {
+      amount,
+      ...(tdsAmount ? { tds_amount: tdsAmount } : {}),
+      ...(retentionAmount ? { retention_amount: retentionAmount } : {}),
+      mode,
+      utr,
+      ...(proofUrl ? { proof_url: proofUrl } : {}),
+      paid_by: paidBy,
+      date: paidOn,
+      at: now,
+    });
 
     payment.amount_paid = sumMoney([payment.amount_paid, amount]);
     payment.paid_amount = payment.amount_paid;
@@ -2568,10 +2583,10 @@ class DatabaseStore {
     payment.reference_number = utr;
     payment.payment_proof_url = proofUrl;
     payment.paid_by = paidBy;
-    payment.payment_date = todayDateKey();
+    payment.payment_date = paidOn;
     payment.is_partial = leftOpen;
     if (remarks) payment.remarks = remarks;
-    payment.updated_at = new Date().toISOString();
+    payment.updated_at = now;
 
     // Update site spent amount with gross settled value
     const site = this.sites.find((s) => s.id === payment.site_id);
@@ -4643,7 +4658,7 @@ class DatabaseStore {
         is_partial: false,
         updated_at: now,
       };
-      for (const field of ['payment_mode', 'utr_number', 'reference_number', 'payment_proof_url', 'paid_by', 'payment_date'] as const) {
+      for (const field of ['payment_mode', 'utr_number', 'reference_number', 'payment_proof_url', 'paid_by', 'payment_date', 'payment_parts'] as const) {
         delete reset[field];
       }
       this.payments = this.payments.map((r) => (r.id === id ? reset : r));

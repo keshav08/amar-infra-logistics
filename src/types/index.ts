@@ -343,6 +343,22 @@ export interface GoodsReceiptNote {
 export type PaymentStatus = 'Not Due' | 'Pending' | 'Approved' | 'Partially Paid' | 'Paid';
 export type PaymentMode = 'NEFT/RTGS' | 'UPI' | 'Cheque' | 'Cash';
 
+/** One disbursal against a payment row (see PaymentRecord.payment_parts). */
+export interface PaymentPart {
+  /** Cash paid to the vendor in this part. */
+  amount: number;
+  tds_amount?: number;
+  retention_amount?: number;
+  mode?: PaymentMode;
+  utr?: string;
+  proof_url?: string;
+  paid_by?: string;
+  /** The day it was paid, YYYY-MM-DD. */
+  date?: string;
+  /** When it was recorded. */
+  at?: string;
+}
+
 export interface ThreeWayMatchResult {
   po_amount: number;
   grn_calculated_value: number;
@@ -426,6 +442,12 @@ export interface PaymentRecord {
   is_partial: boolean;
   payment_date?: string;
   paid_by?: string;
+  /**
+   * Each disbursal, oldest first, when the bill is paid (QA 1112, E6): a bill paid in parts keeps every part's own
+   * amount, date, mode, UTR, proof and payer. payment_mode, utr_number, payment_proof_url, payment_date and paid_by
+   * above hold the latest part. Rows paid before this have none (see paymentPartsOf).
+   */
+  payment_parts?: PaymentPart[];
   remarks?: string;
   paid_amount?: number;
   balance_outstanding?: number;

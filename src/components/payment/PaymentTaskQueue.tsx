@@ -16,6 +16,7 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
+import { paymentPartsOf } from '@/lib/payment-parts';
 import { ageingBucket, billRefOf, billRefText, chainDeletedRef, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
@@ -1037,25 +1038,45 @@ export function PaymentTaskQueue({
                         <tr className="max-md:block">
                           <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                              <div>
-                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
-                                {p.payment_date ? (
-                                  <>
-                                    <span className="font-semibold block">{formatDate(p.payment_date)}</span>
-                                    <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
-                                  </>
+                              {(() => {
+                                // A bill paid in parts shows each part (QA 1112, E6)
+                                const parts = paymentPartsOf(p);
+                                return parts.length > 1 ? (
+                                  <div className="col-span-2" data-testid={`payment-parts-${p.id}`}>
+                                    <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid in {parts.length} parts</span>
+                                    {parts.map((part, i) => (
+                                      <span key={i} className="block">
+                                        <span className="font-semibold">{part.date ? formatDate(part.date) : '—'}</span>: {formatINR(part.amount)}
+                                        {part.mode ? `, ${part.mode}` : ''}
+                                        {part.utr ? <span className="font-mono text-teal-600 dark:text-teal-400">, UTR {part.utr}</span> : ''}
+                                        {part.paid_by ? <span className="text-slate-500">, by {part.paid_by}</span> : ''}
+                                      </span>
+                                    ))}
+                                  </div>
                                 ) : (
-                                  <span className="font-semibold block text-slate-500 dark:text-slate-400">Not paid yet</span>
-                                )}
-                              </div>
+                                  <>
+                                    <div>
+                                      <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
+                                      {p.payment_date ? (
+                                        <>
+                                          <span className="font-semibold block">{formatDate(p.payment_date)}</span>
+                                          <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
+                                        </>
+                                      ) : (
+                                        <span className="font-semibold block text-slate-500 dark:text-slate-400">Not paid yet</span>
+                                      )}
+                                    </div>
 
-                              <div>
-                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
-                                <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
-                                  {p.utr_number || '—'}
-                                </span>
-                                {p.paid_by && <span className="text-slate-500 block">Disbursed by: {p.paid_by}</span>}
-                              </div>
+                                    <div>
+                                      <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
+                                      <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
+                                        {p.utr_number || '—'}
+                                      </span>
+                                      {p.paid_by && <span className="text-slate-500 block">Disbursed by: {p.paid_by}</span>}
+                                    </div>
+                                  </>
+                                );
+                              })()}
 
                               <div>
                                 <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Director approval</span>

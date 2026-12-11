@@ -2,6 +2,7 @@ import { billRefOf, billRefText, chainDeletedRef, outstandingAmountOf, paymentRe
 import { generateListPDF, listPdfMoney, type ListPDFColumn } from './pdf-generator';
 import { advanceLedgerDate, isAdvancePaid, ledgerRowAmounts, ledgerTotals, type LedgerRow } from './payment-ledger';
 import { formatDate } from './utils';
+import { paymentPartsOf } from './payment-parts';
 import { differenceReasonLabel } from './invoice-difference';
 
 /**
@@ -76,7 +77,8 @@ export function paymentsLedgerCsv(rows: LedgerRow[], { ownerOf, poValueOf }: Exp
         paid,
         balance,
         ledgerStatusText(row),
-        p.utr_number || '',
+        // Every part's UTR, for a bill paid in parts (QA 1112, E6)
+        paymentPartsOf(p).map((part) => part.utr).filter(Boolean).join('; ') || p.utr_number || '',
         // What the invoice was compared with and why it differs (Changes.pdf 5.2)
         p.bill_po_amount ?? '',
         p.bill_po_amount !== undefined ? p.bill_difference ?? 0 : '',

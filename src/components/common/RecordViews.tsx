@@ -6,6 +6,7 @@ import type { Challan, PaymentRecord } from '@/types';
 import { formatINR } from '@/lib/utils';
 import { formatQty } from '@/lib/amounts';
 import { chainDeletedRef } from '@/lib/finance';
+import { partProofFileName, paymentPartsOf } from '@/lib/payment-parts';
 import { useLightbox } from '@/context/LightboxContext';
 
 /**
@@ -135,20 +136,19 @@ export function ChallanViewButton({ challan, onDownload }: { challan: Challan; o
 }
 
 /** The file attached when paying, named for the payment. */
-const proofFileName = (p: Pick<PaymentRecord, 'id' | 'payment_proof_url'>) => {
-  const url = p.payment_proof_url ?? '';
-  const ext = /^data:application\/pdf/.test(url) || /\.pdf($|\?)/i.test(url) ? 'pdf' : /^data:image\/png/.test(url) ? 'png' : 'jpg';
-  return `payment-proof-${p.id}.${ext}`;
-};
+const proofFileName = (p: Pick<PaymentRecord, 'id' | 'payment_proof_url'>) => partProofFileName(p.id, p.payment_proof_url ?? '');
 
 /**
  * View shows the amount, date, mode, UTR, who paid and who approved; Download proof gives the file attached when
- * paying, and is off, saying so, when none was attached (point 10 default).
+ * paying, and is off, saying so, when none was attached (point 10 default). A bill paid in parts lists each part
+ * with its own date, mode, UTR, payer and proof (QA 1112, E6); Download proof gives the latest.
  */
 export function PaymentViewButtons({ payment }: { payment: PaymentRecord }) {
   const [open, setOpen] = useState(false);
   const proof = payment.payment_proof_url;
   const paid = (payment.amount_paid || 0) > 0;
+  const parts = paymentPartsOf(payment);
+  const inParts = parts.length > 1;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={() => setOpen(true)} className={BUTTON} aria-label={`View payment ${payment.id}`} data-testid="payment-view">
@@ -177,15 +177,62 @@ export function PaymentViewButtons({ payment }: { payment: PaymentRecord }) {
                     ? `${payment.bill_number}, ${formatINR(payment.bill_amount)}`
                     : 'Waiting for the invoice',
               ],
-              ['Amount paid', paid ? formatINR(payment.amount_paid) : 'Nothing paid yet'],
-              ['Date', paid ? day(payment.payment_date) : ''],
-              ['Mode', paid ? payment.payment_mode : ''],
-              ['UTR', paid ? payment.utr_number : ''],
-              ['Paid by', paid ? payment.paid_by : ''],
+              ['Amount paid', paid ? `${formatINR(payment.amount_paid)}${inParts ? ` in ${parts.length} parts` : ''}` : 'Nothing paid yet'],
+              ...(inParts
+                ? []
+                : ([
+                    ['Date', paid ? day(payment.payment_date) : ''],
+                    ['Mode', paid ? payment.payment_mode : ''],
+                    ['UTR', paid ? payment.utr_number : ''],
+                    ['Paid by', paid ? payment.paid_by : ''],
+                  ] as [string, React.ReactNode][])),
               ['Approved by', payment.approved_by ? `${payment.approved_by}${payment.approved_at ? `, ${day(payment.approved_at)}` : ''}` : 'Not yet approved'],
-              ['Proof', proof ? <a href={proof} download={proofFileName(payment)} className="text-teal-700 dark:text-teal-300 underline">{proofFileName(payment)}</a> : 'No proof attached'],
+              ...(inParts
+                ? []
+                : ([['Proof', proof ? <a href={proof} download={proofFileName(payment)} className="text-teal-700 dark:text-teal-300 underline">{proofFileName(payment)}</a> : 'No proof attached']] as [
+                    string,
+                    React.ReactNode,
+                  ][])),
             ]}
           />
+          {inParts && (
+            <table className="w-full text-xs" data-testid="payment-parts">
+              <caption className="text-left font-bold text-slate-700 dark:text-slate-200 pb-1">Paid in {parts.length} parts</caption>
+              <thead className="text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="text-left font-semibold py-1 pr-2">Date</th>
+                  <th className="text-right font-semibold py-1 pr-2">Amount</th>
+                  <th className="text-left font-semibold py-1 pr-2">Mode, UTR</th>
+                  <th className="text-left font-semibold py-1 pr-2">Paid by</th>
+                  <th className="text-left font-semibold py-1">Proof</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {parts.map((part, i) => (
+                  <tr key={i}>
+                    <td className="py-1.5 pr-2 whitespace-nowrap">{part.date ? day(part.date) : '—'}</td>
+                    <td className="py-1.5 pr-2 text-right font-mono whitespace-nowrap">{formatINR(part.amount)}</td>
+                    <td className="py-1.5 pr-2">{[part.mode, part.utr].filter(Boolean).join(', ') || '—'}</td>
+                    <td className="py-1.5 pr-2">{part.paid_by || '—'}</td>
+                    <td className="py-1.5">
+                      {part.proof_url ? (
+                        <a
+                          href={part.proof_url}
+                          download={partProofFileName(payment.id, part.proof_url, { index: i, of: parts.length })}
+                          className="text-teal-700 dark:text-teal-300 underline"
+                          data-testid={`payment-part-proof-${i + 1}`}
+                        >
+                          Download
+                        </a>
+                      ) : (
+                        'None'
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </Dialog>
       )}
     </div>
