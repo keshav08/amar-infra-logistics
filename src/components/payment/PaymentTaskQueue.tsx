@@ -620,7 +620,7 @@ export function PaymentTaskQueue({
           </span>
           {creditors.credit > 0 && (
             <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block mt-0.5" data-testid="vendor-credit-total">
-              Vendors owe back {formatINR(creditors.credit)} for goods returned after payment
+              Vendors owe back {formatINR(creditors.credit)} for goods returned or credit notes after payment
             </span>
           )}
           <p className="sm:hidden mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold" data-testid="creditors-ageing-line">
@@ -1652,10 +1652,10 @@ function PartyLedgerRow({
         {formatINR(t.bill)}
       </td>
       <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-value={t.advance}>
-        {t.advance > 0 ? formatINR(t.advance) : '—'}
+        {formatINR(t.advance)}
       </td>
       <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-value={t.creditNote}>
-        {t.creditNote !== 0 ? formatINR(t.creditNote) : '—'}
+        {formatINR(t.creditNote)}
       </td>
       <td className="p-3 max-md:hidden text-right font-mono text-emerald-700 dark:text-emerald-400" data-value={t.paid}>
         {formatINR(t.paid)}

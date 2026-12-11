@@ -34,7 +34,7 @@ export interface CreditorListRow {
   billedAmount: number;
   paidAmount: number;
   balanceOS: number;
-  /** What the vendor owes back for goods returned after payment. */
+  /** What the vendor owes back for goods returned, or a credit note, after payment. */
   credit: number;
   /** Advances approved and still to pay, part of the balance (client 11 Dec, item 1). */
   advanceToPay?: number;
@@ -88,7 +88,7 @@ const PDF_COLUMNS: ListPDFColumn[] = [
 export function creditorsPdf(rows: CreditorListRow[], { filters, printedAt }: { filters: string[]; printedAt?: Date }) {
   const totals = creditorTotals(rows);
   const notes = ['Balances as on the day printed: what each vendor has invoiced less what is settled (paid, advance, TDS, retention and debit notes).'];
-  if (totals.credit > 0) notes.unshift(`Vendors owe back Rs. ${listPdfMoney(totals.credit)} for goods returned after payment; it is not taken off the balance.`);
+  if (totals.credit > 0) notes.unshift(`Vendors owe back Rs. ${listPdfMoney(totals.credit)} for goods returned or credit notes after payment; it is not taken off the balance.`);
   const advancesToPay = sumMoney(rows.map((r) => r.advanceToPay));
   if (advancesToPay > 0) notes.unshift(`Balance O/S includes Rs. ${listPdfMoney(advancesToPay)} of advances approved and still to pay.`);
   return generateListPDF({
