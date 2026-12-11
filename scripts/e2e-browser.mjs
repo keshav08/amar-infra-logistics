@@ -802,6 +802,14 @@ try {
   await owner.shot('12a-owner-payments-by-party');
   await openParties(owner);
   const partyOpened = await owner.ev(`document.querySelectorAll('[id^="payment-row-"]').length`);
+  // The same on a desktop screen: the party row's columns line up with its bills' (Purchase | Advance | Credit note | Paid | Balance O/S)
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(800);
+  await owner.ev(`document.querySelector('[data-testid^="party-row-"]')?.scrollIntoView({ block: 'center' }); true`);
+  await sleep(400);
+  await owner.shot('12a2-owner-payments-by-party-desktop');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(600);
   check('item 3: Payments lists one row per party, adding up to the Total row; a tap opens its bills',
     partyView.parties > 0 && partyView.sum === partyView.total && /Total, \d+ part(y|ies)/.test(partyView.label) &&
       (partyView.parties === 1 ? partyView.billRows > 0 : partyView.billRows === 0 && partyView.open === 0) && partyOpened > 0,

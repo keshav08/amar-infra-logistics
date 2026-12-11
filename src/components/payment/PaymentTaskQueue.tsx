@@ -1623,7 +1623,7 @@ function PartyLedgerRow({
         {t.advance > 0 ? formatINR(t.advance) : '—'}
       </td>
       <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-value={t.creditNote}>
-        {t.creditNote > 0 ? formatINR(t.creditNote) : '—'}
+        {t.creditNote !== 0 ? formatINR(t.creditNote) : '—'}
       </td>
       <td className="p-3 max-md:hidden text-right font-mono text-emerald-700 dark:text-emerald-400" data-value={t.paid}>
         {formatINR(t.paid)}
@@ -1638,7 +1638,14 @@ function PartyLedgerRow({
       </td>
       <td className="p-3 max-md:p-0 max-md:[grid-area:sums] text-xs font-normal text-slate-500 dark:text-slate-400">
         <span className="md:hidden">
-          Purchase {formatINR(t.bill)} • Paid {formatINR(t.paid)}
+          {[
+            `Purchase ${formatINR(t.bill)}`,
+            t.advance > 0 && `Advance ${formatINR(t.advance)}`,
+            t.creditNote !== 0 && `Credit note ${formatINR(t.creditNote)}`,
+            `Paid ${formatINR(t.paid)}`,
+          ]
+            .filter(Boolean)
+            .join(' • ')}
           {note ? '. ' : ''}
         </span>
         {note}
