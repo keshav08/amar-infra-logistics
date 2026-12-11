@@ -39,6 +39,7 @@ import {
   invoiceCovers,
   invoiceDifference,
   invoiceDifferenceProblem,
+  paymentAgainstPO,
 } from '@/lib/invoice-difference';
 import { authorizeWrite } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
@@ -309,5 +310,25 @@ describe('an invoice for deliveries with goods sent back before it (3.2, case 1)
     expect(row).toMatchObject({ bill_amount: gross, amount_to_pay: kept, bill_difference: 0 });
     expect(outstandingAmountOf(row)).toBe(kept);
     expect(owedOnPO(po)).toBe(kept);
+  });
+});
+
+describe("the Director's approval says how the invoice compares with the PO (QA 1112, D5)", () => {
+  it('a ₹10,500 invoice on a ₹10,000 PO with "Extra charges": 5% more, over the tolerance', () => {
+    expect(paymentAgainstPO({ bill_po_amount: 10000, bill_difference: 500, bill_difference_reason: 'extra_charges' })).toEqual({
+      text: '₹500 more than the PO amount (₹10,000), 5%: Extra charges',
+      differs: true,
+      overTolerance: true,
+    });
+  });
+
+  it('within the tolerance, the same amount, or nothing compared', () => {
+    expect(paymentAgainstPO({ bill_po_amount: 10000, bill_difference: -300, bill_difference_reason: 'discount', bill_difference_note: ' early payment ' })).toMatchObject({
+      text: '₹300 less than the PO amount (₹10,000), 3%: Discount, early payment',
+      overTolerance: false,
+    });
+    expect(paymentAgainstPO({ bill_po_amount: 10000, bill_difference: 150, bill_difference_reason: 'rate_difference' })?.overTolerance).toBe(false);
+    expect(paymentAgainstPO({ bill_po_amount: 10000, bill_difference: 0.4 })).toEqual({ text: 'Same as the PO amount (₹10,000)', differs: false, overTolerance: false });
+    expect(paymentAgainstPO({})).toBeNull();
   });
 });

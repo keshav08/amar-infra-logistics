@@ -10,6 +10,8 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDateTime } from '@/lib/utils';
 import { billRefOf } from '@/lib/finance';
+import { paymentAgainstPO } from '@/lib/invoice-difference';
+import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
 import {
   Check,
   X,
@@ -410,9 +412,30 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <span className="font-semibold">{billRefOf(pay) ?? 'No invoice yet'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-xs">3-Way Match:</span>
-                    <span className="font-semibold text-emerald-400">0% Variance (Exact)</span>
+                    <span className="text-slate-500 block text-xs">Invoice amount:</span>
+                    <span className="font-semibold">{pay.bill_amount > 0 ? formatINR(pay.bill_amount) : '—'}</span>
                   </div>
+                  {(() => {
+                    // What the invoice says against the PO amount, with its reason (QA 1112, D5)
+                    const against = paymentAgainstPO(pay);
+                    return (
+                      <div className="col-span-2" data-testid="approval-invoice-against-po">
+                        <span className="text-slate-500 block text-xs">Invoice against the PO amount:</span>
+                        {against ? (
+                          <span className={`font-semibold ${against.overTolerance ? 'text-amber-400' : against.differs ? 'text-slate-200' : 'text-emerald-400'}`}>
+                            {against.text}
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-slate-400">Not compared: the invoice was logged before the PO amount was shown</span>
+                        )}
+                        {against?.overTolerance && (
+                          <span className="block text-amber-300 mt-0.5">
+                            More than {THREE_WAY_MATCH_TOLERANCE_PCT}% above the PO amount: it waits for your approval.
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 {pay.receipt_without_photo && <NoPhotoTag reason={pay.receipt_without_photo} />}
               </div>

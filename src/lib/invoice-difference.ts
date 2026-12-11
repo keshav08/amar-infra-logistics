@@ -111,6 +111,29 @@ export function paymentDifferenceText(
   });
 }
 
+/**
+ * How a Payments row's invoice compares with the PO amount, as the Director reads it before approving (QA 1112, D5):
+ * "₹500 more than the PO amount (₹10,000), 5%: Extra charges", and whether it is over the tolerance. Null for a row
+ * whose invoice was logged before the PO amount was shown, which has nothing to compare.
+ */
+export function paymentAgainstPO(
+  payment: Partial<Pick<PaymentRecord, 'bill_po_amount' | 'bill_difference' | 'bill_difference_reason' | 'bill_difference_note'>>
+): { text: string; differs: boolean; overTolerance: boolean } | null {
+  const poAmount = payment.bill_po_amount;
+  if (poAmount === undefined) return null;
+  const difference = payment.bill_difference ?? 0;
+  if (!differenceNeedsReason(difference)) return { text: `Same as the PO amount (${formatINR(poAmount)})`, differs: false, overTolerance: false };
+  const pct = poAmount > 0 ? Math.round((Math.abs(difference) / poAmount) * 10000) / 100 : undefined;
+  const reason = [differenceReasonLabel(payment.bill_difference_reason), payment.bill_difference_note?.trim()].filter(Boolean).join(', ');
+  return {
+    text: `${formatINR(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than the PO amount (${formatINR(poAmount)})${
+      pct !== undefined ? `, ${pct.toLocaleString('en-IN', { maximumFractionDigits: 2 })}%` : ''
+    }${reason ? `: ${reason}` : ': no reason given'}`,
+    differs: true,
+    overTolerance: paymentNeedsDirectorForDifference(payment),
+  };
+}
+
 /** Whether a Payments row's invoice is over the PO amount beyond the tolerance, so only the Director may approve it. */
 export function paymentNeedsDirectorForDifference(payment: Partial<Pick<PaymentRecord, 'bill_po_amount' | 'bill_difference'>>): boolean {
   return payment.bill_po_amount !== undefined && differenceNeedsDirector({ poAmount: payment.bill_po_amount, difference: payment.bill_difference ?? 0 });
