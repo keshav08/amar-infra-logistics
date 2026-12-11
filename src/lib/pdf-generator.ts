@@ -735,12 +735,20 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
     }
   };
 
-  const fromLines = [
-    challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
-    challan.po_number && challan.po_id ? `Against PO: ${challan.po_number}` : '',
-    challan.requirement_id ? `Requirement: ${challan.requirement_id}` : '',
-  ].filter(Boolean);
-  box(18, 'FROM (DISPATCHED BY):', challan.site_from_name || challan.vendor_name, fromLines);
+  // A stock challan is the Transport Department's own (client 11 Dec, item 2.4): issued from Head Office stock for a
+  // requirement, with no PO behind it
+  const fromStock = Boolean(challan.stock_issue);
+  const fromLines = fromStock
+    ? [
+        challan.requirement_id ? `For requirement: ${challan.requirement_id}` : '',
+        challan.issued_by_department ? `Issued by: ${challan.issued_by_department}` : '',
+      ].filter(Boolean)
+    : [
+        challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
+        challan.po_number && challan.po_id ? `Against PO: ${challan.po_number}` : '',
+        challan.requirement_id ? `Requirement: ${challan.requirement_id}` : '',
+      ].filter(Boolean);
+  box(18, 'FROM (DISPATCHED BY):', fromStock ? 'Issued from Head Office stock' : challan.site_from_name || challan.vendor_name, fromLines);
 
   const toLines = [
     po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
@@ -752,44 +760,76 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
 
   y += 44;
   const received = challan.lines.some((l) => l.qty_received_site != null);
-  const unitOf = (line: ChallanLine) => po?.items.find((it) => it.id === line.po_line_id)?.unit ?? '';
+  // A stock challan's lines carry their unit; a PO challan's come from its PO line
+  const unitOf = (line: ChallanLine) => line.unit || po?.items.find((it) => it.id === line.po_line_id)?.unit || '';
 
-  // Columns: # | Item | Unit | PO Qty | Sent | (Received) | Outstanding
-  doc.setFillColor(30, 41, 59);
-  doc.rect(14, y, pageWidth - 28, 7, 'F');
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
-  doc.text('#', 16, y + 5);
-  doc.text('Item Description', 24, y + 5);
-  doc.text('Unit', 96, y + 5);
-  doc.text('PO Qty', 128, y + 5, { align: 'right' });
-  doc.text('Sent', 150, y + 5, { align: 'right' });
-  if (received) doc.text('Received', 172, y + 5, { align: 'right' });
-  doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
-  y += 7;
-
-  doc.setFontSize(8);
-  challan.lines.forEach((line, index) => {
-    if (index % 2 === 0) {
-      doc.setFillColor(248, 250, 252);
-      doc.rect(14, y, pageWidth - 28, 9, 'F');
-    }
-    doc.setDrawColor(226, 232, 240);
-    doc.line(14, y + 9, pageWidth - 14, y + 9);
-    doc.setTextColor(15, 23, 42);
-    doc.setFont('helvetica', 'normal');
-    doc.text(String(index + 1), 16, y + 6);
-    doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
-    doc.text(unitOf(line), 96, y + 6);
-    doc.text(formatQty(line.qty_required_po), 128, y + 6, { align: 'right' });
+  if (fromStock) {
+    // Columns: # | Item | Unit | Quantity sent. No PO quantity or outstanding: there is no PO
+    doc.setFillColor(30, 41, 59);
+    doc.rect(14, y, pageWidth - 28, 7, 'F');
+    doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
-    doc.setFont('helvetica', 'normal');
-    if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
-    doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
-    y += 9;
-  });
+    doc.setTextColor(255, 255, 255);
+    doc.text('#', 16, y + 5);
+    doc.text('Item Description', 24, y + 5);
+    doc.text('Unit', 128, y + 5);
+    doc.text('Quantity sent', pageWidth - 16, y + 5, { align: 'right' });
+    y += 7;
+    doc.setFontSize(8);
+    challan.lines.forEach((line, index) => {
+      if (index % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(14, y, pageWidth - 28, 9, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(14, y + 9, pageWidth - 14, y + 9);
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(index + 1), 16, y + 6);
+      doc.text(doc.splitTextToSize(line.item_name, 100)[0], 24, y + 6);
+      doc.text(unitOf(line), 128, y + 6);
+      doc.setFont('helvetica', 'bold');
+      doc.text(formatQty(line.qty_sent_site), pageWidth - 16, y + 6, { align: 'right' });
+      y += 9;
+    });
+  } else {
+    // Columns: # | Item | Unit | PO Qty | Sent | (Received) | Outstanding
+    doc.setFillColor(30, 41, 59);
+    doc.rect(14, y, pageWidth - 28, 7, 'F');
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(255, 255, 255);
+    doc.text('#', 16, y + 5);
+    doc.text('Item Description', 24, y + 5);
+    doc.text('Unit', 96, y + 5);
+    doc.text('PO Qty', 128, y + 5, { align: 'right' });
+    doc.text('Sent', 150, y + 5, { align: 'right' });
+    if (received) doc.text('Received', 172, y + 5, { align: 'right' });
+    doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
+    y += 7;
+
+    doc.setFontSize(8);
+    challan.lines.forEach((line, index) => {
+      if (index % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(14, y, pageWidth - 28, 9, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(14, y + 9, pageWidth - 14, y + 9);
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(index + 1), 16, y + 6);
+      doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
+      doc.text(unitOf(line), 96, y + 6);
+      doc.text(formatQty(line.qty_required_po), 128, y + 6, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
+      doc.setFont('helvetica', 'normal');
+      if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
+      doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
+      y += 9;
+    });
+  }
 
   if (challan.remarks?.trim()) {
     y += 6;

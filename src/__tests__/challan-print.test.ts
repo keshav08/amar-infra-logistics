@@ -73,4 +73,31 @@ describe('the delivery challan PDF', () => {
     expect(text).toContain('Requirement: REQ-2026-011');
     expect(text).not.toContain('Against PO');
   });
+
+  it('a stock challan prints as the Transport Department issued it: Item, Unit, Quantity sent, no PO columns (client 11 Dec, item 2.4)', () => {
+    const stock: Challan = {
+      ...challan,
+      challan_number: 'CHAL/FROM-STOCK/REQ-2026-0082-5N/1',
+      po_id: '',
+      po_number: 'From stock',
+      requirement_id: 'REQ-2026-0082-5N',
+      vendor_id: 'head-office-stock',
+      vendor_name: 'Head Office (H.O.)',
+      site_from_id: 'site-ho',
+      site_from_name: 'Head Office (H.O.)',
+      challan_date: '2026-12-11',
+      vehicle_number: 'CG-07-LY-4441',
+      stock_issue: true,
+      issued_by_department: 'Transport Department',
+      lines: [
+        { id: 's1', challan_id: '', po_line_id: 'stock-tyre', item_name: 'Tyre 10.00-20', unit: 'Nos', qty_received_shop: 5, qty_required_po: 5, qty_sent_site: 5, outstanding_qty: 0, stock_qty: 0 },
+        { id: 's2', challan_id: '', po_line_id: 'stock-tube', item_name: 'Tube 10.00-20', unit: 'Nos', qty_received_shop: 0.75, qty_required_po: 0.75, qty_sent_site: 0.75, outstanding_qty: 0, stock_qty: 0 },
+      ],
+    };
+    const text = generateDeliveryChallanPDF(stock).output();
+    for (const part of ['Issued from Head Office stock', 'For requirement: REQ-2026-0082-5N', 'Issued by: Transport Department', '(Quantity sent)', '(Nos)', '(0.75)', 'Vehicle No.: CG-07-LY-4441', '11 Dec 2026']) {
+      expect(text).toContain(part);
+    }
+    for (const part of ['(PO Qty)', '(Outstanding)', 'Against PO']) expect(text).not.toContain(part);
+  });
 });
