@@ -61,7 +61,8 @@ describe('receiptProofProblem', () => {
     expect(grnPhotosRequired({ grn_photos_required: false })).toBe(false);
   });
   it('one file needs that file, and no photos', () => {
-    expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toMatch(/one PDF/);
+    // It does not point to "No document available", which is not offered while the document is required
+    expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toBe('Add the documents as one PDF (or photos).');
     expect(receiptProofProblem({ proof: 'one_file', attachments: {}, documentsFile: '/api/files/x.pdf' })).toBeNull();
   });
   it('no document is refused while the Director requires it, whatever the reason (QA 1112, C5)', () => {

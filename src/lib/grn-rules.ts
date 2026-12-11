@@ -49,7 +49,8 @@ export function receiptProofProblem(input: ReceiptProofInput): string | null {
   const proof = input.proof ?? 'photos';
   if (proof === 'one_file') {
     if (input.documentsFile || input.photosRequired === false) return null;
-    return 'Add the documents as one PDF (or photos), or choose "No document available".';
+    // (Only while the document is required: "No document available" is not offered then, so it is not suggested)
+    return 'Add the documents as one PDF (or photos).';
   }
   if (proof === 'none') {
     if (input.photosRequired !== false) return DOCUMENT_REQUIRED_MESSAGE;
