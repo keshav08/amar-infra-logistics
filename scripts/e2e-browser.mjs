@@ -1113,6 +1113,42 @@ try {
       Boolean(gone?.deleted_at) && gone?.delete_remark === 'Second party was not needed' && gone?.deleted_by_name === 'Karan' && !stillListed &&
       JSON.stringify(reqAfter?.po_ids) === JSON.stringify([setOf5()[0]?.id]) && Boolean(deletedLog),
     JSON.stringify({ deleteBefore, setting: deleteSetting && { on: deleteSetting.allow_deleting_entries, by: deleteSetting.deleting_turned_on_by }, banner, dialog, keptWithoutRemark, gone: gone && { at: gone.deleted_at, remark: gone.delete_remark, by: gone.deleted_by_name }, stillListed, poIds: reqAfter?.po_ids, log: Boolean(deletedLog), alert: await owner.alert() }));
+
+  // ---- 11. Client 11 Dec, item 12b: at the shop, "bring this too": Edit PO adds an item; saving makes the next revision ----
+  const keepPO = setOf5()[0];
+  await owner.clickSel(`#po-card-${keepPO?.id}`); await sleep(600);
+  const editOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.trim() === 'Edit'); b?.click(); return !!b; })()`);
+  await sleep(800);
+  const nextRev = await owner.ev(`document.querySelector('[data-testid="po-edit-next-rev"]')?.textContent ?? null`);
+  const added = (keepPO?.items?.length ?? 0) + 1;
+  await owner.click('Add material item'); await sleep(400);
+  const addedStart = await owner.ev(`(() => { const q = (l) => document.querySelector('[aria-label="Line ${added} ' + l + '"]'); return q('item name') && { name: q('item name').value, qty: q('quantity').value, unit: q('unit').value, rate: q('rate').value, gst: q('GST').value }; })()`);
+  await owner.type(`input[aria-label="Line ${added} item name"]`, 'River Sand');
+  await owner.type(`input[aria-label="Line ${added} quantity"]`, '10');
+  const unitPick = await owner.ev(`(() => { const o = [...document.querySelector('[aria-label="Line ${added} unit"]').options].map((x) => x.value).filter((v) => v && v !== '__add__'); return o.includes('CUM') ? 'CUM' : o[0]; })()`);
+  await owner.set(`document.querySelector('[aria-label="Line ${added} unit"]')`, unitPick); await sleep(200);
+  await owner.type(`input[aria-label="Line ${added} rate"]`, '1200');
+  await owner.type('input[placeholder^="e.g. Mill price"]', 'Site asked for sand at the shop');
+  // GST is picked, as on Issue PO: saving without it names the line
+  await owner.click('Save Revision'); await sleep(600);
+  const editGstRefused = await owner.alert();
+  await owner.set(`document.querySelector('[aria-label="Line ${added} GST"]')`, '5'); await sleep(200);
+  await owner.ev(`document.querySelector('[data-testid="po-edit-added-lines"]')?.scrollIntoView({ block: 'center' })`);
+  await owner.shot('24-edit-po-added-item');
+  await owner.click('Save Revision'); await sleep(2500);
+  const revisedPO = fake.db.payload('siteprocure_pos', keepPO?.id);
+  const rev = revisedPO?.revisions?.[0];
+  await owner.ev(`document.querySelector('[data-testid="po-revisions-${keepPO?.id}"]')?.scrollIntoView({ block: 'center' })`);
+  const historyText = await owner.ev(`document.querySelector('[data-testid="po-revisions-${keepPO?.id}"]')?.innerText ?? null`);
+  await owner.shot('25-po-revision-history');
+  check('item 12b: Edit PO adds an item with empty boxes and GST picked; saving makes Rev. 1 of the same PO, shown in its history',
+    editOpened && nextRev === 'Saves as Rev. 1' && addedStart?.name === '' && addedStart?.qty === '' && addedStart?.rate === '' && addedStart?.gst === '' &&
+      /select the GST/.test(editGstRefused ?? '') &&
+      revisedPO?.po_number === keepPO?.po_number && revisedPO?.revision_number === 1 && revisedPO?.items?.length === added &&
+      revisedPO?.items?.[added - 1]?.item_name === 'River Sand' && revisedPO?.items?.[added - 1]?.gst_percent === 5 &&
+      rev?.reason === 'Site asked for sand at the shop' && rev?.previous_items?.length === added - 1 &&
+      rev?.changes_json?.some((c) => c.field === 'Line added') && /Revisions \(1\)/.test(historyText ?? '') && /Added River Sand: 10/.test(historyText ?? ''),
+    JSON.stringify({ editOpened, nextRev, addedStart, editGstRefused, po: revisedPO && { n: revisedPO.po_number, rev: revisedPO.revision_number, items: revisedPO.items?.map((l) => [l.item_name, l.quantity, l.unit, l.rate, l.gst_percent]) }, rev: rev && { reason: rev.reason, prev: rev.previous_items?.length, changes: rev.changes_json }, historyText }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

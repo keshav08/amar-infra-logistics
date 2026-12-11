@@ -31,6 +31,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { POAdvanceSection } from './POAdvanceSection';
+import { PORevisionHistory } from './PORevisionHistory';
 import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
@@ -514,6 +515,8 @@ export function POList({
                                 </div>
 
                                 <POAdvanceSection po={po} />
+
+                                <PORevisionHistory po={po} />
 
                                 {net && net.returns.length > 0 && (
                                   <div>

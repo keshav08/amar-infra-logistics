@@ -296,6 +296,12 @@ export interface PORevision {
   previous_total: number;
   new_total: number;
   required_reapproval: boolean;
+  /**
+   * The PO's lines and charges as they were before this revision, so the earlier revision stays readable in the PO's
+   * history (client 11 Dec, item 12b). Revisions saved before this was kept have none.
+   */
+  previous_items?: POLineItem[];
+  previous_charges?: POCharge[];
 }
 
 export type GRNDiscrepancy = 'exact' | 'short' | 'excess';

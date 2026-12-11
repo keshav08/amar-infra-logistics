@@ -49,6 +49,7 @@ import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { chargesText } from './po-charges';
 import { poLinesProblem } from './po-lines';
+import { changeText, lineChanges, lineRemovalProblem } from './po-revision';
 import { MATERIAL_TYPES, materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
@@ -3823,8 +3824,16 @@ class DatabaseStore {
 
     // A revision never takes a line's rate or quantity, or the PO's value, to nothing (client 11 Dec, item 12a)
     if (updatedPO.items) {
+      if (updatedPO.items.length === 0) throw new Error(`${oldPO.po_number} keeps at least one line.`);
       const lineProblem = poLinesProblem(updatedPO.items);
       if (lineProblem) throw new Error(lineProblem);
+      // A line can be added; one taken off must have nothing received, sent or closed against it (item 12b)
+      const keptIds = new Set(updatedPO.items.map((line) => line.id));
+      const matrix = poDeliveryMatrix(oldPO, this.challans, this.grns);
+      for (const line of oldPO.items.filter((l) => !keptIds.has(l.id))) {
+        const removalProblem = lineRemovalProblem(line, matrix.find((row) => row.lineId === line.id));
+        if (removalProblem) throw new Error(removalProblem);
+      }
     }
     if (updatedPO.grand_total !== undefined && !(updatedPO.grand_total > 0)) {
       throw new Error(`A revision cannot take ${oldPO.po_number} to ₹0: enter each line's rate and quantity.`);
@@ -3847,6 +3856,7 @@ class DatabaseStore {
     if (updatedPO.remarks && updatedPO.remarks !== oldPO.remarks) {
       changes.push({ field: 'Remarks', old_value: oldPO.remarks, new_value: updatedPO.remarks });
     }
+    if (updatedPO.items) changes.push(...lineChanges(oldPO.items, updatedPO.items));
     if (updatedPO.charges !== undefined) {
       const before = chargesText(oldPO);
       const after = chargesText({ items: updatedPO.items ?? oldPO.items, charges: updatedPO.charges });
@@ -3884,6 +3894,8 @@ class DatabaseStore {
       previous_total: previousTotal,
       new_total: newTotal,
       required_reapproval: requiresReapproval,
+      previous_items: oldPO.items,
+      ...(oldPO.charges ? { previous_charges: oldPO.charges } : {}),
     };
 
     this.poRevisions = [revision, ...this.poRevisions];
@@ -3901,6 +3913,8 @@ class DatabaseStore {
 
     this.pos[poIndex] = mergedPO;
     this.save(STORAGE_KEYS.POS, this.pos);
+    // A line added, or more ordered, on a PO already received reopens it for the rest (item 12b)
+    if (updatedPO.items) this.refreshPOReceiptStatus(mergedPO);
 
     this.logAudit({
       entity_type: 'po',
@@ -3909,7 +3923,10 @@ class DatabaseStore {
       actor_id: actorId,
       actor_name: actorName,
       actor_role: actorRole,
-      comment: `PO ${oldPO.po_number} Rev.${revNo} saved: ${reason}. Total changed from ₹${previousTotal.toLocaleString('en-IN')} to ₹${newTotal.toLocaleString('en-IN')}`,
+      comment: `PO ${oldPO.po_number} Rev.${revNo} saved: ${reason}. Total changed from ₹${previousTotal.toLocaleString('en-IN')} to ₹${newTotal.toLocaleString('en-IN')}${
+        // The total is said above; the lines and other fields changed follow
+        changes.some((c) => c.field !== 'Grand Total') ? `. ${changes.filter((c) => c.field !== 'Grand Total').map(changeText).join('; ')}` : ''
+      }`,
     });
 
     this.notify();

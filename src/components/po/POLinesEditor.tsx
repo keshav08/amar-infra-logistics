@@ -11,12 +11,94 @@ import { NumberField } from '@/components/common/NumberField';
 
 const GST_OPTIONS = [0, 5, 12, 18, 28];
 
+/** The PO form's dark cart, or the themed Edit PO form (client 11 Dec, item 12b): the same boxes, styled for each. */
+type Variant = 'cart' | 'form';
+
+interface LineStyles {
+  box: string;
+  name: string;
+  list: string;
+  option: string;
+  optionActive: string;
+  optionIdle: string;
+  remove: string;
+  label: string;
+  input: string;
+  value: string;
+  empty: string;
+  rate: string;
+  choice: string;
+  newUnit: string;
+  newUnitAdd: string;
+  hint: string;
+  variance: string;
+  varianceIcon: string;
+  add: string;
+}
+
+const STYLES: Record<Variant, LineStyles> = {
+  cart: {
+    box: 'p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2',
+    name: 'w-full h-8 bg-transparent font-bold text-slate-100 border-b border-slate-700 focus:outline-none focus:border-amber-500 text-xs placeholder:text-slate-500',
+    list: 'mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950 py-1 shadow-lg',
+    option: 'px-2.5 py-2 text-xs cursor-pointer text-slate-100',
+    optionActive: 'bg-amber-500/20',
+    optionIdle: 'hover:bg-slate-800',
+    remove: 'text-slate-500 hover:text-rose-400 p-1',
+    label: 'text-xs text-slate-500 block',
+    input: 'w-full h-8 rounded bg-slate-950 border border-slate-800 px-2',
+    value: 'text-slate-100',
+    empty: 'text-slate-500',
+    rate: 'text-amber-400',
+    choice: 'text-slate-100',
+    newUnit: 'min-w-0 flex-1 h-7 rounded bg-slate-950 border border-amber-500/50 px-2 text-slate-100',
+    newUnitAdd: 'px-2 h-7 rounded bg-amber-500 text-slate-950 font-bold',
+    hint: 'mt-0.5 text-xs text-slate-400',
+    variance: 'p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-1.5 font-semibold',
+    varianceIcon: 'w-3.5 h-3.5 text-amber-400 shrink-0',
+    add: 'px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-1',
+  },
+  form: {
+    box: 'p-3 rounded-xl bg-surface-muted border border-line space-y-2',
+    name: 'w-full h-8 bg-transparent font-bold text-slate-900 dark:text-slate-100 border-b border-slate-300 dark:border-slate-700 focus:outline-none focus:border-teal-500 text-xs',
+    list: 'mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 py-1 shadow-lg',
+    option: 'px-2.5 py-2 text-xs cursor-pointer text-slate-900 dark:text-slate-100',
+    optionActive: 'bg-teal-500/15',
+    optionIdle: 'hover:bg-slate-100 dark:hover:bg-slate-800',
+    remove: 'text-slate-400 hover:text-rose-500 p-2 -m-1',
+    label: 'block text-xs text-slate-500 dark:text-slate-400',
+    input: 'w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900',
+    value: 'text-slate-900 dark:text-slate-100',
+    empty: 'text-slate-400',
+    rate: 'text-slate-900 dark:text-slate-100',
+    choice: '',
+    newUnit: 'min-w-0 flex-1 h-7 rounded border border-teal-500/50 bg-white dark:bg-slate-900 px-2 text-slate-900 dark:text-slate-100',
+    newUnitAdd: 'px-2 h-7 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold',
+    hint: 'mt-0.5 text-xs text-slate-500 dark:text-slate-400',
+    variance: 'p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5 font-semibold',
+    varianceIcon: 'w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0',
+    add: 'px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1',
+  },
+};
+
 /**
  * The item-name box with its own suggestion list (client 11 Dec, item 6). The list opens under the box, full width,
  * and takes its place in the line so the quantity, unit and rate move down instead of being covered. It closes when
  * an item is picked, on Escape, or when the box loses focus. Picking fills the name only, never the rate.
  */
-function ItemNameBox({ index, value, names, onChange }: { index: number; value: string; names: string[]; onChange: (value: string) => void }) {
+function ItemNameBox({
+  index,
+  value,
+  names,
+  onChange,
+  styles,
+}: {
+  index: number;
+  value: string;
+  names: string[];
+  onChange: (value: string) => void;
+  styles: LineStyles;
+}) {
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -60,7 +142,7 @@ function ItemNameBox({ index, value, names, onChange }: { index: number; value: 
         autoComplete="off"
         placeholder="Type item name"
         aria-label={`Line ${index + 1} item name`}
-        className="w-full h-8 bg-transparent font-bold text-slate-100 border-b border-slate-700 focus:outline-none focus:border-amber-500 text-xs placeholder:text-slate-500"
+        className={styles.name}
       />
       {options.length > 0 && (
         <ul
@@ -68,7 +150,7 @@ function ItemNameBox({ index, value, names, onChange }: { index: number; value: 
           role="listbox"
           aria-label={`Items for line ${index + 1}`}
           data-testid="po-item-suggestions"
-          className="mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950 py-1 shadow-lg"
+          className={styles.list}
         >
           {options.map((name, i) => (
             <li
@@ -79,7 +161,7 @@ function ItemNameBox({ index, value, names, onChange }: { index: number; value: 
               // Keeps the focus in the box, so picking is not lost to its blur
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(name)}
-              className={`px-2.5 py-2 text-xs cursor-pointer text-slate-100 ${i === activeIndex ? 'bg-amber-500/20' : 'hover:bg-slate-800'}`}
+              className={`${styles.option} ${i === activeIndex ? styles.optionActive : styles.optionIdle}`}
             >
               {name}
             </li>
@@ -105,6 +187,11 @@ interface POLinesEditorProps {
   onAdd: () => void;
   rateLabel: string;
   gstLabel: string;
+  variant?: Variant;
+  /** The number of the first line shown, when these lines follow others (Edit PO's added lines). */
+  firstLineNumber?: number;
+  /** The fewest lines kept: a new PO keeps one, Edit PO's added lines can all be taken off. */
+  minLines?: number;
 }
 
 /**
@@ -127,7 +214,12 @@ export function POLinesEditor({
   onAdd,
   rateLabel,
   gstLabel,
+  variant = 'cart',
+  firstLineNumber = 1,
+  minLines = 1,
 }: POLinesEditorProps) {
+  const s = STYLES[variant];
+  const lineNo = (idx: number) => firstLineNumber + idx;
   // The line whose "+ Add unit" box is open, and what is typed in it
   const [addingUnitFor, setAddingUnitFor] = useState<string | null>(null);
   const [newUnit, setNewUnit] = useState('');
@@ -147,11 +239,11 @@ export function POLinesEditor({
         const pastRate = pastRateFor(allPOs, vendorId, item.item_name);
         const unitChoices = item.unit && !units.some((u) => u.toLowerCase() === item.unit.toLowerCase()) ? [item.unit, ...units] : units;
         return (
-          <div key={item.id} className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2" data-testid="po-line">
+          <div key={item.id} className={s.box} data-testid="po-line">
             <div className="flex items-start justify-between gap-2">
-              <ItemNameBox index={idx} value={item.item_name} names={suggestions} onChange={(value) => onChange(idx, 'item_name', value)} />
-              {lines.length > 1 && (
-                <button type="button" onClick={() => onRemove(idx)} aria-label={`Remove line ${idx + 1}`} className="text-slate-500 hover:text-rose-400 p-1">
+              <ItemNameBox index={lineNo(idx) - 1} value={item.item_name} names={suggestions} onChange={(value) => onChange(idx, 'item_name', value)} styles={s} />
+              {lines.length > minLines && (
+                <button type="button" onClick={() => onRemove(idx)} aria-label={`Remove line ${lineNo(idx)}`} className={s.remove}>
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -159,18 +251,18 @@ export function POLinesEditor({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <div>
-                <label className="text-xs text-slate-500 block">Quantity</label>
+                <label className={s.label}>Quantity</label>
                 <NumberField
                   decimals={3}
                   value={item.quantity}
                   onValueChange={(v) => onChange(idx, 'quantity', v ?? 0)}
-                  aria-label={`Line ${idx + 1} quantity`}
+                  aria-label={`Line ${lineNo(idx)} quantity`}
                   placeholder="Enter qty"
-                  className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-slate-100 font-bold"
+                  className={`${s.input} ${s.value} font-bold`}
                 />
               </div>
               <div>
-                <label className="text-xs text-slate-500 block">Unit</label>
+                <label className={s.label}>Unit</label>
                 <select
                   value={item.unit}
                   onChange={(e) => {
@@ -181,8 +273,8 @@ export function POLinesEditor({
                       onChange(idx, 'unit', e.target.value);
                     }
                   }}
-                  aria-label={`Line ${idx + 1} unit`}
-                  className={`w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 ${item.unit ? 'text-slate-100' : 'text-slate-500'}`}
+                  aria-label={`Line ${lineNo(idx)} unit`}
+                  className={`${s.input} ${item.unit ? s.value : s.empty}`}
                 >
                   <option value="" disabled>
                     Unit
@@ -191,7 +283,7 @@ export function POLinesEditor({
                     + Add unit
                   </option>
                   {unitChoices.map((unit) => (
-                    <option key={unit} value={unit} className="text-slate-100">
+                    <option key={unit} value={unit} className={s.choice}>
                       {unit}
                     </option>
                   ))}
@@ -209,45 +301,45 @@ export function POLinesEditor({
                         }
                       }}
                       placeholder="New unit"
-                      aria-label={`Line ${idx + 1} new unit`}
+                      aria-label={`Line ${lineNo(idx)} new unit`}
                       autoFocus
-                      className="min-w-0 flex-1 h-7 rounded bg-slate-950 border border-amber-500/50 px-2 text-slate-100"
+                      className={s.newUnit}
                     />
-                    <button type="button" onClick={() => saveUnit(idx)} className="px-2 h-7 rounded bg-amber-500 text-slate-950 font-bold">
+                    <button type="button" onClick={() => saveUnit(idx)} className={s.newUnitAdd}>
                       Add
                     </button>
                   </div>
                 )}
               </div>
               <div>
-                <label className="text-xs text-slate-500 block">{rateLabel}</label>
+                <label className={s.label}>{rateLabel}</label>
                 <NumberField
                   decimals={2}
                   value={item.rate}
                   onValueChange={(v) => onChange(idx, 'rate', v ?? 0)}
-                  aria-label={`Line ${idx + 1} rate`}
+                  aria-label={`Line ${lineNo(idx)} rate`}
                   placeholder="Enter rate"
-                  className="w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 text-amber-400 font-bold"
+                  className={`${s.input} ${s.rate} font-bold`}
                 />
                 {pastRate && (
-                  <p className="mt-0.5 text-xs text-slate-400" data-testid="past-rate">
+                  <p className={s.hint} data-testid="past-rate">
                     Last {formatINR(pastRate.rate)}/{pastRate.unit || 'unit'} on {formatDate(pastRate.date)}
                   </p>
                 )}
               </div>
               <div>
-                <label className="text-xs text-slate-500 block">{gstLabel}</label>
+                <label className={s.label}>{gstLabel}</label>
                 <select
                   value={gstPicked.has(item.id) ? String(item.gst_percent) : ''}
                   onChange={(e) => onChange(idx, 'gst_percent', parseFloat(e.target.value) || 0)}
-                  aria-label={`Line ${idx + 1} GST`}
-                  className={`w-full h-8 rounded bg-slate-950 border border-slate-800 px-2 ${gstPicked.has(item.id) ? 'text-slate-100' : 'text-slate-500'}`}
+                  aria-label={`Line ${lineNo(idx)} GST`}
+                  className={`${s.input} ${gstPicked.has(item.id) ? s.value : s.empty}`}
                 >
                   <option value="" disabled>
                     Select GST
                   </option>
                   {GST_OPTIONS.map((rate) => (
-                    <option key={rate} value={rate} className="text-slate-100">
+                    <option key={rate} value={rate} className={s.choice}>
                       {rate}%
                     </option>
                   ))}
@@ -263,8 +355,8 @@ export function POLinesEditor({
               const variance = calculateRateVariance(item.rate, baseline, 10);
               if (!variance.isHighVariance) return null;
               return (
-                <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-1.5 font-semibold">
-                  <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <div className={s.variance}>
+                  <AlertCircle className={s.varianceIcon} />
                   <span>
                     Rate Variance Alert: Quoted rate {formatINR(item.rate)} is +{variance.variancePct}% above typical baseline ({formatINR(baseline)}).
                   </span>
@@ -277,7 +369,7 @@ export function POLinesEditor({
       <button
         type="button"
         onClick={onAdd}
-        className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-1"
+        className={s.add}
       >
         <Plus className="w-3.5 h-3.5" />
         <span>{addLineLabel}</span>

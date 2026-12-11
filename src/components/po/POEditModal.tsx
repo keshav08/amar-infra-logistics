@@ -13,7 +13,10 @@ import { VehicleNumberField } from './VehicleNumberField';
 import { lineAmount, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
-import { poLinesProblem, typedSpecification } from '@/lib/po-lines';
+import { emptyPOLine, linesGstProblem, poLinesProblem, typedSpecification } from '@/lib/po-lines';
+import { withMaterial } from '@/lib/po-drafts';
+import { lineRemovalProblem } from '@/lib/po-revision';
+import { POLinesEditor } from './POLinesEditor';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import {
@@ -21,6 +24,7 @@ import {
   ArrowLeft,
   FileEdit,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 
 interface POEditModalProps {
@@ -57,8 +61,44 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   // The PO's own charges keep their GST; a new row, or the empty Freight row once given an amount, has it picked
   // (client 11 Dec, item 6)
   const [chargeGstPicked, setChargeGstPicked] = useState<ReadonlySet<string>>(() => new Set(chargeRowsOf(po).filter((r) => r.amount > 0).map((r) => r.id)));
+  // Items added at this revision ("bring this too", client 11 Dec, item 12b): the Issue PO boxes, empty, GST picked
+  const [addedLines, setAddedLines] = useState<POLineItem[]>([]);
+  const [addedGstPicked, setAddedGstPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // A line the revision may not take off, with why, shown under that line
+  const [removeRefused, setRemoveRefused] = useState<{ lineId: string; message: string } | null>(null);
 
   if (!isOpen) return null;
+
+  // The PO's material, given to the added lines so the item names suggested are this material's
+  const material = po.items.find((line) => line.category)?.category ?? '';
+  const allItems = [...items, ...withMaterial(addedLines, material)];
+  const matrix = dbStore.getPODeliveryMatrix(po.id);
+
+  const removeLine = (index: number) => {
+    const line = items[index];
+    const problem = lineRemovalProblem(line, matrix.find((row) => row.lineId === line.id));
+    if (problem) {
+      setRemoveRefused({ lineId: line.id, message: problem });
+      return;
+    }
+    setRemoveRefused(null);
+    setItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const updateAddedLine = (index: number, field: keyof POLineItem, value: unknown) => {
+    const lineId = addedLines[index]?.id;
+    setAddedLines((prev) =>
+      prev.map((line, i) => {
+        if (i !== index) return line;
+        const next = { ...line, [field]: value } as POLineItem;
+        next.amount = lineAmount(next.quantity, next.rate);
+        return next;
+      })
+    );
+    if (field === 'gst_percent' && lineId) setAddedGstPicked((prev) => new Set([...prev, lineId]));
+  };
+  const addLine = () => setAddedLines((prev) => [...prev, emptyPOLine(`item-${Date.now()}`)]);
+  const removeAddedLine = (index: number) => setAddedLines((prev) => prev.filter((_, i) => i !== index));
 
   const handleItemChange = (index: number, field: keyof POLineItem, value: number) => {
     setItems((prev) => {
@@ -72,7 +112,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   };
 
   // Recalculate totals
-  const edited = editedLinesAndCharges(items, chargeRows);
+  const edited = editedLinesAndCharges(allItems, chargeRows);
   const { totals, fields: totalsFields } = poTotalsFields(edited.items, edited.charges);
   const newGrandTotal = totals.grandTotal;
   const newBalancePayable = Math.max(0, subtractMoney(newGrandTotal, po.advance_amount_paid || 0));
@@ -83,7 +123,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
     approvedBaseline > 0 ? ((newGrandTotal - approvedBaseline) / approvedBaseline) * 100 : 0;
   const willTriggerReapproval = Boolean(po.requires_director_reapproval) || percentageIncrease > threshold;
   // A cleared box is a line not yet priced, not a ₹0 line: the new total waits for it (client 11 Dec, item 12a)
-  const linesIncomplete = poLinesProblem(items);
+  const linesIncomplete = poLinesProblem(allItems);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,14 +135,20 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
     }
 
     // A revised line still needs its quantity and rate; the message says which line
-    const lineProblem = poLinesProblem(items) ?? chargesProblem(chargeRows) ?? chargesGstProblem(chargeRows, chargeGstPicked);
+    const gstPicked = new Set([...items.map((line) => line.id), ...addedGstPicked]);
+    const lineProblem =
+      (allItems.length === 0 ? 'Keep at least one line on the PO.' : null) ??
+      poLinesProblem(allItems) ??
+      linesGstProblem(allItems, gstPicked) ??
+      chargesProblem(chargeRows) ??
+      chargesGstProblem(chargeRows, chargeGstPicked);
     if (lineProblem) {
       setErrorMsg(lineProblem);
       return;
     }
 
-    const needsVehicle = poNeedsVehicleNumber({ items });
-    const vehicleProblem = poVehicleNumberProblem({ items, vehicle_number: vehicleNumber });
+    const needsVehicle = poNeedsVehicleNumber({ items: allItems });
+    const vehicleProblem = poVehicleNumberProblem({ items: allItems, vehicle_number: vehicleNumber });
     if (vehicleProblem) {
       setTriedSave(true);
       setErrorMsg(vehicleProblem);
@@ -149,8 +195,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
                 <span>Edit PO {po.po_number}</span>
-                <span className="text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono">
-                  Rev. {(po.revision_number || 0) + 1}
+                {/* The revision this save makes, not the PO's current one (client 11 Dec, item 12b) */}
+                <span className="text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono" data-testid="po-edit-next-rev">
+                  Saves as Rev. {(po.revision_number || 0) + 1}
                 </span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -178,7 +225,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
         </div>
 
         {errorMsg && (
-          <div className="mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+          <div role="alert" className="mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -196,9 +243,21 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                   key={item.id}
                   className="p-3 rounded-xl bg-surface-muted border border-line grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
                 >
-                  <div className="sm:col-span-2">
-                    <span className="font-bold block truncate">{item.item_name}</span>
-                    <span className="text-xs text-slate-400">{typedSpecification(item)}</span>
+                  <div className="sm:col-span-2 flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <span className="font-bold block truncate">{item.item_name}</span>
+                      <span className="text-xs text-slate-400">{typedSpecification(item)}</span>
+                    </div>
+                    {allItems.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeLine(idx)}
+                        aria-label={`Remove ${item.item_name}`}
+                        className="p-2 -m-1 shrink-0 text-slate-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
@@ -222,9 +281,37 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                     />
                   </div>
+                  {removeRefused?.lineId === item.id && (
+                    <p role="alert" className="sm:col-span-4 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                      {removeRefused.message}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* An item added at the shop, as on Issue PO; saving makes the next revision of this PO (client 11 Dec, item 12b) */}
+          <div className="space-y-2" data-testid="po-edit-added-lines">
+            {addedLines.length > 0 && <span className="block text-xs font-bold text-slate-700 dark:text-slate-300">Added on this revision</span>}
+            <POLinesEditor
+              variant="form"
+              lines={addedLines}
+              onChange={updateAddedLine}
+              onRemove={removeAddedLine}
+              units={dbStore.getUnits()}
+              suggestions={dbStore.getItemNameSuggestions(material)}
+              vendorId={po.vendor_id}
+              allPOs={dbStore.getPOs()}
+              itemsMaster={dbStore.getItems()}
+              gstPicked={addedGstPicked}
+              addLineLabel="Add material item"
+              onAdd={addLine}
+              rateLabel="Rate (₹)"
+              gstLabel="GST %"
+              firstLineNumber={items.length + 1}
+              minLines={0}
+            />
           </div>
 
           {/* Freight and other charges under the lines, the grand total last (Changes.pdf 2.6) */}
@@ -270,7 +357,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             </div>
           </div>
 
-          {poNeedsVehicleNumber({ items }) && (
+          {poNeedsVehicleNumber({ items: allItems }) && (
             <div className="text-xs">
               <VehicleNumberField value={vehicleNumber} onChange={setVehicleNumber} showProblem={triedSave} />
             </div>

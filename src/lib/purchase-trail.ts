@@ -10,6 +10,8 @@ import { CLOSING_REASONS, differenceText } from './invoice-difference';
 import { requirementSubject } from './purchase-person';
 import { requirementServing, stockChallanValue } from './stock-issue';
 import { servedStage } from './lifecycle';
+import { changeText } from './po-revision';
+
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -370,6 +372,18 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     });
     if (po.approved_at && po.approved_by_name) {
       events.push({ step: 'po', title: 'PO approved', at: po.approved_at, by: po.approved_by_name, detail: po.po_number, ref: po.po_number });
+    }
+    // Each revision of the PO, with why and what changed (client 11 Dec, item 12b)
+    for (const rev of po.revisions ?? []) {
+      const changes = rev.changes_json.filter((change) => change.field !== 'Grand Total').map(changeText);
+      events.push({
+        step: 'po',
+        title: `PO revised (Rev. ${rev.revision_number})`,
+        at: rev.revised_at,
+        by: rev.revised_by_name,
+        detail: `${rev.reason}. ${rupees(rev.previous_total)} to ${rupees(rev.new_total)}${changes.length ? `. ${changes.join('; ')}` : ''}`,
+        ref: po.po_number,
+      });
     }
     for (const challan of data.challans.filter((c) => c.po_id === po.id)) {
       const qty = challan.lines.map((l) => `${l.qty_sent_site} ${l.item_name}`).join(', ');
