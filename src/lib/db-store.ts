@@ -4579,6 +4579,9 @@ class DatabaseStore {
         advances: this.advancePayments,
         returns: this.purchaseReturns,
         vendors: this.vendors,
+        sites: this.sites,
+        stock: this.stockLedger,
+        aliases: this.stockAliases(),
       },
       {
         newPaymentId: () => {

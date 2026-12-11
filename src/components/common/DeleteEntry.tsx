@@ -6,6 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { DELETABLE_KIND_LABEL, entryCreatorId, type DeletableKind, type DeletePlan } from '@/lib/entry-delete';
 import { formatINR } from '@/lib/utils';
+import { formatQty } from '@/lib/amounts';
 
 /**
  * Deleting a wrong entry while the Director's switch is on (Changes.pdf 3.1). The button shows only to whoever made
@@ -194,6 +195,18 @@ export function DeleteEntryDialog({
             {backToWaiting.length > 0 && <li>{backToWaiting.join(', ')} go back to &quot;waiting for an invoice&quot;.</li>}
             {plan.creditorsFall > 0 && <li>Creditors falls by {formatINR(plan.creditorsFall)}.</li>}
             {plan.entries.length === 0 && backToWaiting.length === 0 && plan.backToAwaitingPO.length === 0 && <li>Nothing else goes with it.</li>}
+          </ul>
+        )}
+
+        {plan && plan.stockChanges.length > 0 && (
+          <ul className="text-xs text-slate-700 dark:text-slate-300 space-y-1 list-disc pl-4" data-testid="delete-entry-stock">
+            {plan.stockChanges.map((c) => (
+              <li key={c.item}>
+                Head Office stock of {c.item}: {formatQty(c.before)} → {formatQty(c.after)}
+                {c.unit ? ` ${c.unit}` : ''}
+                {c.after > c.before ? ' (back in stock)' : c.after < c.before ? ' (comes off stock)' : ''}.
+              </li>
+            ))}
           </ul>
         )}
 

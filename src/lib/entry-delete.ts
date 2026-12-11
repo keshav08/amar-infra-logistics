@@ -6,21 +6,26 @@ import type {
   PaymentRecord,
   PurchaseOrder,
   PurchaseReturn,
+  SiteMaster,
   SiteRequirement,
+  StockLedgerEntry,
   UserProfile,
   VendorMaster,
 } from '@/types';
 import { outstandingAmountOf } from './finance';
 import { buildReceiptPayment } from './receipt-payment';
-import { subtractMoney, sumMoney } from './amounts';
+import { formatQty, subtractMoney, sumMoney } from './amounts';
 import { requirementSubject } from './purchase-person';
+import { stockChangeWithout, stockDeleteProblem, type StockChange } from './head-office-stock';
+import { stockChallanValue } from './stock-issue';
 
 /**
  * Deleting a wrong entry (Changes.pdf 3.1): the entry goes with everything after it in the chain, and what it did is
  * undone. Nothing is erased: each entry is marked deleted, with who, when and the remark, and leaves every list.
  *
  * What goes with each kind:
- *  requirement: its POs (with everything after them) and its advances
+ *  requirement: its POs (with everything after them), its challans out of Head Office stock (with their receipts at
+ *               site) and its advances
  *  PO:          its challans, GRNs, invoices, payment rows, advances and returns
  *  challan:     its GRNs (with their payment rows) and its returns
  *  GRN:         its payment row and its returns
@@ -29,6 +34,8 @@ import { requirementSubject } from './purchase-person';
  *  payment:     that payment only (amount, date, UTR): the row stays, and the bill is owed again
  * A payment row billed by an invoice takes the invoice with it, so the invoice's other deliveries also go back to
  * waiting for an invoice.
+ * A delete that would leave Head Office having sent out stock it never held (a receipt into stock whose goods were
+ * issued since) is refused: what was sent from it goes first (QA 1112, T17).
  */
 export type DeletableKind = 'requirement' | 'po' | 'challan' | 'grn' | 'invoice' | 'payment';
 
@@ -51,6 +58,10 @@ export interface DeleteData {
   advances: AdvancePaymentRecord[];
   returns: PurchaseReturn[];
   vendors: VendorMaster[];
+  /** For what the delete does to Head Office stock; without them no stock change is worked out. */
+  sites?: Pick<SiteMaster, 'id' | 'code' | 'name'>[];
+  stock?: StockLedgerEntry[];
+  aliases?: Record<string, string>;
 }
 
 /** One entry the delete removes, as the dialog lists it. */
@@ -89,6 +100,10 @@ export interface DeletePlan {
   creditorsFall: number;
   /** Whoever made the entry (empty for a payment, which only the Director deletes). */
   creatorId: string;
+  /** How Head Office stock changes, item by item. */
+  stockChanges: StockChange[];
+  /** Why the delete cannot go ahead for stock's sake (refused for everyone, the Director too), or null. */
+  stockProblem: string | null;
 }
 
 const short = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -165,6 +180,8 @@ export function planEntryDeletion(
       paid,
       creditorsFall: -paid,
       creatorId: '',
+      stockChanges: [],
+      stockProblem: null,
     };
   }
 
@@ -183,6 +200,8 @@ export function planEntryDeletion(
     const before = Object.values(ids).reduce((n, s) => n + s.size, 0);
     for (const req of data.requirements.filter((r) => ids.requirements.has(r.id))) {
       data.pos.filter((po) => poOfRequirement(req, po)).forEach((po) => ids.pos.add(po.id));
+      // What T.D sent it from Head Office stock goes too: it went out for this requirement (QA 1112, T17)
+      data.challans.filter((c) => c.stock_issue && c.requirement_id === req.id).forEach((c) => ids.challans.add(c.id));
       data.advances.filter((a) => a.requirement_id === req.id).forEach((a) => ids.advances.add(a.id));
     }
     for (const poId of ids.pos) {
@@ -276,9 +295,16 @@ export function planEntryDeletion(
   data.advances.filter((a) => ids.advances.has(a.id)).forEach((a) =>
     add({ kind: 'advance', id: a.id, label: `Advance ${a.id}`, detail: a.status === 'Paid' ? 'paid' : a.status.toLowerCase(), amount: a.amount })
   );
-  data.challans.filter((c) => ids.challans.has(c.id)).forEach((c) =>
-    add({ kind: 'challan', id: c.id, label: `Challan ${c.challan_number}`, detail: c.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ') })
-  );
+  data.challans.filter((c) => ids.challans.has(c.id)).forEach((c) => {
+    const charged = stockChallanValue(c);
+    add({
+      kind: 'challan',
+      id: c.id,
+      label: `Challan ${c.challan_number}`,
+      detail: `${c.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}${c.stock_issue ? `, from Head Office stock${charged > 0 ? `, charged to ${c.site_to_name}` : ''}` : ''}`,
+      ...(charged > 0 ? { amount: charged } : {}),
+    });
+  });
   data.grns.filter((g) => ids.grns.has(g.id)).forEach((g) =>
     add({ kind: 'grn', id: g.id, label: g.id, detail: `${g.item_name} ${g.qty_received} ${g.unit}` })
   );
@@ -312,7 +338,14 @@ export function planEntryDeletion(
       }
       case 'challan': {
         const c = rootRecord as Challan;
-        return { kind, id, label: `Challan ${c.challan_number}`, detail: `${c.po_number}, to ${c.site_to_name}` };
+        const charged = stockChallanValue(c);
+        return {
+          kind,
+          id,
+          label: `Challan ${c.challan_number}`,
+          detail: `${c.stock_issue ? 'From Head Office stock' : c.po_number}, to ${c.site_to_name}${charged > 0 ? `, charged to the site` : ''}`,
+          ...(charged > 0 ? { amount: charged } : {}),
+        };
       }
       case 'grn': {
         const g = rootRecord as GoodsReceiptNote;
@@ -325,6 +358,11 @@ export function planEntryDeletion(
     }
   })();
 
+  const stockChanges =
+    data.sites && data.stock
+      ? stockChangeWithout({ sites: data.sites, grns: data.grns, pos: data.pos, challans: data.challans, stock: data.stock, aliases: data.aliases }, { grns: ids.grns, challans: ids.challans })
+      : [];
+
   return {
     root: rootEntry,
     entries,
@@ -336,6 +374,8 @@ export function planEntryDeletion(
     paid,
     creditorsFall,
     creatorId: entryCreatorId(kind, root),
+    stockChanges,
+    stockProblem: stockDeleteProblem(stockChanges, formatQty),
   };
 }
 
@@ -346,11 +386,13 @@ export function planEntryDeletion(
  * does that.
  */
 export function deleteRefusal(
-  plan: Pick<DeletePlan, 'root' | 'paid' | 'creatorId' | 'ids' | 'rebuilt'>,
+  plan: Pick<DeletePlan, 'root' | 'paid' | 'creatorId' | 'ids' | 'rebuilt'> & Partial<Pick<DeletePlan, 'stockProblem'>>,
   user: Pick<UserProfile, 'id' | 'role'>,
   switchOn: boolean
 ): string | null {
   if (!switchOn) return 'Deleting is off. The Director turns it on in Settings.';
+  // Stock sent out must have been held: not even the Director deletes the receipt it came from
+  if (plan.stockProblem) return plan.stockProblem;
   if (user.role === 'director') return null;
   if (plan.root.kind === 'payment') return 'Only the Director can delete a payment.';
   if (!plan.creatorId || plan.creatorId !== user.id) return 'Only whoever made this entry, or the Director, can delete it.';

@@ -23,6 +23,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { stockItemKey } from '@/lib/head-office-stock';
 import { buildPurchaseRows, purchaseTimeline } from '@/lib/purchase-trail';
+import { deleteStockRefusals } from '@/lib/server/stock-check';
 import { TD_PERSON_ID, TD_PERSON_NAME } from '@/lib/transport-dept';
 import type { Challan, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
@@ -297,5 +298,95 @@ describe('the Director merges stock items the names cannot tell are one (T.D not
       ['Tyre 10.00-20', 6],
       ['Tyre 10.00x20', -6],
     ]);
+  });
+});
+
+describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17)', () => {
+  const sendFromStock = (req: SiteRequirement, item: string, qty: number, rate?: number) =>
+    dbStore.issueFromStock(
+      {
+        requirementId: req.id,
+        lines: [{ itemName: item, unit: 'Nos', qty, ...(rate !== undefined ? { rate } : {}) }],
+        chargeToSite: rate !== undefined,
+        vehicleNumber: 'CG-04-JB-8821',
+        date: dateKeyDaysFromToday(0),
+      },
+      sandeep
+    );
+
+  it('refuses, for the Director too, to delete a receipt into stock whose goods were sent out since', () => {
+    const req = raise([{ name: 'Battery 12V', qty: 2 }]);
+    const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
+    dbStore.receivePODirect(po.id, { lines: [{ line_id: 'bat', qty_received: 2 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
+    const [intoStock] = dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, sandeep);
+    const sent = sendFromStock(raise([{ name: 'Battery 12V', qty: 2 }]), 'Battery 12V', 2);
+    expect(inHand('Battery 12V')).toBe(1);
+    dbStore.setAllowDeletingEntries(true, karan);
+
+    const plan = dbStore.planDeletion('grn', intoStock.id);
+    expect(plan.stockChanges).toEqual([expect.objectContaining({ item: 'Battery 12V', before: 1, after: -2, belowZero: expect.objectContaining({ balance: -2 }) })]);
+    expect(plan.stockProblem).toMatch(/Battery 12V this put into Head Office stock has been sent out since/);
+    expect(dbStore.deleteRefusal(plan, karan)).toBe(plan.stockProblem);
+    expect(() => dbStore.deleteEntry('grn', intoStock.id, 'Wrong quantity', karan)).toThrow(/sent out since/);
+    expect(inHand('Battery 12V')).toBe(1);
+
+    // The server refuses the same delete, every record of it
+    const stored = { sites: dbStore.getSites(false), grns: dbStore.getGRNs(), pos: dbStore.getPOs(), challans: dbStore.getChallans(), stock: dbStore.getStockLedger() };
+    const root = `grn|${intoStock.id}`;
+    const refusals = deleteStockRefusals(
+      stored,
+      [
+        { collection: 'siteprocure_grns', id: intoStock.id, root },
+        { collection: 'siteprocure_payments', id: 'PAY-X', root },
+      ],
+      { grns: 'siteprocure_grns', challans: 'siteprocure_challans' }
+    );
+    expect([...refusals.keys()]).toEqual([`siteprocure_grns|${intoStock.id}`, 'siteprocure_payments|PAY-X']);
+
+    // Once what was sent from it goes, the receipt can go, and the dialog says what stock does
+    dbStore.deleteEntry('challan', sent.id, 'Sent by mistake', karan);
+    expect(inHand('Battery 12V')).toBe(3);
+    const now = dbStore.planDeletion('grn', intoStock.id);
+    expect(now.stockProblem).toBeNull();
+    expect(now.stockChanges).toEqual([{ item: 'Battery 12V', unit: 'Nos', before: 3, after: 0 }]);
+    expect(deleteStockRefusals({ ...stored, challans: dbStore.getChallans() }, [{ collection: 'siteprocure_grns', id: intoStock.id, root }], { grns: 'siteprocure_grns', challans: 'siteprocure_challans' }).size).toBe(0);
+    dbStore.deleteEntry('grn', intoStock.id, 'Wrong quantity', karan);
+    expect(inHand('Battery 12V')).toBe(0);
+  });
+
+  it('lets the stock challan itself be deleted, saying it came from stock and what it charged', () => {
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
+    const challan = sendFromStock(raise([{ name: 'Tyre 10.00-20', qty: 6 }]), 'Tyre 10.00-20', 6, 120.5);
+    dbStore.setAllowDeletingEntries(true, karan);
+    const plan = dbStore.planDeletion('challan', challan.id);
+    expect(plan.root).toMatchObject({ detail: 'From Head Office stock, to OD-01 Narbhangpur Odisha, charged to the site', amount: 723 });
+    expect(plan.stockChanges).toEqual([{ item: 'Tyre 10.00-20', unit: 'Nos', before: 4, after: 10 }]);
+    // Whoever issued it may delete it too
+    expect(dbStore.deleteRefusal(plan, sandeep)).toBeNull();
+  });
+
+  it("takes a requirement's stock challans with it, and their receipts at site", () => {
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
+    const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
+    const challan = sendFromStock(req, 'Tyre 10.00-20', 4, 120.5);
+    dbStore.receiveChallan(challan.id, {
+      lines: challan.lines.map((l) => ({ line_id: l.id, qty_received: 4 })),
+      attachments: PHOTOS,
+      receivedById: 'user-engineer',
+      receivedByName: 'Ramesh Mohanty',
+    });
+    expect(dbStore.getChargedFromStock().get('site-odi')).toBe(482);
+    dbStore.setAllowDeletingEntries(true, karan);
+
+    const plan = dbStore.planDeletion('requirement', req.id);
+    expect(plan.ids.challans.has(challan.id)).toBe(true);
+    expect(plan.ids.grns.size).toBe(1);
+    expect(plan.entries.find((e) => e.kind === 'challan')).toMatchObject({ amount: 482, detail: expect.stringContaining('from Head Office stock, charged to OD-01') });
+    expect(plan.stockChanges).toEqual([{ item: 'Tyre 10.00-20', unit: 'Nos', before: 6, after: 10 }]);
+
+    dbStore.deleteEntry('requirement', req.id, 'Raised twice', karan);
+    expect(dbStore.getChallans().some((c) => c.id === challan.id)).toBe(false);
+    expect(inHand('Tyre 10.00-20')).toBe(10);
+    expect(dbStore.getChargedFromStock().get('site-odi')).toBeUndefined();
   });
 });

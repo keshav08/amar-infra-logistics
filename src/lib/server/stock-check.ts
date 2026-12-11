@@ -8,6 +8,8 @@ import {
   openingTakenMessage,
   overIssueMessage,
   overIssued,
+  stockChangeWithout,
+  stockDeleteProblem,
   takesFromHeadOfficeStock,
 } from '@/lib/head-office-stock';
 
@@ -71,6 +73,31 @@ export function openingRefusals(records: StockRecords, newRows: StockLedgerEntry
     const earlier = openingStockOf([...records.stock, ...accepted], row.item_name, hoIds, records.aliases, row.id);
     if (earlier) refusals.set(row.id, openingTakenMessage(earlier, formatQty));
     else accepted.push(row);
+  }
+  return refusals;
+}
+
+/** A record a sync batch deletes, with the entry its delete started from ("kind|id"). */
+export interface DeletingRecord {
+  collection: string;
+  id: string;
+  root: string;
+}
+
+/**
+ * The same refusal the delete dialog gives (QA 1112, T17), on the server: a delete whose GRNs and challans would
+ * leave Head Office having sent out stock it never held is refused, every record of it, so no half of it is saved.
+ * Returns the refusal of each such record, keyed "collection|id".
+ */
+export function deleteStockRefusals(records: StockRecords, deleting: readonly DeletingRecord[], collections: { grns: string; challans: string }): Map<string, string> {
+  const refusals = new Map<string, string>();
+  for (const root of new Set(deleting.map((d) => d.root))) {
+    const group = deleting.filter((d) => d.root === root);
+    const grns = new Set(group.filter((d) => d.collection === collections.grns).map((d) => d.id));
+    const challans = new Set(group.filter((d) => d.collection === collections.challans).map((d) => d.id));
+    if (grns.size === 0 && challans.size === 0) continue;
+    const problem = stockDeleteProblem(stockChangeWithout(records, { grns, challans }), formatQty);
+    if (problem) group.forEach((d) => refusals.set(`${d.collection}|${d.id}`, problem));
   }
   return refusals;
 }

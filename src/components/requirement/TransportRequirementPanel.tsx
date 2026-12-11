@@ -10,6 +10,7 @@ import { formatINR } from '@/lib/utils';
 import { stockChallanValue } from '@/lib/stock-issue';
 import { isTDOwnRequirement, mayApproveTDRequirement, mayIssueFromStock, tdApproverText } from '@/lib/transport-dept';
 import { StockIssueDialog } from './StockIssueDialog';
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import type { Challan, SiteRequirement } from '@/types';
 
 const STAGE: Record<string, { text: string; tone: string }> = {
@@ -39,7 +40,11 @@ function StockChallanRow({ challan }: { challan: Challan }) {
           {challan.charge_to_site ? `, charged ${formatINR(value)}` : ', not charged'}
         </span>
       </span>
-      <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${stage.tone}`}>{stage.text}</span>
+      <span className="flex items-center gap-2">
+        <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${stage.tone}`}>{stage.text}</span>
+        {/* While deleting is on: for whoever issued it and the Director (QA 1112, T17) */}
+        <DeleteEntryButton kind="challan" record={challan as unknown as { id: string } & Record<string, unknown>} />
+      </span>
     </li>
   );
 }

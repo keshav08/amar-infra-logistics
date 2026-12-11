@@ -20,7 +20,7 @@ import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
-import { isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type StockRecords } from '@/lib/server/stock-check';
+import { deleteStockRefusals, isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type DeletingRecord, type StockRecords } from '@/lib/server/stock-check';
 import type { AppSettings, Challan, StockLedgerEntry } from '@/types';
 
 type Rec = Record<string, unknown> & { id?: unknown };
@@ -260,9 +260,18 @@ export async function POST(request: Request) {
     const openingRows = items
       .filter((i) => isNewOpeningStock(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.STOCK))
       .map((i) => i.record as unknown as StockLedgerEntry);
-    const stored = stockChallans.length > 0 || openingRows.length > 0 ? await stockRecords(sql) : undefined;
+    // and a delete cannot leave Head Office having sent out stock it never held (QA 1112, T17)
+    const deletingRecords: DeletingRecord[] = items.flatMap((i) => {
+      const before = existing.get(`${i.collection}|${String(i.record.id)}`);
+      const root = i.record.delete_root as { kind?: unknown; id?: unknown } | undefined;
+      if (!i.record.deleted_at || !before || before.deleted_at || !root || typeof root.kind !== 'string' || typeof root.id !== 'string') return [];
+      return [{ collection: i.collection, id: String(i.record.id), root: `${root.kind}|${root.id}` }];
+    });
+    const deletesStock = deletingRecords.some((d) => d.collection === C.GRNS || d.collection === C.CHALLANS);
+    const stored = stockChallans.length > 0 || openingRows.length > 0 || deletesStock ? await stockRecords(sql) : undefined;
     const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans) : new Map<string, string>();
     const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
+    const deleteStock = stored && deletesStock ? deleteStockRefusals(stored, deletingRecords, { grns: C.GRNS, challans: C.CHALLANS }) : new Map<string, string>();
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -281,6 +290,10 @@ export async function POST(request: Request) {
       }
       if (item.collection === C.STOCK && openingTaken.has(id)) {
         rejected.push({ collection: item.collection, id, reason: openingTaken.get(id)! });
+        continue;
+      }
+      if (deleteStock.has(`${item.collection}|${id}`)) {
+        rejected.push({ collection: item.collection, id, reason: deleteStock.get(`${item.collection}|${id}`)! });
         continue;
       }
 

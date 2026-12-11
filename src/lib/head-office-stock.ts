@@ -247,6 +247,81 @@ export function headOfficeStock({
     .sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base' }));
 }
 
+/** How deleting entries changes one item of Head Office stock. */
+export interface StockChange {
+  item: string;
+  unit: string;
+  before: number;
+  after: number;
+  /**
+   * Set when, without those entries, the item's balance would fall below 0 at some movement (lower than it already
+   * falls today): stock sent out of what the deleted entries had put in. Such a delete is refused.
+   */
+  belowZero?: { balance: number; ref: string; date: string };
+}
+
+type StockInputs = Parameters<typeof headOfficeStock>[0];
+
+/**
+ * Head Office stock with these GRNs and challans gone (QA 1112, T17). A challan that loses its receipt at site is on
+ * its way again, so what it had sent back (short on receipt) is no longer back. Lists each item whose quantity in
+ * hand changes, or whose balance would fall below 0.
+ */
+export function stockChangeWithout(records: StockInputs, going: { grns: ReadonlySet<string>; challans: ReadonlySet<string> }): StockChange[] {
+  if (going.grns.size === 0 && going.challans.size === 0) return [];
+  const grns = records.grns.filter((g) => !going.grns.has(g.id));
+  const lostReceipt = (c: Challan) =>
+    (c.status === 'Received' || c.status === 'Discrepancy') &&
+    records.grns.some((g) => going.grns.has(g.id) && g.challan_id === c.id) &&
+    !grns.some((g) => g.challan_id === c.id);
+  const challans = records.challans
+    .filter((c) => !going.challans.has(c.id))
+    .map((c) =>
+      lostReceipt(c)
+        ? {
+            ...c,
+            status: 'Dispatched' as const,
+            lines: c.lines.map((l) => {
+              const line = { ...l };
+              delete line.qty_received_site;
+              return line;
+            }),
+          }
+        : c
+    );
+  const before = headOfficeStock(records);
+  const after = headOfficeStock({ ...records, grns, challans });
+  const lowest = (item?: HeadOfficeItem) =>
+    item ? withBalance(item.movements).reduce<ReturnType<typeof withBalance>[number] | undefined>((low, m) => (!low || m.balance < low.balance ? m : low), undefined) : undefined;
+  const changes: StockChange[] = [];
+  for (const key of new Set([...before, ...after].map((i) => i.key))) {
+    const was = before.find((i) => i.key === key);
+    const now = after.find((i) => i.key === key);
+    const low = lowest(now);
+    const dips = low !== undefined && low.balance < -1e-9 && low.balance < (lowest(was)?.balance ?? 0) - 1e-9;
+    const inBefore = was?.inHand ?? 0;
+    const inAfter = now?.inHand ?? 0;
+    if (Math.abs(inAfter - inBefore) < 1e-9 && !dips) continue;
+    const named = (now ?? was)!;
+    changes.push({
+      item: named.item,
+      unit: named.unit,
+      before: inBefore,
+      after: inAfter,
+      ...(dips ? { belowZero: { balance: low.balance, ref: low.ref, date: low.date } } : {}),
+    });
+  }
+  return changes.sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base' }));
+}
+
+/** Why a delete cannot go ahead for stock's sake, or null: it would leave stock sent out that Head Office never held. */
+export function stockDeleteProblem(changes: readonly StockChange[], fmt: (n: number) => string = String): string | null {
+  const c = changes.find((x) => x.belowZero);
+  if (!c?.belowZero) return null;
+  const unit = c.unit ? ` ${c.unit}` : '';
+  return `Part of the ${c.item} this put into Head Office stock has been sent out since: without it, stock would fall to ${fmt(c.belowZero.balance)}${unit} at ${c.belowZero.ref}. Delete what was sent from it first.`;
+}
+
 /** The opening stock row already entered for an item, if any (merged names count as the item). */
 export function openingStockOf(
   stock: readonly StockLedgerEntry[],
