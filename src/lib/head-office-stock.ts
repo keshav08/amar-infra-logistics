@@ -30,6 +30,10 @@ export interface StockMovement {
   qty: number;
   ref: string;
   detail: string;
+  /** The site an issue went to or came back from, by its code ("OD-01"), for the item's trail (client 11 Dec, item 2.5). */
+  site?: string;
+  /** What a movement rests on: the PO of a receipt, the challan a balance was kept from, who entered the opening stock. */
+  source?: string;
 }
 
 export interface HeadOfficeItem {
@@ -141,6 +145,7 @@ export function headOfficeStock({
 }): HeadOfficeItem[] {
   const hoIds = headOfficeSiteIds(sites);
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name;
+  const siteCode = (id: string) => sites.find((s) => s.id === id)?.code;
   const items = new Map<string, HeadOfficeItem>();
   const itemFor = (name: string, unit = '') => {
     const key = mergedItemKey(name, aliases);
@@ -167,6 +172,7 @@ export function headOfficeStock({
       detail: [row.opening_entered_by ? `entered by ${row.opening_entered_by}` : '', row.opening_corrected_by ? `corrected by ${row.opening_corrected_by}` : '']
         .filter(Boolean)
         .join(', '),
+      ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
     });
   }
   const inHousePOs = new Map(pos.filter((p) => p.is_inhouse_store).map((p) => [p.id, p]));
@@ -180,6 +186,7 @@ export function headOfficeStock({
       qty: grn.qty_received,
       ref: grn.id,
       detail: kept ? `balance kept from the challan of ${grn.po_number}` : `${grn.po_number}${inHouse?.vendor_name ? `, ${inHouse.vendor_name}` : ''}`,
+      source: kept ? (challans.find((c) => c.id === grn.kept_from_challan_id)?.challan_number ?? grn.po_number) : grn.po_number,
     });
   }
   // Oldest first (then by number), so movements made in the same moment keep the order they were made in
@@ -189,6 +196,7 @@ export function headOfficeStock({
   for (const challan of inOrder) {
     if (!isHeadOfficeChallan(challan, hoIds)) continue;
     const to = challan.site_to_name || siteName(challan.site_to_id) || 'site';
+    const toCode = siteCode(challan.site_to_id) || to;
     const by = challan.stock_issue ? `, issued by ${challan.issued_by_department ?? 'T.D'} (${challan.created_by_name})` : '';
     for (const line of challan.lines) {
       if (!(line.qty_sent_site > 0)) continue;
@@ -199,6 +207,7 @@ export function headOfficeStock({
         qty: line.qty_sent_site,
         ref: `Challan ${challan.challan_number}`,
         detail: `to ${to}${by}`,
+        site: toCode,
       });
       const back = challanLineReturn(challan, line);
       if (back > 0) {
@@ -208,6 +217,7 @@ export function headOfficeStock({
           qty: back,
           ref: `Challan ${challan.challan_number}`,
           detail: challan.status === 'Rejected' ? `returned from ${to}: rejected at site` : `returned from ${to}: short on receipt`,
+          site: toCode,
         });
       }
     }
