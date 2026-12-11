@@ -41,7 +41,7 @@ describe('isRequiredGrnPhoto', () => {
   });
 });
 
-import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from '@/lib/grn-rules';
+import { DOCUMENT_REQUIRED_MESSAGE, grnPhotosRequired, receiptProofFields, receiptProofProblem } from '@/lib/grn-rules';
 
 describe('receiptProofProblem', () => {
   const photo = 'data:image/jpeg;base64,AAA';
@@ -64,9 +64,15 @@ describe('receiptProofProblem', () => {
     expect(receiptProofProblem({ proof: 'one_file', attachments: {} })).toMatch(/one PDF/);
     expect(receiptProofProblem({ proof: 'one_file', attachments: {}, documentsFile: '/api/files/x.pdf' })).toBeNull();
   });
-  it('no photo needs a reason of a few words', () => {
-    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: '  ' })).toMatch(/why/);
-    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: 'Driver had no bill copy' })).toBeNull();
+  it('no document is refused while the Director requires it, whatever the reason (QA 1112, C5)', () => {
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: 'Driver had no bill copy' })).toBe(DOCUMENT_REQUIRED_MESSAGE);
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: 'Driver had no bill copy', photosRequired: true })).toBe(
+      DOCUMENT_REQUIRED_MESSAGE
+    );
+  });
+  it('with the document optional, no photo needs a reason of a few words', () => {
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: '  ', photosRequired: false })).toMatch(/why/);
+    expect(receiptProofProblem({ proof: 'none', attachments: {}, noPhotoReason: 'Driver had no bill copy', photosRequired: false })).toBeNull();
   });
   it('keeps only the fields of the option chosen', () => {
     expect(receiptProofFields({ proof: 'none', attachments: {}, documentsFile: 'x', noPhotoReason: ' Late night ' })).toEqual({ receipt_proof: 'none', no_photo_reason: 'Late night' });

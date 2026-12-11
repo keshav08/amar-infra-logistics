@@ -179,7 +179,8 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
           )}
         </legend>
         <div className="flex flex-wrap gap-2" role="radiogroup">
-          {PROOF_OPTIONS.map((option) => (
+          {/* "No document available" only once the Director makes the document optional (QA 1112, C5) */}
+          {PROOF_OPTIONS.filter((option) => option.value !== 'none' || !docs.documentsRequired).map((option) => (
             <label
               key={option.value}
               className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer min-h-[40px] flex items-center gap-2 ${
@@ -200,6 +201,11 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
             </label>
           ))}
         </div>
+        {docs.documentsRequired && (
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400" data-testid="receipt-document-required-note">
+            The Director requires the receipt document, so goods cannot be received without one.
+          </p>
+        )}
       </fieldset>
 
       {docs.proof === 'one_file' && (

@@ -107,7 +107,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       setErrorMsg('');
       setSaveMsg(
         !photosRequired
-          ? 'Receipts now need the PDF of their documents, or a reason for having none.'
+          ? 'Receipts now need the PDF of their documents.'
           : 'The GRN document is now optional.'
       );
       setTimeout(() => setSaveMsg(''), 3000);
@@ -683,8 +683,8 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               </span>
               <p id="grn-photos-required-help" className="text-xs text-slate-500 dark:text-slate-400">
                 {photosRequired
-                  ? 'On: goods can be received only with one PDF of the challan or bill, the vehicle and any slip, or a reason for having none.'
-                  : 'Off: the PDF is optional when goods are received.'}{' '}
+                  ? 'On: goods can be received only with one PDF (or photos) of the challan or bill, the vehicle and any slip. "No document available" is not offered.'
+                  : 'Off: the PDF is optional when goods are received, and "No document available" can be chosen with a reason.'}{' '}
                 Applies to everyone who receives goods.
               </p>
             </div>

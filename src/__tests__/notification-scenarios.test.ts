@@ -980,16 +980,37 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(audit('RECEIVED_WITHOUT_PHOTO')).toEqual([]);
   });
 
-  it('cannot be saved with neither the PDF nor a reason (nor, from an older phone, the separate photos)', () => {
+  it('cannot be saved without the PDF while the Director requires it, even with a reason (nor, from an older phone, without the separate photos)', () => {
     const challan = dispatch(raisePO('Issued'));
     expect(() => receiveWith(challan.id, {})).toThrow(/required photos/);
     expect(() => receiveWith(challan.id, { proof: 'one_file' })).toThrow(/one PDF/);
+    // "Required means required" (QA 1112, C5): a reason does not stand in for the document
+    expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: 'Driver had no bill copy' })).toThrow(/The Director requires the receipt document/);
+    const direct = raisePO('Issued', false);
+    expect(() =>
+      dbStore.receivePODirect(direct.id, {
+        lines: [{ line_id: 'steel', qty_received: 10 }],
+        attachments: {},
+        proof: 'none',
+        noPhotoReason: 'Camera not working at site',
+        receivedById: cast.engA.id,
+        receivedByName: cast.engA.name,
+      })
+    ).toThrow(/The Director requires the receipt document/);
+    expect(dbStore.getChallanById(challan.id)!.status).toBe('Dispatched');
+    expect(audit('RECEIVED_WITHOUT_PHOTO')).toEqual([]);
+  });
+
+  it('with the document optional, no document needs a reason of a few words', () => {
+    dbStore.setGrnPhotosRequired(false, cast.director);
+    const challan = dispatch(raisePO('Issued'));
     expect(() => receiveWith(challan.id, { proof: 'none' })).toThrow(/why there is no document/);
     expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: ' na ' })).toThrow(/why there is no document/);
     expect(dbStore.getChallanById(challan.id)!.status).toBe('Dispatched');
   });
 
   it('no photo: the reason is recorded in the audit log, kept on the payment, and put to the Director with the invoice', () => {
+    dbStore.setGrnPhotosRequired(false, cast.director);
     const po = raisePO('Issued');
     const challan = dispatch(po);
     const { grns } = receiveWith(challan.id, { proof: 'none', noPhotoReason: 'Driver had no bill copy' });
@@ -1003,7 +1024,8 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(told.notes.find((n) => n.title.startsWith('Approve payment'))!.message).toContain('without documents: Driver had no bill copy');
   });
 
-  it('a PO without a challan can be received without photos too', () => {
+  it('a PO without a challan can be received without photos too, with the document optional', () => {
+    dbStore.setGrnPhotosRequired(false, cast.director);
     const po = raisePO('Issued', false);
     const grns = dbStore.receivePODirect(po.id, {
       lines: [{ line_id: 'steel', qty_received: 10 }],

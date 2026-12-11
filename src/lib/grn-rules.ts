@@ -12,7 +12,10 @@ export function isRequiredGrnPhoto(slot: keyof GRNAttachments): boolean {
   return (REQUIRED_GRN_PHOTO_SLOTS as readonly (keyof GRNAttachments)[]).includes(slot);
 }
 
-/** Whether the Director's setting requires the receipt documents (the PDF, or a reason for none): on unless turned off. */
+/**
+ * Whether the Director's setting requires the receipt document: on unless turned off. On, a receipt needs its PDF (or
+ * photos); off, the document is optional and "No document available" is allowed with a reason (QA 1112, C5).
+ */
 export function grnPhotosRequired(settings: Pick<AppSettings, 'grn_photos_required'>): boolean {
   return settings.grn_photos_required !== false;
 }
@@ -32,10 +35,15 @@ export interface ReceiptProofInput {
   photosRequired?: boolean;
 }
 
+/** Why a receipt with no document is refused while the Director's setting requires one. */
+export const DOCUMENT_REQUIRED_MESSAGE =
+  'The Director requires the receipt document: add it as one PDF or photos. "No document available" is allowed only when the Director turns off "GRN document required" in Settings.';
+
 /**
  * What stops a receipt being saved for want of its paperwork, or null. One file (the PDF of the documents, as the
- * app asks for now) needs that file; no document needs a reason; the separate photos, which older versions of the
- * app send, need the required three. With the Director's setting off, the file or the photos are optional.
+ * app asks for now) needs that file; the separate photos, which older versions of the app send, need the required
+ * three. With the Director's setting on, a receipt with no document is refused, whatever the reason (QA 1112, C5);
+ * with it off, the file or the photos are optional, and no document needs a reason.
  */
 export function receiptProofProblem(input: ReceiptProofInput): string | null {
   const proof = input.proof ?? 'photos';
@@ -44,6 +52,7 @@ export function receiptProofProblem(input: ReceiptProofInput): string | null {
     return 'Add the documents as one PDF (or photos), or choose "No document available".';
   }
   if (proof === 'none') {
+    if (input.photosRequired !== false) return DOCUMENT_REQUIRED_MESSAGE;
     return (input.noPhotoReason ?? '').trim().length >= MIN_NO_PHOTO_REASON_LENGTH
       ? null
       : 'Say why there is no document (a few words) before receiving without one.';
