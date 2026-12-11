@@ -188,6 +188,7 @@ export function OwnerDashboard({
     payments: allPayments,
     returns: dbStore.getPurchaseReturns(),
     advances: dbStore.getAdvancePayments(),
+    creditNotes: dbStore.getCreditNotes(),
   });
   const totalOutstandingPayables = creditors.total;
   // Received at site, not yet invoiced: not owed to creditors until the invoice is in, shown so the Director sees it

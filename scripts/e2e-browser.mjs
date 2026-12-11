@@ -905,6 +905,59 @@ try {
   check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && paise(afterInvoice.dashboard - afterPayment.dashboard) === lotValue,
     JSON.stringify({ before: afterInvoice.dashboard, after: afterPayment, lotValue }));
 
+  // Client 11 Dec, item 11: the vendor's credit note on the bill. The bill is paid in full, so nothing is left to take
+  // off it: all of it is owed back, on the row and on the Creditors tab. The Director is told, and deletes it.
+  await head.go('/'); await sleep(2500);
+  await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
+  await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.click(); true`); await sleep(500);
+  const cnButton = await head.clickSel(`[data-testid="upload-credit-note-${payId}"]`); await sleep(600);
+  const cnForm = '[data-testid="credit-note-form"]';
+  await head.type(`${cnForm} input[aria-label="Credit note number"]`, 'CN/E2E/1');
+  await head.type(`${cnForm} input[aria-label="Credit note date"]`, typedDateAhead(-1));
+  await head.ev(`document.querySelector('${cnForm} input[aria-label="Credit note date"]')?.blur(); true`);
+  await head.type(`${cnForm} input[aria-label="Credit note amount"]`, '1180');
+  await head.set(`document.querySelector('${cnForm} select[aria-label="Reason for the credit note"]')`, 'rate_difference');
+  await head.upload(`${cnForm} input[type=file]`, photo);
+  for (let t = 0; t < 25; t++) { await sleep(400); if (await head.ev(`document.querySelector('${cnForm}')?.innerText.includes('Credit note attached') ?? false`)) break; }
+  const cnAfterText = await head.ev(`document.querySelector('[data-testid="credit-note-after"]')?.textContent ?? ''`);
+  await head.shot('14b-head-credit-note-form');
+  await head.click('Save credit note'); await sleep(2500);
+  const cnRecord = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_credit_notes' && r.payload.payment_id === payId)?.payload;
+  const cn = cnRecord();
+  const cnRow = await head.ev(`(() => {
+    const n = (id) => Number(document.querySelector('[data-testid="' + id + '"]')?.dataset.value);
+    return { credit: n('row-credit-${payId}'), line: document.querySelector('[data-testid="credit-note-line-${payId}"]')?.textContent ?? '',
+      owedBack: document.querySelector('[data-testid="advance-owed-back-${payId}"]')?.textContent ?? '', listed: document.querySelector('[data-testid="bill-credit-notes-${payId}"]')?.innerText ?? '' };
+  })()`);
+  await head.shot('14c-head-credit-note-on-bill');
+  const cnTold = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CREDIT_NOTE_RECORDED' && r.payload.entity_id === payId);
+  const cnBill = fake.db.payload('siteprocure_payments', payId);
+  check("item 11: the purchase team uploads the vendor's credit note on the bill; paid in full already, all of it is owed back, and the Director is told",
+    cnButton && cn?.status === 'Active' && cn.amount === 1180 && cn.applied === 0 && cn.owes_back === 1180 && Boolean(cn.file_url) &&
+      cnBill?.credit_note_owes_back === 1180 && /CN\/E2E\/1/.test(cnRow.line) && /Vendor owes back ₹1,180/.test(cnRow.owedBack) && /Rate difference/.test(cnRow.listed) &&
+      /owes back ₹1,180/.test(cnAfterText) && cnTold.some((n) => n.payload.targetRoles?.includes('director')),
+    JSON.stringify({ cnButton, cn: cn && { status: cn.status, applied: cn.applied, owes_back: cn.owes_back, file: Boolean(cn.file_url) }, owesBackOnBill: cnBill?.credit_note_owes_back, cnRow, cnAfterText, told: cnTold.length, alert: await head.alert() }));
+  // The Director sees it owed back on the Creditors tab, then deletes it with a reason; the uploader is told
+  await owner.go('/'); await sleep(2500);
+  await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim() === 'Creditors')?.click(); true`);
+  await sleep(1200);
+  const creditorsText = await owner.ev(`[...document.querySelectorAll('[data-testid="vendor-credit"]')].filter((e) => e.offsetParent).map((e) => e.textContent + ' | ' + (e.title ?? '')).join(' || ')`);
+  await owner.tab('Payments'); await sleep(1000);
+  await openParties(owner);
+  await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.click(); true`); await sleep(500);
+  await owner.clickSel(`[data-testid="delete-credit-note-${cn?.id}"]`); await sleep(300);
+  await owner.type('input[aria-label="Why the credit note is deleted"]', 'Uploaded on the wrong bill');
+  await owner.click('Delete credit note'); await sleep(2500);
+  await owner.shot('14d-director-credit-note-deleted');
+  const cnGone = cnRecord();
+  const cnGoneBill = fake.db.payload('siteprocure_payments', payId);
+  const cnBackTold = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CREDIT_NOTE_DELETED');
+  check('item 11: the Director deletes the credit note with a reason; nothing is owed back any more, and whoever uploaded it is told',
+    /Vendor owes ₹1,180.*CN\/E2E\/1 \(credit note more than the bill\)/.test(creditorsText) && cnGone?.status === 'Deleted' && cnGone.removed_reason === 'Uploaded on the wrong bill' &&
+      (cnGoneBill?.credit_note_owes_back ?? 0) === 0 && cnGoneBill?.status === 'Paid' && cnBackTold.some((n) => n.payload.targetUserIds?.includes('user-yogesh')),
+    JSON.stringify({ creditorsText, status: cnGone?.status, reason: cnGone?.removed_reason, owesBack: cnGoneBill?.credit_note_owes_back, billStatus: cnGoneBill?.status, told: cnBackTold.map((n) => n.payload.targetUserIds), alert: await owner.alert() }));
+
   // A phone that signs in now gets the app's built-in vendors from the server first (the Director's phone sent them
   // on a reload), ahead of the test vendor. The Payments tab must still show when a payment has no vendor name (PAY-1).
   const errorsBefore = pageErrors.length;

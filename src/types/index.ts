@@ -430,6 +430,56 @@ export interface ThreeWayMatchResult {
  */
 export type AdvanceStatus = 'Requested' | 'Approved' | 'Rejected' | 'Pending' | 'Paid' | 'Closed';
 
+/** Why the vendor sent a credit note (client 11 Dec, item 11). */
+export type CreditNoteReason = 'short_supply' | 'rate_difference' | 'damaged' | 'other';
+
+/**
+ * A vendor's credit note against one of its bills (client 11 Dec, item 11): the vendor agreeing to lower the bill.
+ * Our own debit note is what we raise when goods go back (PurchaseReturn). It takes effect when saved; the Director is
+ * told and can delete it, with a reason (A4).
+ */
+export interface VendorCreditNote {
+  id: string;
+  /** As printed on the vendor's credit note: once per vendor in a financial year, like invoice numbers. */
+  credit_note_number: string;
+  /** The credit note's date (a day, YYYY-MM-DD). */
+  credit_note_date: string;
+  amount: number;
+  reason: CreditNoteReason;
+  /** What it is for, in the uploader's words: needed for "Other". */
+  reason_note?: string;
+  /** The vendor's credit note: a photo or PDF. */
+  file_url: string;
+  /** The bill it lowers: its payment row, and that row's PO. */
+  payment_id: string;
+  bill_number?: string;
+  po_id: string;
+  po_number: string;
+  vendor_id?: string;
+  vendor_name: string;
+  site_id: string;
+  site_name: string;
+  /** Short supply: the short receipt (its GRN) it covers. One short receipt takes one credit note. */
+  short_grn_id?: string;
+  /** Damaged / returned: the return it covers, whose debit note it replaces on the bill. */
+  return_id?: string;
+  /** That return's debit note, already counted before this credit note: only the difference changes the bill. */
+  replaces_debit_note?: number;
+  /** What it took off the bill's balance when saved (negative when it replaced a larger debit note). */
+  applied: number;
+  /** More than was left on the bill: the vendor owes this back. */
+  owes_back: number;
+  status: 'Active' | 'Deleted';
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at?: string;
+  /** The Director's delete (A4): not deleted_at, which is the "Deleting" switch's delete of a record. */
+  removed_by_name?: string;
+  removed_at?: string;
+  removed_reason?: string;
+}
+
 export interface AdvancePaymentRecord {
   id: string;
   requirement_id: string;
@@ -524,6 +574,15 @@ export interface PaymentRecord {
    */
   debit_note_in_bill?: number;
   debit_note_numbers?: string[];
+  /**
+   * The vendor's credit notes on this bill (client 11 Dec, item 11): what they took off the balance in all. A credit
+   * note for returned goods replaces that return's debit note, so a vendor figure below ours adds back (can be < 0).
+   */
+  credit_note_adjusted?: number;
+  /** The credit notes behind credit_note_adjusted, by id. */
+  credit_note_ids?: string[];
+  /** The part of those credit notes beyond what was left on the bill: the vendor owes it back. */
+  credit_note_owes_back?: number;
   /** The PO amount the bill was compared with, its difference and the reason, from the invoice (Changes.pdf 5.2). */
   bill_po_amount?: number;
   bill_difference?: number;
@@ -946,6 +1005,10 @@ export type NotificationType =
   | 'ADVANCE_APPROVED'
   | 'ADVANCE_REJECTED'
   | 'ADVANCE_PAID'
+  /** A vendor's credit note lowered a bill: the Director is told, and can delete it (client 11 Dec, item 11, A4). */
+  | 'CREDIT_NOTE_RECORDED'
+  /** The Director deleted a credit note: whoever uploaded it is told, with the reason. */
+  | 'CREDIT_NOTE_DELETED'
   | 'NEW_SITE_PROPOSAL';
 
 /**

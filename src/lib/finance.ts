@@ -9,6 +9,7 @@ import type {
   PurchaseReturnLine,
   ShortReceiptChoice,
   ThreeWayMatchResult,
+  VendorCreditNote,
 } from '@/types';
 import { chargesShareByLine, lineAmount, lineTax, lineValueAt, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { formatINR, toLocalDateKey } from './utils';
@@ -324,6 +325,9 @@ type LedgerPayment = PaymentAmounts &
       | 'retention_amount'
       | 'debit_note_adjusted'
       | 'debit_note_in_bill'
+      | 'credit_note_adjusted'
+      | 'credit_note_owes_back'
+      | 'credit_note_ids'
       | 'advance_adjusted'
       | 'bill_amount'
       | 'bill_number'
@@ -363,6 +367,9 @@ export interface CreditorAdvanceDue {
 /** An advance as the creditors ledger needs it. */
 type CreditorAdvance = Pick<AdvancePaymentRecord, 'id' | 'amount' | 'status' | 'created_at'> &
   Partial<Pick<AdvancePaymentRecord, 'po_id' | 'po_number' | 'vendor_id' | 'vendor_name' | 'site_name' | 'approved_at'>>;
+
+/** A vendor's credit note as the creditors ledger needs it: only the part beyond its bill is owed back. */
+type CreditorCreditNote = Pick<VendorCreditNote, 'id' | 'credit_note_number' | 'owes_back' | 'status'>;
 
 /** One vendor's position: everything they have invoiced, what is settled, and what is still owed. */
 export interface CreditorVendor {
@@ -419,6 +426,7 @@ export function creditorsLedger({
   payments,
   returns = [],
   advances = [],
+  creditNotes = [],
   now = new Date(),
 }: {
   pos: CreditorPO[];
@@ -428,6 +436,8 @@ export function creditorsLedger({
   returns?: CreditorReturn[];
   /** Advances on the POs: one approved and still to pay is owed (client 11 Dec, item 1). */
   advances?: CreditorAdvance[];
+  /** The vendors' credit notes, to name the ones a vendor owes back on (client 11 Dec, item 11). */
+  creditNotes?: CreditorCreditNote[];
   now?: Date;
 }): CreditorsLedger {
   const poById = new Map(pos.map((po) => [po.id, po]));
@@ -478,7 +488,7 @@ export function creditorsLedger({
     );
     let pool = sumMoney([
       advance,
-      ...poPayments.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, debitNoteAgainstBill(p)]),
+      ...poPayments.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, billCreditNotes(p)]),
     ]);
     let poBalance = 0;
     for (const bill of [...raw].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -526,6 +536,18 @@ export function creditorsLedger({
     const row = vendorRow(vendorKeyOf(pay.vendor_id || po?.vendor_id, vendorName), vendorName);
     row.credit = sumMoney([row.credit, over]);
     row.creditNotes.push(`${pay.bill_number || pay.invoice_number || pay.po_number || 'bill'} (advance more than the bill)`);
+  }
+  // A vendor's credit note bigger than what was left on its bill: the vendor owes the rest back (item 11). The bill
+  // carries it, as the Payments row and its totals do; the notes name it.
+  for (const pay of payments) {
+    const owed = pay.chain_deleted ? 0 : pay.credit_note_owes_back ?? 0;
+    if (!(owed > 0)) continue;
+    const po = poById.get(pay.po_id);
+    const vendorName = pay.vendor_name || po?.vendor_name || 'Vendor';
+    const row = vendorRow(vendorKeyOf(pay.vendor_id || po?.vendor_id, vendorName), vendorName);
+    row.credit = sumMoney([row.credit, owed]);
+    const numbers = creditNotes.filter((n) => n.status !== 'Deleted' && n.owes_back > 0 && pay.credit_note_ids?.includes(n.id)).map((n) => n.credit_note_number);
+    row.creditNotes.push(`${numbers.join(', ') || pay.bill_number || pay.invoice_number || 'bill'} (credit note more than the bill)`);
   }
   // Advances approved and still to pay: owed until paid (item 1). One unpaid when its bill came is closed (A2).
   const advancesDue: CreditorAdvanceDue[] = [];
@@ -602,9 +624,20 @@ export function debitNoteLeftOutOfBill(
  * pay form's balance and (bill by bill) the Creditors ledger, so they cannot disagree.
  */
 export function owedOnBill(
-  payment: Pick<PaymentRecord, 'bill_amount'> & Partial<Pick<PaymentRecord, 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill'>>
+  payment: Pick<PaymentRecord, 'bill_amount'> &
+    Partial<Pick<PaymentRecord, 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'credit_note_adjusted'>>
 ): number {
-  return Math.max(0, subtractMoney(payment.bill_amount, sumMoney([payment.advance_adjusted, debitNoteAgainstBill(payment)])));
+  return Math.max(0, subtractMoney(payment.bill_amount, sumMoney([payment.advance_adjusted, billCreditNotes(payment)])));
+}
+
+/**
+ * A bill's Credit note column (client 11 Dec, item 11, A5): our debit notes for goods sent back that still come off
+ * it, and the vendor's credit notes against it.
+ */
+export function billCreditNotes(
+  payment: Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'debit_note_in_bill' | 'credit_note_adjusted'>>
+): number {
+  return sumMoney([debitNoteAgainstBill(payment), payment.credit_note_adjusted]);
 }
 
 /**
@@ -612,11 +645,13 @@ export function owedOnBill(
  * owes the rest back. Only the advance counts here; goods returned after payment have their own credit.
  */
 export function advanceOverBill(
-  payment: Partial<Pick<PaymentRecord, 'bill_amount' | 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'chain_deleted'>>
+  payment: Partial<
+    Pick<PaymentRecord, 'bill_amount' | 'advance_adjusted' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'credit_note_adjusted' | 'chain_deleted'>
+  >
 ): number {
   const advance = payment.advance_adjusted || 0;
   if (!(advance > 0) || !(payment.bill_amount && payment.bill_amount > 0) || payment.chain_deleted) return 0;
-  const room = Math.max(0, subtractMoney(payment.bill_amount, debitNoteAgainstBill(payment)));
+  const room = Math.max(0, subtractMoney(payment.bill_amount, billCreditNotes(payment)));
   return Math.max(0, subtractMoney(advance, room));
 }
 
@@ -627,7 +662,9 @@ export function deliveredValueOfRow(payment: Partial<Pick<PaymentRecord, 'three_
 
 type SettlingPayment = PaymentAmounts &
   Pick<PaymentRecord, 'po_id'> &
-  Partial<Pick<PaymentRecord, 'tds_amount' | 'retention_amount' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'bill_amount' | 'three_way_match'>>;
+  Partial<
+    Pick<PaymentRecord, 'tds_amount' | 'retention_amount' | 'debit_note_adjusted' | 'debit_note_in_bill' | 'credit_note_adjusted' | 'bill_amount' | 'three_way_match'>
+  >;
 
 /**
  * What is still to be paid on a PO: its value, less the advance, less everything its payments have settled (cash,
@@ -640,7 +677,7 @@ export function poBalancePayable(
   payments: SettlingPayment[]
 ): number {
   const ofPO = payments.filter((p) => p.po_id === po.id);
-  const settled = sumMoney(ofPO.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, debitNoteAgainstBill(p)]));
+  const settled = sumMoney(ofPO.flatMap((p) => [paidAmountOf(p), p.tds_amount, p.retention_amount, billCreditNotes(p)]));
   // Deliveries the vendor has billed are owed at the invoice, not at their PO prices
   const invoiceDifference = sumMoney(
     ofPO.filter((p) => (p.bill_amount ?? 0) > 0 && p.three_way_match).map((p) => subtractMoney(p.bill_amount ?? 0, deliveredValueOfRow(p)))
@@ -1164,12 +1201,12 @@ export function invoiceSettlement(
     PaymentRecord,
     'invoice_number' | 'bill_number' | 'amount_paid' | 'tds_amount' | 'retention_amount' | 'advance_adjusted'
   > &
-    Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'debit_note_in_bill'>>)[]
+    Partial<Pick<PaymentRecord, 'debit_note_adjusted' | 'debit_note_in_bill' | 'credit_note_adjusted'>>)[]
 ): { settled: number; balance: number; status: 'Payment Ready' | 'Partially Paid' | 'Paid' } {
   const ofBill = payments.filter((p) => (p.invoice_number ?? p.bill_number) === invoice.invoice_number);
-  // Money that has gone to the vendor (or been held from them), as against goods sent back
+  // Money that has gone to the vendor (or been held from them), as against goods sent back and the vendor's credit notes
   const moneyPaid = sumMoney(ofBill.flatMap((p) => [p.amount_paid, p.tds_amount, p.retention_amount, p.advance_adjusted]));
-  const settled = sumMoney([moneyPaid, ...ofBill.map(debitNoteAgainstBill)]);
+  const settled = sumMoney([moneyPaid, ...ofBill.map(billCreditNotes)]);
   const balance = Math.max(0, subtractMoney(invoice.amount, settled));
   // A bill with only a return taken off is still to pay, not part paid
   const status = balance <= 0 && settled > 0 ? 'Paid' : moneyPaid > 0 ? 'Partially Paid' : 'Payment Ready';

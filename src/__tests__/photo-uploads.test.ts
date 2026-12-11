@@ -12,6 +12,7 @@ describe('photos are stored as files, not inside the records', () => {
     ['invoice/InvoiceUploadPanel.tsx', 'invoice scans'],
     ['payment/PaymentTaskQueue.tsx', 'payment proofs'],
     ['po/advance-slip.ts', 'advance payment slips (the pay form and the advance fields)'],
+    ['payment/credit-note-file.ts', "vendors' credit notes"],
   ])('%s uploads its %s', (file) => {
     const source = read(file);
     const compressAt = source.indexOf('compressAndWatermarkImage(');

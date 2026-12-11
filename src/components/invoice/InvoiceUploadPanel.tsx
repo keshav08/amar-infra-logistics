@@ -2,7 +2,7 @@
 
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
-import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure } from '@/types';
+import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, PaymentRecord } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
@@ -49,6 +49,7 @@ import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { CreditNoteModal } from '@/components/payment/CreditNoteModal';
 
 interface InvoiceUploadPanelProps {
   mode?: 'modal' | 'tab';
@@ -126,6 +127,11 @@ export function InvoiceUploadPanel({
 
   // Form Fields
   const [invoiceNumber, setInvoiceNumber] = useState('');
+  // A vendor's credit note uploaded against a logged bill (client 11 Dec, item 11)
+  const [creditNoteFor, setCreditNoteFor] = useState<PaymentRecord | null>(null);
+  const mayUploadCreditNote = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
+  const billRowOf = (inv: { po_id: string; invoice_number: string }) =>
+    allPayments.find((p) => p.po_id === inv.po_id && !p.chain_deleted && (p.bill_amount ?? 0) > 0 && (p.invoice_number ?? p.bill_number) === inv.invoice_number);
   const [invoiceDate, setInvoiceDate] = useState(() => todayDateKey());
   // The vendor's figure, typed from the bill: the box starts empty (client 11 Dec, item 5), and the PO amount beside
   // it says what the deliveries ticked were worth
@@ -1049,6 +1055,17 @@ export function InvoiceUploadPanel({
                             <span className="block text-xs font-normal text-rose-600 dark:text-rose-400">incl. {formatINR(returned)} returned</span>
                           ) : null;
                         })()}
+                        {(() => {
+                          // The vendor's credit notes on this bill (item 11)
+                          const credited = allPayments
+                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+                            .reduce((sum, p) => sum + (p.credit_note_adjusted ?? 0), 0);
+                          return credited !== 0 ? (
+                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400" data-testid={`invoice-credit-note-${inv.id}`}>
+                              incl. {formatINR(credited)} credit note
+                            </span>
+                          ) : null;
+                        })()}
                       </td>
                       <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
                         {formatINR(settlement.balance)}
@@ -1094,6 +1111,16 @@ export function InvoiceUploadPanel({
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
+                        {mayUploadCreditNote && billRowOf(inv) && (
+                          <button
+                            type="button"
+                            onClick={() => setCreditNoteFor(billRowOf(inv) ?? null)}
+                            data-testid={`invoice-upload-credit-note-${inv.id}`}
+                            className="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line text-teal-700 dark:text-teal-300 font-semibold whitespace-nowrap"
+                          >
+                            Upload credit note
+                          </button>
+                        )}
                         <div className="mt-1 flex justify-end">
                           <DeleteEntryButton kind="invoice" record={inv as unknown as { id: string } & Record<string, unknown>} />
                         </div>
@@ -1103,6 +1130,7 @@ export function InvoiceUploadPanel({
                   })}
                 </tbody>
               </table>
+              {creditNoteFor && <CreditNoteModal payment={creditNoteFor} onClose={() => setCreditNoteFor(null)} />}
             </div>
           )}
         </div>

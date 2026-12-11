@@ -19,7 +19,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { paymentPartsOf } from '@/lib/payment-parts';
-import { ageingBucket, billRefOf, billRefText, chainDeletedRef, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
+import { advanceOverBill, ageingBucket, billRefOf, billRefText, chainDeletedRef, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -46,6 +46,8 @@ import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type 
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceModal } from './RecordAdvanceModal';
+import { CreditNoteModal } from './CreditNoteModal';
+import { BillCreditNotes } from './BillCreditNotes';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
 import {
@@ -172,6 +174,9 @@ export function PaymentTaskQueue({
 
   // An approved advance being paid from here (it is also payable on its PO)
   const [payingAdvance, setPayingAdvance] = useState<AdvancePaymentRecord | null>(null);
+  // A vendor's credit note being uploaded against a bill (client 11 Dec, item 11)
+  const [creditNoteFor, setCreditNoteFor] = useState<PaymentRecord | null>(null);
+  const mayUploadCreditNote = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
   // An advance recorded from here, on a PO picked in the dialog (client 11 Dec, item 1)
   const [recordingAdvance, setRecordingAdvance] = useState(false);
   useModalDismiss({
@@ -268,6 +273,7 @@ export function PaymentTaskQueue({
       payments: dbStore.getPayments('all'),
       returns: dbStore.getPurchaseReturns(),
       advances: dbStore.getAdvancePayments(),
+      creditNotes: dbStore.getCreditNotes(),
     },
     selectedSiteId
   );
@@ -1074,6 +1080,19 @@ export function PaymentTaskQueue({
                               {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
                             </span>
                           )}
+                          {/* The vendor's credit notes, named on the bill beside our debit notes (item 11, A5) */}
+                          {(p.credit_note_ids?.length ?? 0) > 0 && (
+                            <span className="block font-sans text-xs text-rose-600 dark:text-rose-400" data-testid={`credit-note-line-${p.id}`}>
+                              Credit note{' '}
+                              {dbStore
+                                .getCreditNotes()
+                                .filter((n) => p.credit_note_ids?.includes(n.id))
+                                .map((n) => n.credit_note_number)
+                                .join(', ')}
+                              {(p.credit_note_adjusted ?? 0) !== 0 &&
+                                `: ${(p.credit_note_adjusted ?? 0) < 0 ? '+' : '-'}${formatINR(Math.abs(p.credit_note_adjusted ?? 0))}`}
+                            </span>
+                          )}
                           {amounts.advance > 0 && (
                             <span className="md:hidden block font-sans text-xs text-sky-700 dark:text-sky-300" data-testid={`bill-advance-${p.id}`}>
                               Advance: -{formatINR(amounts.advance)}
@@ -1081,7 +1100,12 @@ export function PaymentTaskQueue({
                           )}
                           {amounts.owesBack > 0 && (
                             <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`advance-owed-back-${p.id}`}>
-                              Vendor owes back {formatINR(amounts.owesBack)}: the advance is more than this bill
+                              Vendor owes back {formatINR(amounts.owesBack)}:{' '}
+                              {advanceOverBill(p) > 0 && (p.credit_note_owes_back ?? 0) > 0
+                                ? 'the advance and credit note are more than this bill'
+                                : advanceOverBill(p) > 0
+                                  ? 'the advance is more than this bill'
+                                  : 'the credit note is more than what was left on this bill'}
                             </span>
                           )}
                           {p.chain_deleted && (
@@ -1263,6 +1287,13 @@ export function PaymentTaskQueue({
                                 {/* Deleting a kept row's payment would make its money owed again: it stays as it is */}
                                 {!p.chain_deleted && <DeleteEntryButton kind="payment" record={p as unknown as { id: string } & Record<string, unknown>} />}
                               </div>
+                              {/* The vendor's credit notes on this bill, and "Upload credit note" (client 11 Dec, item 11) */}
+                              {!p.chain_deleted && (
+                                <BillCreditNotes
+                                  payment={p}
+                                  onUpload={mayUploadCreditNote && (p.bill_amount ?? 0) > 0 ? () => setCreditNoteFor(p) : undefined}
+                                />
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1313,6 +1344,7 @@ export function PaymentTaskQueue({
       </div>
 
       {recordingAdvance && <RecordAdvanceModal user={currentUser} siteId={selectedSiteId} onClose={() => setRecordingAdvance(false)} />}
+      {creditNoteFor && <CreditNoteModal payment={creditNoteFor} onClose={() => setCreditNoteFor(null)} />}
 
       {/* Paying an approved advance */}
       {payingAdvance && (

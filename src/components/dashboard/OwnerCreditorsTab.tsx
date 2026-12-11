@@ -530,7 +530,7 @@ export function OwnerCreditorsTab({
                                     <div
                                       className="text-xs font-semibold text-emerald-700 dark:text-emerald-400"
                                       data-testid="vendor-credit"
-                                      title={row.creditNotes.length ? `Debit notes ${row.creditNotes.join(', ')}` : undefined}
+                                      title={row.creditNotes.length ? `Owed back on ${row.creditNotes.join(', ')}` : undefined}
                                     >
                                       Vendor owes {formatINR(row.credit)}
                                     </div>

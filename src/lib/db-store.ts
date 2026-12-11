@@ -25,6 +25,7 @@ import {
   POShortClosure,
   ShortReceiptChoice,
   PurchaseReturn,
+  VendorCreditNote,
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
@@ -120,6 +121,17 @@ import { awaitsOrder, chargedFromStockBySite, requirementServing, type Serving }
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
+import {
+  applyCreditNoteToPayment,
+  creditNoteEffect,
+  creditNoteFormProblem,
+  creditNoteNumberTaken,
+  creditNoteReasonLabel,
+  isCreditNoteActive,
+  returnsForCreditNote,
+  shortReceiptsForCreditNote,
+  type CreditNoteInput,
+} from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
@@ -185,6 +197,7 @@ const STORAGE_KEYS = {
   CHALLANS: 'siteprocure_challans',
   INVOICES: 'siteprocure_invoices',
   RETURNS: 'siteprocure_returns',
+  CREDIT_NOTES: 'siteprocure_credit_notes',
   REVISIONS: 'siteprocure_po_revisions',
   PERMISSIONS: 'siteprocure_permissions',
   USERS: 'siteprocure_users',
@@ -238,6 +251,7 @@ class DatabaseStore {
   private challans: Challan[] = [];
   private invoices: Invoice[] = [];
   private purchaseReturns: PurchaseReturn[] = [];
+  private creditNotes: VendorCreditNote[] = [];
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
@@ -288,6 +302,7 @@ class DatabaseStore {
         this.challans = this.load(STORAGE_KEYS.CHALLANS, sample(INITIAL_CHALLANS));
         this.invoices = this.load(STORAGE_KEYS.INVOICES, sample(INITIAL_INVOICES));
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, sample(INITIAL_PURCHASE_RETURNS));
+        this.creditNotes = this.load<VendorCreditNote[]>(STORAGE_KEYS.CREDIT_NOTES, []);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
@@ -549,6 +564,7 @@ class DatabaseStore {
     this.challans = [];
     this.invoices = [];
     this.purchaseReturns = [];
+    this.creditNotes = [];
     this.poRevisions = [];
     this.userItemPermissions = [];
     this.users = [];
@@ -679,6 +695,7 @@ class DatabaseStore {
       [STORAGE_KEYS.DIESEL, this.dieselLogs],
       [STORAGE_KEYS.AUDIT, this.auditLogs],
       [STORAGE_KEYS.RETURNS, this.purchaseReturns],
+      [STORAGE_KEYS.CREDIT_NOTES, this.creditNotes],
       [STORAGE_KEYS.REVISIONS, this.poRevisions],
       [STORAGE_KEYS.USERS, this.users],
       [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
@@ -826,6 +843,10 @@ class DatabaseStore {
           this.purchaseReturns = mergeById(this.purchaseReturns, collections[STORAGE_KEYS.RETURNS] as PurchaseReturn[]);
           this.writeLocal(STORAGE_KEYS.RETURNS, this.purchaseReturns);
         }
+        if (collections[STORAGE_KEYS.CREDIT_NOTES]) {
+          this.creditNotes = mergeById(this.creditNotes, collections[STORAGE_KEYS.CREDIT_NOTES] as VendorCreditNote[]);
+          this.writeLocal(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
+        }
         if (collections[STORAGE_KEYS.REVISIONS]) {
           this.poRevisions = mergeById(this.poRevisions, collections[STORAGE_KEYS.REVISIONS] as PORevision[]);
           this.writeLocal(STORAGE_KEYS.REVISIONS, this.poRevisions);
@@ -881,6 +902,7 @@ class DatabaseStore {
     }));
     this.invoices = [...INITIAL_INVOICES];
     this.purchaseReturns = [...INITIAL_PURCHASE_RETURNS];
+    this.creditNotes = [];
     this.poRevisions = [...INITIAL_PO_REVISIONS];
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
@@ -3923,6 +3945,153 @@ class DatabaseStore {
 
       this.notify();
     }
+  }
+
+  // --- Vendors' credit notes (client 11 Dec, item 11) ---
+  /** Every credit note, deleted ones too (they show as deleted on their bill). */
+  public getCreditNotes(): VendorCreditNote[] {
+    this.init();
+    return this.creditNotes;
+  }
+
+  /**
+   * A vendor's credit note against one of its bills: it takes effect at once (A4). It comes off what is left on the
+   * bill, and anything beyond that the vendor owes back. For returned goods it replaces the return's debit note, so
+   * only the difference counts. The Director is told.
+   */
+  public addVendorCreditNote(input: CreditNoteInput, actor: { id: string; name: string; role: UserRole }): VendorCreditNote {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('Credit notes are uploaded by the purchase team.');
+    const problem = creditNoteFormProblem(input, todayDateKey());
+    if (problem) throw new Error(problem);
+    const payment = this.payments.find((p) => p.id === input.paymentId);
+    if (!payment || payment.chain_deleted || !((payment.bill_amount ?? 0) > 0)) {
+      throw new Error("A credit note goes against a bill: log the vendor's invoice first.");
+    }
+    const number = input.number.trim();
+    const taken = creditNoteNumberTaken(
+      { credit_note_number: number, credit_note_date: input.date, vendor_id: payment.vendor_id, vendor_name: payment.vendor_name },
+      this.creditNotes
+    );
+    if (taken) {
+      throw new Error(
+        `Credit note ${taken.credit_note_number} from ${payment.vendor_name} is already saved, on ${taken.bill_number || taken.po_number} (${formatDate(taken.credit_note_date)}).`
+      );
+    }
+    const ret = input.reason === 'damaged' ? returnsForCreditNote(payment.po_id, this.purchaseReturns, this.creditNotes).find((r) => r.id === input.returnId) : undefined;
+    if (input.reason === 'damaged' && !ret) throw new Error('That return is not on this PO, or another credit note already covers it.');
+    const shortGrn =
+      input.reason === 'short_supply' && input.shortGrnId
+        ? shortReceiptsForCreditNote(payment.po_id, this.grns, this.creditNotes).find((g) => g.id === input.shortGrnId)
+        : undefined;
+    if (input.reason === 'short_supply' && input.shortGrnId && !shortGrn) {
+      throw new Error('That short receipt is not on this PO, or another credit note already covers it.');
+    }
+
+    const amount = roundMoney(input.amount);
+    const effect = creditNoteEffect(amount, outstandingAmountOf(payment), ret?.debit_note_amount ?? 0);
+    const now = new Date().toISOString();
+    const note: VendorCreditNote = {
+      id: `CN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      credit_note_number: number,
+      credit_note_date: input.date,
+      amount,
+      reason: input.reason as VendorCreditNote['reason'],
+      ...(input.reasonNote?.trim() ? { reason_note: input.reasonNote.trim() } : {}),
+      file_url: input.fileUrl,
+      payment_id: payment.id,
+      ...(payment.bill_number || payment.invoice_number ? { bill_number: payment.bill_number || payment.invoice_number } : {}),
+      po_id: payment.po_id,
+      po_number: payment.po_number,
+      ...(payment.vendor_id ? { vendor_id: payment.vendor_id } : {}),
+      vendor_name: payment.vendor_name,
+      site_id: payment.site_id,
+      site_name: payment.site_name,
+      ...(shortGrn ? { short_grn_id: shortGrn.id } : {}),
+      ...(ret ? { return_id: ret.id, replaces_debit_note: ret.debit_note_amount } : {}),
+      applied: effect.applied,
+      owes_back: effect.owesBack,
+      status: 'Active',
+      created_by_id: actor.id,
+      created_by_name: actor.name,
+      created_at: now,
+      updated_at: now,
+    };
+    Object.assign(payment, applyCreditNoteToPayment(payment, effect, note.id), { updated_at: now });
+    this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    this.creditNotes = [note, ...this.creditNotes];
+    this.save(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
+    this.syncInvoiceSettlement(payment.po_id);
+
+    const bill = note.bill_number ? `bill ${note.bill_number}` : `the bill on ${note.po_number}`;
+    const effectText =
+      effect.applied < 0
+        ? `It is ${formatINR(-effect.net)} less than our debit note ${ret?.debit_note_number ?? ''}: the bill owes that much more.`
+        : `${formatINR(effect.applied)} off the balance${effect.owesBack > 0 ? `; the vendor owes back ${formatINR(effect.owesBack)}` : ''}.`;
+    this.logAudit({
+      entity_type: 'payment',
+      entity_id: payment.id,
+      action: 'CREDIT_NOTE_RECORDED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} saved credit note ${number} from ${payment.vendor_name} for ${formatINR(amount)} (${creditNoteReasonLabel(note.reason)}) on ${bill}. ${effectText}`,
+    });
+    // The Director is told at once (A4), unless they saved it themselves
+    if (actor.role !== 'director') {
+      this.broadcastNotification({
+        type: 'CREDIT_NOTE_RECORDED',
+        title: `Credit note on ${note.po_number}`,
+        message: `${actor.name} saved credit note ${number} from ${payment.vendor_name} for ${formatINR(amount)} (${creditNoteReasonLabel(note.reason)}) on ${bill}. ${effectText} You can delete it in Payments.`,
+        data: { id: payment.id, po_id: payment.po_id },
+        targetRoles: ['director'],
+      });
+    }
+    this.notify();
+    return note;
+  }
+
+  /** The Director deletes a credit note, with a reason (A4): its effect on the bill is undone, and the uploader told. */
+  public deleteVendorCreditNote(id: string, reason: string, actor: { id: string; name: string; role: UserRole }): VendorCreditNote {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director deletes a credit note.');
+    const why = reason.trim();
+    if (!why) throw new Error('Give the reason for deleting the credit note.');
+    const note = this.creditNotes.find((n) => n.id === id);
+    if (!note || !isCreditNoteActive(note)) throw new Error('That credit note is not active.');
+    const now = new Date().toISOString();
+    const payment = this.payments.find((p) => p.id === note.payment_id);
+    if (payment) {
+      Object.assign(payment, applyCreditNoteToPayment(payment, { applied: note.applied, owesBack: note.owes_back }, note.id, true), { updated_at: now });
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+      this.syncInvoiceSettlement(payment.po_id);
+    }
+    note.status = 'Deleted';
+    note.removed_by_name = actor.name;
+    note.removed_at = now;
+    note.removed_reason = why;
+    note.updated_at = now;
+    this.save(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
+    this.logAudit({
+      entity_type: 'payment',
+      entity_id: note.payment_id,
+      action: 'CREDIT_NOTE_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} deleted credit note ${note.credit_note_number} from ${note.vendor_name} (${formatINR(note.amount)}): ${why}`,
+    });
+    if (note.created_by_id !== actor.id) {
+      this.broadcastNotification({
+        type: 'CREDIT_NOTE_DELETED',
+        title: `Credit note deleted: ${note.credit_note_number}`,
+        message: `${actor.name} deleted credit note ${note.credit_note_number} from ${note.vendor_name} (${formatINR(note.amount)}) on ${note.po_number}: ${why}. The bill is owed as before it.`,
+        data: { id: note.payment_id, po_id: note.po_id },
+        targetUserIds: [note.created_by_id],
+      });
+    }
+    this.notify();
+    return note;
   }
 
   // --- PO Revisions & Edits ---

@@ -47,6 +47,10 @@ export function notificationTab(
     case 'ADVANCE_PAID':
       // An approved advance is paid from Payments, and shows there once paid
       return 'payments';
+    case 'CREDIT_NOTE_RECORDED':
+    case 'CREDIT_NOTE_DELETED':
+      // A vendor's credit note sits on its bill in Payments (client 11 Dec, item 11)
+      return 'payments';
     case 'PAYMENT_PAID':
       // The site cannot open Payments: it follows its requirement through to payment on Requirements
       return role === 'site_engineer' ? 'requirements' : 'payments';

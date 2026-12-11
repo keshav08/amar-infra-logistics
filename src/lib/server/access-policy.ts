@@ -23,6 +23,8 @@ export const C = {
   DIESEL: 'siteprocure_diesel',
   AUDIT: 'siteprocure_audit',
   RETURNS: 'siteprocure_returns',
+  /** Vendors' credit notes against their bills (client 11 Dec, item 11). */
+  CREDIT_NOTES: 'siteprocure_credit_notes',
   REVISIONS: 'siteprocure_po_revisions',
   USERS: 'siteprocure_users',
   PERMISSIONS: 'siteprocure_permissions',
@@ -299,9 +301,42 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return advanceWrite(item.record, existing);
     case C.PAYMENTS:
       return paymentWrite(item.record, existing);
+    case C.CREDIT_NOTES:
+      return creditNoteWrite(item.record, existing, false);
     default:
       return ALLOW;
   }
+}
+
+/** What is fixed on a vendor's credit note once saved: what it is and what it did to the bill. */
+const CREDIT_NOTE_FIXED_FIELDS = ['credit_note_number', 'credit_note_date', 'amount', 'payment_id', 'po_id', 'vendor_id', 'applied', 'owes_back', 'replaces_debit_note'];
+
+/**
+ * A vendor's credit note (client 11 Dec, item 11): saved by the purchase team or the Director with its number, date,
+ * amount, reason and file, and active at once (A4). Its figures never change afterwards. Only the Director deletes one,
+ * with a reason, and a deleted one stays deleted.
+ */
+export function creditNoteWrite(record: Rec, existing: Rec | undefined, isDirector: boolean): WriteDecision {
+  if (!existing) {
+    if (str(record.status) !== 'Active') return DENY('A credit note is saved active.');
+    if (!str(record.credit_note_number)?.trim()) return DENY('Enter the credit note number.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(str(record.credit_note_date) ?? '')) return DENY('Enter the date on the credit note.');
+    if (!(Number(record.amount) > 0)) return DENY('Enter the amount of the credit note.');
+    if (!str(record.payment_id) || !str(record.po_id)) return DENY('A credit note is saved against a bill.');
+    if (!str(record.file_url)) return DENY('Attach the credit note.');
+    if (str(record.reason) === 'damaged' && !str(record.return_id)) return DENY('A credit note for returned goods names the return it covers.');
+    return ALLOW;
+  }
+  const changed = changedFields(existing, record);
+  if (changed.some((k) => CREDIT_NOTE_FIXED_FIELDS.includes(k))) return DENY('A credit note cannot be changed once saved. The Director can delete it.');
+  const before = str(existing.status);
+  const after = str(record.status);
+  if (before === 'Deleted' && after !== 'Deleted') return DENY('A deleted credit note stays deleted.');
+  if (before !== after) {
+    if (!isDirector) return DENY('Only the Director deletes a credit note.');
+    if (!str(record.removed_reason)?.trim()) return DENY('Give the reason for deleting the credit note.');
+  }
+  return ALLOW;
 }
 
 /**
@@ -452,6 +487,10 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
     if (item.collection === C.ADVANCE) {
       const advance = advanceRecordProblem(item.record, existing);
       if (advance) return advance;
+    }
+    if (item.collection === C.CREDIT_NOTES) {
+      const note = creditNoteWrite(item.record, existing, true);
+      if (!note.ok) return note;
     }
     // A Director who deleted their own account would lock themselves out
     if (item.collection === C.USERS && item.record.id === user.id && item.record.deleted_at) return DENY('You cannot delete your own account.');

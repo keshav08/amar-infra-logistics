@@ -74,6 +74,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     invoices: dbStore.getInvoices(),
     payments: dbStore.getPayments(),
     returns: dbStore.getPurchaseReturns(),
+    creditNotes: dbStore.getCreditNotes(),
   };
   const everyRow = buildPurchaseRows(data);
   // Open purchases show whatever the period, because they still need someone; finished ones by the day raised

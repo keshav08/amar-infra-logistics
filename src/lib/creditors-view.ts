@@ -1,4 +1,4 @@
-import type { AdvancePaymentRecord, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, UserProfile } from '@/types';
+import type { AdvancePaymentRecord, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, UserProfile, VendorCreditNote } from '@/types';
 import { isPOVisibleToUser, isSiteVisibleToUser } from './access-scope';
 import { creditorsLedger, type CreditorsLedger } from './finance';
 
@@ -10,11 +10,13 @@ interface CreditorRecords {
   returns?: PurchaseReturn[];
   /** Advances: one approved and still to pay is owed (client 11 Dec, item 1). */
   advances?: AdvancePaymentRecord[];
+  /** Vendors' credit notes: one bigger than what was left on its bill leaves the vendor owing us (item 11). */
+  creditNotes?: VendorCreditNote[];
 }
 
 /** What the business owes its vendors: every invoice less what settled it. The Owner dashboard and Creditors tab. */
-export function creditorsForOwner({ pos, invoices, payments, returns, advances }: CreditorRecords): CreditorsLedger {
-  return creditorsLedger({ pos, invoices, payments, returns, advances });
+export function creditorsForOwner({ pos, invoices, payments, returns, advances, creditNotes }: CreditorRecords): CreditorsLedger {
+  return creditorsLedger({ pos, invoices, payments, returns, advances, creditNotes });
 }
 
 /**
@@ -24,7 +26,7 @@ export function creditorsForOwner({ pos, invoices, payments, returns, advances }
 export function creditorsVisibleTo(
   user: UserProfile,
   allUsers: UserProfile[],
-  { pos, invoices, payments, returns = [], advances = [] }: CreditorRecords,
+  { pos, invoices, payments, returns = [], advances = [], creditNotes = [] }: CreditorRecords,
   siteId?: string
 ): CreditorsLedger {
   const poIds = new Set(
@@ -41,5 +43,6 @@ export function creditorsVisibleTo(
     payments: payments.filter((p) => poIds.has(p.po_id) || keptFromDeletedChain(p)),
     returns: returns.filter((r) => poIds.has(r.po_id)),
     advances: advances.filter((a) => a.po_id && poIds.has(a.po_id)),
+    creditNotes: creditNotes.filter((n) => poIds.has(n.po_id)),
   });
 }

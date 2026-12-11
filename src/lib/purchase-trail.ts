@@ -1,5 +1,6 @@
-import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
-import { debitNoteAgainstBill, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory, vendorOwesBackOnPO } from './finance';
+import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement, VendorCreditNote } from '@/types';
+import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
+import { billCreditNotes, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory, vendorOwesBackOnPO } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
@@ -66,6 +67,8 @@ export interface PurchaseData {
   payments: PaymentRecord[];
   /** Goods sent back to vendors: what was received is shown net of them. */
   returns?: PurchaseReturn[];
+  /** The vendors' credit notes against their bills (client 11 Dec, item 11). */
+  creditNotes?: VendorCreditNote[];
 }
 
 function requirementMaterials(req: SiteRequirement): string[] {
@@ -93,16 +96,20 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
     ordered: sumMoney(pos.filter(isCommittedPO).map((po) => po.grand_total)),
     charges: sumMoney(pos.filter(isCommittedPO).map(poChargesWithGst)),
     received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns))),
-    // Net of goods sent back that came off the bills, as received is: invoiced less paid is what is still to pay
+    // Net of goods sent back and the vendors' credit notes that came off the bills, as received is: invoiced less paid
+    // is what is still to pay
     invoiced: subtractMoney(
       sumMoney(data.invoices.filter((inv) => ids.has(inv.po_id)).map((inv) => inv.amount)),
-      sumMoney(payments.filter((p) => p.bill_amount > 0).map(debitNoteAgainstBill))
+      sumMoney(payments.filter((p) => p.bill_amount > 0).map(billCreditNotes))
     ),
     paid: sumMoney(payments.map(paidAmountOf)),
     // What is owed comes from the vendor's invoices (Changes.pdf 5.3): a delivery still waiting for its invoice owes
     // nothing yet, as on Payments and Creditors
     outstanding: sumMoney(payments.filter(billInPaymentsLedger).map(outstandingAmountOf)),
-    owedBack: sumMoney(pos.map((po) => vendorOwesBackOnPO(po.id, data.returns ?? [], data.payments).amount)),
+    owedBack: sumMoney([
+      ...pos.map((po) => vendorOwesBackOnPO(po.id, data.returns ?? [], data.payments).amount),
+      ...(data.creditNotes ?? []).filter((n) => ids.has(n.po_id) && isCreditNoteActive(n)).map((n) => n.owes_back),
+    ]),
     invoiceDifferences: data.invoices
       .filter((inv) => ids.has(inv.po_id) && differenceText(inv))
       .map((inv) => `${inv.invoice_number}: ${differenceText(inv)}`),
@@ -423,10 +430,13 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
       }
       events.push({
         step: 'grn',
-        title: 'Received at site',
+        title: (grn.short_qty ?? 0) > 0 ? 'Received at site, short' : 'Received at site',
         at: grn.created_at,
         by: grn.received_by_name,
-        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, ${challan ? `against challan ${challan.challan_number}` : 'without a challan'}`,
+        // A short receipt tells the purchase person and the Director (item 10c); the vendor's credit note may follow
+        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, ${challan ? `against challan ${challan.challan_number}` : 'without a challan'}${
+          (grn.short_qty ?? 0) > 0 ? `. ${grn.short_qty} ${grn.unit} short: the purchase person and the Director were told` : ''
+        }`,
         ref: grn.id,
       });
     }
@@ -457,6 +467,31 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         }`,
         ref: inv.invoice_number,
       });
+    }
+    // The vendor's credit notes: what each took off the payable, and the short receipt or return it covers (item 11)
+    for (const note of (data.creditNotes ?? []).filter((n) => n.po_id === po.id)) {
+      const covers = note.short_grn_id ? ` for short receipt ${note.short_grn_id}` : note.return_id ? ' for the goods sent back' : '';
+      events.push({
+        step: 'invoice',
+        title: "Vendor's credit note",
+        at: note.created_at,
+        by: note.created_by_name,
+        detail: `Credit note ${note.credit_note_number} dated ${formatDate(note.credit_note_date)}, ${rupees(note.amount)}, ${creditNoteReasonLabel(note.reason)}${covers}${
+          note.bill_number ? ` on bill ${note.bill_number}` : ''
+        }. Payable reduced by ${rupees(note.applied)}${note.owes_back > 0 ? `; the vendor owes back ${rupees(note.owes_back)}` : ''}`,
+        ref: note.credit_note_number,
+      });
+      if (!isCreditNoteActive(note) && note.removed_at) {
+        events.push({
+          step: 'invoice',
+          title: 'Credit note deleted',
+          at: note.removed_at,
+          by: note.removed_by_name,
+          detail: `${note.credit_note_number}: ${note.removed_reason ?? ''}. The bill is owed as before it`,
+          ref: note.credit_note_number,
+          failed: true,
+        });
+      }
     }
     for (const closure of po.invoicing_closures ?? []) {
       const reason = [CLOSING_REASONS.find((r) => r.value === closure.reason)?.label, closure.note].filter(Boolean).join(', ');

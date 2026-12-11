@@ -1,6 +1,6 @@
 import type { AdvancePaymentRecord, PaymentRecord } from '@/types';
 import { subtractMoney, sumMoney } from './amounts';
-import { advanceOverBill, debitNoteAgainstBill, isAwaitingInvoice, outstandingAmountOf } from './finance';
+import { advanceOverBill, billCreditNotes, isAwaitingInvoice, outstandingAmountOf } from './finance';
 
 /**
  * What the Payments tab lists (client 11 Dec, item 1): one row per bill, with its advance and credit note in their
@@ -94,12 +94,12 @@ export const isAdvancePaid = (advance: Pick<AdvancePaymentRecord, 'status'>): bo
 export interface LedgerAmounts {
   bill?: number;
   advance: number;
-  /** Debit notes for goods sent back that come off the bill (and, later, the vendor's credit notes). */
+  /** Our debit notes for goods sent back that come off the bill, and the vendor's credit notes (item 11, A5). */
   creditNote: number;
   /** Paid in money, with TDS and retention held. */
   paid: number;
   balance: number;
-  /** An advance bigger than its bill: the rest the vendor owes back. */
+  /** An advance or a vendor's credit note bigger than its bill: the rest the vendor owes back. */
   owesBack: number;
 }
 
@@ -113,10 +113,10 @@ export function ledgerRowAmounts(row: LedgerRow): LedgerAmounts {
     return {
       bill: p.bill_amount,
       advance: p.advance_adjusted || 0,
-      creditNote: debitNoteAgainstBill(p),
+      creditNote: billCreditNotes(p),
       paid: sumMoney([p.amount_paid, p.tds_amount, p.retention_amount]),
       balance: outstandingAmountOf(p),
-      owesBack: advanceOverBill(p),
+      owesBack: sumMoney([advanceOverBill(p), p.chain_deleted ? 0 : p.credit_note_owes_back]),
     };
   }
   return { advance: row.amount, creditNote: 0, paid: 0, balance: row.stage === 'to_pay' ? row.amount : 0, owesBack: 0 };
@@ -130,7 +130,7 @@ export interface LedgerTotals {
   creditNote: number;
   paid: number;
   balance: number;
-  /** What vendors owe back where an advance was bigger than its bill. */
+  /** What vendors owe back where an advance or a credit note was bigger than its bill. */
   owesBack: number;
   /** The part of the balance that is approved advances still to pay, not bills. */
   advancesToPay: number;

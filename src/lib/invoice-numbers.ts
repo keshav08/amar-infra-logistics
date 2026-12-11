@@ -32,7 +32,7 @@ type NewBill = Pick<LoggedBill, 'vendor_id' | 'vendor_name' | 'invoice_number' |
 
 const nameKey = (name?: string) => (name ?? '').replace(/\s+/g, '').toLowerCase();
 
-function sameVendor(a: Pick<LoggedBill, 'vendor_id' | 'vendor_name'>, b: Pick<LoggedBill, 'vendor_id' | 'vendor_name'>): boolean {
+export function sameVendor(a: Pick<LoggedBill, 'vendor_id' | 'vendor_name'>, b: Pick<LoggedBill, 'vendor_id' | 'vendor_name'>): boolean {
   if (a.vendor_id && b.vendor_id) return a.vendor_id === b.vendor_id;
   return Boolean(nameKey(a.vendor_name)) && nameKey(a.vendor_name) === nameKey(b.vendor_name);
 }
