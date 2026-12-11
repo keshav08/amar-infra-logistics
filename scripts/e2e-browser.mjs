@@ -855,6 +855,27 @@ try {
       bySite?.sites.every((v, i, a) => i === 0 || collate.compare(a[i - 1], v) <= 0),
     JSON.stringify({ phoneMenu, first: atFirst?.dateSort, n: atFirst?.dates.length, flipped: flipped?.dateSort, sites: bySite?.sites.slice(0, 4) }));
 
+  // On a tablet (820 px) the Director's header fits: the bell, account menu and Logout on screen, the notices inside it
+  // (QA 1112, defect 10: the header was 1127 px wide there)
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 2, mobile: false });
+  await owner.go('/'); await sleep(2500);
+  const inView = `((el) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= window.innerWidth; })`;
+  const tabletHeader = await owner.ev(`(() => {
+    const row = document.querySelector('header > div');
+    const on = ${inView};
+    return { scroll: row.scrollWidth, width: window.innerWidth, bell: on(document.querySelector('header button[title="Notifications"]')),
+      account: on(document.querySelector('header button[aria-label^="Account"]')), logout: on(document.querySelector('header button[aria-label="Logout"]')),
+      page: document.documentElement.scrollWidth };
+  })()`);
+  await owner.ev(`document.querySelector('header button[title="Notifications"]')?.click(); true`); await sleep(600);
+  const tabletNotices = await owner.ev(`(${inView})([...document.querySelectorAll('header div')].find((d) => d.className.includes('sm:w-96')))`);
+  await owner.shot('17b-director-header-tablet-820');
+  await owner.ev(`document.querySelector('header button[title="Notifications"]')?.click(); true`); await sleep(300);
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  check('on a tablet (820 px) the header fits: bell, account menu, Logout and the notices on screen (QA 1112, defect 10)',
+    tabletHeader.scroll <= tabletHeader.width && tabletHeader.page <= tabletHeader.width && tabletHeader.bell && tabletHeader.account && tabletHeader.logout && tabletNotices === true,
+    JSON.stringify({ ...tabletHeader, notices: tabletNotices }));
+
   // ---- 8. With a challan: 111.72 MT ordered, the challan sends 111.72, the site receives 111.72 and the PO closes ----
   // A requirement approved after the steps above, so it changes nothing they check
   const nowIso = new Date().toISOString();

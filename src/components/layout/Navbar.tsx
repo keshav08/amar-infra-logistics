@@ -166,7 +166,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               className="hidden min-[420px]:block h-7 sm:h-9 w-auto object-contain"
             />
           </div>
-          <div className="min-w-0 hidden md:block">
+          {/* The name beside the logo only where the header has room: on a tablet it pushed the bell and account menu off
+              screen (QA 1112, defect 10) */}
+          <div className="min-w-0 hidden xl:block">
             <span className="inline-block text-xs font-bold px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
               SiteProcure
             </span>
@@ -191,7 +193,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               title="Quick Search (Ctrl/⌘ + K)"
             >
               <Search className="w-3.5 h-3.5" />
-              <span className="hidden md:inline text-xs font-mono text-slate-400">⌘K</span>
+              <span className="hidden lg:inline text-xs font-mono text-slate-400">⌘K</span>
             </button>
           )}
           {/* Global Period Filter Control */}
@@ -262,7 +264,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
             {/* Notification Flyout Menu */}
             {showNotifications && (
               <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-3.5 sm:p-4 z-50 text-slate-900 dark:text-slate-100">
-                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                {/* The switches go under the title when they do not fit beside it (the "new" count overlapped them) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-bold text-sm truncate">{t('notification_center')}</span>
                     {unreadCount > 0 && (
@@ -385,11 +388,12 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               }`}
             >
               <div className="w-2 h-2 rounded-full bg-current animate-pulse shrink-0" />
-              <div className="text-left hidden sm:block">
+              {/* Name and role from a laptop up; initials on phones and tablets (QA 1112, defect 10) */}
+              <div className="text-left hidden lg:block">
                 <span className="block font-bold leading-none">{mounted ? currentUser.name.split(' ')[0] : 'Director'}</span>
                 <span className="text-xs opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
               </div>
-              <span className="sm:hidden font-black text-xs">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
+              <span className="lg:hidden font-black text-xs">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
               {/* Phone: sign-ups are waiting behind the Users link in this menu */}
               {mounted && onOpenUsers && pendingUsersCount > 0 && (
                 <span aria-hidden="true" className="sm:hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-950" />

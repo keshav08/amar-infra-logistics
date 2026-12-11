@@ -82,15 +82,16 @@ export function PeriodFilterControl({
         type="button"
         onClick={() => (isControlled ? onToggle?.() : setInternalOpen(!internalOpen))}
         className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 text-teal-800 dark:text-teal-300 font-semibold text-xs transition-all shadow-sm active:scale-95 min-h-[38px] sm:min-h-[40px]"
-        title="Filter by Period (Preserves in URL across all pages)"
+        title={`Filter by period: ${presetLabel} (${range.from} to ${range.to})`}
       >
         <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
         <div className="flex items-center gap-1 min-w-0">
-          <span className="truncate max-w-[110px] sm:max-w-[180px]">
-            <span className="sm:hidden">{presetShortLabel}</span>
-            <span className="hidden sm:inline">{presetLabel}</span>
+          {/* The short label up to a tablet, the dates only on a wide screen: the header must fit (QA 1112, defect 10) */}
+          <span className="truncate max-w-[110px] lg:max-w-[180px]">
+            <span className="lg:hidden">{presetShortLabel}</span>
+            <span className="hidden lg:inline">{presetLabel}</span>
           </span>
-          <span className="hidden md:inline text-xs text-teal-700/80 dark:text-teal-400/80 font-normal">
+          <span className="hidden xl:inline text-xs text-teal-700/80 dark:text-teal-400/80 font-normal">
             ({range.from} to {range.to})
           </span>
         </div>
