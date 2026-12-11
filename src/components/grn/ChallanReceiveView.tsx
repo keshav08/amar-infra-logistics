@@ -654,6 +654,27 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     return { lineId: line.lineId, itemName: line.itemName, unit: line.unit, due: line.toReceive, arrived, short, choice: short > 0 ? choiceByLine[line.lineId] : undefined };
   });
   const anyShort = shortChecks.some((check) => check.short > 0);
+  // Refusing the delivery, as on a challan (client 11 Dec, item 8)
+  const [isRejecting, setIsRejecting] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+
+  const handleReject = () => {
+    setErrorMsg('');
+    try {
+      dbStore.rejectDirectDelivery(po.id, {
+        reason: rejectReason,
+        vehicleNumber: vehicle,
+        rejectedById: currentUser.id,
+        rejectedByName: currentUser.name,
+        actorRole: currentUser.role,
+      });
+      playChime('reject');
+      showToast(`Delivery for ${po.po_number} rejected. Nothing was received; the quantity is still open.`, 'warning');
+      onDone();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not reject the delivery.');
+    }
+  };
 
   const handleReceive = async () => {
     setErrorMsg('');
@@ -708,7 +729,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         <div>
           <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-            Receive {po.po_number}
+            Verify &amp; receive {po.po_number}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {po.vendor_name} • {po.site_name} • No challan for this PO
@@ -819,9 +840,41 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
       <ReceivingRemarks id={`direct-remarks-${po.id}`} value={remarks} onChange={setRemarks} required={anyShort} />
 
+      {isRejecting && (
+        <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/5 space-y-2">
+          <label htmlFor={`reject-direct-${po.id}`} className="block text-xs font-bold text-rose-700 dark:text-rose-300">
+            Why is this delivery being rejected? *
+          </label>
+          <input
+            id={`reject-direct-${po.id}`}
+            type="text"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="Wrong material, damaged lot, wrong site..."
+            className="w-full h-10 px-3 rounded-xl border border-rose-500/40 bg-white dark:bg-slate-900 text-xs"
+          />
+          <p className="text-xs text-slate-500 dark:text-slate-400">Nothing is received: the whole quantity stays open on the PO, and the purchase person is told.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setIsRejecting(false)} className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300">
+              Back
+            </button>
+            <button type="button" onClick={handleReject} className="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 active:scale-95">
+              Confirm rejection
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
           Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsRejecting(true)}
+          className="px-4 py-2 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 border border-rose-500/40 hover:bg-rose-500/10"
+        >
+          Reject delivery
         </button>
         <button
           type="button"
@@ -946,6 +999,15 @@ export function ChallanReceiveView({
                       <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{po.vendor_name}</span>
                       <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{po.site_name}</span>
                       <DieselVehicleNote poId={po.id} />
+                      {(() => {
+                        // The last delivery the site refused (client 11 Dec, item 8)
+                        const last = po.delivery_rejections?.[po.delivery_rejections.length - 1];
+                        return last ? (
+                          <span className="text-xs text-rose-600 dark:text-rose-400 block" data-testid={`delivery-rejected-${po.id}`}>
+                            Delivery rejected {formatDate(last.rejected_at)}: {last.reason}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 shrink-0">
                       {po.status === 'Partially Received' ? 'Part received' : 'Ordered'}
@@ -967,7 +1029,7 @@ export function ChallanReceiveView({
                       onClick={() => setActiveDirectPOId(po.id)}
                       className="w-full py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold active:scale-95"
                     >
-                      Receive material
+                      Verify &amp; receive
                     </button>
                   ) : (
                     <p className="text-xs italic text-slate-400">Waiting for the Site Engineer to receive it.</p>

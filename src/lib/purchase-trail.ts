@@ -414,6 +414,18 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         });
       }
     }
+    // A delivery without a challan the site refused (client 11 Dec, item 8): nothing was received
+    for (const refused of po.delivery_rejections ?? []) {
+      events.push({
+        step: 'grn',
+        title: 'Delivery refused at site',
+        at: refused.rejected_at,
+        by: refused.rejected_by_name,
+        detail: `${refused.reason}${refused.vehicle_number ? ` (vehicle ${refused.vehicle_number})` : ''}. Nothing was received`,
+        ref: po.po_number,
+        failed: true,
+      });
+    }
     for (const grn of data.grns.filter((g) => g.po_id === po.id)) {
       const challan = grn.challan_id ? data.challans.find((c) => c.id === grn.challan_id) : undefined;
       const kept = grn.kept_from_challan_id ? data.challans.find((c) => c.id === grn.kept_from_challan_id) : undefined;

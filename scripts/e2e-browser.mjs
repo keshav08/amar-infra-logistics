@@ -600,7 +600,30 @@ try {
   await site.tab('GRN');
   const listed = await site.ev(`document.querySelector('section[aria-label="POs to receive at site"]')?.innerText.includes(${JSON.stringify(poNumber)}) ?? false`);
   check('the GRN tab lists the PO under "POs to receive at site"', listed);
-  await site.click('Receive material');
+  // Client 11 Dec, item 8: a PO without a challan is "Verify & receive", and the site can refuse the delivery with a
+  // reason, as it can a challan: nothing is received, and the purchase person is told
+  await site.click('Verify & receive');
+  await sleep(1000);
+  const verifyHeading = await site.ev(`[...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.trim() === ${JSON.stringify('Verify & receive ' + poNumber)})`);
+  await site.type('input[id^="direct-vehicle-"]', 'CG07LY4441');
+  await site.click('Reject delivery'); await sleep(500);
+  await site.click('Confirm rejection'); await sleep(500);
+  const rejectNeedsReason = /Enter the reason for rejecting this delivery/.test(await site.ev('document.body.innerText'));
+  await site.type('input[id^="reject-direct-"]', 'Wet bags, cement set hard');
+  await site.shot('9b2-site-reject-delivery');
+  await site.click('Confirm rejection');
+  await sleep(2500);
+  const poRefused = fake.db.payload('siteprocure_pos', poId);
+  const refusedNotice = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.title === `Delivery rejected: ${poNumber}`);
+  const refusedLine = await site.ev(`document.querySelector('[data-testid="delivery-rejected-${poId}"]')?.innerText ?? ''`);
+  await site.shot('9b3-site-delivery-rejected');
+  check('item 8: "Verify & receive" can reject the delivery with a reason; nothing is received, the PO stays open and the purchase team is told',
+    verifyHeading && rejectNeedsReason && poRefused?.status === 'Issued' && poRefused?.delivery_rejections?.length === 1 &&
+      poRefused.delivery_rejections[0].reason === 'Wet bags, cement set hard' && poRefused.delivery_rejections[0].vehicle_number === 'CG-07-LY-4441' &&
+      ![...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === poId) &&
+      Boolean(refusedNotice) && /Wet bags, cement set hard/.test(refusedLine),
+    JSON.stringify({ verifyHeading, rejectNeedsReason, status: poRefused?.status, refusals: poRefused?.delivery_rejections, notice: refusedNotice?.payload.title, refusedLine, alert: await site.alert() }));
+  await site.click('Verify & receive');
   await sleep(1000);
   // Client 11 Dec, item 5: the quantity and vehicle boxes start empty, and the engineer types them
   const directStart = await site.ev(`[...document.querySelectorAll('input[id^="direct-received-"], input[id^="direct-vehicle-"]')].filter((e) => e.offsetParent).map((e) => e.value)`);

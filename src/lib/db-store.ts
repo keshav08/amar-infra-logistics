@@ -3086,6 +3086,65 @@ class DatabaseStore {
   }
 
   /**
+   * The Site Engineer refuses a delivery on a PO with no challan (client 11 Dec, item 8), as on a challan: wrong
+   * material, damaged lot. Nothing is received: no GRN, no payment task, no stock. The whole quantity stays open on the
+   * PO, the refusal is kept on it with the reason, and the purchase person is told.
+   */
+  public rejectDirectDelivery(
+    poId: string,
+    input: { reason: string; vehicleNumber?: string; rejectedById: string; rejectedByName: string; actorRole?: UserRole }
+  ): PurchaseOrder {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    if (po.challan_required !== false) throw new Error('This PO has a challan: reject the challan when it is dispatched.');
+    if (po.status !== 'Issued' && po.status !== 'Partially Received') {
+      throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
+    }
+    this.assertCanReceiveAt(po.site_id, po.site_name, input.rejectedById);
+    const reason = input.reason.trim();
+    if (!reason) throw new Error('Enter the reason for rejecting this delivery.');
+    const vehicle = input.vehicleNumber?.trim() ? formatVehicleNumber(input.vehicleNumber) : undefined;
+
+    const now = new Date().toISOString();
+    po.delivery_rejections = [
+      ...(po.delivery_rejections ?? []),
+      {
+        id: `DR-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        reason,
+        ...(vehicle ? { vehicle_number: vehicle } : {}),
+        rejected_by_id: input.rejectedById,
+        rejected_by_name: input.rejectedByName,
+        rejected_at: now,
+      },
+    ];
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'DELIVERY_REJECTED',
+      actor_id: input.rejectedById,
+      actor_name: input.rejectedByName,
+      actor_role: input.actorRole ?? 'site_engineer',
+      comment: `Delivery for ${po.po_number} rejected at ${po.site_name}${vehicle ? ` (vehicle ${vehicle})` : ''}: ${reason}`,
+    });
+
+    const headName = this.purchaseHeadForPO(po);
+    const title = `Delivery rejected: ${po.po_number}`;
+    const message = `${reason} (rejected by ${input.rejectedByName} at ${po.site_name}${vehicle ? `, vehicle ${vehicle}` : ''}). Nothing was received; the whole quantity is still open on the PO.`;
+    if (headName === TD_PERSON_NAME) {
+      this.notifyTD({ type: 'GRN_CREATED', title, message, data: po }, input.rejectedById);
+    } else {
+      this.broadcastNotification({ type: 'GRN_CREATED', title, message, data: po, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
+      this.broadcastNotification({ type: 'GRN_CREATED', title, message, data: po, targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) });
+    }
+    this.notify();
+    return po;
+  }
+
+  /**
    * The Site Engineer refuses a dispatched challan (wrong material, damaged lot, wrong site). Nothing is
    * received, and the quantity goes back to being outstanding on the PO so it can be sent again.
    */

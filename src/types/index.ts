@@ -240,6 +240,21 @@ export interface PurchaseOrder {
   invoicing_closures?: InvoicingClosure[];
   /** Shortfalls the site said will not come (client 11 Dec, item 10b): each line is complete at what arrived. */
   short_closures?: POShortClosure[];
+  /**
+   * Deliveries the site refused on a PO with no challan (client 11 Dec, item 8): nothing was received, and the whole
+   * quantity stays open on the PO. Only ever added to.
+   */
+  delivery_rejections?: PODeliveryRejection[];
+}
+
+/** A delivery refused at site on a PO with no challan: why, on which vehicle, by whom (client 11 Dec, item 8). */
+export interface PODeliveryRejection {
+  id: string;
+  reason: string;
+  vehicle_number?: string;
+  rejected_by_id: string;
+  rejected_by_name: string;
+  rejected_at: string;
 }
 
 /**

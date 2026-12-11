@@ -26,6 +26,8 @@ export function notificationTab(
     case 'GRN_CREATED':
       // A challan sent from stock has no PO: T.D follows it on its requirement (T.D note, case 1)
       if (notification.title.startsWith('Stock challan')) return 'requirements';
+      // A delivery refused on a PO with no challan: the purchase team opens the PO (client 11 Dec, item 8)
+      if (notification.title.startsWith('Delivery rejected')) return role === 'site_engineer' ? 'grn' : 'pos';
       // A dispatched challan is received on the GRN tab (by the Director where the site has no engineer); the
       // purchase team follows challans up on the Challan tab
       return role === 'site_engineer' || (role === 'director' && notification.title.startsWith('Challan dispatched'))

@@ -168,6 +168,13 @@ export function changedFields(before: Rec, after: Rec): string[] {
   return [...keys].filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
 }
 
+/** A list that only grew: every entry before is still there, unchanged and in place. */
+function onlyAddedTo(before: unknown, after: unknown): boolean {
+  const was = Array.isArray(before) ? before : [];
+  const now = Array.isArray(after) ? after : [];
+  return now.length >= was.length && was.every((entry, i) => JSON.stringify(entry) === JSON.stringify(now[i]));
+}
+
 function onlyChanges(before: Rec, after: Rec, allowed: readonly string[]): boolean {
   return changedFields(before, after).every((k) => allowed.includes(k));
 }
@@ -255,10 +262,12 @@ function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefi
       if (!sites.has(str(existing.site_to_id) ?? '') || existing.site_to_id !== item.record.site_to_id) return outside;
       return ALLOW;
     case C.POS:
-      // Receiving goods moves the PO's status; nothing else on a PO is the engineer's to change
+      // Receiving goods moves the PO's status, and a delivery refused on a PO with no challan is added to it (client
+      // 11 Dec, item 8); nothing else on a PO is the engineer's to change
       if (!existing) return DENY('Purchase orders are raised by the purchase team.');
       if (!bothInScope()) return outside;
-      return onlyChanges(existing, item.record, ['status', 'updated_at']) ? ALLOW : DENY('Only the purchase team edits a PO.');
+      if (!onlyChanges(existing, item.record, ['status', 'updated_at', 'delivery_rejections'])) return DENY('Only the purchase team edits a PO.');
+      return onlyAddedTo(existing.delivery_rejections, item.record.delivery_rejections) ? ALLOW : DENY('A refused delivery stays on the PO as it was recorded.');
     case C.PAYMENTS:
       // A receipt raises a payment task; the server rebuilds it from records the engineer cannot see
       if (existing) return DENY('Payments are handled by the purchase team.');

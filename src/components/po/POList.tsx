@@ -449,6 +449,18 @@ export function POList({
                                 </p>
                               ) : null;
                             })()}
+                            {/* Deliveries the site refused on a PO with no challan (client 11 Dec, item 8) */}
+                            {(po.delivery_rejections?.length ?? 0) > 0 && (
+                              <div className="mb-3 p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs space-y-1" data-testid={`po-delivery-rejections-${po.id}`}>
+                                <span className="font-bold text-rose-700 dark:text-rose-300 block">Delivery refused at site: nothing received</span>
+                                {po.delivery_rejections!.map((r) => (
+                                  <p key={r.id} className="text-slate-700 dark:text-slate-300">
+                                    {formatDate(r.rejected_at)}, {r.rejected_by_name}
+                                    {r.vehicle_number ? `, vehicle ${r.vehicle_number}` : ''}: {r.reason}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">
