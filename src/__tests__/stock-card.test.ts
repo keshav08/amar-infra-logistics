@@ -39,7 +39,7 @@ describe('Head Office stock card (T.D note 2)', () => {
     expect(rows[1][col('In')]).toBe('');
     expect(rows[1][col('Out')]).toBe(4);
     expect(rows[1][col('Balance')]).toBe(6);
-    expect(rows[4]).toEqual(['Tyre 10.00-20', 'Nos', '', 'In hand', '', '', '', '', 7.5]);
+    expect(rows[4]).toEqual(['Tyre 10.00-20', 'Nos', '', 'In hand', '', '', '', '', 7.5, '']);
   });
 
   it('prints a PDF with each item and its movements', () => {

@@ -5,14 +5,14 @@ import { ChevronDown, FileSpreadsheet, FileText, Plus, Upload, Warehouse } from 
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
-import { toLocalDateKey, todayDateKey } from '@/lib/utils';
+import { formatINR, toLocalDateKey, todayDateKey } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
 import { MOVEMENT_LABEL, addsToStock, mergedItemKey, withBalance } from '@/lib/head-office-stock';
 import { mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
 import { OpeningStockImport } from './OpeningStockImport';
 import { OpeningStockCorrect } from './OpeningStockCorrect';
 import { downloadCsv } from '@/lib/csv-export';
-import { stockCardCsv, stockCardPdf } from '@/lib/stock-card-export';
+import { chargeText, stockCardCsv, stockCardPdf } from '@/lib/stock-card-export';
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
@@ -248,6 +248,11 @@ export function HeadOfficeStockCard({ defaultOpen = true }: { defaultOpen?: bool
                                     <span>
                                       <span className="font-semibold">{MOVEMENT_LABEL[m.kind]}</span>, {day(m.date)}: {m.ref}
                                       {m.detail ? <span className="text-slate-500 dark:text-slate-400">, {m.detail}</span> : null}
+                                      {m.charged !== undefined ? (
+                                        <span className={m.charged > 0 ? 'font-semibold text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}>
+                                          , {chargeText(m.charged, formatINR)}
+                                        </span>
+                                      ) : null}
                                     </span>
                                     <span className={`font-mono text-right ${addsToStock(m.kind) ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                                       {addsToStock(m.kind) ? '+' : '−'}

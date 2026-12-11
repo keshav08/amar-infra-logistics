@@ -1,7 +1,9 @@
 import type { Challan, PurchaseOrder, SiteRequirement } from '@/types';
 import { roundMoney, subtractQty, sumMoney, sumQty } from './amounts';
-import { mergedItemKey, stockItemKey, type HeadOfficeItem } from './head-office-stock';
+import { acceptedQty, mergedItemKey, stockItemKey, stockLineCharge, type HeadOfficeItem } from './head-office-stock';
 import { posOfRequirement } from './requirement-pos';
+
+export { acceptedQty };
 
 /**
  * Issuing from Head Office stock and serving a requirement both ways (T.D note, cases 1–3).
@@ -44,20 +46,13 @@ export function suggestedRate(
   return undefined;
 }
 
-/** What a stock line counts for: what the site accepted once received, all of it while on its way, none if refused. */
-export function acceptedQty(challan: Pick<Challan, 'status'>, line: Pick<Challan['lines'][number], 'qty_sent_site' | 'qty_received_site'>): number {
-  if (challan.status === 'Rejected') return 0;
-  if ((challan.status === 'Received' || challan.status === 'Discrepancy') && line.qty_received_site !== undefined) return line.qty_received_site;
-  return line.qty_sent_site;
-}
-
 /**
  * The value a stock challan charges to its site (decision E): accepted quantity × rate, line by line, when "Charge to
  * site" is Yes; nothing when No. Never a payment, never owed to anyone.
  */
 export function stockChallanValue(challan: Challan): number {
   if (!challan.stock_issue || !challan.charge_to_site) return 0;
-  return roundMoney(sumMoney(challan.lines.map((l) => (l.rate ?? 0) * acceptedQty(challan, l))));
+  return roundMoney(sumMoney(challan.lines.map((l) => stockLineCharge(challan, l) ?? 0)));
 }
 
 /** "Charged from stock" per site: the value of the stock challans sent there with "Charge to site" Yes. */

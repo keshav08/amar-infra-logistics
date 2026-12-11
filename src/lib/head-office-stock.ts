@@ -1,5 +1,5 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
-import { subtractQty, sumQty } from './amounts';
+import { roundMoney, subtractQty, sumQty } from './amounts';
 import { TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
 
 /**
@@ -30,6 +30,11 @@ export interface StockMovement {
   qty: number;
   ref: string;
   detail: string;
+  /**
+   * On an issue from stock (T.D case 1): what it charged to the site, accepted quantity × rate (decision E); 0 when
+   * "Charge to site" was No. Unset on every other movement.
+   */
+  charged?: number;
 }
 
 export interface HeadOfficeItem {
@@ -106,6 +111,26 @@ export function mergedItemKey(name: string, aliases: Record<string, string> = {}
   let key = stockItemKey(name);
   for (let i = 0; i < 5 && aliases[key]; i++) key = aliases[key];
   return key;
+}
+
+/** What a stock line counts for: what the site accepted once received, all of it while on its way, none if refused. */
+export function acceptedQty(challan: Pick<Challan, 'status'>, line: Pick<Challan['lines'][number], 'qty_sent_site' | 'qty_received_site'>): number {
+  if (challan.status === 'Rejected') return 0;
+  if ((challan.status === 'Received' || challan.status === 'Discrepancy') && line.qty_received_site !== undefined) return line.qty_received_site;
+  return line.qty_sent_site;
+}
+
+/**
+ * What one line of an issue from stock charges to its site (decision E): the accepted quantity at the line's rate when
+ * "Charge to site" is Yes, 0 when No. Undefined for a challan that is not an issue from stock.
+ */
+export function stockLineCharge(
+  challan: Pick<Challan, 'status' | 'stock_issue' | 'charge_to_site'>,
+  line: Pick<Challan['lines'][number], 'qty_sent_site' | 'qty_received_site' | 'rate'>
+): number | undefined {
+  if (!challan.stock_issue) return undefined;
+  if (!challan.charge_to_site) return 0;
+  return roundMoney((line.rate ?? 0) * acceptedQty(challan, line));
 }
 
 /** What came back to stock from a challan line: all of it if the site rejected it, else what the site did not get. */
@@ -186,12 +211,14 @@ export function headOfficeStock({
     for (const line of challan.lines) {
       if (!(line.qty_sent_site > 0)) continue;
       const item = itemFor(line.item_name, line.unit);
+      const charged = stockLineCharge(challan, line);
       item.movements.push({
         date: challan.created_at ?? challan.date,
         kind: 'out',
         qty: line.qty_sent_site,
         ref: `Challan ${challan.challan_number}`,
         detail: `to ${to}${by}`,
+        ...(charged !== undefined ? { charged } : {}),
       });
       const back = challanLineReturn(challan, line);
       if (back > 0) {
