@@ -618,7 +618,7 @@ function AppContent() {
             </div>
 
             {/* A Purchase Head's or T.D's first screen also shows what Head Office holds (Changes.pdf point 9, T.D note 2) */}
-            {!isCreatingRequirement && currentUser.role !== 'director' && <HeadOfficeStockCard defaultOpen={false} />}
+            {!isCreatingRequirement && currentUser.role !== 'director' && <HeadOfficeStockCard />}
 
             {isCreatingRequirement ? (
               <RequirementForm

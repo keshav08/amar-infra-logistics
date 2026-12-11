@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2, FileDown, FileSpreadsheet, PackageOpen, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle2, FileDown, FileSpreadsheet, PackageOpen, Plus, Trash2, Warehouse, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
@@ -11,6 +11,7 @@ import { stillToFind, stockPickList } from '@/lib/stock-issue';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { openTab } from '@/lib/open-tab';
 import type { Challan, SiteRequirement } from '@/types';
 
 interface Line {
@@ -79,6 +80,11 @@ export function StockIssueDialog({
     aliases
   );
 
+  // The Stock page (item 2.5): this dialog closes and the page opens on the Stock tab
+  const viewStock = () => {
+    onClose();
+    openTab('stock');
+  };
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -120,9 +126,14 @@ export function StockIssueDialog({
             <PackageOpen className="w-4 h-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
             Issue from Head Office stock: {req.id}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button type="button" onClick={viewStock} data-testid="stock-issue-view-stock" className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800">
+              <Warehouse className="w-3.5 h-3.5" aria-hidden="true" /> View stock
+            </button>
+            <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {saved ? (
@@ -164,6 +175,9 @@ export function StockIssueDialog({
                   )}
                   <button type="button" onClick={() => downloadDeliveryChallanPDF(saved)} className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
                     <FileDown className="w-3.5 h-3.5" aria-hidden="true" /> Download challan PDF
+                  </button>
+                  <button type="button" onClick={viewStock} className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
+                    <Warehouse className="w-3.5 h-3.5" aria-hidden="true" /> View stock
                   </button>
                   <button type="button" onClick={onClose} className="h-10 px-3 rounded-xl bg-teal-600 text-white font-bold">
                     Done
