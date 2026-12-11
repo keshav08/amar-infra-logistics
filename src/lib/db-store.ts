@@ -46,6 +46,7 @@ import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './in
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { chargesText } from './po-charges';
+import { poLinesProblem } from './po-lines';
 import { MATERIAL_TYPES, materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
@@ -3648,6 +3649,15 @@ class DatabaseStore {
 
     const oldPO = this.pos[poIndex];
     const revNo = (oldPO.revision_number || 0) + 1;
+
+    // A revision never takes a line's rate or quantity, or the PO's value, to nothing (client 11 Dec, item 12a)
+    if (updatedPO.items) {
+      const lineProblem = poLinesProblem(updatedPO.items);
+      if (lineProblem) throw new Error(lineProblem);
+    }
+    if (updatedPO.grand_total !== undefined && !(updatedPO.grand_total > 0)) {
+      throw new Error(`A revision cannot take ${oldPO.po_number} to ₹0: enter each line's rate and quantity.`);
+    }
 
     // Detect field changes for diff
     const changes: { field: string; old_value: unknown; new_value: unknown }[] = [];

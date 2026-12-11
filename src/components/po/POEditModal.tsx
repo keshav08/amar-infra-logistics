@@ -78,6 +78,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const percentageIncrease =
     approvedBaseline > 0 ? ((newGrandTotal - approvedBaseline) / approvedBaseline) * 100 : 0;
   const willTriggerReapproval = Boolean(po.requires_director_reapproval) || percentageIncrease > threshold;
+  // A cleared box is a line not yet priced, not a ₹0 line: the new total waits for it (client 11 Dec, item 12a)
+  const linesIncomplete = poLinesProblem(items);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,6 +202,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                       decimals={2}
                       value={item.rate}
                       onValueChange={(v) => handleItemChange(idx, 'rate', v ?? 0)}
+                      placeholder="Enter rate"
                       aria-label={`${item.item_name} rate`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                     />
@@ -210,6 +213,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                       decimals={3}
                       value={item.quantity}
                       onValueChange={(v) => handleItemChange(idx, 'quantity', v ?? 0)}
+                      placeholder="Enter quantity"
                       aria-label={`${item.item_name} quantity`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                     />
@@ -289,10 +293,15 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             <div className="flex items-center justify-between text-xs border-t border-slate-200 dark:border-slate-800 pt-1">
               <span className="text-slate-700 dark:text-slate-200 font-bold">New Revised Total:</span>
               <span className="text-sm font-bold text-teal-600 dark:text-teal-400">
-                {formatINR(newGrandTotal)}
+                {linesIncomplete ? 'Not worked out yet' : formatINR(newGrandTotal)}
               </span>
             </div>
-            {percentageIncrease !== 0 && (
+            {linesIncomplete && (
+              <p role="status" data-testid="po-edit-lines-incomplete" className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                {linesIncomplete}
+              </p>
+            )}
+            {!linesIncomplete && percentageIncrease !== 0 && (
               <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                 <span>Value Delta (vs approved total):</span>
                 <span className={`font-bold ${percentageIncrease > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
@@ -301,7 +310,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
               </div>
             )}
 
-            {willTriggerReapproval && (
+            {!linesIncomplete && willTriggerReapproval && (
               <div className="mt-2 p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-amber-500" />
                 <span>
