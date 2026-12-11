@@ -17,7 +17,6 @@ import { buildReceiptPayment } from './receipt-payment';
 import { formatQty, subtractMoney, sumMoney } from './amounts';
 import { requirementSubject } from './purchase-person';
 import { stockChangeWithout, stockDeleteProblem, type StockChange } from './head-office-stock';
-import { stockChallanValue } from './stock-issue';
 
 /**
  * Deleting a wrong entry (Changes.pdf 3.1): the entry goes with everything after it in the chain, and what it did is
@@ -316,16 +315,14 @@ export function planEntryDeletion(
   data.advances.filter((a) => ids.advances.has(a.id)).forEach((a) =>
     add({ kind: 'advance', id: a.id, label: `Advance ${a.id}`, detail: a.status === 'Paid' ? 'paid' : a.status.toLowerCase(), amount: a.amount })
   );
-  data.challans.filter((c) => ids.challans.has(c.id)).forEach((c) => {
-    const charged = stockChallanValue(c);
+  data.challans.filter((c) => ids.challans.has(c.id)).forEach((c) =>
     add({
       kind: 'challan',
       id: c.id,
       label: `Challan ${c.challan_number}`,
-      detail: `${c.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}${c.stock_issue ? `, from Head Office stock${charged > 0 ? `, charged to ${c.site_to_name}` : ''}` : ''}`,
-      ...(charged > 0 ? { amount: charged } : {}),
-    });
-  });
+      detail: `${c.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}${c.stock_issue ? ', from Head Office stock' : ''}`,
+    })
+  );
   data.grns.filter((g) => ids.grns.has(g.id)).forEach((g) =>
     add({ kind: 'grn', id: g.id, label: g.id, detail: `${g.item_name} ${g.qty_received} ${g.unit}` })
   );
@@ -359,14 +356,7 @@ export function planEntryDeletion(
       }
       case 'challan': {
         const c = rootRecord as Challan;
-        const charged = stockChallanValue(c);
-        return {
-          kind,
-          id,
-          label: `Challan ${c.challan_number}`,
-          detail: `${c.stock_issue ? 'From Head Office stock' : c.po_number}, to ${c.site_to_name}${charged > 0 ? `, charged to the site` : ''}`,
-          ...(charged > 0 ? { amount: charged } : {}),
-        };
+        return { kind, id, label: `Challan ${c.challan_number}`, detail: `${c.stock_issue ? 'From Head Office stock' : c.po_number}, to ${c.site_to_name}` };
       }
       case 'grn': {
         const g = rootRecord as GoodsReceiptNote;

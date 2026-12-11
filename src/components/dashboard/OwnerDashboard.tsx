@@ -163,8 +163,8 @@ export function OwnerDashboard({
   const challansInPeriod = allChallans.filter((c) => isDateInRange(challanDateOf(c)));
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
-  // What each site spent: its POs less what Head Office kept off them, and what Head Office stock charged it (T.D note)
-  const spendLines = siteSpendLines({ pos: posInPeriod, grns: allGrns, challans: challansInPeriod, sites: allSites });
+  // What each site spent: its POs less what Head Office kept off them. Stock issues move quantities only (client 11 Dec, item 2.1)
+  const spendLines = siteSpendLines({ pos: posInPeriod, grns: allGrns, sites: allSites });
   const siteSpend = spendBySite(spendLines);
 
   // 3. Pending Approvals Calculations (payments, POs, users & sites)
@@ -238,7 +238,6 @@ export function OwnerDashboard({
       {
         poCount: number;
         spend: number;
-        fromStock: number;
         challanCount: number;
         budget: number;
         budgetPct: number;
@@ -249,14 +248,12 @@ export function OwnerDashboard({
       const sitePOs = posInPeriod.filter((p) => p.site_id === site.id);
       const siteChallans = challansInPeriod.filter((c) => c.site_to_id === site.id);
       const spend = siteSpend.get(site.id)?.spend ?? 0;
-      const fromStock = siteSpend.get(site.id)?.fromStock ?? 0;
       // A site with no budget (Head Office, the mess, household) has no budget to use up
       const budget = site.allocated_budget || 0;
       const budgetPct = budget > 0 ? Math.round((spend / budget) * 100) : 0;
       map[site.id] = {
         poCount: sitePOs.length,
         spend,
-        fromStock,
         challanCount: siteChallans.length,
         budget,
         budgetPct,
@@ -319,7 +316,7 @@ export function OwnerDashboard({
 
   const siteItemBreakdown = useMemo(() => {
     if (!selectedSiteDrilldown) return [];
-    // Its PO lines less what Head Office kept, what it kept off others' POs, and what Head Office stock charged it
+    // Its PO lines less what Head Office kept, and what it kept off others' POs
     const siteLines = spendLines.filter((l) => l.siteId === selectedSiteDrilldown && l.source !== 'rest' && l.qty > 0);
     const siteChallans = challansInPeriod.filter((c) => c.site_to_id === selectedSiteDrilldown);
 
@@ -340,10 +337,8 @@ export function OwnerDashboard({
     > = {};
 
     siteLines.forEach((line) => {
-      const fromStock = line.source === 'stock';
-      const cat = fromStock ? line.category || 'Miscellaneous' : line.line?.category || 'Miscellaneous';
-      // Charged from stock is its own row, so it never reads as bought on a PO
-      const name = fromStock ? `${line.itemName} (from H.O. stock)` : line.source === 'kept' ? `${line.itemName} (kept in H.O. stock)` : line.itemName;
+      const cat = line.line?.category || 'Miscellaneous';
+      const name = line.source === 'kept' ? `${line.itemName} (kept in H.O. stock)` : line.itemName;
       const key = `${cat}___${name}`;
       if (!itemMap[key]) {
         itemMap[key] = {
@@ -360,8 +355,7 @@ export function OwnerDashboard({
       }
       itemMap[key].quantity += line.qty;
       itemMap[key].amount += line.base;
-      const refs = fromStock ? itemMap[key].challans : itemMap[key].pos;
-      if (!refs.includes(line.ref)) refs.push(line.ref);
+      if (!itemMap[key].pos.includes(line.ref)) itemMap[key].pos.push(line.ref);
       if (new Date(line.date) > new Date(itemMap[key].lastDate)) {
         itemMap[key].lastDate = line.date;
       }
@@ -439,8 +433,8 @@ export function OwnerDashboard({
       let totalSpend = 0;
       const siteSplit: Record<string, { siteName: string; siteCode: string; qty: number; spend: number; vehicles?: string[] }> = {};
 
-      // Each line belongs to exactly one category so totals never double count; a site's share is what it kept and
-      // what Head Office stock charged it (see siteSpendLines)
+      // Each line belongs to exactly one category so totals never double count; a site's share is what it kept (see
+      // siteSpendLines)
       spendLines.forEach((line) => {
         if (line.source === 'rest' || !(line.qty > 0)) return;
         const lineCategory = line.line ? resolveMaterialCategory(line.line) : line.category;
@@ -918,7 +912,6 @@ export function OwnerDashboard({
                           const m = siteMetricsMap[site.id] || {
                             poCount: 0,
                             spend: 0,
-                            fromStock: 0,
                             challanCount: 0,
                             budget: 0,
                             budgetPct: 0,
@@ -944,11 +937,6 @@ export function OwnerDashboard({
                               <td className="p-3.5 font-mono">{m.challanCount}</td>
                               <td className="p-3.5 font-black text-slate-900 dark:text-white">
                                 {formatINR(m.spend, true)}
-                                {m.fromStock > 0 && (
-                                  <span className="block text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                    {formatINR(m.fromStock)} from H.O. stock
-                                  </span>
-                                )}
                               </td>
                               <td className="p-3.5">
                                 <span
@@ -1001,7 +989,6 @@ export function OwnerDashboard({
                   const m = siteMetricsMap[site.id] || {
                     poCount: 0,
                     spend: 0,
-                    fromStock: 0,
                     challanCount: 0,
                     budget: 0,
                     budgetPct: 0,
@@ -1064,12 +1051,6 @@ export function OwnerDashboard({
                               {formatINR(siteSpendValue, true)}
                             </span>
                           </div>
-                          {m.fromStock > 0 && (
-                            <div className="flex items-center justify-between text-xs" data-testid="site-spend-from-stock">
-                              <span className="text-slate-500 dark:text-slate-400">of which from H.O. stock</span>
-                              <span className="font-semibold text-amber-700 dark:text-amber-400">{formatINR(m.fromStock)}</span>
-                            </div>
-                          )}
                           <div className="w-full bg-slate-100 dark:bg-elevated h-2 rounded-full overflow-hidden">
                             <div
                               className="bg-teal-600 dark:bg-teal-400 h-full rounded-full transition-all duration-500"

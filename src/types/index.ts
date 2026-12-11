@@ -720,7 +720,7 @@ export interface StockLedgerEntry {
   /** Opening stock the Director entered at Head Office (Changes.pdf point 9): when, and by whom. */
   opening_date?: string;
   opening_entered_by?: string;
-  /** The rate typed with the opening stock (optional): suggested when the item is issued and charged to a site. */
+  /** The rate typed with the opening stock (optional), for the record: stock issues carry no rate (client 11 Dec, item 2.1). */
   opening_rate?: number;
   /** A Director's correction of the opening figure: who, when and why (also in the audit log). */
   opening_corrected_by?: string;
@@ -775,10 +775,14 @@ export interface ChallanLine {
   short_choice?: ShortReceiptChoice;
   outstanding_qty: number;
   stock_qty: number;
-  /** On a challan issued from Head Office stock (case 1): the item's unit, and its rate when charged to the site. */
+  /** On a challan issued from Head Office stock (case 1): the item's unit. */
   unit?: string;
+  /**
+   * The rate a stock challan was charged at before client 11 Dec, item 2.1 took "Charge to site" back. Kept on old
+   * records so nothing is lost; read by nothing. New challans never set it.
+   */
   rate?: number;
-  /** Where the suggested rate came from ("PO-0063, 8 Dec"), or "typed" when none was found or it was changed. */
+  /** Where that old rate came from. Read by nothing. */
   rate_source?: string;
 }
 
@@ -814,9 +818,10 @@ export interface Challan {
   remarks?: string;
   /**
    * Issued from Head Office stock against a requirement (T.D case 1): no PO, no invoice, nothing in Payments or
-   * Creditors. charge_to_site says whether its value goes to the site's spend, at each line's rate.
+   * Creditors. It moves quantities only (client 11 Dec, item 2.1).
    */
   stock_issue?: boolean;
+  /** Set on stock challans issued before item 2.1 (two on demo, none on live). Kept, read by nothing. */
   charge_to_site?: boolean;
   /** "Transport Department": who issued it from stock. */
   issued_by_department?: string;

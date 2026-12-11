@@ -183,7 +183,7 @@ describe('a stock challan received short', () => {
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Karan', 'director', undefined, 'user-karan');
     dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: '2026-12-01' }, karan);
     const challan = dbStore.issueFromStock(
-      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 4 }], chargeToSite: false, vehicleNumber: 'CG07LY4441', date: '2026-12-11' },
+      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 4 }], vehicleNumber: 'CG07LY4441', date: '2026-12-11' },
       karan
     );
     dbStore.receiveChallan(challan.id, {

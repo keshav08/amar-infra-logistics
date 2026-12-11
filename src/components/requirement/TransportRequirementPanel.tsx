@@ -6,8 +6,6 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { formatQty } from '@/lib/amounts';
-import { formatINR } from '@/lib/utils';
-import { stockChallanValue } from '@/lib/stock-issue';
 import { isTDOwnRequirement, mayApproveTDRequirement, mayIssueFromStock, tdApproverText } from '@/lib/transport-dept';
 import { StockIssueDialog } from './StockIssueDialog';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
@@ -29,7 +27,6 @@ const COMPLETE_TEXT = {
 
 function StockChallanRow({ challan }: { challan: Challan }) {
   const stage = STAGE[challan.status ?? 'Dispatched'] ?? STAGE.Dispatched;
-  const value = stockChallanValue(challan);
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900">
       <span className="min-w-0">
@@ -37,7 +34,6 @@ function StockChallanRow({ challan }: { challan: Challan }) {
         <span className="text-slate-500 dark:text-slate-400">
           {' '}
           from stock: {challan.lines.map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ')).join(', ')}
-          {challan.charge_to_site ? `, charged ${formatINR(value)}` : ', not charged'}
         </span>
       </span>
       <span className="flex items-center gap-2">

@@ -368,7 +368,7 @@ function PurchaseList({
                 <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
                   {row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${poNumbers}` : row.stockChallans.length > 0 ? 'No PO' : 'No PO yet'}
                   {row.stockChallans.length > 0 &&
-                    `${row.vendorNames.length > 0 ? ' + ' : ', '}from Head Office stock${row.fromStockValue > 0 ? ` (${formatINR(row.fromStockValue)} charged)` : ''}, nothing owed`}
+                    `${row.vendorNames.length > 0 ? ' + ' : ', '}from Head Office stock, nothing owed`}
                 </span>
               </span>
               <span className="hidden md:block">

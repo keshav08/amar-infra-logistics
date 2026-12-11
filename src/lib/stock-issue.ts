@@ -1,6 +1,6 @@
 import type { Challan, PurchaseOrder, SiteRequirement } from '@/types';
-import { roundMoney, subtractQty, sumMoney, sumQty } from './amounts';
-import { acceptedQty, mergedItemKey, stockItemKey, stockLineCharge, type HeadOfficeItem } from './head-office-stock';
+import { subtractQty, sumQty } from './amounts';
+import { acceptedQty, mergedItemKey, stockItemKey } from './head-office-stock';
 import { posOfRequirement } from './requirement-pos';
 
 export { acceptedQty };
@@ -8,62 +8,6 @@ export { acceptedQty };
 /**
  * Issuing from Head Office stock and serving a requirement both ways (T.D note, cases 1–3).
  */
-
-/**
- * Who decides whether a stock challan is charged to the site (decision E, still open with the client): for now the
- * person issuing chooses Yes or No on every challan; there is no default. A rule replaces this one function.
- */
-export function chargeToSiteDefault(): boolean | undefined {
-  return undefined;
-}
-
-/** The rate a charged line starts from, and where it came from, shown beside it. Editable. */
-export interface SuggestedRate {
-  rate: number;
-  source: string;
-}
-
-const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-
-/**
- * The last purchase rate of an item: the newest issued PO line of that item, else the rate typed with its opening
- * stock. Undefined when neither exists: opening-stock items usually have no rate, so it must be typed.
- */
-export function suggestedRate(
-  itemName: string,
-  pos: readonly Pick<PurchaseOrder, 'po_number' | 'status' | 'created_at' | 'items'>[],
-  stockItem?: Pick<HeadOfficeItem, 'openingRate'>,
-  aliases: Record<string, string> = {}
-): SuggestedRate | undefined {
-  const key = mergedItemKey(itemName, aliases);
-  const lines = pos
-    .filter((po) => po.status !== 'Cancelled' && po.status !== 'Pending Approval')
-    .flatMap((po) => po.items.filter((l) => l.rate > 0 && mergedItemKey(l.item_name, aliases) === key).map((l) => ({ po, rate: l.rate })))
-    .sort((a, b) => String(b.po.created_at).localeCompare(String(a.po.created_at)));
-  const last = lines[0];
-  if (last) return { rate: last.rate, source: `last bought on ${last.po.po_number}, ${day(last.po.created_at)}` };
-  if (stockItem?.openingRate) return { rate: stockItem.openingRate, source: 'rate entered with the opening stock' };
-  return undefined;
-}
-
-/**
- * The value a stock challan charges to its site (decision E): accepted quantity × rate, line by line, when "Charge to
- * site" is Yes; nothing when No. Never a payment, never owed to anyone.
- */
-export function stockChallanValue(challan: Challan): number {
-  if (!challan.stock_issue || !challan.charge_to_site) return 0;
-  return roundMoney(sumMoney(challan.lines.map((l) => stockLineCharge(challan, l) ?? 0)));
-}
-
-/** "Charged from stock" per site: the value of the stock challans sent there with "Charge to site" Yes. */
-export function chargedFromStockBySite(challans: readonly Challan[]): Map<string, number> {
-  const bySite = new Map<string, number>();
-  for (const challan of challans) {
-    const value = stockChallanValue(challan);
-    if (value > 0) bySite.set(challan.site_to_id, sumMoney([bySite.get(challan.site_to_id) ?? 0, value]));
-  }
-  return bySite;
-}
 
 export interface ServingLine {
   key: string;

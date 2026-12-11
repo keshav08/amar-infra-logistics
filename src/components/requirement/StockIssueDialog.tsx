@@ -5,9 +5,8 @@ import { CheckCircle2, FileDown, PackageOpen, Plus, Trash2, X } from 'lucide-rea
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty, sumQty } from '@/lib/amounts';
-import { formatINR, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
+import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from '@/lib/head-office-stock';
-import { chargeToSiteDefault, suggestedRate } from '@/lib/stock-issue';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
@@ -18,24 +17,20 @@ interface Line {
   itemName: string;
   unit: string;
   qty: number;
-  rate?: number;
-  rateSource?: string;
 }
 
 const INPUT = 'w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs';
 
 /**
  * "Issue from stock" on a requirement for the Transport Department (T.D note, case 1): items picked from Head Office
- * stock with a search, each showing what is in hand. "Charge to site" must be answered on every challan; Yes takes a
- * rate per line, suggested from the last purchase with its source shown. Saving makes a challan from Head Office
- * (H.O.) with no PO, and stock falls at once.
+ * stock with a search, each showing what is in hand. It moves quantities only: no charge to the site and no rate
+ * (client 11 Dec, item 2.1). Saving makes a challan from Head Office (H.O.) with no PO, and stock falls at once.
  */
 export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClose: () => void }) {
   const { currentUser } = useAuth();
   const stock = dbStore.getHeadOfficeStock();
   const aliases = dbStore.stockAliases();
   const serving = dbStore.getServing(req);
-  const pos = dbStore.getPOs();
   const typedLines = serving.lines;
   const inHand = (key: string) => stock.find((i) => i.key === key)?.inHand ?? 0;
 
@@ -50,7 +45,6 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
       .filter((l): l is Line => Boolean(l))
   );
   const [query, setQuery] = useState('');
-  const [charge, setCharge] = useState<boolean | undefined>(chargeToSiteDefault());
   const [sendsAll, setSendsAll] = useState<boolean | undefined>(undefined);
   const [vehicle, setVehicle] = useState('');
   const [date, setDate] = useState(todayDateKey());
@@ -62,21 +56,8 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
   const matches = stock.filter((i) => i.inHand > 0 && !lines.some((l) => l.key === i.key) && (!q || i.item.toLowerCase().includes(q))).slice(0, 8);
 
   const setLine = (key: string, change: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)));
-  const chooseCharge = (yes: boolean) => {
-    setCharge(yes);
-    if (!yes) return;
-    // Each line starts from its last purchase rate, with where it came from; editable
-    setLines((prev) =>
-      prev.map((l) => {
-        if (l.rate) return l;
-        const s = suggestedRate(l.itemName, pos, stock.find((i) => i.key === l.key), aliases);
-        return s ? { ...l, rate: s.rate, rateSource: s.source } : l;
-      })
-    );
-  };
   const addItem = (item: HeadOfficeItem) => {
-    const s = charge ? suggestedRate(item.item, pos, item, aliases) : undefined;
-    setLines((prev) => [...prev, { ...lineFor(item, 0), ...(s ? { rate: s.rate, rateSource: s.source } : {}) }]);
+    setLines((prev) => [...prev, lineFor(item, 0)]);
     setQuery('');
   };
 
@@ -85,7 +66,6 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
     lines.map((l) => ({ item_name: l.itemName, qty_sent_site: l.qty })),
     aliases
   );
-  const value = charge ? lines.reduce((sum, l) => sum + (l.rate ?? 0) * l.qty, 0) : 0;
 
   const save = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,8 +78,7 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
       const challan = dbStore.issueFromStock(
         {
           requirementId: req.id,
-          lines: lines.map((l) => ({ itemName: l.itemName, unit: l.unit, qty: l.qty, rate: l.rate, rateSource: l.rateSource })),
-          chargeToSite: charge,
+          lines: lines.map((l) => ({ itemName: l.itemName, unit: l.unit, qty: l.qty })),
           sendsAll,
           vehicleNumber: vehicle,
           date,
@@ -187,7 +166,7 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
                   {lines.map((l) => {
                     const held = inHand(l.key);
                     return (
-                      <li key={l.key} className="grid grid-cols-[1fr_6rem_auto] sm:grid-cols-[1fr_6rem_7rem_auto] gap-2 items-end p-2 rounded-xl border border-slate-200 dark:border-slate-800">
+                      <li key={l.key} className="grid grid-cols-[1fr_6rem_auto] gap-2 items-end p-2 rounded-xl border border-slate-200 dark:border-slate-800">
                         <div className="min-w-0">
                           <span className="font-semibold block truncate">{l.itemName}</span>
                           <span className={`block ${l.qty > held ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
@@ -198,19 +177,6 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
                           Send ({l.unit || 'qty'})
                           <NumberField value={l.qty} onValueChange={(v) => setLine(l.key, { qty: v ?? 0 })} decimals={3} aria-label={`Quantity of ${l.itemName} to send`} className={`mt-1 ${INPUT}`} />
                         </label>
-                        {charge && (
-                          <label className="font-bold col-span-2 sm:col-span-1 row-start-2 sm:row-start-auto">
-                            Rate (₹)
-                            <NumberField
-                              value={l.rate}
-                              onValueChange={(v) => setLine(l.key, { rate: v, rateSource: 'typed' })}
-                              decimals={2}
-                              aria-label={`Rate of ${l.itemName}`}
-                              className={`mt-1 ${INPUT}`}
-                            />
-                            <span className="block font-normal text-slate-500 dark:text-slate-400">{l.rateSource && l.rateSource !== 'typed' ? l.rateSource : l.rate ? 'typed' : 'no past rate: type it'}</span>
-                          </label>
-                        )}
                         <button type="button" onClick={() => setLines((prev) => prev.filter((x) => x.key !== l.key))} aria-label={`Remove ${l.itemName}`} className="h-9 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
                           <Trash2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
                         </button>
@@ -234,17 +200,6 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
               ) : (
                 <p className="text-slate-500 dark:text-slate-400">{stock.some((i) => i.inHand > 0) ? `No item in hand matches “${query}”.` : 'Head Office holds nothing yet.'}</p>
               )}
-            </fieldset>
-
-            <fieldset className="flex flex-wrap items-center gap-3">
-              <legend className="font-bold mb-1">Charge to site *</legend>
-              {[true, false].map((yes) => (
-                <label key={String(yes)} className="flex items-center gap-1.5 font-semibold">
-                  <input type="radio" name="charge-to-site" checked={charge === yes} onChange={() => chooseCharge(yes)} className="accent-teal-600" />
-                  {yes ? 'Yes, at a rate per line' : 'No, quantity only'}
-                </label>
-              ))}
-              {charge && <span className="text-slate-600 dark:text-slate-300">Value to {req.site_name}: {formatINR(value)}, shown in its spend as “from stock”.</span>}
             </fieldset>
 
             {typedLines.length === 0 && (
@@ -287,7 +242,7 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
                 <button type="button" onClick={onClose} className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold">
                   Cancel
                 </button>
-                <button type="submit" disabled={lines.length === 0 || charge === undefined} className="px-3 py-2 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50" data-testid="stock-issue-save">
+                <button type="submit" disabled={lines.length === 0} className="px-3 py-2 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50" data-testid="stock-issue-save">
                   Save challan
                 </button>
               </div>

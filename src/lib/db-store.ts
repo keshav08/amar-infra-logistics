@@ -117,7 +117,7 @@ import {
   takesFromHeadOfficeStock,
   type HeadOfficeItem,
 } from './head-office-stock';
-import { awaitsOrder, chargedFromStockBySite, requirementServing, type Serving } from './stock-issue';
+import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
@@ -4882,23 +4882,16 @@ class DatabaseStore {
     return awaitsOrder(req, this.isForTD(req), { challans: this.challans, pos: this.pos }, this.stockAliases());
   }
 
-  /** "Charged from stock" per site: the value of stock challans charged to it (T.D note, decision E). */
-  public getChargedFromStock(): Map<string, number> {
-    this.init();
-    return chargedFromStockBySite(this.challans);
-  }
-
   /**
    * T.D issues a requirement from Head Office stock (case 1): a challan from Head Office (H.O.) with no PO, recording
    * that the Transport Department issued it. Stock falls as it is saved; the site receives it with a GRN, and nothing
-   * goes to Payments, Creditors or the invoice list. "Charge to site" must be answered: Yes puts each line's rate on
-   * the challan, and its value on the site's spend as "from stock"; No sends quantity only.
+   * goes to Payments, Creditors or the invoice list. It moves quantities only: no rate, nothing on any site's spend
+   * (client 11 Dec, item 2.1, which took back "Charge to site").
    */
   public issueFromStock(
     input: {
       requirementId: string;
-      lines: { itemName: string; unit: string; qty: number; rate?: number; rateSource?: string }[];
-      chargeToSite: boolean | undefined;
+      lines: { itemName: string; unit: string; qty: number }[];
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
       vehicleNumber: string;
@@ -4917,13 +4910,11 @@ class DatabaseStore {
     if (!this.isForTD(req)) throw new Error('Only a requirement sent to the Transport Department is issued from stock.');
     if (req.status !== 'Approved') throw new Error('Approve the requirement before issuing it from stock.');
     if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
-    if (input.chargeToSite === undefined) throw new Error('Choose whether this challan is charged to the site: Yes or No.');
     const lines = input.lines.filter((l) => l.itemName.trim());
     if (lines.length === 0) throw new Error('Pick at least one item from Head Office stock.');
     for (const line of lines) {
       if (!(line.qty > 0)) throw new Error(`${line.itemName}: enter the quantity to send.`);
       if (roundQty(line.qty) !== line.qty) throw new Error(`${line.itemName}: the quantity can have up to 3 decimals.`);
-      if (input.chargeToSite && !(Number(line.rate) > 0)) throw new Error(`${line.itemName}: enter the rate to charge the site.`);
     }
     const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
     if (vehicleProblem) throw new Error(vehicleProblem);
@@ -4945,7 +4936,6 @@ class DatabaseStore {
       qty_sent_site: line.qty,
       outstanding_qty: 0,
       stock_qty: 0,
-      ...(input.chargeToSite ? { rate: roundMoney(Number(line.rate)), rate_source: line.rateSource || 'typed' } : {}),
     }));
     const covered =
       (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)
@@ -4971,7 +4961,6 @@ class DatabaseStore {
         attachments: {},
         remarks: input.remarks?.trim() || `Issued from Head Office stock for ${req.id}`,
         stock_issue: true,
-        charge_to_site: input.chargeToSite,
         issued_by_department: TD_PERSON_NAME,
         ...(covered ? { completes_requirement: true } : {}),
         created_by_id: actor.id,
@@ -4989,7 +4978,7 @@ class DatabaseStore {
       actor_role: actor.role,
       comment: `Issued from Head Office stock on ${challan.challan_number} by the Transport Department (${actor.name}): ${challanLines
         .map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' '))
-        .join(', ')}. ${input.chargeToSite ? `Charged to ${challan.site_to_name}: ${formatINR(sumMoney(challanLines.map((l) => (l.rate ?? 0) * l.qty_sent_site)))}.` : 'Not charged to the site.'}`,
+        .join(', ')}. Quantity only.`,
     });
     return challan;
   }

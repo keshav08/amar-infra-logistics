@@ -138,7 +138,7 @@ const toTD = (req: Partial<SiteRequirement> = {}) =>
     ...req,
   });
 const issue = (reqId: string, qty: number, by: Pick<UserProfile, 'id' | 'name' | 'role'>) =>
-  dbStore.issueFromStock({ requirementId: reqId, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty }], chargeToSite: false, vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) }, by);
+  dbStore.issueFromStock({ requirementId: reqId, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty }], vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) }, by);
 
 describe('T.D notices reach T.D, not the other purchase people (client note, checked 11 Dec)', () => {
   beforeEach(() => {

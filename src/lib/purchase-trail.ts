@@ -9,7 +9,7 @@ import { poChargesWithGst } from './po-charges';
 import { billInPaymentsLedger } from './payment-ledger';
 import { CLOSING_REASONS, differenceText } from './invoice-difference';
 import { requirementSubject } from './purchase-person';
-import { requirementServing, stockChallanValue } from './stock-issue';
+import { requirementServing } from './stock-issue';
 import { servedStage } from './lifecycle';
 import { changeText } from './po-revision';
 
@@ -42,11 +42,10 @@ export interface PurchaseRow {
   /** What the vendors owe back: goods returned after the bills were paid (Changes.pdf 3.2). */
   owedBack: number;
   /**
-   * Sent from Head Office stock for it (T.D note, cases 1 and 3): the challans, and the value charged to the site.
-   * Nothing is owed on these.
+   * Sent from Head Office stock for it (T.D note, cases 1 and 3): quantities only, nothing is owed or charged on these
+   * (client 11 Dec, item 2.1).
    */
   stockChallans: Challan[];
-  fromStockValue: number;
 }
 
 export interface PurchaseTotals {
@@ -175,7 +174,6 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
       ...money,
       open: pos.length === 0 && serving?.complete ? money.outstanding > 0 : isPurchaseOpen(req, pos, records, money.outstanding),
       stockChallans,
-      fromStockValue: sumMoney(stockChallans.map(stockChallanValue)),
     };
   });
 
@@ -198,7 +196,6 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
         ...money,
         open: isPurchaseOpen(undefined, [po], records, money.outstanding),
         stockChallans: [],
-        fromStockValue: 0,
       };
     });
 
@@ -327,7 +324,6 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
 
   // Sent from Head Office stock (T.D note, case 1): the challan, the site's receipt, a refusal back into stock
   for (const challan of req ? data.challans.filter((c) => c.stock_issue && c.requirement_id === req.id) : []) {
-    const value = stockChallanValue(challan);
     events.push({
       step: 'challan',
       title: 'Sent from Head Office stock',
@@ -335,9 +331,7 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
       by: challan.created_by_name,
       detail: `${challan.lines.map((l) => `${l.qty_sent_site} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ')).join(', ')} on vehicle ${
         challan.vehicle_number
-      }, issued by the ${challan.issued_by_department ?? 'Transport Department'}. ${
-        challan.charge_to_site ? `Charged to the site from stock: ${rupees(value)}` : 'Not charged to the site'
-      }; nothing to pay`,
+      }, issued by the ${challan.issued_by_department ?? 'Transport Department'}. Quantity only; nothing to pay`,
       ref: challan.challan_number,
     });
     if (challan.status === 'Rejected' && challan.rejected_at) {

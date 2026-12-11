@@ -220,7 +220,7 @@ describe('both ways on one requirement (case 3)', () => {
     ]);
     // From stock first: the 3 in hand
     const first = dbStore.issueFromStock(
-      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 3 }], chargeToSite: false, vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) },
+      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 3 }], vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) },
       sandeep
     );
     expect(dbStore.awaitsOrder(dbStore.getRequirementById(req.id)!)).toBe(true);
@@ -288,7 +288,7 @@ describe('the Director merges stock items the names cannot tell are one (T.D not
     // A challan can now send all 8 under either name
     const req = raise([{ name: 'Tyre 10.00x20', qty: 8 }]);
     dbStore.issueFromStock(
-      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00x20', unit: 'Nos', qty: 8 }], chargeToSite: false, vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) },
+      { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00x20', unit: 'Nos', qty: 8 }], vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0) },
       sandeep
     );
     expect(inHand('Tyre 10.00-20')).toBe(0);
@@ -302,12 +302,11 @@ describe('the Director merges stock items the names cannot tell are one (T.D not
 });
 
 describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17)', () => {
-  const sendFromStock = (req: SiteRequirement, item: string, qty: number, rate?: number) =>
+  const sendFromStock = (req: SiteRequirement, item: string, qty: number) =>
     dbStore.issueFromStock(
       {
         requirementId: req.id,
-        lines: [{ itemName: item, unit: 'Nos', qty, ...(rate !== undefined ? { rate } : {}) }],
-        chargeToSite: rate !== undefined,
+        lines: [{ itemName: item, unit: 'Nos', qty }],
         vehicleNumber: 'CG-04-JB-8821',
         date: dateKeyDaysFromToday(0),
       },
@@ -354,12 +353,12 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
     expect(inHand('Battery 12V')).toBe(0);
   });
 
-  it('lets the stock challan itself be deleted, saying it came from stock and what it charged', () => {
+  it('lets the stock challan itself be deleted, saying it came from stock, with no amount', () => {
     dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
-    const challan = sendFromStock(raise([{ name: 'Tyre 10.00-20', qty: 6 }]), 'Tyre 10.00-20', 6, 120.5);
+    const challan = sendFromStock(raise([{ name: 'Tyre 10.00-20', qty: 6 }]), 'Tyre 10.00-20', 6);
     dbStore.setAllowDeletingEntries(true, karan);
     const plan = dbStore.planDeletion('challan', challan.id);
-    expect(plan.root).toMatchObject({ detail: 'From Head Office stock, to OD-01 Narbhangpur Odisha, charged to the site', amount: 723 });
+    expect(plan.root).toEqual({ kind: 'challan', id: challan.id, label: `Challan ${challan.challan_number}`, detail: 'From Head Office stock, to OD-01 Narbhangpur Odisha' });
     expect(plan.stockChanges).toEqual([{ item: 'Tyre 10.00-20', unit: 'Nos', before: 4, after: 10 }]);
     // Whoever issued it may delete it too
     expect(dbStore.deleteRefusal(plan, sandeep)).toBeNull();
@@ -368,25 +367,25 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
   it("takes a requirement's stock challans with it, and their receipts at site", () => {
     dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
     const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
-    const challan = sendFromStock(req, 'Tyre 10.00-20', 4, 120.5);
+    const challan = sendFromStock(req, 'Tyre 10.00-20', 4);
     dbStore.receiveChallan(challan.id, {
       lines: challan.lines.map((l) => ({ line_id: l.id, qty_received: 4 })),
       attachments: PHOTOS,
       receivedById: 'user-engineer',
       receivedByName: 'Ramesh Mohanty',
     });
-    expect(dbStore.getChargedFromStock().get('site-odi')).toBe(482);
     dbStore.setAllowDeletingEntries(true, karan);
 
     const plan = dbStore.planDeletion('requirement', req.id);
     expect(plan.ids.challans.has(challan.id)).toBe(true);
     expect(plan.ids.grns.size).toBe(1);
-    expect(plan.entries.find((e) => e.kind === 'challan')).toMatchObject({ amount: 482, detail: expect.stringContaining('from Head Office stock, charged to OD-01') });
+    const entry = plan.entries.find((e) => e.kind === 'challan');
+    expect(entry?.detail).toBe('Tyre 10.00-20 4, from Head Office stock');
+    expect(entry?.amount).toBeUndefined();
     expect(plan.stockChanges).toEqual([{ item: 'Tyre 10.00-20', unit: 'Nos', before: 6, after: 10 }]);
 
     dbStore.deleteEntry('requirement', req.id, 'Raised twice', karan);
     expect(dbStore.getChallans().some((c) => c.id === challan.id)).toBe(false);
     expect(inHand('Tyre 10.00-20')).toBe(10);
-    expect(dbStore.getChargedFromStock().get('site-odi')).toBeUndefined();
   });
 });

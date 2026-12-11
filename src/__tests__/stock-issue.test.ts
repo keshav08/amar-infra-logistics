@@ -22,12 +22,11 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import { stockItemKey } from '@/lib/head-office-stock';
-import { suggestedRate } from '@/lib/stock-issue';
 import { authorizeWrite, filterForRead } from '@/lib/server/access-policy';
 import { stockRefusals } from '@/lib/server/stock-check';
 import type { PublicUser } from '@/lib/server/login';
 import { TD_PERSON_ID, TD_PERSON_NAME } from '@/lib/transport-dept';
-import type { Challan, PurchaseOrder, SiteRequirement, UserProfile } from '@/types';
+import type { Challan, SiteRequirement, UserProfile } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
 /**
@@ -62,9 +61,9 @@ function raise(items: { name: string; qty: number; unit?: string }[] = [{ name: 
   return dbStore.getRequirementById(req.id)!;
 }
 
-const issue = (req: SiteRequirement, lines: { itemName: string; unit?: string; qty: number; rate?: number }[], over: Partial<Parameters<typeof dbStore.issueFromStock>[0]> = {}, by: Pick<UserProfile, 'id' | 'name' | 'role'> = sandeep) =>
+const issue = (req: SiteRequirement, lines: { itemName: string; unit?: string; qty: number }[], over: Partial<Parameters<typeof dbStore.issueFromStock>[0]> = {}, by: Pick<UserProfile, 'id' | 'name' | 'role'> = sandeep) =>
   dbStore.issueFromStock(
-    { requirementId: req.id, lines: lines.map((l) => ({ unit: 'Nos', ...l })), chargeToSite: false, vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0), ...over },
+    { requirementId: req.id, lines: lines.map((l) => ({ unit: 'Nos', ...l })), vehicleNumber: 'CG-04-JB-8821', date: dateKeyDaysFromToday(0), ...over },
     by
   );
 
@@ -99,10 +98,11 @@ describe('issuing from Head Office stock', () => {
     expect(issue(req, [{ itemName: 'Tyre 10.00-20', qty: 1 }], {}, karan).challan_number).toMatch(/^CHAL\/HO\//);
   });
 
-  it('asks Charge to site every time, and a rate on each line when Yes', () => {
-    const req = raise();
-    expect(() => issue(req, [{ itemName: 'Tyre 10.00-20', qty: 1 }], { chargeToSite: undefined })).toThrow(/charged to the site: Yes or No/);
-    expect(() => issue(req, [{ itemName: 'Tyre 10.00-20', qty: 1 }], { chargeToSite: true })).toThrow(/enter the rate/);
+  it('moves quantities only: no charge question, no rate on a line (client 11 Dec, item 2.1)', () => {
+    const challan = issue(raise(), [{ itemName: 'Tyre 10.00-20', qty: 1 }]);
+    expect(challan.charge_to_site).toBeUndefined();
+    expect(challan.lines[0].rate).toBeUndefined();
+    expect(dbStore.getAuditLogs().find((a) => a.action === 'ISSUED_FROM_STOCK')?.comment).toMatch(/Quantity only\.$/);
   });
 
   it('never sends more than is in hand, saying how much is', () => {
@@ -122,7 +122,6 @@ describe('issuing from Head Office stock', () => {
       site_to_id: 'site-odi',
       requirement_id: req.id,
       stock_issue: true,
-      charge_to_site: false,
       issued_by_department: 'Transport Department',
       created_by_name: 'Sandeep',
     });
@@ -164,16 +163,12 @@ describe('issuing from Head Office stock', () => {
     expect(dbStore.getServing(dbStore.getRequirementById(req.id)!).lines[0]).toMatchObject({ fromStock: 3, left: 5 });
   });
 
-  it("charges the site at each line's rate for what it accepted, shown apart as from stock, and a delete takes it off", () => {
+  it('a delete puts the stock back and reopens the requirement', () => {
     const req = raise();
-    const challan = issue(req, [{ itemName: 'Tyre 10.00-20', qty: 4, rate: 18000 }], { chargeToSite: true });
-    expect(challan.lines[0]).toMatchObject({ rate: 18000, rate_source: 'typed' });
-    expect(dbStore.getChargedFromStock().get('site-odi')).toBe(72000);
+    const challan = issue(req, [{ itemName: 'Tyre 10.00-20', qty: 4 }]);
     receive(challan, [3]);
-    expect(dbStore.getChargedFromStock().get('site-odi')).toBe(54000);
     dbStore.setAllowDeletingEntries(true, karan);
     dbStore.deleteEntry('challan', challan.id, 'Entered twice', karan);
-    expect(dbStore.getChargedFromStock().get('site-odi')).toBeUndefined();
     expect(inHand('Tyre 10.00-20')).toBe(10);
     expect(dbStore.awaitsOrder(dbStore.getRequirementById(req.id)!)).toBe(true);
   });
@@ -187,18 +182,6 @@ describe('issuing from Head Office stock', () => {
   });
 });
 
-describe('the rate a charged line starts from', () => {
-  it('is the last purchase rate with its PO and date, else the opening rate, else none', () => {
-    const pos = [
-      { po_number: 'PO-1', status: 'Received', created_at: '2026-11-01T00:00:00Z', items: [{ item_name: 'Tyre 10.00-20', rate: 17000 }] },
-      { po_number: 'PO-2', status: 'Issued', created_at: '2026-12-08T00:00:00Z', items: [{ item_name: 'tyre 10.00 - 20', rate: 18500 }] },
-      { po_number: 'PO-3', status: 'Cancelled', created_at: '2026-12-09T00:00:00Z', items: [{ item_name: 'Tyre 10.00-20', rate: 1 }] },
-    ] as unknown as PurchaseOrder[];
-    expect(suggestedRate('Tyre 10.00-20', pos)).toEqual({ rate: 18500, source: 'last bought on PO-2, 8 Dec 2026' });
-    expect(suggestedRate('Grease', pos, { openingRate: 450 })).toEqual({ rate: 450, source: 'rate entered with the opening stock' });
-    expect(suggestedRate('Grease', pos)).toBeUndefined();
-  });
-});
 
 describe('the server', () => {
   const challanFromHO = { id: 'CHAL-1', site_from_id: 'site-head-office', site_from_name: 'Head Office (H.O.)', vendor_id: 'head-office-stock', site_to_id: 'site-odi', lines: [] };
