@@ -28,7 +28,8 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import { creditorsForOwner } from '@/lib/creditors-view';
-import { outstandingAmountOf, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { outstandingAmountOf, paymentAgeDays, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { pendingWork, waitBucket } from '@/lib/pending-work';
 import { posAwaitingInvoice } from '@/lib/invoice-queue';
 import { deliveryValueOf, splitForPartBill } from '@/lib/invoice-billing';
 import { paymentsLedgerRows } from '@/lib/payment-ledger';
@@ -330,5 +331,30 @@ describe("the Director's approval says how the invoice compares with the PO (QA 
     expect(paymentAgainstPO({ bill_po_amount: 10000, bill_difference: 150, bill_difference_reason: 'rate_difference' })?.overTolerance).toBe(false);
     expect(paymentAgainstPO({ bill_po_amount: 10000, bill_difference: 0.4 })).toEqual({ text: 'Same as the PO amount (₹10,000)', differs: false, overTolerance: false });
     expect(paymentAgainstPO({})).toBeNull();
+  });
+});
+
+describe("an invoice's date is the date its payment ages from (QA 1112, K2)", () => {
+  // 11 Dec, midday in India: an invoice dated 30 Nov has waited 11 days
+  const ON_11_DEC = new Date('2026-12-11T12:00:00+05:30');
+
+  it('puts the invoice date on the payment row, so a 30 Nov bill waits 8-15 days, not "today"', () => {
+    const po = steelReceived();
+    logInvoice(po, 'K2/1', 10 * STEEL_MT, { date: '2026-11-30' });
+    const row = tasksOf(po).find((p) => p.bill_number === 'K2/1')!;
+    expect(row.bill_date).toBe('2026-11-30');
+    expect(paymentAgeDays(row, ON_11_DEC)).toBe(11);
+    expect(waitBucket(paymentAgeDays(row, ON_11_DEC))).toBe('8-15');
+
+    const home = pendingWork({ pos: dbStore.getPOs(), grns: dbStore.getGRNs(), invoices: dbStore.getInvoices(), returns: dbStore.getPurchaseReturns(), payments: dbStore.getPayments() }, 'all', ON_11_DEC);
+    expect(home.payments.rows.find((r) => r.paymentId === row.id)?.days).toBe(11);
+  });
+
+  it('leaves the rest of a part bill undated: it waits for its own invoice', () => {
+    const po = steelReceived();
+    logInvoice(po, 'K2/P1', 200000, { date: '2026-11-30', difference_reason: 'part_bill' });
+    const rest = tasksOf(po).find((p) => p.rest_of_bill === 'K2/P1')!;
+    expect(tasksOf(po).find((p) => p.bill_number === 'K2/P1')?.bill_date).toBe('2026-11-30');
+    expect(rest.bill_date).toBeUndefined();
   });
 });

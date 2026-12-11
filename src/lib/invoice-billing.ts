@@ -73,7 +73,7 @@ export function foldDeliveries(tasks: PaymentRecord[], now: string): PaymentReco
 }
 
 type BillingInvoice = Pick<Invoice, 'invoice_number' | 'amount'> &
-  Partial<Pick<Invoice, 'po_amount' | 'returned_in_invoice' | 'difference' | 'difference_reason' | 'difference_note'>>;
+  Partial<Pick<Invoice, 'date' | 'po_amount' | 'returned_in_invoice' | 'difference' | 'difference_reason' | 'difference_note'>>;
 
 /**
  * A delivery's payment row billed with the vendor's invoice: it owes what the invoice says (less the advance and the
@@ -90,6 +90,8 @@ export function billPayment(payment: PaymentRecord, invoice: BillingInvoice, now
     bill_number: invoice.invoice_number,
     invoice_number: invoice.invoice_number,
     bill_amount: invoice.amount,
+    // The row ages from the invoice's date, as typed, not from when it was logged (QA 1112, K2)
+    ...(invoice.date ? { bill_date: invoice.date } : {}),
     ...(invoice.po_amount !== undefined
       ? {
           bill_po_amount: invoice.po_amount,
@@ -156,6 +158,7 @@ export function splitForPartBill(
     approved_by,
     approved_at,
     invoice_number,
+    bill_date,
     bill_po_amount,
     bill_difference,
     bill_difference_reason,
