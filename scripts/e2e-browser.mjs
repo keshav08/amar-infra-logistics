@@ -546,6 +546,12 @@ try {
   check('the GRN tab lists the PO under "POs to receive at site"', listed);
   await site.click('Receive material');
   await sleep(1000);
+  // Client 11 Dec, item 5: the quantity and vehicle boxes start empty, and the engineer types them
+  const directStart = await site.ev(`[...document.querySelectorAll('input[id^="direct-received-"], input[id^="direct-vehicle-"]')].filter((e) => e.offsetParent).map((e) => e.value)`);
+  for (const it of fake.db.payload('siteprocure_pos', poId)?.items ?? []) {
+    await site.type(`input[aria-label=${JSON.stringify('Received quantity for ' + it.item_name)}]`, String(it.quantity));
+  }
+  await site.type('input[id^="direct-vehicle-"]', 'CG07LY4441');
   const photo = path.join(OUT, 'site-photo.png');
   fs.writeFileSync(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAQklEQVR42u3PMQ0AAAgDoPWPpB0ZQ3wIFBLqOgqICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAh8XwUrAAEEFTZ+AAAAAElFTkSuQmCC', 'base64'));
   await site.s('DOM.enable');
@@ -566,6 +572,9 @@ try {
   check('the receipt reaches the database: GRN without a challan, PO Received, payment task raised',
     grns.length === 1 && !grns[0].payload.challan_id && poAfter?.status === 'Received' && pay?.payload.status === 'Pending',
     `${grns.map((g) => g.payload.id)} | PO ${poAfter?.status} | ${pay?.payload.id} ${pay?.payload.status} | ${await site.alert()}`);
+  check('item 5: the receipt\'s quantity and vehicle start empty, and the vehicle typed CG07LY4441 is kept as CG-07-LY-4441',
+    directStart.length >= 2 && directStart.every((v) => v === '') && grns[0]?.payload.vehicle_number === 'CG-07-LY-4441',
+    JSON.stringify({ directStart, vehicle: grns[0]?.payload.vehicle_number }));
   // The three photos go up as one PDF of three pages (kept inline when the test has no storage bucket)
   const docFile = grns[0]?.payload.documents_file ?? '';
   const pdfText = docFile.startsWith('data:application/pdf;base64,') ? Buffer.from(docFile.split(',')[1], 'base64').toString('latin1') : '';
@@ -651,10 +660,11 @@ try {
   check('the receipt asks nobody to approve or pay yet; the owner dashboard shows it as received, awaiting invoice',
     dueAtReceipt.length === 0 && awaitingAfterGrn > 0, JSON.stringify({ notices: dueAtReceipt.map((r) => r.payload.type), awaitingAfterGrn }));
 
-  const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[data-number-field]')?.value)`);
+  // Item 5: the invoice amount starts empty; the vendor's figure is typed
+  const amountField = await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-amount"]')?.value ?? null`);
   // Changes.pdf 5.2: PO amount | Invoice amount | Difference. A lower amount asks for the reason; back to the PO
   // amount, it is not asked
-  const diffBox = () => head.ev(`({ po: Number(document.querySelector('#invoice-form [data-testid="invoice-po-amount"]')?.dataset.value), diff: Number(document.querySelector('#invoice-form [data-testid="invoice-difference-value"]')?.dataset.value), reason: Boolean(document.querySelector('#invoice-form [data-testid="invoice-difference-reason"]')) })`);
+  const diffBox = () => head.ev(`({ po: Number(document.querySelector('#invoice-form [data-testid="invoice-po-amount"]')?.dataset.value), diff: Number(document.querySelector('#invoice-form [data-testid="invoice-difference-value"]')?.dataset.value), text: document.querySelector('#invoice-form [data-testid="invoice-difference-value"]')?.textContent.trim(), reason: Boolean(document.querySelector('#invoice-form [data-testid="invoice-difference-reason"]')) })`);
   const atPOAmount = await diffBox();
   await head.type('#invoice-form [data-testid="invoice-amount"]', String(paise(lotBilled - 3000)));
   await sleep(300);
@@ -664,8 +674,8 @@ try {
   await head.type('#invoice-form [data-testid="invoice-amount"]', String(lotBilled));
   await sleep(300);
   const back = await diffBox();
-  check('5.2: the invoice form shows the PO amount and the difference, and asks the reason only when they differ',
-    atPOAmount.po === lotBilled && atPOAmount.diff === 0 && !atPOAmount.reason && lower.diff === -3000 && lower.reason && back.diff === 0 && !back.reason,
+  check('5.2 and item 5: the invoice form shows the PO amount, no difference until an amount is typed, and asks the reason only when they differ',
+    atPOAmount.po === lotBilled && atPOAmount.text === '—' && !atPOAmount.reason && lower.diff === -3000 && lower.reason && back.diff === 0 && !back.reason,
     JSON.stringify({ atPOAmount, lower, back, lotBilled }));
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
   // The deliveries waiting for an invoice are listed, ticked: the invoice covers them as one payment
@@ -687,8 +697,8 @@ try {
   const billed = fake.db.payload('siteprocure_payments', payId);
   check('the invoice form lists the delivery waiting for it, ticked, and the invoice records it',
     JSON.stringify(deliveries) === '[true]' && JSON.stringify(inv?.payload.grn_ids ?? []) === JSON.stringify(billed?.grn_ids ?? ['?']), JSON.stringify({ deliveries, invoiceGrns: inv?.payload.grn_ids, taskGrns: billed?.grn_ids }));
-  check('the invoice is filled in with what is left to invoice, and bills the payment task',
-    Boolean(inv) && amountField === lotBilled && billed?.bill_amount === lotBilled, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotBilled} | bill ${billed?.bill_amount} | ${await head.alert()}`);
+  check('the invoice amount starts empty, and the amount typed is recorded and bills the payment task',
+    Boolean(inv) && amountField === '' && inv?.payload.amount === lotBilled && billed?.bill_amount === lotBilled, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotBilled} | bill ${billed?.bill_amount} | ${await head.alert()}`);
   const notesFor = (type) => [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === type && r.payload.entity_id === payId).map((r) => r.payload);
   const ready = notesFor('PAYMENT_READY');
   const approve = notesFor('INVOICE_LOGGED');
@@ -939,7 +949,11 @@ try {
   check('4.1: "Head Office (H.O.)" is first in the Director\'s challan From, with the PO\'s party picked',
     ownerFrom?.first === 'Head Office (H.O.)' && ownerFrom?.picked === chPO?.vendor_name, JSON.stringify({ ownerNew, ownerFrom }));
   await owner.go('/'); await sleep(1500);
-  await pur.type('input[placeholder="CG-04-JB-8821"]', 'CG-04-AB-1234');
+  // Item 5: no vehicle and no quantity is filled in for the person; "Fill Remaining Qty" puts in what is left
+  const challanStart = await pur.ev(`({ vehicle: document.querySelector('input[placeholder="e.g. CG07LY4441"]')?.value ?? null, qty: [...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => e.value) })`);
+  check('item 5: a new challan starts with the vehicle and the quantities empty',
+    challanStart.vehicle === '' && challanStart.qty.length === 2 && challanStart.qty.every((v) => v === ''), JSON.stringify(challanStart));
+  await pur.type('input[placeholder="e.g. CG07LY4441"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
   const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
   await pur.shot('20-associate-challan-111.72');
@@ -964,6 +978,9 @@ try {
   await site.tab('GRN'); await sleep(1000);
   const verifyOpened = await site.ev(`(() => { const sec = document.querySelector('section[aria-label="Challans awaiting receipt"]'); const b = [...(sec?.querySelectorAll('button') ?? [])].find((e) => e.offsetParent && e.textContent.includes('Verify')); b?.click(); return !!b; })()`);
   await sleep(1200);
+  // Item 5: the box starts empty; the engineer types what arrived
+  const receivedStart = await site.ev(`document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]')?.value ?? null`);
+  await site.type('input[aria-label="Received quantity for TMT Steel 12mm"]', '111.72');
   const receivedBox = await site.ev(`(() => { const el = document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]'); return el && { value: el.value, valid: el.validity.valid }; })()`);
   for (let i = 0; i < 3; i++) {
     await site.upload('input[type=file][accept="image/*"]', photo);
@@ -975,9 +992,9 @@ try {
   const chPOAfter = fake.db.payload('siteprocure_pos', chPO?.id);
   const chPay = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_payments' && r.payload.po_id === chPO?.id)?.payload;
   check('the site receives the challan\'s 111.72: GRN against the challan, PO Received, nothing outstanding, payment task raised',
-    verifyOpened && receivedBox?.value === '111.72' && receivedBox?.valid && chGrn?.challan_id === challan?.id && chGrn?.qty_received === 111.72 &&
+    verifyOpened && receivedStart === '' && receivedBox?.value === '111.72' && receivedBox?.valid && chGrn?.challan_id === challan?.id && chGrn?.qty_received === 111.72 &&
       chPOAfter?.status === 'Received' && chPay?.status === 'Pending' && chPay?.three_way_match?.grn_calculated_value === chPO?.grand_total,
-    JSON.stringify({ verifyOpened, receivedBox, grn: chGrn && { challan: chGrn.challan_id, qty: chGrn.qty_received }, po: chPOAfter?.status, pay: chPay && { status: chPay.status, value: chPay.three_way_match?.grn_calculated_value, total: chPO?.grand_total }, alert: await site.alert() }));
+    JSON.stringify({ verifyOpened, receivedStart, receivedBox, grn: chGrn && { challan: chGrn.challan_id, qty: chGrn.qty_received }, po: chPOAfter?.status, pay: chPay && { status: chPay.status, value: chPay.three_way_match?.grn_calculated_value, total: chPO?.grand_total }, alert: await site.alert() }));
 
   // ---- 9. Approve asks which Director approved, from the Director's own login too, himself picked first (Changes.pdf 2.0) ----
   const reqAt = new Date().toISOString();

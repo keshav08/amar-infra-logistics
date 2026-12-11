@@ -262,7 +262,7 @@ export function StockIssueDialog({ req, onClose }: { req: SiteRequirement; onClo
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="font-bold">
                 Vehicle number *
-                <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="CG-04-JB-8821" className={`mt-1 ${INPUT} uppercase`} />
+                <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441" className={`mt-1 ${INPUT} uppercase`} />
               </label>
               <label className="font-bold">
                 Challan date

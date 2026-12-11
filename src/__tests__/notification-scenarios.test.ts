@@ -450,6 +450,7 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
 /** Receives material for a PO that has no challan, as the Site Engineer of its site. */
 const receiveDirect = (po: PurchaseOrder, qty: number, by: UserProfile = cast.engA) =>
   dbStore.receivePODirect(po.id, {
+    vehicleNumber: 'CG07LY4441',
     lines: [{ line_id: 'steel', qty_received: qty }],
     attachments: REQUIRED_PHOTOS,
     receivedById: by.id,
@@ -626,7 +627,7 @@ describe('receiving a PO that has no challan', () => {
     expect(() => receiveDirect(po, 10, cast.engB)).toThrow(/not assigned to this site/);
     expect(() => receiveDirect(po, 0)).toThrow(/quantity that arrived/);
     expect(() =>
-      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'steel', qty_received: 10 }], attachments: {}, receivedById: cast.engA.id, receivedByName: cast.engA.name })
+      dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'steel', qty_received: 10 }], attachments: {}, receivedById: cast.engA.id, receivedByName: cast.engA.name })
     ).toThrow(/required photos/);
     expect(() => receiveDirect(po, 10, cast.assocYogesh)).toThrow(/Only the Site Engineer/);
   });
@@ -989,6 +990,7 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     const direct = raisePO('Issued', false);
     expect(() =>
       dbStore.receivePODirect(direct.id, {
+        vehicleNumber: 'CG07LY4441',
         lines: [{ line_id: 'steel', qty_received: 10 }],
         attachments: {},
         proof: 'none',
@@ -1028,6 +1030,7 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     dbStore.setGrnPhotosRequired(false, cast.director);
     const po = raisePO('Issued', false);
     const grns = dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'steel', qty_received: 10 }],
       attachments: {},
       proof: 'none',
@@ -1052,6 +1055,7 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(grns[0].documents_file).toBeUndefined();
     expect(dbStore.getPayments().find((p) => p.po_id === po.id)!.receipt_without_photo).toBeUndefined();
     const direct = dbStore.receivePODirect(raisePO('Issued', false).id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'steel', qty_received: 10 }],
       attachments: {},
       proof: 'one_file',

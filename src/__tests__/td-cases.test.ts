@@ -200,7 +200,7 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
   it('lets T.D receive into stock what came to Head Office on a PO delivered to the site', () => {
     const req = raise([{ name: 'Battery 12V', qty: 2 }]);
     const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
-    dbStore.receivePODirect(po.id, { lines: [{ line_id: 'bat', qty_received: 2 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
+    dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'bat', qty_received: 2 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
     expect(() => dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, yogesh)).toThrow(/Transport Department/);
     expect(() => dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 4 }] }, sandeep)).toThrow('Battery 12V: only 3 Nos is still to arrive');
     const [grn] = dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, sandeep);
@@ -317,7 +317,7 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
   it('refuses, for the Director too, to delete a receipt into stock whose goods were sent out since', () => {
     const req = raise([{ name: 'Battery 12V', qty: 2 }]);
     const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
-    dbStore.receivePODirect(po.id, { lines: [{ line_id: 'bat', qty_received: 2 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
+    dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'bat', qty_received: 2 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
     const [intoStock] = dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, sandeep);
     const sent = sendFromStock(raise([{ name: 'Battery 12V', qty: 2 }]), 'Battery 12V', 2);
     expect(inHand('Battery 12V')).toBe(1);

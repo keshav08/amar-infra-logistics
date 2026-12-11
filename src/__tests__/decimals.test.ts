@@ -96,6 +96,7 @@ describe('a challan of 111.72 against 111.72 ordered', () => {
   it('without a challan, the same 111.72 closes the PO', () => {
     const po = raisePO([line('cum', 'Crushed Aggregate 20mm', 'CUM', 111.72, 1250)], false);
     dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'cum', qty_received: 111.72 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: ENGINEER.id,

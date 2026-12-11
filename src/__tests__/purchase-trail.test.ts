@@ -109,6 +109,7 @@ describe('the trail of one purchase', () => {
     // A second PO for the same requirement, delivered straight to site without a challan
     const second = dbStore.createPO({ ...po, po_number: undefined as never, items: [po.items[1]], grand_total: 472000, challan_required: false, created_by_name: 'Alok' } as never);
     dbStore.receivePODirect(second.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'cement', qty_received: 1000 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: 'user-se-1',

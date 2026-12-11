@@ -156,6 +156,7 @@ describe("the client's LDO purchase (7 Dec): 1,000 litres for ₹86,700, no chal
     });
 
     dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'ldo', qty_received: 1000 }],
       attachments: { site_slip: 'x', bill: 'x', vehicle_photo_front: 'x' },
       receivedById: 'user-karan',

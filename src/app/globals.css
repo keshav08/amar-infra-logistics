@@ -392,6 +392,20 @@ html:not(.dark) textarea::placeholder {
   color: #94a3b8 !important;
 }
 
+/* A hint in an empty box must not read as a value someone typed (client 11 Dec, item 5): lighter, upright text is
+   only ever a value; a hint is italic and normal weight, in light and dark mode. */
+input::placeholder,
+textarea::placeholder {
+  font-style: italic;
+  font-weight: 400;
+  opacity: 1;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #64748b;
+}
+
 html:not(.dark) input:disabled {
   background-color: #e2e8f0 !important;
   color: #64748b !important;

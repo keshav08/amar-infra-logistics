@@ -108,11 +108,8 @@ export function InvoiceUploadPanel({
   const [untickedDeliveries, setUntickedDeliveries] = useState<ReadonlySet<string>>(new Set());
   const tickedValue = (unticked: ReadonlySet<string>) =>
     sumMoney(waitingDeliveries.filter((d) => !unticked.has(d.id)).map(deliveryValue));
-  const setUnticked = (unticked: ReadonlySet<string>) => {
-    setUntickedDeliveries(unticked);
-    // The amount follows the deliveries ticked; the person corrects it to the vendor's figure
-    if (waitingDeliveries.length > 0) setInvoiceAmount(tickedValue(unticked));
-  };
+  // The PO amount follows the deliveries ticked; the invoice amount is the vendor's figure, typed in
+  const setUnticked = (unticked: ReadonlySet<string>) => setUntickedDeliveries(unticked);
   const settlementSummary = activePO ? poSettlementSummary(activePO, dbStore.getInvoices(), allPayments) : null;
 
   // The PO amount the invoice is checked against (Changes.pdf 5.2): what the deliveries ticked were worth as received
@@ -129,10 +126,10 @@ export function InvoiceUploadPanel({
   // Form Fields
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(() => todayDateKey());
-  // The bill normally covers what has been received and not invoiced yet
-  const [invoiceAmount, setInvoiceAmount] = useState<number>(
-    () => queue.find((r) => r.po.id === preselectedPOId)?.balanceToInvoice ?? 0
-  );
+  // The vendor's figure, typed from the bill: the box starts empty (client 11 Dec, item 5), and the PO amount beside
+  // it says what the deliveries ticked were worth
+  const [invoiceAmount, setInvoiceAmount] = useState<number | undefined>(undefined);
+  const amountEntered = invoiceAmount !== undefined && invoiceAmount > 0;
   const [uploadedFiles, setUploadedFiles] = useState<{ name: string; url: string; size: number }[]>([]);
 
   // A part-billed PO can be closed for invoicing when the vendor will not bill the rest (Changes.pdf 5.4)
@@ -156,9 +153,10 @@ export function InvoiceUploadPanel({
     }
   };
 
-  const difference = invoiceDifference({ poAmount, amount: invoiceAmount, returnedInInvoice });
-  const needsReason = Boolean(activePO) && differenceNeedsReason(difference);
-  const needsDirector = Boolean(activePO) && differenceNeedsDirector({ poAmount, difference });
+  // No difference, and no reason asked, until an amount is typed
+  const difference = amountEntered ? invoiceDifference({ poAmount, amount: invoiceAmount, returnedInInvoice }) : 0;
+  const needsReason = Boolean(activePO) && amountEntered && differenceNeedsReason(difference);
+  const needsDirector = Boolean(activePO) && amountEntered && differenceNeedsDirector({ poAmount, difference });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
@@ -237,7 +235,7 @@ export function InvoiceUploadPanel({
     setSelectedPOId(row.po.id);
     setInvoiceChallanId('');
     setUntickedDeliveries(new Set());
-    setInvoiceAmount(row.balanceToInvoice);
+    setInvoiceAmount(undefined);
     setBillsReturnedGoods(false);
     setDifferenceReason('');
     setDifferenceNote('');
@@ -264,6 +262,12 @@ export function InvoiceUploadPanel({
 
     if (!invoiceNumber.trim()) {
       setErrorMsg('Please specify the vendor invoice number.');
+      return;
+    }
+
+    if (!amountEntered) {
+      setErrorMsg("Enter the invoice amount, as on the vendor's bill.");
+      document.getElementById(`invoice-amount${isModal ? '-modal' : ''}`)?.focus();
       return;
     }
 
@@ -315,7 +319,7 @@ export function InvoiceUploadPanel({
           vendor_id: activePO.vendor_id,
           vendor_name: activePO.vendor_name,
           date: invoiceDate,
-          amount: invoiceAmount,
+          amount: invoiceAmount!,
           // Against the PO amount, with the reason for any difference (Changes.pdf 5.2)
           po_amount: poAmount,
           ...(returnedInInvoice > 0 ? { returned_in_invoice: returnedInInvoice } : {}),
@@ -342,7 +346,7 @@ export function InvoiceUploadPanel({
       setUntickedDeliveries(new Set());
       setUploadedFiles([]);
       setSelectedPOId('');
-      setInvoiceAmount(0);
+      setInvoiceAmount(undefined);
       setBillsReturnedGoods(false);
       setDifferenceReason('');
       setDifferenceNote('');
@@ -575,7 +579,8 @@ export function InvoiceUploadPanel({
                     id={`invoice-amount${isModal ? '-modal' : ''}`}
                     decimals={2}
                     value={invoiceAmount}
-                    onValueChange={(v) => setInvoiceAmount(v ?? 0)}
+                    onValueChange={(v) => setInvoiceAmount(v)}
+                    placeholder="Enter amount"
                     data-testid="invoice-amount"
                     className="w-full h-10 px-2 sm:px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
@@ -588,7 +593,7 @@ export function InvoiceUploadPanel({
                   <output
                     aria-labelledby={`invoice-difference-label${isModal ? '-modal' : ''}`}
                     data-testid="invoice-difference-value"
-                    data-value={difference}
+                    data-value={amountEntered ? difference : ''}
                     className={`w-full min-h-10 px-2 sm:px-3 py-2 rounded-xl border font-bold font-mono tabular-nums flex items-center ${
                       !needsReason
                         ? 'border-line text-slate-500 dark:text-slate-400'
@@ -597,7 +602,7 @@ export function InvoiceUploadPanel({
                           : 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300'
                     }`}
                   >
-                    {activePO ? `${difference > 0 ? '+' : difference < 0 ? '−' : ''}${formatINR(Math.abs(difference))}` : '—'}
+                    {activePO && amountEntered ? `${difference > 0 ? '+' : difference < 0 ? '−' : ''}${formatINR(Math.abs(difference))}` : '—'}
                   </output>
                 </div>
               </div>

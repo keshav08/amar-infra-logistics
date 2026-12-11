@@ -165,9 +165,9 @@ describe('the new sites that are not road projects', () => {
     // Received by the engineer assigned to that site (Ramesh, at OD-01, may not)
     const homeEngineer = addApprovedUser({ name: 'Rasoi Store', phone: '9100000010', role: 'site_engineer', pin: '1111', assigned_site_ids: ['site-shree-ram-rasoi'] });
     expect(() =>
-      dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
+      dbStore.receivePODirect(home.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
     ).toThrow(/not assigned to this site/);
-    dbStore.receivePODirect(home.id, { lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: homeEngineer.id, receivedByName: homeEngineer.name });
+    dbStore.receivePODirect(home.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'l1', qty_received: 1 }], attachments: REQUIRED_PHOTOS, receivedById: homeEngineer.id, receivedByName: homeEngineer.name });
     // Before the vendor's invoice the task carries no invoice number, not a made-up one
     const unbilled = dbStore.getPayments('all').find((p) => p.po_id === home.id)!;
     expect(unbilled.bill_number).toBe('');

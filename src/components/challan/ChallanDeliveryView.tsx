@@ -49,6 +49,10 @@ interface ChallanDeliveryViewProps {
   onCancel?: () => void;
 }
 
+/** A challan's lines with nothing typed yet: the boxes start empty and the person enters what goes on the vehicle. */
+const emptyQuantities = <T extends { qty_received_shop: number; qty_sent_site: number }>(lines: T[]): T[] =>
+  lines.map((l) => ({ ...l, qty_received_shop: 0, qty_sent_site: 0 }));
+
 export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: ChallanDeliveryViewProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
@@ -162,7 +166,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const [particular, setParticular] = useState<string>(
     activePO?.items?.map((it) => it.item_name).join(', ') || ''
   );
-  const [vehicleNumber, setVehicleNumber] = useState<string>('CG-04-JB-8821');
+  const [vehicleNumber, setVehicleNumber] = useState<string>('');
   const [vehicleError, setVehicleError] = useState<string>('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -205,8 +209,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     };
   };
 
-  // Editable Lot Inputs for this current Challan
-  const initialLineState = activePO ? defaultChallanLines(activePO, deliveryMatrix) : [];
+  // Editable Lot Inputs for this current Challan. They start empty (client 11 Dec, item 5): a pre-filled figure was
+  // saved unread. "Fill Remaining Qty" still puts in what is left to send.
+  const initialLineState = activePO ? emptyQuantities(defaultChallanLines(activePO, deliveryMatrix)) : [];
 
   const [currentLines, setCurrentLines] = useState(initialLineState);
 
@@ -224,8 +229,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             po_line_id: `req-${activeInHouseReq.id}`,
             item_name: itemLabel,
             qty_required_po: qty,
-            qty_received_shop: qty,
-            qty_sent_site: qty,
+            qty_received_shop: 0,
+            qty_sent_site: 0,
           },
         ]);
       }, 0);
@@ -236,8 +241,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       setSiteToId(activePO.site_id);
       setSiteFrom(activePO.vendor_name || '');
       setParticular(activePO.items?.map((it) => it.item_name).join(', ') || '');
-      const lines = defaultChallanLines(activePO, dbStore.getPODeliveryMatrix(activePO.id));
-      setCurrentLines(lines);
+      setCurrentLines(emptyQuantities(defaultChallanLines(activePO, dbStore.getPODeliveryMatrix(activePO.id))));
     }, 0);
     return () => clearTimeout(t);
   // sentKey changes only when quantities already sent change, so typed quantities are not reset on re-render
@@ -256,7 +260,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     if (val.trim().length > 4) {
       const isValid = validateIndianVehicleNumber(val);
       if (!isValid) {
-        setVehicleError('Invalid Indian registration format (e.g. CG-04-JB-8821)');
+        setVehicleError('Invalid Indian registration format (e.g. CG07LY4441)');
       } else {
         setVehicleError('');
       }
@@ -285,6 +289,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
     if (!particular.trim()) {
       setErrorMsg('Please enter Particular (material / item description).');
+      return;
+    }
+    // The boxes start empty: a challan with nothing typed is refused, naming what to fill (client 11 Dec, item 5)
+    if (currentLines.length > 0 && currentLines.every((l) => !(l.qty_sent_site > 0) && !(l.qty_received_shop > 0))) {
+      setErrorMsg('Enter the quantity sent to site on at least one line, or tap "Fill Remaining Qty".');
       return;
     }
     // From Head Office: never more than is in hand (T.D note), checked here before the store and the server
@@ -606,7 +615,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 type="text"
                 value={vehicleNumber}
                 onChange={(e) => handleVehicleChange(e.target.value)}
-                placeholder="CG-04-JB-8821"
+                placeholder="e.g. CG07LY4441"
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
                 required
               />
@@ -696,6 +705,10 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               <button
                 type="button"
                 onClick={() => {
+                  if (activeInHouseReq) {
+                    setCurrentLines((prev) => prev.map((l) => ({ ...l, qty_received_shop: l.qty_required_po, qty_sent_site: l.qty_required_po })));
+                    return;
+                  }
                   if (!activePO) return;
                   setCurrentLines(defaultChallanLines(activePO, deliveryMatrix));
                 }}
@@ -732,6 +745,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                         decimals={3}
                         value={line.qty_received_shop}
                         onValueChange={(v) => handleLineChange(idx, 'qty_received_shop', v ?? 0)}
+                        placeholder="Enter qty"
                         aria-label={`${line.item_name} received from shop`}
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                       />
@@ -742,6 +756,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                         decimals={3}
                         value={line.qty_sent_site}
                         onValueChange={(v) => handleLineChange(idx, 'qty_sent_site', v ?? 0)}
+                        placeholder="Enter qty"
                         aria-label={`${line.item_name} sent to site`}
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-blue-600 dark:text-blue-400"
                       />
@@ -789,6 +804,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                           decimals={3}
                           value={line.qty_received_shop}
                           onValueChange={(v) => handleLineChange(idx, 'qty_received_shop', v ?? 0)}
+                        placeholder="Enter qty"
                           aria-label={`${line.item_name} received from shop`}
                           className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-teal-600 dark:text-teal-400"
                         />
@@ -798,6 +814,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                           decimals={3}
                           value={line.qty_sent_site}
                           onValueChange={(v) => handleLineChange(idx, 'qty_sent_site', v ?? 0)}
+                        placeholder="Enter qty"
                           aria-label={`${line.item_name} sent to site`}
                           className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-blue-600 dark:text-blue-400"
                         />

@@ -240,12 +240,13 @@ describe('T.D buys for itself (case 4)', () => {
 
     // A Site Engineer of another site cannot receive it; T.D can, at Transport Dept
     expect(() =>
-      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
+      dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' })
     ).toThrow(/not assigned/);
     expect(() =>
-      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: yogesh.id, receivedByName: yogesh.name, actorRole: 'purchase_head' })
+      dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: yogesh.id, receivedByName: yogesh.name, actorRole: 'purchase_head' })
     ).toThrow(/Only the Site Engineer/);
     const [grn] = dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'tyre', qty_received: 6 }],
       attachments: PHOTOS,
       receivedById: sandeep.id,

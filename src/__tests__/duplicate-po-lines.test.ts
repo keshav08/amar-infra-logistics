@@ -117,6 +117,7 @@ describe('a PO listing the same material on two lines', () => {
     const raised = raisePO(false);
     const before = new Set(dbStore.getNotifications().map((n) => n.id));
     const grns = dbStore.receivePODirect(raised.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [
         { line_id: 'agg-a', qty_received: 50 },
         { line_id: 'agg-b', qty_received: 50 },
@@ -142,6 +143,7 @@ describe('a PO listing the same material on two lines', () => {
   it('without a challan: receiving one line leaves only the other to come', () => {
     const raised = raisePO(false);
     dbStore.receivePODirect(raised.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [
         { line_id: 'agg-a', qty_received: 0 },
         { line_id: 'agg-b', qty_received: 50 },
@@ -157,6 +159,7 @@ describe('a PO listing the same material on two lines', () => {
     ]);
 
     dbStore.receivePODirect(raised.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'agg-a', qty_received: 50 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: ENGINEER.id,
@@ -220,6 +223,7 @@ describe('a PO listing the same material on two lines', () => {
   it('older receipts with no line recorded are still matched by name', () => {
     const raised = raisePO(false);
     const [grn] = dbStore.receivePODirect(raised.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'agg-a', qty_received: 50 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: ENGINEER.id,

@@ -174,6 +174,7 @@ describe('the Director enters an old purchase with its real dates (QA 1112, K1)'
     expect(po.po_date).toBe(daysAgo(13));
 
     const grns = dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'cement', qty_received: 10 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: KARAN.id,
@@ -270,6 +271,7 @@ describe('an old purchase waits from the dates it was entered with (QA 1112, K2)
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', KARAN.name, 'director', undefined, KARAN.id, { date: daysAgo(14) });
     const po = poFor(dbStore.getRequirementById(req.id)!, daysAgo(13));
     const [grn] = dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'cement', qty_received: 10 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: KARAN.id,

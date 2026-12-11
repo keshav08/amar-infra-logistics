@@ -10,7 +10,7 @@ import { SortMenu } from '@/components/common/SortControls';
 import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforeReceipt } from '@/lib/step-dates';
 import { offlineSyncManager } from '@/lib/offline-sync';
-import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
+import { compressAndWatermarkImage, formatDate, playChime, vehicleNumberProblem } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -313,9 +313,8 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const { showToast } = useToast();
 
   const matrix = dbStore.getPODeliveryMatrix(challan.po_id);
-  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() =>
-    Object.fromEntries(challan.lines.map((line) => [line.id, String(line.qty_sent_site)]))
-  );
+  // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived, 0 if none of a line came
+  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(challan.lines.map((line) => [line.id, ''])));
   const docs = useReceiptDocuments(challan.site_to_name);
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -328,6 +327,11 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
 
   const handleReceive = async () => {
     setErrorMsg('');
+    const untyped = challan.lines.find((line) => parseNumberInput(qtyByLine[line.id]) === undefined);
+    if (untyped) {
+      setErrorMsg(`${untyped.item_name}: enter what arrived (0 if none of it came).`);
+      return;
+    }
     const proofProblem = docs.problem();
     if (proofProblem) {
       setShowPhotoErrors(true);
@@ -407,8 +411,10 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
         {challan.lines.map((line) => {
           const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
-          const entered = (parseNumberInput(qtyByLine[line.id]) ?? 0);
-          const { short, excess } = receiptDifference(line.qty_sent_site, entered);
+          const typed = parseNumberInput(qtyByLine[line.id]);
+          const entered = typed ?? 0;
+          // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
+          const { short, excess } = typed === undefined ? { short: 0, excess: 0 } : receiptDifference(line.qty_sent_site, entered);
           const isInvalid = !Number.isFinite(entered) || entered < 0;
           return (
             <li
@@ -439,6 +445,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                     id={`received-${line.id}`}
                     decimals={3}
                     aria-label={`Received quantity for ${line.item_name}`}
+                    placeholder="Enter qty"
                     value={parseNumberInput(qtyByLine[line.id])}
                     onValueChange={(v) => setQtyByLine((prev) => ({ ...prev, [line.id]: v === undefined ? '' : String(v) }))}
                     className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
@@ -538,9 +545,8 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
   const { currentUser } = useAuth();
   const { showToast } = useToast();
   const lines = dbStore.getDirectReceiptLines(po.id).filter((line) => line.toReceive > 0);
-  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() =>
-    Object.fromEntries(lines.map((line) => [line.lineId, String(line.toReceive)]))
-  );
+  // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived; a line left empty did not come
+  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(lines.map((line) => [line.lineId, ''])));
   const [vehicle, setVehicle] = useState('');
   // The Director entering an old purchase dates the receipt (QA 1112, K1)
   const receivedDate = useStepDate();
@@ -552,8 +558,13 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
   const handleReceive = async () => {
     setErrorMsg('');
-    if (vehicle.trim() && !validateIndianVehicleNumber(vehicle)) {
-      setErrorMsg('Enter a valid vehicle number (like CG-04-JB-8821), or leave it empty.');
+    if (!lines.some((line) => (parseNumberInput(qtyByLine[line.lineId]) ?? 0) > 0)) {
+      setErrorMsg('Enter the quantity that arrived.');
+      return;
+    }
+    const vehicleProblem = vehicleNumberProblem(vehicle);
+    if (vehicleProblem) {
+      setErrorMsg(vehicleProblem);
       return;
     }
     const proofProblem = docs.problem();
@@ -570,7 +581,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
-        vehicleNumber: vehicle.trim() || undefined,
+        vehicleNumber: vehicle,
         receivedById: currentUser.id,
         receivedByName: currentUser.name,
         actorRole: currentUser.role,
@@ -614,9 +625,11 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
         {lines.map((line) => {
-          const entered = (parseNumberInput(qtyByLine[line.lineId]) ?? 0);
+          const typed = parseNumberInput(qtyByLine[line.lineId]);
+          const entered = typed ?? 0;
           const isInvalid = !Number.isFinite(entered) || entered < 0;
-          const { short, excess } = receiptDifference(line.toReceive, entered);
+          // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
+          const { short, excess } = typed === undefined ? { short: 0, excess: 0 } : receiptDifference(line.toReceive, entered);
           return (
             <li key={line.lineId} className="rounded-xl border border-line bg-slate-50/70 dark:bg-elevated/40 p-3 space-y-2.5">
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.itemName}</p>
@@ -643,6 +656,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
                     id={`direct-received-${line.lineId}`}
                     decimals={3}
                     aria-label={`Received quantity for ${line.itemName}`}
+                    placeholder="Enter qty"
                     value={parseNumberInput(qtyByLine[line.lineId])}
                     onValueChange={(v) => setQtyByLine((prev) => ({ ...prev, [line.lineId]: v === undefined ? '' : String(v) }))}
                     className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
@@ -664,14 +678,14 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
       <div>
         <label htmlFor={`direct-vehicle-${po.id}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-          Vehicle number (optional)
+          Vehicle number *
         </label>
         <input
           id={`direct-vehicle-${po.id}`}
           type="text"
           value={vehicle}
           onChange={(e) => setVehicle(e.target.value.toUpperCase())}
-          placeholder="CG-04-JB-8821"
+          placeholder="e.g. CG07LY4441"
           className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
         />
       </div>

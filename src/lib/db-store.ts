@@ -2792,6 +2792,13 @@ class DatabaseStore {
   ): Challan {
     this.init();
 
+    // A challan carries something (client 11 Dec, item 5): its boxes start empty, so one saved with nothing typed is
+    // refused instead of recorded as an empty delivery. Received with nothing sent stays allowed: on a T.D PO that
+    // balance goes into Head Office stock.
+    if (entry.lines.length > 0 && entry.lines.every((l) => !(l.qty_sent_site > 0) && !(l.qty_received_shop > 0))) {
+      throw new Error('Enter the quantity sent to site (or received from the shop) on at least one line.');
+    }
+
     // Out of Head Office stock (4.1, and T.D's issues): only T.D accounts the Director allowed, or the Director
     // (decision C), and never more than is in hand, for anyone
     if (takesFromHeadOfficeStock(entry, headOfficeSiteIds(this.sites))) {
@@ -2815,7 +2822,7 @@ class DatabaseStore {
       const over = after.find((row, i) => row.sent > row.ordered + 1e-9 && row.sent > before[i].sent + 1e-9);
       if (over) {
         throw new Error(
-          `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${before[after.indexOf(over)].outstandingToSend} ${over.unit} left to send.`
+          `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${formatQty(before[after.indexOf(over)].outstandingToSend)} ${over.unit} left to send.`
         );
       }
     }
@@ -3192,6 +3199,9 @@ class DatabaseStore {
       throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
     }
     this.assertCanReceiveAt(po.site_id, po.site_name, input.receivedById);
+    // The vehicle that brought it, as on a challan (client 11 Dec, item 5): required, and kept as CG-07-LY-4441
+    const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
+    if (vehicleProblem) throw new Error(vehicleProblem);
 
     const proofProblem = receiptProofProblem({ ...input, photosRequired: grnPhotosRequired(this.getAppSettings()) });
     if (proofProblem) throw new Error(proofProblem);
@@ -3211,7 +3221,7 @@ class DatabaseStore {
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
     const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po));
-    const vehicle = input.vehicleNumber?.trim().toUpperCase() || 'Not recorded';
+    const vehicle = formatVehicleNumber(input.vehicleNumber!);
     const grns: GoodsReceiptNote[] = [];
     for (const line of lines) {
       const qtyReceived = entered.get(line.lineId) ?? 0;
