@@ -188,3 +188,22 @@ export function stockTrailPdf(item: Pick<HeadOfficeItem, 'item' | 'unit'>, trail
     printedAt,
   });
 }
+
+/**
+ * What merging two items would do (QA defect 27): both quantities and the total, under the name kept. The other
+ * name counts as the kept one from then on; "Separate" undoes it.
+ */
+export function mergePreview(
+  keep: Pick<HeadOfficeItem, 'item' | 'unit' | 'inHand'>,
+  other: Pick<HeadOfficeItem, 'item' | 'unit' | 'inHand'>
+): { into: string; from: string; total: number; unitsDiffer: boolean; text: string } {
+  const total = sumQty([keep.inHand, other.inHand]);
+  const unitsDiffer = Boolean(keep.unit && other.unit && keep.unit.trim().toLowerCase() !== other.unit.trim().toLowerCase());
+  return {
+    into: keep.item,
+    from: other.item,
+    total,
+    unitsDiffer,
+    text: `${other.item} (${formatQty(other.inHand)}${unitText(other.unit)}) will count as ${keep.item} (${formatQty(keep.inHand)}${unitText(keep.unit)}): ${formatQty(total)}${unitText(keep.unit)} in hand together.`,
+  };
+}

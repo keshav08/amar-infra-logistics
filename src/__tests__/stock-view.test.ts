@@ -4,6 +4,7 @@ import {
   currentStockRows,
   itemsInHand,
   lastMovement,
+  mergePreview,
   monthStart,
   movementReference,
   movementWhat,
@@ -95,6 +96,20 @@ describe('the current stock', () => {
       ['Issued to CG-03', 'CHAL/HO/2026-083-5N/1'],
       ['Back from CG-03', 'CHAL/HO/2026-083-5N/1'],
     ]);
+  });
+});
+
+describe('merging two items (QA defect 27)', () => {
+  it('shows both quantities and the total under the name kept, and warns when the units differ', () => {
+    const bolt = items.find((i) => i.item === 'Bolt M16')!;
+    expect(mergePreview(tyre, { item: 'QA TYRE 1112 (old)', unit: 'nos', inHand: 2.5 })).toEqual({
+      into: 'QA Tyre 1112',
+      from: 'QA TYRE 1112 (old)',
+      total: 22.5,
+      unitsDiffer: false,
+      text: 'QA TYRE 1112 (old) (2.5 nos) will count as QA Tyre 1112 (20 Nos): 22.5 Nos in hand together.',
+    });
+    expect(mergePreview(bolt, tyre)).toMatchObject({ into: 'Bolt M16', total: 140, unitsDiffer: true });
   });
 });
 
