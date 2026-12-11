@@ -5,11 +5,19 @@ import { isMadeUpSpecification } from './made-up-specs';
 export { isMadeUpSpecification };
 
 /**
- * A new PO line with nothing filled in: no material, quantity, unit, rate or freight. GST starts at the usual 18%
- * (0 for diesel) until the item master supplies it.
+ * A new PO line with nothing filled in: no material, quantity, unit, rate, GST or freight. The GST shows "Select GST"
+ * and counts as 0 until it is picked (client 11 Dec, item 6): the form keeps which lines have had it picked.
  */
-export function emptyPOLine(id: string, gstPercent = 18): POLineItem {
-  return { id, item_name: '', specifications: '', quantity: 0, unit: '', rate: 0, gst_percent: gstPercent, amount: 0, freight_amount: 0 };
+export function emptyPOLine(id: string): POLineItem {
+  return { id, item_name: '', specifications: '', quantity: 0, unit: '', rate: 0, gst_percent: 0, amount: 0, freight_amount: 0 };
+}
+
+/** The lines whose GST is still "Select GST", named: "Line 2 (Cement): select the GST." Null when every one is picked. */
+export function linesGstProblem(lines: Pick<POLineItem, 'id' | 'item_name'>[], picked: ReadonlySet<string>): string | null {
+  const problems = lines.flatMap((line, i) =>
+    picked.has(line.id) ? [] : [`Line ${i + 1}${line.item_name.trim() ? ` (${line.item_name.trim()})` : ''}: select the GST.`]
+  );
+  return problems.length > 0 ? problems.join(' ') : null;
 }
 
 /** A line's specification as someone typed it, or '' when there is none (or only made-up text). */

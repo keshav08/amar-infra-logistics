@@ -9,9 +9,8 @@ import type { POLineItem, PurchaseOrder } from '@/types';
  * line missing its name, quantity, unit or rate, and the past rate is this vendor's for this item only.
  */
 describe('a new PO line', () => {
-  it('starts empty: no name, quantity, unit, rate or freight', () => {
-    expect(emptyPOLine('l1')).toEqual({ id: 'l1', item_name: '', specifications: '', quantity: 0, unit: '', rate: 0, gst_percent: 18, amount: 0, freight_amount: 0 });
-    expect(emptyPOLine('l2', 0).gst_percent).toBe(0);
+  it('starts empty: no name, quantity, unit, rate, GST or freight (GST counts as 0 until it is picked)', () => {
+    expect(emptyPOLine('l1')).toEqual({ id: 'l1', item_name: '', specifications: '', quantity: 0, unit: '', rate: 0, gst_percent: 0, amount: 0, freight_amount: 0 });
   });
 });
 

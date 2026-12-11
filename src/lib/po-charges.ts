@@ -8,7 +8,7 @@ import { formatINR } from './utils';
  * value, GST on items, freight, other charges, GST on charges, and the grand total last.
  */
 
-/** The GST rates a charge can carry: the same as on the lines. No GST means 0. */
+/** The GST rates a charge can carry: the same as on the lines. No GST is picked as 0%. */
 export const CHARGE_GST_OPTIONS = [0, 5, 12, 18, 28] as const;
 
 /** The id of the freight row an old PO shows: the sum of the freight typed on its lines. */
@@ -50,6 +50,20 @@ export function chargesProblem(rows: Pick<POCharge, 'kind' | 'name' | 'amount'>[
     else if (row.amount > 0 && roundMoney(row.amount) !== row.amount) problems.push(`${label}: the amount can have up to 2 decimals.`);
     if (row.kind === 'other' && row.amount > 0 && !row.name.trim()) problems.push(`${label}: type what the charge is for, as "Packing".`);
     if (row.kind === 'other' && row.name.trim() && !(row.amount > 0)) problems.push(`${label}: enter its amount, or remove the row.`);
+  }
+  return problems.length > 0 ? problems.join(' ') : null;
+}
+
+/**
+ * The charge rows with an amount whose GST is still "Select GST" (client 11 Dec, item 6): a charge's GST is picked, never
+ * assumed. A row left empty needs none. Null when every charge with an amount has its GST picked.
+ */
+export function chargesGstProblem(rows: Pick<POCharge, 'id' | 'kind' | 'name' | 'amount'>[], picked: ReadonlySet<string>): string | null {
+  const problems: string[] = [];
+  let other = 0;
+  for (const row of rows) {
+    const label = row.kind === 'freight' ? 'Freight' : `Other charge ${++other}${row.name.trim() ? ` (${row.name.trim()})` : ''}`;
+    if (row.amount > 0 && !picked.has(row.id)) problems.push(`${label}: select the GST.`);
   }
   return problems.length > 0 ? problems.join(' ') : null;
 }

@@ -39,8 +39,11 @@ const line = (name: string, quantity: number, rate: number, unit = 'MT'): POLine
   amount: quantity * rate,
   freight_amount: 0,
 });
-const complete = (key: string, vendorId: string, init: Partial<PODraft> = {}): PODraft =>
-  newDraft(key, { material: 'Steel', vendorId, deliveryDate: '2026-12-20', lineItems: [line('TMT 16mm', 2, 50000)], ...init });
+/** A draft filled in, with GST picked on every line (client 11 Dec, item 6) unless the test says otherwise. */
+const complete = (key: string, vendorId: string, init: Partial<PODraft> = {}): PODraft => {
+  const lineItems = init.lineItems ?? [line('TMT 16mm', 2, 50000)];
+  return newDraft(key, { material: 'Steel', vendorId, deliveryDate: '2026-12-20', lineItems, gstPicked: lineItems.map((l) => l.id), ...init });
+};
 const opts = { vendorExists: (id: string) => id.startsWith('vendor-'), needsMaterial: true };
 
 describe('the POs typed for one submit', () => {
@@ -52,6 +55,21 @@ describe('the POs typed for one submit', () => {
     expect(d.lineItems).toHaveLength(1);
     expect(d.lineItems[0]).toMatchObject({ item_name: '', quantity: 0, unit: '', rate: 0, category: 'Steel' });
     expect(d.charges.map((c) => c.kind)).toEqual(['freight']);
+    // GST is "Select GST" until picked (client 11 Dec, item 6)
+    expect(d.gstPicked).toEqual([]);
+  });
+
+  it('are not issued until the GST is picked on every line and on every charge with an amount (client 11 Dec, item 6)', () => {
+    const lines = [line('TMT 16mm', 2, 50000), line('TMT 20mm', 3, 51000)];
+    expect(firstDraftProblem([complete('po-1', 'vendor-a', { lineItems: lines, gstPicked: [] })], opts)?.message).toBe(
+      'Line 1 (TMT 16mm): select the GST. Line 2 (TMT 20mm): select the GST.'
+    );
+    expect(firstDraftProblem([complete('po-1', 'vendor-a', { lineItems: lines, gstPicked: ['TMT 16mm'] })], opts)?.message).toBe('Line 2 (TMT 20mm): select the GST.');
+    const withFreight = complete('po-1', 'vendor-a', { charges: [{ id: 'freight', kind: 'freight', name: 'Freight', amount: 500, gst_percent: 0 }] });
+    expect(firstDraftProblem([withFreight], opts)?.message).toBe('Freight: select the GST.');
+    expect(firstDraftProblem([{ ...withFreight, gstPicked: [...withFreight.gstPicked, 'freight'] }], opts)).toBeNull();
+    // An empty Freight row needs no GST
+    expect(firstDraftProblem([complete('po-1', 'vendor-a')], opts)).toBeNull();
   });
 
   it('keep what was typed on PO 1 when the number of parties changes, and stop at six', () => {

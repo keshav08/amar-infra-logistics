@@ -33,6 +33,9 @@ const STYLES: Record<Variant, { box: string; label: string; input: string; total
 interface POChargesEditorProps {
   rows: POCharge[];
   onChange: (rows: POCharge[]) => void;
+  /** The rows whose GST has been picked; the others show "Select GST" (client 11 Dec, item 6). */
+  gstPicked: ReadonlySet<string>;
+  onGstPicked: (id: string) => void;
   variant?: Variant;
 }
 
@@ -40,7 +43,7 @@ interface POChargesEditorProps {
  * Freight and other charges under a PO's lines (Changes.pdf 2.6): one Freight row and any number of Other charges,
  * each with its amount, its GST and the total with GST. The other charge's name is typed, as "Packing".
  */
-export function POChargesEditor({ rows, onChange, variant = 'form' }: POChargesEditorProps) {
+export function POChargesEditor({ rows, onChange, gstPicked, onGstPicked, variant = 'form' }: POChargesEditorProps) {
   const s = STYLES[variant];
   const update = (id: string, change: Partial<POCharge>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
   let otherNumber = 0;
@@ -92,10 +95,16 @@ export function POChargesEditor({ rows, onChange, variant = 'form' }: POChargesE
               </label>
               <select
                 id={`charge-gst-${row.id}`}
-                value={row.gst_percent}
-                onChange={(e) => update(row.id, { gst_percent: parseFloat(e.target.value) || 0 })}
-                className={s.input}
+                value={gstPicked.has(row.id) ? String(row.gst_percent) : ''}
+                onChange={(e) => {
+                  update(row.id, { gst_percent: parseFloat(e.target.value) || 0 });
+                  onGstPicked(row.id);
+                }}
+                className={`${s.input} ${gstPicked.has(row.id) ? '' : 'text-slate-500'}`}
               >
+                <option value="" disabled>
+                  Select GST
+                </option>
                 {CHARGE_GST_OPTIONS.map((rate) => (
                   <option key={rate} value={rate}>
                     {rate}%

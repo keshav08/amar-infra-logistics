@@ -43,3 +43,18 @@ export function itemNameSuggestions(
   ];
   return unitsFrom(names);
 }
+
+/** How many item names the list under a PO line's name box offers at once. */
+const MAX_SUGGESTIONS = 8;
+
+/**
+ * The item names to offer under a PO line's name box for what is typed (client 11 Dec, item 6): those containing it,
+ * the ones starting with it first, at most 8; none once the name matches one exactly.
+ */
+export function itemSuggestionsFor(typed: string, names: readonly string[]): string[] {
+  const q = typed.trim().toLowerCase();
+  if (q && names.some((n) => n.toLowerCase() === q)) return [];
+  const hits = q ? names.filter((n) => n.toLowerCase().includes(q)) : [...names];
+  const starts = hits.filter((n) => n.toLowerCase().startsWith(q));
+  return [...starts, ...hits.filter((n) => !starts.includes(n))].slice(0, MAX_SUGGESTIONS);
+}

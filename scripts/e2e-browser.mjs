@@ -432,6 +432,15 @@ try {
   // The vendor wants 10% of the PO value in advance: asked for with the PO, approved by the Director
   await head.click('This PO needs an advance', 'label'); await sleep(300);
   await head.type('[data-testid="po-advance-ask"] input[data-number-field]', '10');
+  // Item 6 (QA 1112, B4): GST starts as "Select GST"; issuing without it is refused by the form, naming the line
+  const gstStart = await head.ev(`document.querySelector('[aria-label="Line 1 GST"]')?.value ?? null`);
+  await head.click('Linked to REQ-2026-003', 'button[type="submit"]'); await sleep(800);
+  const gstRefused = await head.alert();
+  const notIssuedYet = ![...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-003');
+  await head.shot('8e-head-po-gst-to-pick');
+  check('item 6: GST on a PO line starts as "Select GST", and the PO is refused naming the line until it is picked',
+    gstStart === '' && /Line 1\b[^:]*: select the GST\./.test(gstRefused) && notIssuedYet, JSON.stringify({ gstStart, gstRefused, notIssuedYet }));
+  await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
   await sleep(3000);
   await head.shot('9-head-po-issued');
@@ -456,9 +465,17 @@ try {
     await head.type('input[aria-label="Line 1 quantity"]', qty);
     await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(200);
     await head.type('input[aria-label="Line 1 rate"]', rate);
+    await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
     await head.type('#po-delivery-date', '22122026'); await sleep(200);
   };
   await fillPO('vendor-1', 'TMT Steel 16mm', '2', '50000');
+  // Item 6: the item suggestions open as a list under the name box, above the Quantity box rather than over it
+  await head.type('input[aria-label="Line 1 item name"]', 'T'); await sleep(300);
+  const suggest = await head.ev(`(() => { const list = document.querySelector('[data-testid="po-item-suggestions"]'); const qty = document.querySelector('input[aria-label="Line 1 quantity"]'); if (!list || !qty) return { list: Boolean(list), datalist: Boolean(document.querySelector('datalist')) }; const l = list.getBoundingClientRect(), q = qty.getBoundingClientRect(); return { list: true, options: list.querySelectorAll('[role=option]').length, clear: l.bottom <= q.top + 1, datalist: Boolean(document.querySelector('datalist')) }; })()`);
+  await head.shot('9c-head-po-item-suggestions');
+  check('item 6: the item suggestions open under the name box and do not cover the Quantity box',
+    suggest.list && suggest.options > 0 && suggest.clear && !suggest.datalist, JSON.stringify(suggest));
+  await head.type('input[aria-label="Line 1 item name"]', 'TMT Steel 16mm'); await sleep(200);
   await head.clickSel('[data-testid="po-party-tab-2"]'); await sleep(400);
   const po2Start = await head.ev(`({ party: document.querySelector('[data-testid="po-vendor-select"]')?.value, name: document.querySelector('input[aria-label="Line 1 item name"]')?.value, material: document.querySelector('[data-testid="po-material-select"]')?.value })`);
   await fillPO('vendor-2', 'TMT Steel 20mm', '3', '51000');

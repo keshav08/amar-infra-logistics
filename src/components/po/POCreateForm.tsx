@@ -33,7 +33,6 @@ import {
   MAX_PARTIES,
   MIN_PARTIES,
   type PODraft,
-  defaultGstFor,
   draftAdvanceAsk,
   draftHasWork,
   draftProblem,
@@ -146,7 +145,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
    * A T.D requirement already part sent from stock or ordered asks only for what is left of each line (T.D case 3).
    */
   const buildLineItemsForReq = (req: SiteRequirement, material: string): POLineItem[] => {
-    const gst = defaultGstFor(material);
     const serving = dbStore.isForTD(req) ? dbStore.getServing(req) : undefined;
     const partServed = Boolean(serving && (serving.stockChallans.length > 0 || serving.pos.length > 0));
     const leftOf = (name: string | undefined) => (partServed ? serving!.lines.find((l) => l.key === stockItemKey(name ?? ''))?.left : undefined);
@@ -157,7 +155,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         ? reqItems.map((it, idx) => {
             const isSteel = it.category === 'Steel' && !!it.steel_details;
             return {
-              ...emptyPOLine(`item-${idx + 1}`, gst),
+              ...emptyPOLine(`item-${idx + 1}`),
               item_name: it.item_name?.trim() || '',
               specifications: it.specs_or_description?.trim() || '',
               quantity: isSteel ? it.steel_details!.total_ton : (leftOf(it.item_name) ?? it.quantity) || 0,
@@ -167,7 +165,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           })
         : [
             {
-              ...emptyPOLine('item-1', gst),
+              ...emptyPOLine('item-1'),
               item_name: req.item_details?.item_name?.trim() || '',
               specifications: req.item_details?.description?.trim() || '',
               quantity: req.steel_details ? req.steel_details.total_ton : req.item_details?.quantity || 0,
@@ -317,6 +315,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const balancePayable = Math.max(0, subtractMoney(grandTotal, advanceOnThis));
 
   const updateLineItem = (index: number, field: keyof POLineItem, val: unknown) => {
+    const lineId = draft.lineItems[index]?.id;
     updateActive({
       lineItems: draft.lineItems.map((line, i) => {
         if (i !== index) return line;
@@ -324,10 +323,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         item.amount = lineAmount(item.quantity, item.rate);
         return item;
       }),
+      // GST picked on this line: it no longer shows "Select GST" (client 11 Dec, item 6)
+      ...(field === 'gst_percent' && lineId && !draft.gstPicked.includes(lineId) ? { gstPicked: [...draft.gstPicked, lineId] } : {}),
     });
   };
-  const addLineItem = () =>
-    updateActive({ lineItems: [...draft.lineItems, ...withMaterial([emptyPOLine(`item-${Date.now()}`, defaultGstFor(draft.material))], draft.material)] });
+  const gstPicked = new Set(draft.gstPicked);
+  const pickChargeGst = (id: string) => update(activeIndex, { gstPicked: [...new Set([...draft.gstPicked, id])] });
+  const addLineItem = () => updateActive({ lineItems: [...draft.lineItems, ...withMaterial([emptyPOLine(`item-${Date.now()}`)], draft.material)] });
   const removeLineItem = (index: number) => {
     if (draft.lineItems.length <= 1) return;
     updateActive({ lineItems: draft.lineItems.filter((_, i) => i !== index) });
@@ -717,7 +719,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         )}
       <form onSubmit={handleSubmit} className="space-y-4 text-xs min-w-0">
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
+          <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -1045,7 +1047,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
             <span className="font-bold text-amber-400 text-xs block">4. Material Line Items (Cart)</span>
             <POLinesEditor
-              listId={`po-item-names-${draft.key}`}
               lines={lineItems}
               onChange={updateLineItem}
               onRemove={removeLineItem}
@@ -1054,6 +1055,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               vendorId={draft.vendorId}
               allPOs={allPOs}
               itemsMaster={itemsMaster}
+              gstPicked={gstPicked}
               addLineLabel={t('add_line_item')}
               onAdd={addLineItem}
               rateLabel={t('base_rate')}
@@ -1061,7 +1063,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             />
 
             {/* Freight and other charges under the lines, then the totals with the grand total last (Changes.pdf 2.6) */}
-            <POChargesEditor rows={draft.charges} onChange={(charges) => updateActive({ charges })} variant="cart" />
+            <POChargesEditor rows={draft.charges} onChange={(charges) => updateActive({ charges })} gstPicked={gstPicked} onGstPicked={pickChargeGst} variant="cart" />
 
             <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
               <POTotalsRows totals={totals} variant="cart" grandTotalLabel={drafts.length > 1 ? `${t('grand_total')}, PO ${activeIndex + 1}` : t('grand_total')} />

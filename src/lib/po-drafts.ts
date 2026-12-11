@@ -1,8 +1,8 @@
 import type { POCharge, POLineItem } from '@/types';
 import { advanceAmountFor, advanceRequestProblem } from './finance';
 import { poVehicleNumberProblem } from './diesel-po';
-import { chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
-import { emptyPOLine, poLinesProblem } from './po-lines';
+import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
+import { emptyPOLine, linesGstProblem, poLinesProblem } from './po-lines';
 import { sortNamesAZ } from './sort-az';
 
 /**
@@ -32,15 +32,15 @@ export interface PODraft {
   advanceValue: string;
   vehicleNumber: string;
   terms: string;
+  /**
+   * The lines and charge rows whose GST has been picked (client 11 Dec, item 6). GST starts as "Select GST" and counts
+   * as 0 until then; the PO is not issued while a line, or a charge with an amount, still has it to pick.
+   */
+  gstPicked: string[];
 }
 
 export const DEFAULT_TERMS =
   '1. Material must conform to IS specifications.\n2. GST Invoice, Weighbridge kata slip and Mill Test Certificate mandatory with delivery.\n3. Payment release 30 days after site GRN verification.';
-
-/** The GST a new line starts with until someone changes it: diesel is outside GST, the rest 18%. */
-export function defaultGstFor(material: string | undefined): number {
-  return material === 'Diesel' ? 0 : 18;
-}
 
 export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
   const material = init.material ?? '';
@@ -50,7 +50,7 @@ export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
     vendorId: '',
     vendorSearch: '',
     showAllVendors: false,
-    lineItems: [{ ...emptyPOLine(`${key}-line-1`, defaultGstFor(material)), ...(material ? { category: material } : {}) }],
+    lineItems: [{ ...emptyPOLine(`${key}-line-1`), ...(material ? { category: material } : {}) }],
     charges: [freightRow()],
     deliveryDate: '',
     remarks: '',
@@ -60,6 +60,7 @@ export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
     advanceValue: '',
     vehicleNumber: '',
     terms: DEFAULT_TERMS,
+    gstPicked: [],
     ...init,
   };
 }
@@ -109,7 +110,10 @@ export function draftProblem(draft: PODraft, opts: { vendorExists: (id: string) 
   if (draft.lineItems.length === 0) return 'add at least one line.';
   const lines = poLinesProblem(draft.lineItems);
   if (lines) return lines;
-  const charges = chargesProblem(draft.charges);
+  const picked = new Set(draft.gstPicked);
+  const linesGst = linesGstProblem(draft.lineItems, picked);
+  if (linesGst) return linesGst;
+  const charges = chargesProblem(draft.charges) ?? chargesGstProblem(draft.charges, picked);
   if (charges) return charges;
   const vehicle = poVehicleNumberProblem({ items: withMaterial(draft.lineItems, draft.material), vehicle_number: draft.vehicleNumber });
   if (vehicle) return vehicle;

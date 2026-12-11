@@ -10,7 +10,7 @@ import { formatINR } from '@/lib/utils';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
 import { lineAmount, subtractMoney } from '@/lib/amounts';
-import { chargeRowsOf, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
+import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { poLinesProblem, typedSpecification } from '@/lib/po-lines';
 import { NumberField } from '@/components/common/NumberField';
@@ -53,6 +53,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const [items, setItems] = useState<POLineItem[]>(JSON.parse(JSON.stringify(po.items)));
   // Freight and other charges under the lines; an old PO shows its line freights as freight at 0% GST (Changes.pdf 2.6)
   const [chargeRows, setChargeRows] = useState<POCharge[]>(() => chargeRowsOf(po));
+  // The PO's own charges keep their GST; a new row, or the empty Freight row once given an amount, has it picked
+  // (client 11 Dec, item 6)
+  const [chargeGstPicked, setChargeGstPicked] = useState<ReadonlySet<string>>(() => new Set(chargeRowsOf(po).filter((r) => r.amount > 0).map((r) => r.id)));
 
   if (!isOpen) return null;
 
@@ -91,7 +94,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
     }
 
     // A revised line still needs its quantity and rate; the message says which line
-    const lineProblem = poLinesProblem(items) ?? chargesProblem(chargeRows);
+    const lineProblem = poLinesProblem(items) ?? chargesProblem(chargeRows) ?? chargesGstProblem(chargeRows, chargeGstPicked);
     if (lineProblem) {
       setErrorMsg(lineProblem);
       return;
@@ -226,7 +229,12 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
           {/* Freight and other charges under the lines, the grand total last (Changes.pdf 2.6) */}
           <div className="space-y-2">
             <span className="block text-xs font-bold text-slate-700 dark:text-slate-300">Freight &amp; other charges</span>
-            <POChargesEditor rows={chargeRows} onChange={setChargeRows} />
+            <POChargesEditor
+              rows={chargeRows}
+              onChange={setChargeRows}
+              gstPicked={chargeGstPicked}
+              onGstPicked={(id) => setChargeGstPicked((prev) => new Set([...prev, id]))}
+            />
             <div className="p-3 rounded-xl bg-surface-muted border border-line">
               <POTotalsRows totals={totals} grandTotalLabel="New total" />
             </div>
