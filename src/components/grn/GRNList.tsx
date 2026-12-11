@@ -29,6 +29,7 @@ import {
 import { NoPhotoTag } from './ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { formatQty } from '@/lib/amounts';
 
 /** A receipt the Director dated before the day it was recorded (QA 1112, K1). */
 const backDated = (grn: GoodsReceiptNote) => Boolean(grn.received_date) && grn.received_date !== toLocalDateKey(grn.created_at);
@@ -322,7 +323,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:qty] text-right whitespace-nowrap">
                           <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 block">
-                            {grn.qty_received} {grn.unit}
+                            {formatQty(grn.qty_received)} {grn.unit}
                           </span>
                           <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded-full text-xs font-bold capitalize border ${discrepancyClass}`}>
                             {grn.discrepancy_flag}
@@ -395,9 +396,9 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                               <div>
                                 <span className="text-slate-400 block text-xs font-bold mb-1">Quantities</span>
                                 <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
-                                  <div className="flex justify-between"><span className="text-slate-500">Received (This Lot):</span><span className="font-bold text-emerald-600 dark:text-emerald-400">{grn.qty_received} {grn.unit}</span></div>
-                                  <div className="flex justify-between text-xs text-slate-500"><span>Cumulative:</span><span>{grn.cumulative_received_so_far} / {grn.qty_ordered} {grn.unit}</span></div>
-                                  <div className="flex justify-between text-xs"><span className="text-slate-500">Remaining:</span><span className={`font-bold ${grn.balance_remaining <= 0 ? 'text-emerald-500' : 'text-amber-500'}`}>{grn.balance_remaining} {grn.unit}</span></div>
+                                  <div className="flex justify-between"><span className="text-slate-500">Received (This Lot):</span><span className="font-bold text-emerald-600 dark:text-emerald-400">{formatQty(grn.qty_received)} {grn.unit}</span></div>
+                                  <div className="flex justify-between text-xs text-slate-500"><span>Cumulative:</span><span>{formatQty(grn.cumulative_received_so_far)} / {formatQty(grn.qty_ordered)} {grn.unit}</span></div>
+                                  <div className="flex justify-between text-xs"><span className="text-slate-500">Remaining:</span><span className={`font-bold ${grn.balance_remaining <= 0 ? 'text-emerald-500' : 'text-amber-500'}`}>{formatQty(grn.balance_remaining)} {grn.unit}</span></div>
                                 </div>
                                 {grn.kata_weight_net && (
                                   <div className="mt-2 p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5">

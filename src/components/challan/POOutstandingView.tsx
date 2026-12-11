@@ -14,6 +14,7 @@ import {
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { poDateOf } from '@/lib/step-dates';
+import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 
 interface OutstandingRow {
   poId: string;
@@ -76,12 +77,14 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
     po.items.forEach((item) => {
       const matrixLine = matrix.find((row) => row.lineId === item.id);
       const sent = matrixLine?.sent ?? 0;
-      const outstanding = matrixLine?.outstandingToSend ?? Math.max(0, item.quantity - sent);
-      const rec = poChallans
-        .flatMap((c) => c.lines)
-        .filter((l) => l.po_line_id === item.id || l.item_name === item.item_name)
-        .reduce((sum, l) => sum + l.qty_received_shop, 0);
-      const stock = Math.max(0, rec - sent);
+      const outstanding = matrixLine?.outstandingToSend ?? Math.max(0, subtractQty(item.quantity, sent));
+      const rec = sumQty(
+        poChallans
+          .flatMap((c) => c.lines)
+          .filter((l) => l.po_line_id === item.id || l.item_name === item.item_name)
+          .map((l) => l.qty_received_shop)
+      );
+      const stock = Math.max(0, subtractQty(rec, sent));
 
       // Only lines that still have quantity left to send belong on the dispatch desk
       if (outstanding > 0) {
@@ -121,7 +124,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   const handleSendReminder = (row: OutstandingRow) => {
     setReminderSentMap((prev) => ({ ...prev, [row.poId]: true }));
     showToast(
-      `Dispatch reminder sent for ${row.poNumber} (${row.vendorName}): ${row.outstandingQty} ${row.unit} pending for ${row.siteName}.`,
+      `Dispatch reminder sent for ${row.poNumber} (${row.vendorName}): ${formatQty(row.outstandingQty)} ${row.unit} pending for ${row.siteName}.`,
       'info'
     );
   };
@@ -276,11 +279,11 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                         {r.cumulativeSentQty} {r.unit}
                       </td>
                       <td className="p-3 max-md:p-0 max-md:[grid-area:pending] text-right font-mono font-black text-amber-500 whitespace-nowrap">
-                        {r.outstandingQty} {r.unit}
+                        {formatQty(r.outstandingQty)} {r.unit}
                         <span className="md:hidden font-sans font-semibold text-xs text-slate-500 dark:text-slate-400"> pending</span>
                       </td>
                       <td className="p-3 max-md:hidden text-right font-mono text-teal-500">
-                        {r.stockQty} {r.unit}
+                        {formatQty(r.stockQty)} {r.unit}
                       </td>
                       <td
                         className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center"

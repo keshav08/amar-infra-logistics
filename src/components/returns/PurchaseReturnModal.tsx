@@ -378,7 +378,7 @@ export function PurchaseReturnModal({
                   ))}
                   {poGrns.map((g) => (
                     <option key={g.id} value={`grn:${g.id}`}>
-                      {g.id} ({g.item_name} {g.qty_received} {g.unit})
+                      {g.id} ({g.item_name} {formatQty(g.qty_received)} {g.unit})
                     </option>
                   ))}
                 </select>

@@ -15,6 +15,7 @@ import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Search, Truck } f
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
+import { formatQty } from '@/lib/amounts';
 
 /** How the PO cards can be sorted: by the PO's date (newest first) unless the "Sort by" menu says otherwise. */
 const PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
@@ -229,9 +230,9 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                             <tr key={row.lineId}>
                               <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-100">{row.itemName}</td>
                               <td className="p-2.5 text-right font-mono">{row.ordered} {row.unit}</td>
-                              <td className="p-2.5 text-right font-mono">{row.sent}</td>
+                              <td className="p-2.5 text-right font-mono">{formatQty(row.sent)}</td>
                               <td className="p-2.5 text-right font-mono text-blue-600 dark:text-blue-400">{row.inTransit}</td>
-                              <td className="p-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{row.received}</td>
+                              <td className="p-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{formatQty(row.received)}</td>
                               {hasReturns && (
                                 <td className="p-2.5 text-right font-mono text-rose-600 dark:text-rose-400">
                                   {net?.lines.find((l) => l.lineId === row.lineId)?.returned ?? 0}
@@ -241,7 +242,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                 <td className="p-2.5 text-right font-mono font-bold">{net?.lines.find((l) => l.lineId === row.lineId)?.net ?? 0}</td>
                               )}
                               <td className={`p-2.5 text-right font-mono font-bold ${row.outstandingToSend > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
-                                {row.outstandingToSend}
+                                {formatQty(row.outstandingToSend)}
                               </td>
                             </tr>
                           ))}
@@ -269,7 +270,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                               <div className="min-w-0">
                                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
                                 <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                                  {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}
+                                  {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}`).join(', ')}
                                 </span>
                                 {challan.status === 'Rejected' ? (
                                   <span className="text-xs text-rose-500 block">

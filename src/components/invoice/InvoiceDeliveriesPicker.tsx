@@ -4,7 +4,7 @@ import React from 'react';
 import type { GoodsReceiptNote, PaymentRecord } from '@/types';
 import { formatDate, formatINR } from '@/lib/utils';
 import { deliveryValueOf } from '@/lib/invoice-billing';
-import { sumMoney } from '@/lib/amounts';
+import { formatQty, sumMoney } from '@/lib/amounts';
 
 /** What a delivery was worth as received: the figure the vendor's invoice is checked against. */
 export function deliveryValue(delivery: PaymentRecord): number {
@@ -35,7 +35,7 @@ export function InvoiceDeliveriesPicker({
       <ul className="space-y-1.5">
         {deliveries.map((delivery) => {
           const grns = delivery.grn_ids.map((id) => grnsById.get(id)).filter((g): g is GoodsReceiptNote => Boolean(g));
-          const what = grns.map((g) => `${g.qty_received} ${g.unit} ${g.item_name.trim()}`).join(', ') || delivery.grn_ids.join(', ');
+          const what = grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name.trim()}`).join(', ') || delivery.grn_ids.join(', ');
           const receivedOn = grns[0]?.created_at ?? delivery.created_at;
           const inputId = `invoice-delivery-${delivery.id}`;
           return (

@@ -40,6 +40,15 @@ export function sumQty(values: (number | undefined | null)[]): number {
 /** a − b for quantities, without leftovers: 111.72 − 111.7 is 0.02, not 0.0199999. */
 export const subtractQty = (a: number, b: number): number => sumQty([a, -(b || 0)]);
 
+/**
+ * What arrived against what was due, as a shortfall or an excess to 3 decimals: 124.78 of 125 is 0.22 short, never
+ * 0.21999999999999886 (client 11 Dec, item 10a).
+ */
+export function receiptDifference(due: number, arrived: number): { short: number; excess: number } {
+  const left = subtractQty(due, arrived);
+  return { short: left > 0 ? left : 0, excess: left < 0 ? -left : 0 };
+}
+
 /** a − b for money, to the paisa. */
 export const subtractMoney = (a: number, b: number): number => sumMoney([a, -(b || 0)]);
 

@@ -1431,7 +1431,7 @@ export function RequirementLifecycleModal({
                       >
                         <span>
                           <strong className="font-mono text-teal-600 dark:text-teal-400">
-                            {grn.qty_received} {grn.unit} {grn.item_name}
+                            {formatQty(grn.qty_received)} {grn.unit} {grn.item_name}
                           </strong>{' '}
                           received without a challan
                         </span>

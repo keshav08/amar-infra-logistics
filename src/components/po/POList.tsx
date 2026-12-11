@@ -37,6 +37,7 @@ import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
 import { ReceiveIntoStockButton } from './ReceiveIntoStockButton';
 import { poDateOf } from '@/lib/step-dates';
+import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
 const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
@@ -172,17 +173,11 @@ export function POList({
 
   const getLineLotTracking = (poId: string, itemName: string, orderedQty: number) => {
     const poChallans = allChallans.filter((c) => c.po_id === poId);
-    let sentSoFar = 0;
-    let stock = 0;
-    poChallans.forEach((c) => {
-      c.lines.forEach((l) => {
-        if (l.item_name.toLowerCase().includes(itemName.toLowerCase())) {
-          sentSoFar += l.qty_sent_site;
-          stock += l.qty_received_shop - l.qty_sent_site;
-        }
-      });
-    });
-    const outstanding = Math.max(0, orderedQty - sentSoFar);
+    const lines = poChallans.flatMap((c) => c.lines).filter((l) => l.item_name.toLowerCase().includes(itemName.toLowerCase()));
+    // Summed in thousandths, so 111.72 − 111.7 shows 0.02 and never 0.0199999 (client 11 Dec, item 10a)
+    const sentSoFar = sumQty(lines.map((l) => l.qty_sent_site));
+    const stock = subtractQty(sumQty(lines.map((l) => l.qty_received_shop)), sentSoFar);
+    const outstanding = Math.max(0, subtractQty(orderedQty, sentSoFar));
     return {
       ordered: orderedQty,
       sentSoFar,
@@ -471,7 +466,7 @@ export function POList({
                                         {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], ['Sent', lot.sentSoFar, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                             <span className="text-slate-400 block">{label}</span>
-                                            <span className={`font-bold ${cls}`}>{val} {it.unit}</span>
+                                            <span className={`font-bold ${cls}`}>{formatQty(Number(val))} {it.unit}</span>
                                           </div>
                                         ))}
                                       </div>
@@ -480,7 +475,7 @@ export function POList({
                                           {[['Delivered', netLine.delivered, 'text-emerald-600 dark:text-emerald-400'], ['Returned', netLine.returned, netLine.returned > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'], ['Net kept', netLine.net, 'text-slate-900 dark:text-slate-100']].map(([label, val, cls]) => (
                                             <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                               <span className="text-slate-400 block">{label}</span>
-                                              <span className={`font-bold ${cls}`}>{val} {it.unit}</span>
+                                              <span className={`font-bold ${cls}`}>{formatQty(Number(val))} {it.unit}</span>
                                             </div>
                                           ))}
                                         </div>

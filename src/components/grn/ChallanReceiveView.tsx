@@ -18,7 +18,7 @@ import type { Challan, PurchaseOrder, ReceiptProof, UserProfile } from '@/types'
 import { receivesAtSite } from '@/lib/transport-dept';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
-import { parseNumberInput } from '@/lib/amounts';
+import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
 
 /** Only the Site Engineer (and the Director) receive goods at site. */
 /** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
@@ -408,7 +408,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         {challan.lines.map((line) => {
           const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
           const entered = (parseNumberInput(qtyByLine[line.id]) ?? 0);
-          const difference = entered - line.qty_sent_site;
+          const { short, excess } = receiptDifference(line.qty_sent_site, entered);
           const isInvalid = !Number.isFinite(entered) || entered < 0;
           return (
             <li
@@ -419,15 +419,15 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
-                  <dd className="font-mono text-xs font-semibold">{matrixLine ? `${matrixLine.ordered} ${matrixLine.unit}` : '—'}</dd>
+                  <dd className="font-mono text-xs font-semibold">{matrixLine ? `${formatQty(matrixLine.ordered)} ${matrixLine.unit}` : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Received so far</dt>
-                  <dd className="font-mono text-xs font-semibold">{matrixLine ? matrixLine.received : '—'}</dd>
+                  <dd className="font-mono text-xs font-semibold">{matrixLine ? formatQty(matrixLine.received) : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">On this challan</dt>
-                  <dd className="font-mono text-xs font-bold">{line.qty_sent_site}</dd>
+                  <dd className="font-mono text-xs font-bold">{formatQty(line.qty_sent_site)}</dd>
                 </div>
               </dl>
               <div className="flex items-center justify-between gap-3">
@@ -445,9 +445,9 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                       isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
                     }`}
                   />
-                  {!isInvalid && Math.abs(difference) >= 0.001 && (
-                    <span className={`block text-xs font-bold mt-0.5 ${difference < 0 ? 'text-amber-600' : 'text-rose-600'}`}>
-                      {difference < 0 ? `Short by ${Math.abs(difference)}` : `Excess by ${difference}`}
+                  {!isInvalid && (short > 0 || excess > 0) && (
+                    <span className={`block text-xs font-bold mt-0.5 ${short > 0 ? 'text-amber-600' : 'text-rose-600'}`}>
+                      {short > 0 ? `Short by ${formatQty(short)}` : `Excess by ${formatQty(excess)}`}
                     </span>
                   )}
                 </div>
@@ -616,22 +616,22 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         {lines.map((line) => {
           const entered = (parseNumberInput(qtyByLine[line.lineId]) ?? 0);
           const isInvalid = !Number.isFinite(entered) || entered < 0;
-          const stillToCome = line.toReceive - entered;
+          const { short, excess } = receiptDifference(line.toReceive, entered);
           return (
             <li key={line.lineId} className="rounded-xl border border-line bg-slate-50/70 dark:bg-elevated/40 p-3 space-y-2.5">
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.itemName}</p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
-                  <dd className="font-mono text-xs font-semibold">{line.ordered} {line.unit}</dd>
+                  <dd className="font-mono text-xs font-semibold">{formatQty(line.ordered)} {line.unit}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Received so far</dt>
-                  <dd className="font-mono text-xs font-semibold">{line.received}</dd>
+                  <dd className="font-mono text-xs font-semibold">{formatQty(line.received)}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Still to come</dt>
-                  <dd className="font-mono text-xs font-bold">{line.toReceive}</dd>
+                  <dd className="font-mono text-xs font-bold">{formatQty(line.toReceive)}</dd>
                 </div>
               </dl>
               <div className="flex items-center justify-between gap-3">
@@ -649,11 +649,11 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
                       isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
                     }`}
                   />
-                  {!isInvalid && stillToCome >= 0.001 && (
-                    <span className="block text-xs font-bold mt-0.5 text-amber-600">{stillToCome} still to come later</span>
+                  {!isInvalid && short > 0 && (
+                    <span className="block text-xs font-bold mt-0.5 text-amber-600">{formatQty(short)} still to come later</span>
                   )}
-                  {!isInvalid && stillToCome <= -0.001 && (
-                    <span className="block text-xs font-bold mt-0.5 text-rose-600">Excess by {-stillToCome}</span>
+                  {!isInvalid && excess > 0 && (
+                    <span className="block text-xs font-bold mt-0.5 text-rose-600">Excess by {formatQty(excess)}</span>
                   )}
                 </div>
               </div>
@@ -915,7 +915,7 @@ export function ChallanReceiveView({
                 {challan.lines.map((line) => (
                   <li key={line.id} className="flex justify-between gap-2">
                     <span className="truncate">{line.item_name}</span>
-                    <span className="font-mono font-bold shrink-0">{line.qty_sent_site}</span>
+                    <span className="font-mono font-bold shrink-0">{formatQty(line.qty_sent_site)}</span>
                   </li>
                 ))}
               </ul>
