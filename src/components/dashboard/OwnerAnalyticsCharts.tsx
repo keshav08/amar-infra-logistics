@@ -32,6 +32,8 @@ interface OwnerAnalyticsChartsProps {
   isDark: boolean;
   standardSites: SiteMaster[];
   posInPeriod: PurchaseOrder[];
+  /** Each site's spend, as Home's Sites view works it out (POs less what Head Office kept, plus stock charged). */
+  siteSpend?: Record<string, number>;
   paymentsInPeriod: PaymentRecord[];
   materialAggregates: MaterialAggregateSlice[];
   chartColors: string[];
@@ -43,6 +45,7 @@ export function OwnerAnalyticsCharts({
   isDark,
   standardSites,
   posInPeriod,
+  siteSpend,
   paymentsInPeriod,
   materialAggregates,
   chartColors,
@@ -57,9 +60,9 @@ export function OwnerAnalyticsCharts({
 
   const siteChartData = useMemo(() => {
     return standardSites.map((s) => {
-      const spend = posInPeriod
-        .filter((p) => p.site_id === s.id)
-        .reduce((sum, p) => sum + p.grand_total, 0);
+      const spend =
+        siteSpend?.[s.id] ??
+        (siteSpend ? 0 : posInPeriod.filter((p) => p.site_id === s.id).reduce((sum, p) => sum + p.grand_total, 0));
       return {
         siteId: s.id,
         name: s.code,
@@ -67,7 +70,7 @@ export function OwnerAnalyticsCharts({
         budget: Number(((s.allocated_budget || 0) / 100000).toFixed(1)), // offices, the mess and home purchases have none
       };
     });
-  }, [standardSites, posInPeriod]);
+  }, [standardSites, posInPeriod, siteSpend]);
 
   const trendChartData = useMemo(() => {
     const byDate: Record<string, { dateKey: string; label: string; committed: number; paid: number }> = {};
