@@ -56,12 +56,16 @@ import {
   isAdvancePaid,
   ledgerRowAmounts,
   ledgerTotals,
+  partyKeyOf,
+  partyLedgers,
+  sortPartyLedgers,
+  type PartyLedger,
   PAYMENT_STATUS_FILTERS,
   paymentStatusFilterLabel,
   paymentsLedgerRows,
   type LedgerRow,
 } from '@/lib/payment-ledger';
-import { paymentsLedgerCsv, paymentsLedgerPdf } from '@/lib/payments-ledger-export';
+import { paymentsLedgerCsv, paymentsLedgerPdf, paymentsPartyCsv, paymentsPartyPdf } from '@/lib/payments-ledger-export';
 import { downloadCsv } from '@/lib/csv-export';
 import { periodDescription } from '@/lib/period-presets';
 import { toLocalDateKey } from '@/lib/utils';
@@ -138,6 +142,8 @@ export function PaymentTaskQueue({
 
   // Expanded Row IDs
   const [expandedPaymentIds, setExpandedPaymentIds] = useState<Set<string>>(new Set());
+  // The party-wise ledger's parties opened to show their bills (client 11 Dec, item 3)
+  const [expandedParties, setExpandedParties] = useState<Set<string>>(new Set());
 
   // Release Pay opens the 5-point checklist first; the disbursal form opens only once it passes (or the Director overrides it)
   const [checklistPayment, setChecklistPayment] = useState<PaymentRecord | null>(null);
@@ -284,6 +290,29 @@ export function PaymentTaskQueue({
   // The Total row under the list. Its balance is also what the tile says matches the filters: a row the period hides
   // owes nothing, so the rows shown carry the whole balance of the filtered list (Changes.pdf 6.3).
   const totals = ledgerTotals(filteredRows);
+  // Party Wise Ledger (client 11 Dec, item 3): one row per party for the filters, A to Z; a tap opens its bills. A
+  // list of one party opens it. Material Wise Ledger stays one row per bill.
+  const parties: PartyLedger[] = activeTab === 'party' ? sortPartyLedgers(partyLedgers(filteredRows), sort.key, sort.direction) : [];
+  const partyOpen = (key: string) => parties.length === 1 || expandedParties.has(key);
+  const displayItems: Array<{ type: 'party'; party: PartyLedger } | { type: 'row'; row: LedgerRow }> =
+    activeTab === 'party'
+      ? parties.flatMap((party) => [
+          { type: 'party' as const, party },
+          ...(partyOpen(party.key) ? party.rows.map((row) => ({ type: 'row' as const, row })) : []),
+        ])
+      : filteredRows.map((row) => ({ type: 'row' as const, row }));
+  const toggleParty = (key: string) =>
+    setExpandedParties((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const ownerOfParty = (party: PartyLedger) => {
+    const first = party.rows[0];
+    const owner = first ? getVendorMeta(recordOf(first))?.assigned_owner : undefined;
+    return owner && owner !== 'General' ? owner : undefined;
+  };
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = sortNamesAZ(
@@ -313,6 +342,9 @@ export function PaymentTaskQueue({
       setSearchQuery('');
       setExpandedPaymentIds(new Set([focusPaymentId]));
       setHighlightedPaymentId(focusPaymentId);
+      // In the party-wise ledger the row sits under its party: open it
+      const focused = dbStore.getPayments('all').find((p) => p.id === focusPaymentId) ?? dbStore.getAdvancePayments().find((a) => a.id === focusPaymentId);
+      if (focused) setExpandedParties((prev) => new Set([...prev, partyKeyOf(focused)]));
       // Scroll once the row has rendered, then let the parent clear the request (clearing it first would cancel this)
       frame = requestAnimationFrame(() => {
         document.getElementById(`payment-row-${focusPaymentId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -454,6 +486,12 @@ export function PaymentTaskQueue({
 
   const handleExportLedgerCSV = () => {
     if (filteredRows.length === 0) return;
+    // The CSV follows the view: one row per party in the party-wise ledger (client 11 Dec, item 3)
+    if (activeTab === 'party') {
+      const { headers, rows } = paymentsPartyCsv(parties, { ownerOfParty });
+      downloadCsv(exportFileName('Vendor_Ledger_By_Party', 'csv'), headers, rows);
+      return;
+    }
     const { headers, rows } = paymentsLedgerCsv(filteredRows, {
       ownerOf: ownerOfRow,
       poValueOf: (poId) => allPOs.find((o) => o.id === poId)?.grand_total,
@@ -467,6 +505,18 @@ export function PaymentTaskQueue({
       paymentsLedgerPdf(filteredRows, { ownerOf: ownerOfRow, filters: activeFilterLabels() }).save(exportFileName('Payments_Ledger', 'pdf'));
     } catch (err) {
       console.error('Payments ledger PDF error:', err);
+    }
+  };
+
+  /** The party-wise ledger's PDF: one row per party, or each party with its bills (client 11 Dec, item 3). */
+  const handleExportPartyPDF = (withBills: boolean) => {
+    if (parties.length === 0) return;
+    try {
+      paymentsPartyPdf(parties, { ownerOfParty, withBills, filters: activeFilterLabels() }).save(
+        exportFileName(withBills ? 'Payments_By_Party_With_Bills' : 'Payments_By_Party', 'pdf')
+      );
+    } catch (err) {
+      console.error('Payments party PDF error:', err);
     }
   };
 
@@ -644,10 +694,35 @@ export function PaymentTaskQueue({
               <Download className="w-3.5 h-3.5 text-emerald-500" />
               <span>CSV</span>
             </button>
+            {activeTab === 'party' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleExportPartyPDF(false)}
+                  data-testid="party-pdf"
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+                  title="One row per party, with the totals (PDF)"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-500" />
+                  <span>PDF: parties</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportPartyPDF(true)}
+                  data-testid="party-pdf-bills"
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+                  title="Each party with its bills under it (PDF)"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-500" />
+                  <span>PDF: with bills</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleExportLedgerPDF}
               data-testid="ledger-pdf"
+              hidden={activeTab === 'party'}
               className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
               title="The list as filtered, with its totals (PDF)"
             >
@@ -764,8 +839,13 @@ export function PaymentTaskQueue({
                     <Banknote className="w-4 h-4 text-teal-600" aria-hidden="true" /> Record advance
                   </button>
                   {[
-                    { label: 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
-                    { label: 'Ledger (PDF)', icon: FileText, run: handleExportLedgerPDF },
+                    { label: activeTab === 'party' ? 'Ledger by party (CSV)' : 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
+                    ...(activeTab === 'party'
+                      ? [
+                          { label: 'PDF: parties', icon: FileText, run: () => handleExportPartyPDF(false) },
+                          { label: 'PDF: with bills', icon: FileText, run: () => handleExportPartyPDF(true) },
+                        ]
+                      : [{ label: 'Ledger (PDF)', icon: FileText, run: handleExportLedgerPDF }]),
                     { label: 'Bank NEFT file', icon: Banknote, run: handleExportBankNEFT },
                     { label: 'Tally vouchers (XML)', icon: FileSpreadsheet, run: handleExportTallyXML },
                   ].map(({ label, icon: Icon, run }) => (
@@ -894,7 +974,9 @@ export function PaymentTaskQueue({
                   <SortableTh sort={sort} column="date" className="p-3" />
                   <SortableTh sort={sort} column="party" className="p-3" />
                   <SortableTh sort={sort} column="ref" className="p-3" />
-                  <SortableTh sort={sort} column="bill" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="bill" className="p-3 text-right">
+                    {activeTab === 'party' ? 'Purchase' : undefined}
+                  </SortableTh>
                   <SortableTh sort={sort} column="advance" className="p-3 text-right" />
                   <SortableTh sort={sort} column="credit" className="p-3 text-right" />
                   <SortableTh sort={sort} column="paid" className="p-3 text-right" />
@@ -903,7 +985,20 @@ export function PaymentTaskQueue({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
-                {filteredRows.map((row) => {
+                {displayItems.map((item) => {
+                  if (item.type === 'party') {
+                    const party = item.party;
+                    return (
+                      <PartyLedgerRow
+                        key={`party-${party.key}`}
+                        party={party}
+                        owner={ownerOfParty(party)}
+                        open={partyOpen(party.key)}
+                        onToggle={parties.length === 1 ? undefined : () => toggleParty(party.key)}
+                      />
+                    );
+                  }
+                  const row = item.row;
                   if (row.kind === 'advance') {
                     const a = row.advance;
                     const owner = getVendorMeta(a)?.assigned_owner;
@@ -1180,7 +1275,8 @@ export function PaymentTaskQueue({
               <tfoot className="border-t-2 border-slate-300 dark:border-slate-600 bg-amber-50/70 dark:bg-amber-500/5 font-bold max-md:block" data-testid="ledger-total">
                 <tr className="max-md:grid max-md:grid-cols-3 max-md:gap-x-3 max-md:gap-y-1 max-md:p-3">
                   <td colSpan={3} className="p-3 max-md:p-0 max-md:col-span-3 text-slate-900 dark:text-slate-100">
-                    Total <span className="font-normal text-slate-500 dark:text-slate-400">({totals.rows === 1 ? '1 row' : `${totals.rows} rows`})</span>
+                    {activeTab === 'party' ? `Total, ${parties.length === 1 ? '1 party' : `${parties.length} parties`} ` : 'Total '}
+                    <span className="font-normal text-slate-500 dark:text-slate-400">({totals.rows === 1 ? '1 row' : `${totals.rows} rows`})</span>
                   </td>
                   <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-slate-800 dark:text-slate-200" data-testid="ledger-total-bill" data-value={totals.bill}>
                     <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Bill</span>
@@ -1469,6 +1565,88 @@ function PaymentAge({ payment }: { payment: PaymentRecord }) {
  * pay (owed, payable here), or paid and not yet billed (owing nothing; it comes off the vendor's next bill). A tap shows
  * its trail.
  */
+/**
+ * A party in the party-wise ledger (client 11 Dec, item 3): its totals, the sums of its bills, under Purchase,
+ * Advance, Credit note, Paid and Balance O/S. A tap opens its bills beneath it.
+ */
+function PartyLedgerRow({
+  party,
+  owner,
+  open,
+  onToggle,
+}: {
+  party: PartyLedger;
+  owner?: string;
+  open: boolean;
+  /** Absent when the list has one party, which stays open. */
+  onToggle?: () => void;
+}) {
+  const t = party.totals;
+  const advances = t.rows - t.bills;
+  const count = [t.bills > 0 && `${t.bills} ${t.bills === 1 ? 'bill' : 'bills'}`, advances > 0 && `${advances} ${advances === 1 ? 'advance' : 'advances'}`]
+    .filter(Boolean)
+    .join(', ');
+  const note = [t.advancesToPay > 0 && `Incl. ${formatINR(t.advancesToPay)} advance to pay`, t.owesBack > 0 && `Owes back ${formatINR(t.owesBack)}`].filter(Boolean).join('. ');
+  return (
+    <tr
+      data-testid={`party-row-${party.key}`}
+      data-party={party.name}
+      onClick={onToggle}
+      className={`bg-surface-muted/70 font-semibold transition-colors max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'party_balance'_'sums_sums'] ${
+        onToggle ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/60' : ''
+      }`}
+    >
+      <td colSpan={3} className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0">
+        <button
+          type="button"
+          data-testid={`party-toggle-${party.key}`}
+          aria-expanded={open}
+          disabled={!onToggle}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle?.();
+          }}
+          className="flex items-center gap-1.5 text-left font-bold text-slate-900 dark:text-slate-100 max-md:min-w-0 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-500 rounded"
+        >
+          {open ? <ChevronDown className="w-4 h-4 text-teal-500 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
+          <span className="max-md:truncate">{party.name}</span>
+        </button>
+        <span className="block pl-5.5 text-xs font-normal text-slate-500 dark:text-slate-400 max-md:truncate">
+          {count}
+          {owner ? ` • ${owner}` : ''}
+        </span>
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-slate-800 dark:text-slate-200" data-testid={`party-purchase-${party.key}`} data-value={t.bill}>
+        {formatINR(t.bill)}
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-value={t.advance}>
+        {t.advance > 0 ? formatINR(t.advance) : '—'}
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-value={t.creditNote}>
+        {t.creditNote > 0 ? formatINR(t.creditNote) : '—'}
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-emerald-700 dark:text-emerald-400" data-value={t.paid}>
+        {formatINR(t.paid)}
+      </td>
+      <td
+        className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-700 dark:text-amber-400 max-md:text-sm whitespace-nowrap"
+        data-testid={`party-balance-${party.key}`}
+        data-value={t.balance}
+      >
+        {formatINR(t.balance)}
+        <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">balance O/S</span>
+      </td>
+      <td className="p-3 max-md:p-0 max-md:[grid-area:sums] text-xs font-normal text-slate-500 dark:text-slate-400">
+        <span className="md:hidden">
+          Purchase {formatINR(t.bill)} • Paid {formatINR(t.paid)}
+          {note ? '. ' : ''}
+        </span>
+        {note}
+      </td>
+    </tr>
+  );
+}
+
 function AdvanceLedgerRow({
   advance: a,
   stage,

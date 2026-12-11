@@ -1,6 +1,7 @@
 import { billRefOf, billRefText, chainDeletedRef, outstandingAmountOf, paymentReleaseAllowed } from './finance';
-import { generateListPDF, listPdfMoney, type ListPDFColumn } from './pdf-generator';
-import { advanceLedgerDate, ledgerRowAmounts, ledgerTotals, type LedgerRow } from './payment-ledger';
+import { generateListPDF, listPdfMoney, type ListPDFColumn, type ListPDFRow } from './pdf-generator';
+import { advanceLedgerDate, ledgerRowAmounts, ledgerTotals, type LedgerRow, type LedgerTotals, type PartyLedger } from './payment-ledger';
+import { sumMoney } from './amounts';
 import { formatDate } from './utils';
 import { paymentPartsOf } from './payment-parts';
 import { differenceReasonLabel } from './invoice-difference';
@@ -189,6 +190,97 @@ export function paymentsLedgerPdf(rows: LedgerRow[], { ownerOf, filters, printed
       listPdfMoney(totals.balance),
       '',
     ],
+    notes,
+    printedAt,
+  });
+}
+
+/** A party's totals in the party-wise ledger's columns: Purchase | Advance | Credit note | Paid | Balance O/S. */
+const partyMoney = (t: Pick<LedgerTotals, 'bill' | 'advance' | 'creditNote' | 'paid' | 'balance'>) =>
+  [t.bill, t.advance, t.creditNote, t.paid, t.balance].map(listPdfMoney);
+
+/** The grand total of the parties shown: the sums of their totals, which are the sums of their rows. */
+export function partyGrandTotals(parties: PartyLedger[]): LedgerTotals {
+  return ledgerTotals(parties.flatMap((p) => p.rows));
+}
+
+/**
+ * The party-wise ledger as CSV (client 11 Dec, item 3): one row per party with its totals, then the Total row, the
+ * same figures as the screen.
+ */
+export function paymentsPartyCsv(parties: PartyLedger[], { ownerOfParty }: { ownerOfParty: (party: PartyLedger) => string | undefined }) {
+  const headers = ['Party', 'Creditor Owner', 'Bills', 'Purchase', 'Advance', 'Credit Note', 'Paid (incl. TDS, retention)', 'Balance O/S', 'Vendor Owes Back'];
+  const total = partyGrandTotals(parties);
+  return {
+    headers,
+    rows: [
+      ...parties.map((p): (string | number)[] => [
+        p.name,
+        ownerOfParty(p) ?? '',
+        p.totals.bills,
+        p.totals.bill,
+        p.totals.advance,
+        p.totals.creditNote,
+        p.totals.paid,
+        p.totals.balance,
+        p.totals.owesBack || '',
+      ]),
+      ['Total', parties.length === 1 ? '1 party' : `${parties.length} parties`, total.bills, total.bill, total.advance, total.creditNote, total.paid, total.balance, total.owesBack || ''],
+    ],
+  };
+}
+
+const PARTY_PDF_COLUMNS: ListPDFColumn[] = [
+  { header: 'Party / bill', width: 60 },
+  { header: 'Creditor owner / date', width: 24 },
+  { header: 'Purchase (Rs.)', width: 24, align: 'right' },
+  { header: 'Advance (Rs.)', width: 22, align: 'right' },
+  { header: 'Credit note (Rs.)', width: 22, align: 'right' },
+  { header: 'Paid (Rs.)', width: 22, align: 'right' },
+  { header: 'Balance O/S (Rs.)', width: 24, align: 'right' },
+];
+
+/**
+ * The party-wise ledger as a PDF (client 11 Dec, item 3): one row per party with its totals, or "with bills": each
+ * party as a heading with its bills under it and its totals as a subtotal. The heading states the filters, and the
+ * Total row equals the screen's and the tile.
+ */
+export function paymentsPartyPdf(
+  parties: PartyLedger[],
+  { ownerOfParty, withBills, filters, printedAt }: { ownerOfParty: (party: PartyLedger) => string | undefined; withBills: boolean; filters: string[]; printedAt?: Date }
+) {
+  const total = partyGrandTotals(parties);
+  const billLine = (row: LedgerRow): string[] => {
+    const { bill, advance, creditNote, paid, balance } = ledgerRowAmounts(row);
+    return [
+      `   ${refOf(row)}`,
+      formatDate(ledgerRowDate(row)),
+      bill === undefined ? '-' : listPdfMoney(bill),
+      listPdfMoney(advance),
+      row.kind === 'advance' ? '-' : listPdfMoney(creditNote),
+      row.kind === 'advance' && row.stage === 'unbilled' ? '-' : listPdfMoney(paid),
+      listPdfMoney(balance),
+    ];
+  };
+  const rows: ListPDFRow[] = withBills
+    ? parties.flatMap((p): ListPDFRow[] => [
+        { kind: 'group', label: `${p.name}${ownerOfParty(p) ? ` (${ownerOfParty(p)})` : ''}` },
+        ...p.rows.map(billLine),
+        { kind: 'subtotal', cells: [`${p.name}: ${p.totals.bills === 1 ? '1 bill' : `${p.totals.bills} bills`}`, '', ...partyMoney(p.totals)] },
+      ])
+    : parties.map((p) => [`${p.name} (${p.totals.bills === 1 ? '1 bill' : `${p.totals.bills} bills`})`, ownerOfParty(p) ?? '', ...partyMoney(p.totals)]);
+  const notes = ['On a bill, Balance O/S = Purchase - Advance - Credit note - Paid. Paid includes TDS and retention held.'];
+  if (total.advancesToPay > 0) notes.unshift(`Balance O/S includes Rs. ${listPdfMoney(total.advancesToPay)} of approved advances still to pay.`);
+  if (total.advancesUnbilled > 0) notes.unshift(`Rs. ${listPdfMoney(total.advancesUnbilled)} of advances paid is not yet billed: it comes off the vendor's next bill.`);
+  const owesBack = sumMoney(parties.map((p) => p.totals.owesBack));
+  if (owesBack > 0) notes.unshift(`Vendors owe back Rs. ${listPdfMoney(owesBack)} where an advance was more than its bill; it is not taken off the balance.`);
+  return generateListPDF({
+    title: withBills ? 'PAYMENTS LEDGER BY PARTY, WITH BILLS' : 'PAYMENTS LEDGER BY PARTY',
+    subtitle: parties.length === 1 ? '1 party' : `${parties.length} parties`,
+    filters,
+    columns: PARTY_PDF_COLUMNS,
+    rows,
+    totals: [`Total, ${parties.length === 1 ? '1 party' : `${parties.length} parties`}`, '', ...partyMoney(total)],
     notes,
     printedAt,
   });

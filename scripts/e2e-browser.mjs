@@ -25,6 +25,14 @@ const typedDateAhead = (days) => {
   const d = new Date(Date.now() + days * 86400000);
   return `${String(d.getDate()).padStart(2, '0')}${String(d.getMonth() + 1).padStart(2, '0')}${d.getFullYear()}`;
 };
+/**
+ * The Payments tab opens on the Party Wise Ledger, one row per party, with each party's bills shut away until it is
+ * tapped (client 11 Dec, item 3). Open every party so its bill and advance rows can be read.
+ */
+const openParties = async (who) => {
+  await who.ev(`[...document.querySelectorAll('[data-testid^="party-toggle-"][aria-expanded="false"]')].forEach((b) => b.click()); true`);
+  await sleep(400);
+};
 
 if (!fs.existsSync(path.join(ROOT, '.next', 'BUILD_ID'))) {
   console.error('No production build found. Run `pnpm build` first.');
@@ -539,6 +547,7 @@ try {
     head.ev(`(() => { const r = document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]'); return r ? { status: r.dataset.status, stage: r.dataset.stage, text: r.innerText } : null; })()`);
   await head.go('/'); await sleep(2000);
   await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
   const toPay = await advanceRow();
   await head.shot('9b-head-payments-advance-to-pay');
   check('the approved advance shows on the Payments tab, to pay there', toPay?.status === 'Approved' && /Pay advance/.test(toPay.text), JSON.stringify(toPay));
@@ -698,6 +707,7 @@ try {
     lastAwaitingInvoice = Number(await owner.ev(`document.querySelector('[data-testid="awaiting-invoice"]')?.dataset.count ?? 0`));
     await owner.tab('Payments');
     await sleep(1000);
+    await openParties(owner);
     const payments = Number(await owner.ev(`[...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN`));
     return { dashboard, payments };
   };
@@ -781,6 +791,21 @@ try {
   await owner.go('/?from=2020-01-01&to=2020-01-31');
   await owner.tab('Payments');
   await sleep(1000);
+  // Client 11 Dec, item 3: the list is one row per party; with more than one, their bills stay shut until tapped
+  const partyView = await owner.ev(`(() => {
+    const parties = [...document.querySelectorAll('[data-testid^="party-row-"]')];
+    const balances = parties.map((r) => Number(r.querySelector('[data-testid^="party-balance-"]')?.dataset.value ?? NaN));
+    return { parties: parties.length, open: parties.filter((r) => r.querySelector('[aria-expanded="true"]')).length, billRows: document.querySelectorAll('[id^="payment-row-"]').length,
+      sum: Math.round(balances.reduce((a, b) => a + b, 0) * 100) / 100, total: Number(document.querySelector('[data-testid="ledger-total-balance"]')?.dataset.value ?? NaN),
+      label: document.querySelector('[data-testid="ledger-total"] td')?.textContent ?? '', partyPdf: Boolean(document.querySelector('[data-testid="party-pdf-bills"]')) };
+  })()`);
+  await owner.shot('12a-owner-payments-by-party');
+  await openParties(owner);
+  const partyOpened = await owner.ev(`document.querySelectorAll('[id^="payment-row-"]').length`);
+  check('item 3: Payments lists one row per party, adding up to the Total row; a tap opens its bills',
+    partyView.parties > 0 && partyView.sum === partyView.total && /Total, \d+ part(y|ies)/.test(partyView.label) &&
+      (partyView.parties === 1 ? partyView.billRows > 0 : partyView.billRows === 0 && partyView.open === 0) && partyOpened > 0,
+    JSON.stringify({ ...partyView, partyOpened }));
   const oldPeriodRow = await owner.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { age: r.querySelector('[data-testid="payment-age"]')?.textContent ?? '', total: Number([...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN) } : null; })()`);
   await owner.shot('12b-owner-payments-old-period');
   check('an unpaid bill stays on the Payments list in any period, with its age, and the total does not change',
@@ -839,6 +864,7 @@ try {
   // The Director approves it from the same row on their Payments tab
   await owner.go('/'); await sleep(2500);
   await owner.tab('Payments'); await sleep(1000);
+  await openParties(owner);
   const ownerRow = await rowAction(owner);
   await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.querySelector('[data-testid="approve-payment"]')?.click(); true`);
   await sleep(2500);
@@ -848,6 +874,7 @@ try {
     JSON.stringify({ ownerRow, status: approvedPay?.status, by: approvedPay?.approved_by }));
   await head.go('/'); await sleep(2500);
   await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
   const afterApproval = await rowAction(head);
   check('once approved, the purchase team gets Release Pay', afterApproval?.release && !afterApproval.waiting, JSON.stringify(afterApproval));
   await head.ev(`[...document.getElementById(${JSON.stringify('payment-row-' + payId)}).querySelectorAll('button')].find((b) => b.textContent.includes('Release Pay'))?.click(); true`);
@@ -878,6 +905,7 @@ try {
   await head2.signIn('9826110001', 'Purchase Head', fake.PINS['user-yogesh']);
   await sleep(3000);
   await head2.tab('Payments'); await sleep(1500);
+  await openParties(head2);
   await head2.shot('15-second-phone-payments');
   const shownRows = await head2.ev(`document.querySelectorAll('[id^="payment-row-"]').length`);
   const holdsNameless = (await head2.store('siteprocure_payments')).some((p) => !p.vendor_name);

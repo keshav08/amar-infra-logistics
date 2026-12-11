@@ -158,3 +158,63 @@ export function ledgerTotals(rows: LedgerRow[]): LedgerTotals {
     advancesUnbilled: stage('unbilled'),
   };
 }
+
+/** One party in the party-wise ledger (client 11 Dec, item 3): its rows and their sums. */
+export interface PartyLedger {
+  key: string;
+  name: string;
+  /** The party's rows, in the list's order. */
+  rows: LedgerRow[];
+  totals: LedgerTotals;
+}
+
+/** The party a bill or advance belongs to: the vendor's id, else its name. */
+export function partyKeyOf(record: { vendor_id?: string; vendor_name?: string }): string {
+  return record.vendor_id || (record.vendor_name ?? '').trim().toLowerCase() || 'no-vendor';
+}
+
+/** The party a row belongs to. */
+export function ledgerPartyKey(row: LedgerRow): string {
+  return partyKeyOf(row.kind === 'bill' ? row.payment : row.advance);
+}
+
+/**
+ * The party-wise ledger (client 11 Dec, item 3): one entry per party, A to Z, with the sums of its rows. A party's
+ * totals are the sums of its bills (and advances), and the parties together are the whole list, so the grand total is
+ * the list's Total row and the tile.
+ */
+export function partyLedgers(rows: LedgerRow[]): PartyLedger[] {
+  const groups = new Map<string, { name: string; rows: LedgerRow[] }>();
+  for (const row of rows) {
+    const key = ledgerPartyKey(row);
+    const record = row.kind === 'bill' ? row.payment : row.advance;
+    const group = groups.get(key) ?? { name: (record.vendor_name ?? '').trim() || 'Vendor not named', rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.entries()]
+    .map(([key, group]) => ({ key, name: group.name, rows: group.rows, totals: ledgerTotals(group.rows) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.key.localeCompare(b.key));
+}
+
+/** The Payments list's sort columns that have a party total to sort the parties by. */
+const PARTY_SORT_FIELDS: Record<string, 'bill' | 'advance' | 'creditNote' | 'paid' | 'balance'> = {
+  bill: 'bill',
+  advance: 'advance',
+  credit: 'creditNote',
+  paid: 'paid',
+  balance: 'balance',
+};
+
+/**
+ * The parties in the order of the list's sort: by the party total of an amount column, by name for the party column
+ * (either way), and A to Z for any other column, which orders the bills within each party instead.
+ */
+export function sortPartyLedgers(parties: PartyLedger[], key: string, direction: 'asc' | 'desc'): PartyLedger[] {
+  const byName = (a: PartyLedger, b: PartyLedger) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.key.localeCompare(b.key);
+  const sign = direction === 'asc' ? 1 : -1;
+  const field = PARTY_SORT_FIELDS[key];
+  if (field) return [...parties].sort((a, b) => sign * (a.totals[field] - b.totals[field]) || byName(a, b));
+  if (key === 'party') return [...parties].sort((a, b) => sign * byName(a, b));
+  return [...parties].sort(byName);
+}
