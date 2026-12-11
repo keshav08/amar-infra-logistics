@@ -424,7 +424,11 @@ export interface ThreeWayMatchResult {
  * (or rejects) it, and the purchase team pays it. Once paid it comes off the PO's bills. Older records, made before
  * advances were approved, are 'Paid' from the start ('Pending' was never used).
  */
-export type AdvanceStatus = 'Requested' | 'Approved' | 'Rejected' | 'Pending' | 'Paid';
+/**
+ * Closed: still unpaid when the vendor's bill arrived, so it folded into the bill, which is owed in full (client 11 Dec,
+ * item 1, A2).
+ */
+export type AdvanceStatus = 'Requested' | 'Approved' | 'Rejected' | 'Pending' | 'Paid' | 'Closed';
 
 export interface AdvancePaymentRecord {
   id: string;
@@ -447,12 +451,21 @@ export interface AdvancePaymentRecord {
   requested_by_name?: string;
   requested_at?: string;
   approved_by_name?: string;
+  /** The Director's account, when the Director named as approving it has one (client 11 Dec, item 1). */
+  approved_by_id?: string;
   approved_at?: string;
   rejected_by_name?: string;
   rejected_at?: string;
   rejected_reason?: string;
+  /** When it was recorded as paid. */
   paid_at?: string;
+  /** The day the money went (YYYY-MM-DD): today or an earlier day, never a later one (item 1, A3). */
+  paid_on?: string;
   paid_by?: string;
+  /** Recorded in one go, with the Director who approved it, at the PO or with "Record advance" (item 1). */
+  recorded_at_po?: boolean;
+  closed_at?: string;
+  closed_reason?: string;
   notes?: string;
   created_at: string;
   updated_at?: string;

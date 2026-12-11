@@ -20,14 +20,16 @@ export function advanceInPaymentsLedger(advance: Pick<AdvancePaymentRecord, 'sta
   return advance.status === 'Approved' || advance.status === 'Paid';
 }
 
-/** The day an advance shows against: the day it was paid, else the day it was approved. */
-export function advanceLedgerDate(advance: Pick<AdvancePaymentRecord, 'created_at'> & Partial<Pick<AdvancePaymentRecord, 'paid_at' | 'approved_at'>>): string {
-  return advance.paid_at || advance.approved_at || advance.created_at;
+/** The day an advance shows against: the day the money went, else the day it was approved. */
+export function advanceLedgerDate(
+  advance: Pick<AdvancePaymentRecord, 'created_at'> & Partial<Pick<AdvancePaymentRecord, 'paid_on' | 'paid_at' | 'approved_at'>>
+): string {
+  return advance.paid_on || advance.paid_at || advance.approved_at || advance.created_at;
 }
 
 /** Like a bill, an advance still to pay shows whatever the period; a paid one shows in the period it was paid. */
 export function advanceShownInPeriod(
-  advance: Pick<AdvancePaymentRecord, 'status' | 'created_at'> & Partial<Pick<AdvancePaymentRecord, 'paid_at' | 'approved_at'>>,
+  advance: Pick<AdvancePaymentRecord, 'status' | 'created_at'> & Partial<Pick<AdvancePaymentRecord, 'paid_on' | 'paid_at' | 'approved_at'>>,
   isDateInRange: (date: string) => boolean
 ): boolean {
   return advance.status !== 'Paid' || isDateInRange(advanceLedgerDate(advance));

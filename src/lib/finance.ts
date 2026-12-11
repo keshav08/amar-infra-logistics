@@ -1176,7 +1176,7 @@ export function advanceRequestProblem(
   if (!Number.isFinite(amount) || amount <= 0) return 'Enter the advance amount, or a percentage of the PO value.';
   const open = advancesOfPO.find(isAdvanceOpen);
   if (open) return `${po.po_number} already has an advance waiting (${open.id}): pay or reject it first.`;
-  const already = sumMoney(advancesOfPO.filter((a) => a.status !== 'Rejected').map((a) => a.amount));
+  const already = sumMoney(advancesOfPO.filter((a) => a.status !== 'Rejected' && a.status !== 'Closed').map((a) => a.amount));
   if (sumMoney([already, amount]) > po.grand_total) {
     return `Advances on ${po.po_number} would come to more than its value of ${formatINR(po.grand_total)} (${formatINR(already)} already).`;
   }

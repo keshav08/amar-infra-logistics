@@ -45,6 +45,7 @@ import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
+import { RecordAdvanceModal } from './RecordAdvanceModal';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
 import {
@@ -162,6 +163,8 @@ export function PaymentTaskQueue({
 
   // An approved advance being paid from here (it is also payable on its PO)
   const [payingAdvance, setPayingAdvance] = useState<AdvancePaymentRecord | null>(null);
+  // An advance recorded from here, on a PO picked in the dialog (client 11 Dec, item 1)
+  const [recordingAdvance, setRecordingAdvance] = useState(false);
   useModalDismiss({
     isOpen: Boolean(payingAdvance),
     onDismiss: () => setPayingAdvance(null),
@@ -663,6 +666,15 @@ export function PaymentTaskQueue({
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20">
               {filteredPayments.length} Bills in Ledger
             </span>
+            <button
+              type="button"
+              onClick={() => setRecordingAdvance(true)}
+              data-testid="record-advance"
+              className="px-3 py-1.5 rounded-xl border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 font-bold text-xs flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Banknote className="w-3.5 h-3.5" />
+              <span>Record advance</span>
+            </button>
             {onOpenInvoiceUpload && (
               <button
                 type="button"
@@ -709,7 +721,7 @@ export function PaymentTaskQueue({
               onClick={() => setShowMoreMenu((v) => !v)}
               aria-expanded={showMoreMenu}
               aria-haspopup="menu"
-              aria-label="More: exports and invoice upload"
+              aria-label="More: exports, invoice upload and advance"
               className="h-10 w-10 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center"
             >
               <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
@@ -731,6 +743,17 @@ export function PaymentTaskQueue({
                       <Upload className="w-4 h-4 text-teal-600" aria-hidden="true" /> Upload vendor invoice
                     </button>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setRecordingAdvance(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
+                  >
+                    <Banknote className="w-4 h-4 text-teal-600" aria-hidden="true" /> Record advance
+                  </button>
                   {[
                     { label: 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
                     { label: 'Ledger (PDF)', icon: FileText, run: handleExportLedgerPDF },
@@ -1155,6 +1178,8 @@ export function PaymentTaskQueue({
           </div>
         )}
       </div>
+
+      {recordingAdvance && <RecordAdvanceModal user={currentUser} siteId={selectedSiteId} onClose={() => setRecordingAdvance(false)} />}
 
       {/* Paying an approved advance */}
       {payingAdvance && (

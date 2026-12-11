@@ -4,6 +4,7 @@ import { poVehicleNumberProblem } from './diesel-po';
 import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
 import { emptyPOLine, linesGstProblem, poLinesProblem } from './po-lines';
 import { sortNamesAZ } from './sort-az';
+import { EMPTY_ADVANCE_DETAILS, advanceFormProblem, type AdvanceDetails } from './advance-record';
 import { deliveryDateProblem } from './step-dates';
 
 /**
@@ -31,6 +32,8 @@ export interface PODraft {
   advanceWanted: boolean;
   advanceBasis: 'amount' | 'percent';
   advanceValue: string;
+  /** Who approved the advance, and whether it is paid already (client 11 Dec, item 1). */
+  advanceDetails: AdvanceDetails;
   vehicleNumber: string;
   terms: string;
   /**
@@ -59,6 +62,7 @@ export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
     advanceWanted: false,
     advanceBasis: 'percent',
     advanceValue: '',
+    advanceDetails: EMPTY_ADVANCE_DETAILS,
     vehicleNumber: '',
     terms: DEFAULT_TERMS,
     gstPicked: [],
@@ -137,6 +141,8 @@ export function draftProblem(draft: PODraft, opts: DraftCheckOptions): string | 
       ask.percent
     );
     if (problem) return `Advance: ${problem}`;
+    const details = advanceFormProblem(draft.advanceDetails);
+    if (details) return `Advance: ${details}`;
   }
   return null;
 }

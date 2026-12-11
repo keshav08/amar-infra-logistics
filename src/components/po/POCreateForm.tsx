@@ -46,6 +46,7 @@ import {
 import { POLinesEditor } from './POLinesEditor';
 import { POMaterialPick, POPartyPick } from './POPartyPick';
 import { POPartyTerms } from './POPartyTerms';
+import { advanceDetailsInput } from '@/lib/advance-record';
 
 /** With no purchase person account for a requirement: the client's material types and one Miscellaneous. */
 const FALLBACK_CHOICES = [...SHEET_HEADS, { value: 'Miscellaneous', label: 'Miscellaneous' }];
@@ -77,6 +78,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const nothingToOrder = approvedRequirements.length === 0 && !sourceRequirement && inhouseCategories.length === 0;
   const advancePayments = dbStore.getAdvancePayments();
   const isDirector = currentUser.role === 'director';
+  // Who approved an advance on the PO: a Director recording one is named for themselves; anyone else picks (item 1)
+  const directorList = dbStore.getDirectorChoices();
+  const ownDirectorKey = isDirector ? (directorList.find((d) => d.userId === currentUser.id)?.key ?? '') : '';
 
   // PO Mode: Site Requirement vs In-House Store Purchase (Spare Parts, Crusher/Plant Parts, Site Maintenance, Shuttering Plates)
   const [poFlowMode, setPoFlowMode] = useState<'requirement' | 'inhouse'>(
@@ -476,9 +480,15 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
     setIsSubmitting(true);
     try {
       const created = dbStore.createPOSet(orders, currentUser.name, currentUser.role);
+      // Each advance is recorded once, with the Director who approved it and whether it is paid (client 11 Dec, item 1)
       created.forEach((po, i) => {
         const ask = draftAdvanceAsk(drafts[i]);
-        if (ask) dbStore.requestPOAdvance(po.id, ask, { id: currentUser.id, name: currentUser.name, role: currentUser.role });
+        if (ask)
+          dbStore.recordPOAdvance(
+            po.id,
+            { ...ask, ...advanceDetailsInput(drafts[i].advanceDetails) },
+            { id: currentUser.id, name: currentUser.name, role: currentUser.role }
+          );
       });
 
       playChime('success');
@@ -1092,6 +1102,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             inhouse={poFlowMode === 'inhouse'}
             labels={{ deliveryDate: t('delivery_date'), terms: t('terms_conditions') }}
             poDate={issueDate}
+            directors={directorList}
+            ownDirectorKey={ownDirectorKey}
+            siteName={activeRequirement?.site_name}
           />
         </div>
 

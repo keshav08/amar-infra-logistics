@@ -6,6 +6,8 @@ import { advanceAmountFor } from '@/lib/finance';
 import { formatINR } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import type { DirectorChoice } from '@/lib/directors';
+import { AdvanceDetailsFields } from './AdvanceDetailsFields';
 
 /** One PO's delivery date, remarks, challan, advance and terms: each PO of a set has its own. */
 export function POPartyTerms({
@@ -15,6 +17,9 @@ export function POPartyTerms({
   inhouse,
   labels,
   poDate,
+  directors,
+  ownDirectorKey,
+  siteName,
 }: {
   draft: PODraft;
   update: (patch: Partial<PODraft>) => void;
@@ -23,6 +28,11 @@ export function POPartyTerms({
   labels: { deliveryDate: string; terms: string };
   /** The PO's date: the delivery date cannot be before it (client 11 Dec, item 9). */
   poDate: string;
+  /** Who can be named as the Director who approved the advance (client 11 Dec, item 1). */
+  directors: DirectorChoice[];
+  /** The signed-in Director's own key, named for them when they tick an advance; '' for anyone else. */
+  ownDirectorKey: string;
+  siteName?: string;
 }) {
   const box = 'w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500';
   const pill = (on: boolean, onClass: string) =>
@@ -63,10 +73,17 @@ export function POPartyTerms({
         </div>
       )}
 
-      {/* Advance to the vendor, approved by the Director before it is paid */}
+      {/* Advance to the vendor, recorded once here: who approved it, and whether it is paid already (client 11 Dec, item 1) */}
       <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2" data-testid="po-advance-ask">
         <label className="flex items-center gap-2 font-bold text-amber-400 text-xs cursor-pointer">
-          <input type="checkbox" checked={draft.advanceWanted} onChange={(e) => update({ advanceWanted: e.target.checked })} className="w-4 h-4 accent-amber-500" />
+          <input type="checkbox" checked={draft.advanceWanted} onChange={(e) =>
+              update({
+                advanceWanted: e.target.checked,
+                ...(e.target.checked && !draft.advanceDetails.directorKey && ownDirectorKey
+                  ? { advanceDetails: { ...draft.advanceDetails, directorKey: ownDirectorKey } }
+                  : {}),
+              })
+            } className="w-4 h-4 accent-amber-500" />
           This PO needs an advance to the vendor
         </label>
         {draft.advanceWanted && (
@@ -101,10 +118,19 @@ export function POPartyTerms({
                     { grand_total: grandTotal },
                     draft.advanceBasis === 'percent' ? { percent: Number(draft.advanceValue) } : { amount: Number(draft.advanceValue) }
                   )
-                )}. `}
-              The Director approves it before it is paid.
+                )}`}
             </span>
           </div>
+        )}
+        {draft.advanceWanted && (
+          <AdvanceDetailsFields
+            value={draft.advanceDetails}
+            onChange={(patch) => update({ advanceDetails: { ...draft.advanceDetails, ...patch } })}
+            directors={directors}
+            tone="dark"
+            slipLabel={draft.key}
+            siteName={siteName}
+          />
         )}
       </div>
 

@@ -440,9 +440,15 @@ try {
   const blocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.name || e.id || e.placeholder || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
   // Material that comes straight to site: no challan, so the site receives it against the PO (step 6)
   await head.click('No, Not Required');
-  // The vendor wants 10% of the PO value in advance: asked for with the PO, approved by the Director
+  // The vendor wants 10% of the PO value in advance: recorded once with the PO, naming the Director who approved it,
+  // to be paid later (client 11 Dec, item 1). Nothing is picked for the Purchase Head.
   await head.click('This PO needs an advance', 'label'); await sleep(300);
   await head.type('[data-testid="po-advance-ask"] input[data-number-field]', '10');
+  const advanceStart = await head.ev(`({ director: document.querySelector('[data-testid="po-advance-ask"] [data-testid="director-select"]')?.value ?? null, paid: [...document.querySelectorAll('[data-testid="po-advance-ask"] [role="radio"]')].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent.trim()) })`);
+  check('item 1: the advance on the PO form asks who approved it and whether it is paid, with nothing picked',
+    advanceStart.director === '' && advanceStart.paid.length === 1 && /% of PO value/.test(advanceStart.paid[0]), JSON.stringify(advanceStart));
+  await head.set(`document.querySelector('[data-testid="po-advance-ask"] [data-testid="director-select"]')`, 'user-karan'); await sleep(200);
+  await head.click('To be paid'); await sleep(200);
   // Item 6 (QA 1112, B4): GST starts as "Select GST"; issuing without it is refused by the form, naming the line
   const gstStart = await head.ev(`document.querySelector('[aria-label="Line 1 GST"]')?.value ?? null`);
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]'); await sleep(800);
@@ -506,15 +512,17 @@ try {
       setPOs.every((p) => p.po_set_size === 2 && p.purchase_person_id === 'user-yogesh' && p.material === 'Steel') && setReq?.po_ids?.length === 2,
     JSON.stringify({ partyCount, po2Start, po1Kept, issuedTwo, pos: setPOs.map((p) => ({ n: p.po_number, v: p.vendor_id, set: `${p.po_set_index}/${p.po_set_size}`, total: p.grand_total })), poIds: setReq?.po_ids, alert: await head.alert() }));
 
-  // ---- 5b. The advance: asked for with the PO, approved by the Director on the PO, paid by the purchase team from Payments ----
+  // ---- 5b. The advance: recorded with the PO as approved by Karan, to be paid (item 1); paid by the purchase team from Payments ----
   const advanceOf = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_advance' && r.payload.po_id === headPO?.payload.id)?.payload;
   const asked = advanceOf();
   // 10% to the paisa: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, so ₹68,204.59
   const paise = (n) => Math.round(n * 100) / 100;
   const tenPercent = paise((headPO?.payload.grand_total ?? 0) / 10);
-  const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_REQUESTED' && r.payload.entity_id === asked?.id);
-  check('the advance asked for with the PO waits for the Director, who is told',
-    asked?.status === 'Requested' && asked?.amount === tenPercent && askNote?.payload.targetRoles?.includes('director'), JSON.stringify({ status: asked?.status, amount: asked?.amount, tenPercent, notice: askNote?.payload.title }));
+  const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_APPROVED' && r.payload.entity_id === asked?.id);
+  check('item 1: the advance recorded with the PO is approved by the Director named, with no approval step, and Karan is told at once',
+    asked?.status === 'Approved' && asked?.recorded_at_po === true && asked?.approved_by_name === 'Karan' && asked?.amount === tenPercent &&
+      askNote?.payload.targetUserIds?.includes('user-karan') && /approved by you, to be paid, entered by/.test(askNote?.payload.message ?? ''),
+    JSON.stringify({ status: asked?.status, by: asked?.approved_by_name, amount: asked?.amount, tenPercent, notice: askNote?.payload.message }));
   const openPO = async (who) => {
     await who.go('/'); await sleep(2000);
     await who.tab('POs');
@@ -522,9 +530,10 @@ try {
   };
   await openPO(owner);
   const ownerPOBadge = await owner.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes('Orders') || b.textContent.includes('POs'))?.textContent.trim()`);
-  await owner.shot('9a-director-advance-to-approve');
-  await owner.click('Approve advance'); await sleep(2500);
-  check('the Director approves the advance on the PO', advanceOf()?.status === 'Approved' && advanceOf()?.approved_by_name === 'Karan', `${advanceOf()?.status} | badge ${ownerPOBadge}`);
+  await owner.shot('9a-director-advance-recorded');
+  const ownerAdvance = await owner.ev(`({ text: document.querySelector('[data-testid="advance-${asked?.id}"]')?.innerText ?? '', approve: [...document.querySelectorAll('button')].some((b) => b.offsetParent && b.textContent.includes('Approve advance')) })`);
+  check('item 1: the Director sees it on the PO as approved by Karan, to pay, with nothing to approve',
+    /Approved by Karan: to pay/.test(ownerAdvance.text) && !ownerAdvance.approve, `${JSON.stringify(ownerAdvance)} | badge ${ownerPOBadge}`);
   // The approved advance waits on the purchase team's Payments tab, with a Pay button
   const advanceRow = async () =>
     head.ev(`(() => { const r = document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]'); return r ? { status: r.dataset.status, text: r.innerText } : null; })()`);
@@ -535,6 +544,11 @@ try {
   check('the approved advance shows on the Payments tab, to pay there', toPay?.status === 'Approved' && /Pay advance/.test(toPay.text), JSON.stringify(toPay));
   await head.ev(`[...document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]').querySelectorAll('button')].find((b) => b.textContent.includes('Pay advance'))?.click(); true`); await sleep(500);
   await head.type('[data-testid="advance-pay-form"] input[aria-label="Bank UTR or reference"]', 'UTRADV0001');
+  // Item 1, A3: the day it went may be earlier than today, never later
+  await head.type('[data-testid="advance-pay-form"] input[aria-label="Date paid"]', typedDateAhead(1)); await sleep(200);
+  await head.ev(`document.querySelector('[data-testid="advance-pay-form"] input[aria-label="Date paid"]')?.blur()`); await sleep(200);
+  const futurePaid = await head.ev(`!document.querySelector('[data-testid="advance-pay-form"] input[aria-label="Date paid"]')?.validity.valid`);
+  await head.type('[data-testid="advance-pay-form"] input[aria-label="Date paid"]', typedDateAhead(-1)); await sleep(200);
   await head.click('Record payment'); await sleep(2500);
   const paidRow = await advanceRow();
   await head.shot('9c-head-advance-paid');
@@ -542,6 +556,9 @@ try {
   check('the purchase team pays it with its UTR from Payments; it stays there as paid, and the PO has it as advance paid',
     advanceOf()?.status === 'Paid' && advanceOf()?.utr_reference === 'UTRADV0001' && paidPO?.advance_amount_paid === tenPercent && paidRow?.status === 'Paid' && /Advance paid/.test(paidRow.text),
     `${advanceOf()?.status} ${advanceOf()?.utr_reference} | PO advance ${paidPO?.advance_amount_paid} | row ${JSON.stringify(paidRow)} | ${await head.alert()}`);
+  const yesterdayKey = (() => { const d = new Date(Date.now() - 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  check('item 1, A3: the date paid refuses tomorrow and keeps an earlier day', futurePaid && advanceOf()?.paid_on === yesterdayKey,
+    JSON.stringify({ futurePaid, paidOn: advanceOf()?.paid_on, yesterdayKey }));
 
   // ---- 6. No challan: the site receives it against the PO, and the purchase team is asked for the invoice ----
   const poId = headPO?.payload.id;

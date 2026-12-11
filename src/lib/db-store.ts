@@ -74,6 +74,7 @@ import { offlineSyncManager } from './offline-sync';
 import {
   advanceAmountFor,
   advanceRequestProblem,
+  isAdvanceOpen,
   advanceToTakeOffTasks,
   allocateCredit,
   applyDebitNote,
@@ -118,6 +119,7 @@ import {
 import { awaitsOrder, chargedFromStockBySite, requirementServing, type Serving } from './stock-issue';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
+import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
@@ -1932,17 +1934,124 @@ class DatabaseStore {
   }
 
   /**
+   * A paid advance joins the PO's advance, which comes off its bills: off the payment tasks nothing has been paid from
+   * yet, and off the lots still to arrive.
+   */
+  private applyPaidAdvance(po: PurchaseOrder, amount: number, now: string): void {
+    po.advance_amount_paid = sumMoney([po.advance_amount_paid, amount]);
+    po.balance_payable = Math.max(0, subtractMoney(po.grand_total, po.advance_amount_paid));
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+
+    const takes = advanceToTakeOffTasks(this.payments.filter((p) => p.po_id === po.id), amount);
+    for (const { id, take } of takes) {
+      const task = this.payments.find((p) => p.id === id)!;
+      task.advance_adjusted = sumMoney([task.advance_adjusted, take]);
+      task.amount_to_pay = subtractMoney(task.amount_to_pay, take);
+      task.net_payable = subtractMoney(task.net_payable, take);
+      task.updated_at = now;
+    }
+    if (takes.length > 0) this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+  }
+
+  /**
+   * An advance recorded once (client 11 Dec, item 1): with the PO, or later with "Record advance". Whoever records it
+   * names the Director who approved it, so there is no separate approval. Paid already, it comes off the bills at once;
+   * to be paid, it shows in Payments as an advance to pay. The Director named is told straight away (A1).
+   */
+  public recordPOAdvance(poId: string, input: AdvanceRecordInput, actor: { id: string; name: string; role: UserRole }): AdvancePaymentRecord {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('Advances are recorded by the purchase team.');
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    const ask = input.percent !== undefined ? { percent: input.percent } : { amount: input.amount };
+    const amount = advanceAmountFor(po, ask);
+    const problem = advanceRequestProblem(po, amount, this.getAdvancesForPO(po.id), input.percent) ?? advanceDetailsProblem(input);
+    if (problem) throw new Error(problem);
+    const director = directorChoices(this.users, this.getAppSettings()).find((d) => d.key === input.directorKey);
+    if (!director) throw new Error('Pick the Director who approved the advance.');
+
+    const now = new Date().toISOString();
+    const id = this.nextNumber('ADV-2026-', this.advancePayments.map((a) => a.id), 3, this.advancePayments.length + 1);
+    const utr = input.utr?.trim() ?? '';
+    const advance: AdvancePaymentRecord = {
+      id,
+      requirement_id: po.requirement_id,
+      po_id: po.id,
+      po_number: po.po_number,
+      site_id: po.site_id,
+      site_name: po.site_name,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      amount,
+      ...(input.percent !== undefined ? { percent_of_po: input.percent } : {}),
+      payment_mode: input.paid && input.mode ? input.mode : 'NEFT/RTGS',
+      utr_reference: input.paid ? utr : '',
+      ...(input.paid && input.proofUrl ? { proof_url: input.proofUrl } : {}),
+      status: input.paid ? 'Paid' : 'Approved',
+      recorded_at_po: true,
+      requested_by_id: actor.id,
+      requested_by_name: actor.name,
+      requested_at: now,
+      approved_by_name: director.name,
+      ...(director.userId ? { approved_by_id: director.userId } : {}),
+      approved_at: now,
+      ...(input.paid ? { paid_at: now, paid_on: input.datePaid, paid_by: actor.name } : {}),
+      notes: input.notes?.trim() || undefined,
+      created_at: now,
+      updated_at: now,
+    };
+    this.advancePayments = [advance, ...this.advancePayments];
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+    if (input.paid) this.applyPaidAdvance(po, amount, now);
+
+    const rupees = `₹${amount.toLocaleString('en-IN')}`;
+    const paidText = input.paid
+      ? `paid ${advance.payment_mode === 'Cash' ? 'in cash' : `by ${advance.payment_mode}`} on ${formatDate(input.datePaid)}, reference ${utr}`
+      : 'to be paid';
+    this.logAudit({
+      entity_type: 'advance_payment',
+      entity_id: id,
+      action: input.paid ? 'ADVANCE_RECORDED_PAID' : 'ADVANCE_RECORDED_TO_PAY',
+      to_status: advance.status,
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} recorded an advance of ${rupees} on ${po.po_number} to ${po.vendor_name}, approved by ${director.name}, ${paidText}.${
+        advance.notes ? ` Note: ${advance.notes}` : ''
+      }`,
+    });
+    // The Director named hears at once, unless they recorded it themselves; a Director with no login: every Director
+    const toldDirector = director.userId !== actor.id;
+    if (toldDirector) {
+      this.broadcastNotification({
+        type: input.paid ? 'ADVANCE_PAID' : 'ADVANCE_APPROVED',
+        title: `Advance recorded: ${po.po_number}`,
+        message: `Advance ${rupees} recorded on ${po.po_number} (${po.vendor_name}), approved by ${director.userId ? 'you' : director.name}, ${paidText}, entered by ${actor.name}.`,
+        data: advance,
+        ...(director.userId ? { targetUserIds: [director.userId] } : { targetRoles: ['director'] }),
+      });
+    }
+    this.notify();
+    return advance;
+  }
+
+  /**
    * The purchase team pays an approved advance. It is added to the PO's advance, which comes off its bills: off the
    * payment tasks nothing has been paid from yet, and off the lots still to arrive.
    */
   public payPOAdvance(
     advanceId: string,
-    payment: { payment_mode: PaymentMode; utr_reference: string; proof_url?: string },
+    payment: { payment_mode: PaymentMode; utr_reference: string; proof_url?: string; date_paid?: string },
     actor: { id: string; name: string; role: UserRole }
   ): AdvancePaymentRecord {
     if (actor.role === 'site_engineer') throw new Error('Advances are paid by the purchase team.');
     const utr = payment.utr_reference.trim();
     if (!utr) throw new Error('Enter the bank UTR / reference of the payment.');
+    // The day the money went: today unless an earlier day is given, never a later one (client 11 Dec, item 1, A3)
+    const paidOn = payment.date_paid ?? todayDateKey();
+    const dateProblem = paidOnProblem(paidOn);
+    if (dateProblem) throw new Error(dateProblem);
     const advance = this.openAdvance(advanceId, 'Approved');
     const po = this.pos.find((p) => p.id === advance.po_id);
     if (!po) throw new Error('Purchase order not found.');
@@ -1953,24 +2062,11 @@ class DatabaseStore {
     advance.utr_reference = utr;
     advance.proof_url = payment.proof_url || undefined;
     advance.paid_at = now;
+    advance.paid_on = paidOn;
     advance.paid_by = actor.name;
     advance.updated_at = now;
     this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
-
-    po.advance_amount_paid = sumMoney([po.advance_amount_paid, advance.amount]);
-    po.balance_payable = Math.max(0, subtractMoney(po.grand_total, po.advance_amount_paid));
-    po.updated_at = now;
-    this.save(STORAGE_KEYS.POS, this.pos);
-
-    const takes = advanceToTakeOffTasks(this.payments.filter((p) => p.po_id === po.id), advance.amount);
-    for (const { id, take } of takes) {
-      const task = this.payments.find((p) => p.id === id)!;
-      task.advance_adjusted = sumMoney([task.advance_adjusted, take]);
-      task.amount_to_pay = subtractMoney(task.amount_to_pay, take);
-      task.net_payable = subtractMoney(task.net_payable, take);
-      task.updated_at = now;
-    }
-    if (takes.length > 0) this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    this.applyPaidAdvance(po, advance.amount, now);
 
     this.logAudit({
       entity_type: 'advance_payment',
@@ -3512,6 +3608,7 @@ class DatabaseStore {
     this.invoices = [newInvoice, ...this.invoices];
     this.save(STORAGE_KEYS.INVOICES, this.invoices);
     const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
+    this.closeUnpaidAdvancesOnBill(newInvoice, actorName, actorRole);
 
     this.logAudit({
       entity_type: 'payment',
@@ -3594,6 +3691,35 @@ class DatabaseStore {
    * Bills the deliveries the invoice covers (see deliveriesCoveredBy) as one payment task: their tasks are folded
    * into the oldest, which takes the bill and re-runs its 3-way match; the others are removed.
    */
+  /**
+   * An advance still unpaid when the vendor's bill arrives folds into the bill (client 11 Dec, item 1, A2): it closes,
+   * and the bill is owed in full, so the same money is never counted as both an advance to pay and a bill.
+   */
+  private closeUnpaidAdvancesOnBill(invoice: Invoice, actorName: string, actorRole: UserRole): void {
+    const open = this.advancePayments.filter((a) => a.po_id === invoice.po_id && isAdvanceOpen(a));
+    if (open.length === 0) return;
+    const now = new Date().toISOString();
+    for (const advance of open) {
+      const from = advance.status;
+      advance.status = 'Closed';
+      advance.closed_at = now;
+      advance.closed_reason = `Not paid when invoice ${invoice.invoice_number} arrived: the bill is owed in full.`;
+      advance.updated_at = now;
+      this.logAudit({
+        entity_type: 'advance_payment',
+        entity_id: advance.id,
+        action: 'ADVANCE_CLOSED',
+        from_status: from,
+        to_status: 'Closed',
+        actor_id: 'system',
+        actor_name: actorName,
+        actor_role: actorRole,
+        comment: `${advance.id} (₹${advance.amount.toLocaleString('en-IN')}) on ${advance.po_number} closed: ${advance.closed_reason}`,
+      });
+    }
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+  }
+
   private billDeliveriesWithInvoice(invoice: Invoice): PaymentRecord | undefined {
     const covered = deliveriesCoveredBy(invoice, this.payments);
     if (covered.length === 0) return undefined;
