@@ -674,6 +674,21 @@ export function returnableQty({
   return Math.max(0, subtractQty(Math.max(viaGrn, viaChallan), alreadyReturned));
 }
 
+/**
+ * Whether goods on a PO can go back to the vendor: nothing has arrived yet, everything that arrived has already gone
+ * back, or some can. The return screen is offered only for the last, and says which of the first two it is
+ * (client 11 Dec, item 7: "Returnable 0" on a PO opened before its receipt).
+ */
+export function poReturnState(
+  po: { id: string; items: { item_name: string }[] },
+  records: Omit<Parameters<typeof returnableQty>[0], 'poId' | 'itemName'>
+): 'nothing-received' | 'all-returned' | 'returnable' {
+  const left = (priorReturns: typeof records.priorReturns) =>
+    po.items.some((it) => returnableQty({ ...records, priorReturns, poId: po.id, itemName: it.item_name }) > 0);
+  if (!left([])) return 'nothing-received';
+  return left(records.priorReturns) ? 'returnable' : 'all-returned';
+}
+
 type ReturnRecord = Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'> & {
   debit_note_number?: string;
   lines: Pick<PurchaseReturnLine, 'item_name' | 'qty_returned' | 'total_deduction'>[];

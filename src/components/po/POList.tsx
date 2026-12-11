@@ -6,7 +6,7 @@ import { PurchaseOrder, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
-import { poBalancePayable, vendorOwesBackOnPO } from '@/lib/finance';
+import { poBalancePayable, poReturnState, vendorOwesBackOnPO } from '@/lib/finance';
 import { poChargesWithGst } from '@/lib/po-charges';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
@@ -568,7 +568,7 @@ export function POList({
                                             <FileUp className="w-3.5 h-3.5" /><span>Invoice</span>
                                           </button>
                                         )}
-                                        {canManagePO && onOpenPurchaseReturn && (
+                                        {canManagePO && onOpenPurchaseReturn && poReturnState(po, { grns: dbStore.getGRNs(), challans: allChallans, priorReturns: dbStore.getPurchaseReturns() }) === 'returnable' && (
                                           <button onClick={() => onOpenPurchaseReturn!(po.id)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
                                             <RotateCcw className="w-3.5 h-3.5" /><span>Return to vendor</span>
                                           </button>

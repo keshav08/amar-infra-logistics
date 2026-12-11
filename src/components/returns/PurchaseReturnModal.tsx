@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PurchaseOrder, PurchaseReturnLine } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { sortAZ } from '@/lib/sort-az';
@@ -9,7 +9,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
-import { computeReturnCredit, findPOLine, isDeliveredChallan, returnableQty } from '@/lib/finance';
+import { computeReturnCredit, findPOLine, isDeliveredChallan, poReturnState, returnableQty } from '@/lib/finance';
 import { formatQty, roundQty, subtractQty, sumMoney, sumQty } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
@@ -116,11 +116,20 @@ export function PurchaseReturnModal({
     priority: 10,
   });
 
+  // Records arriving from other devices (a receipt just saved elsewhere) refresh what can be returned
+  const [storeTick, setStoreTick] = useState(0);
+  useEffect(() => dbStore.subscribe(() => setStoreTick((v) => v + 1)), []);
+
   const allPOs = dbStore.getPOs().filter((p) => p.status !== 'Cancelled');
   const allChallans = dbStore.getChallans();
+  const returnRecords = { grns: dbStore.getGRNs(), challans: allChallans, priorReturns: dbStore.getPurchaseReturns() };
+  // Only POs with goods that can still go back are offered (client 11 Dec, item 7)
+  const returnablePOs = allPOs.filter((p) => poReturnState(p, returnRecords) === 'returnable');
 
-  const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || (allPOs[0]?.id || ''));
-  const activePO = allPOs.find((p) => p.id === selectedPOId) || allPOs[0];
+  const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || (returnablePOs[0]?.id || ''));
+  const activePO = allPOs.find((p) => p.id === selectedPOId) || returnablePOs[0];
+  const returnState = activePO ? poReturnState(activePO, returnRecords) : 'nothing-received';
+  const poOptions = activePO && !returnablePOs.includes(activePO) ? [activePO, ...returnablePOs] : returnablePOs;
   const deliveredChallans = allChallans.filter((c) => c.po_id === activePO?.id && isDeliveredChallan(c));
   const poGrns = dbStore.getGRNs().filter((g) => g.po_id === activePO?.id);
   const [source, setSource] = useState<ReturnSource>(
@@ -139,13 +148,22 @@ export function PurchaseReturnModal({
   // Selected lines for return
   const [returnLines, setReturnLines] = useState<ReturnLineDraft[]>(() => buildReturnLines(activePO, source));
 
-  React.useEffect(() => {
+  // Rebuilt when the PO or delivery changes, and when new records arrive; a refresh keeps what was already typed
+  const builtFor = useRef(`${activePO?.id}|${source}`);
+  useEffect(() => {
     if (!activePO) return;
+    const key = `${activePO.id}|${source}`;
     const t = setTimeout(() => {
-      setReturnLines(buildReturnLines(activePO, source));
+      const fresh = buildReturnLines(activePO, source);
+      setReturnLines((prev) =>
+        builtFor.current === key
+          ? fresh.map((line) => ({ ...line, qty_returned: prev.find((p) => p.item_name === line.item_name)?.qty_returned ?? 0 }))
+          : fresh
+      );
+      builtFor.current = key;
     }, 0);
     return () => clearTimeout(t);
-  }, [activePO, source]);
+  }, [activePO, source, storeTick]);
 
   if (!isOpen) return null;
 
@@ -323,7 +341,7 @@ export function PurchaseReturnModal({
                   className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                   required
                 >
-                  {sortAZ(allPOs, (p) => p.po_number).map((p) => (
+                  {sortAZ(poOptions, (p) => p.po_number).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.po_number} ({p.vendor_name})
                     </option>
@@ -404,7 +422,14 @@ export function PurchaseReturnModal({
             <span className="text-xs font-bold text-slate-500 block">
               Specify Return Quantities Per Line
             </span>
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+            {returnState !== 'returnable' && (
+              <p role="status" data-testid="return-nothing-to-return" className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 font-semibold">
+                {returnState === 'nothing-received'
+                  ? `Nothing has been received on ${activePO?.po_number ?? 'this PO'} yet. Goods can be sent back once they arrive at site.`
+                  : `Everything received on ${activePO?.po_number ?? 'this PO'} has already gone back to the vendor.`}
+              </p>
+            )}
+            <div className={`space-y-2 max-h-48 overflow-y-auto pr-1 ${returnState !== 'returnable' ? 'hidden' : ''}`}>
               {returnLines.map((line, idx) => (
                 <div
                   key={idx}
@@ -418,15 +443,19 @@ export function PurchaseReturnModal({
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Return Qty ({line.unit})</label>
-                    <NumberField
-                      decimals={3}
-                      max={line.max_qty}
-                      disabled={line.max_qty <= 0}
-                      value={line.qty_returned}
-                      onValueChange={(v) => handleQtyChange(idx, v ?? 0)}
-                      aria-label={`${line.item_name} quantity to return`}
-                      className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-rose-500"
-                    />
+                    {line.max_qty > 0 ? (
+                      <NumberField
+                        decimals={3}
+                        max={line.max_qty}
+                        value={line.qty_returned}
+                        onValueChange={(v) => handleQtyChange(idx, v ?? 0)}
+                        placeholder="Quantity going back"
+                        aria-label={`${line.item_name} quantity to return`}
+                        className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-rose-500"
+                      />
+                    ) : (
+                      <span className="block text-xs font-semibold text-slate-500">Nothing of this line to return</span>
+                    )}
                   </div>
                   <div className="text-right">
                     <span className="text-xs text-slate-400 block">Deduction</span>
