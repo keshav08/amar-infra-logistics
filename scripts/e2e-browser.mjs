@@ -1448,7 +1448,7 @@ try {
   check('item 2.5 and B2: on a desktop, Head Office stock is its own tab', ownTab && desktopStock, JSON.stringify({ ownTab, desktopStock }));
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 
-  // ---- 12d. 12 Dec: an entry the server refuses is "Not saved" on the device that made it, until dismissed ----
+  // ---- 12d. 12 Dec: an entry the server refuses is "Not saved" on the device that made it, until dismissed or removed ----
   // In all the work above no device shows the notice: the copies the server refuses by design (the built-in parties
   // and item permissions a phone sends again, history, notices) are nothing a person entered
   const notSavedOn = {};
@@ -1481,14 +1481,29 @@ try {
   })()`);
   const onServer = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
   await owner.shot('32-not-saved-notice');
-  await owner.click('Dismiss', '[data-testid="not-saved"] button'); await sleep(600);
-  const afterDismiss = await owner.ev(`({ banner: Boolean(document.querySelector('[data-testid="not-saved"]')), kept: JSON.parse(localStorage.getItem('siteprocure_not_saved') || '[]').length })`);
-  check('12 Dec: a challan the server refuses (the stock was just sent from another device) shows "Not saved" on every screen of the Director\'s phone, with the challan and the reason, until dismissed',
+  check('12 Dec: a challan the server refuses (the stock was just sent from another device) shows "Not saved" on every screen of the Director\'s phone, with the challan and the reason',
     savedHere === 'CHAL/HO/2026-080/2 saved' && !onServer && notSavedLook?.visible && notSavedLook.role === 'alert' && notSavedLook.entries === 1 &&
       notSavedLook.text.startsWith('Not saved. The server refused this entry, so it is only on this device and nobody else sees it.') &&
       notSavedLook.text.includes('Challan CHAL/HO/2026-080/2: QA Tyre 1112 is not in hand at Head Office (0 Nos): this sends 2.') &&
-      !afterDismiss.banner && afterDismiss.kept === 0,
-    JSON.stringify({ savedHere, onServer, notSavedLook, afterDismiss }));
+      notSavedLook.text.includes('Remove from this device') && notSavedLook.text.includes('Dismiss'),
+    JSON.stringify({ savedHere, onServer, notSavedLook }));
+  // Removing it from the phone asks first; Back leaves it as it was
+  const heldRace = `JSON.parse(localStorage.getItem('siteprocure_challans') || '[]').some((c) => c.challan_number === 'CHAL/HO/2026-080/2')`;
+  await owner.clickSel('[data-testid="not-saved-remove"]'); await sleep(400);
+  const confirmLook = await owner.ev(`document.querySelector('[data-testid="not-saved-confirm"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  await owner.shot('32b-not-saved-remove-confirm');
+  await owner.clickSel('[data-testid="not-saved-remove-back"]'); await sleep(400);
+  const afterBack = await owner.ev(`({ entries: document.querySelectorAll('[data-testid="not-saved-entry"]').length, confirm: Boolean(document.querySelector('[data-testid="not-saved-confirm"]')), held: ${heldRace} })`);
+  await owner.clickSel('[data-testid="not-saved-remove"]'); await sleep(400);
+  await owner.clickSel('[data-testid="not-saved-remove-yes"]'); await sleep(800);
+  const afterRemove = await owner.ev(`({ banner: Boolean(document.querySelector('[data-testid="not-saved"]')), kept: JSON.parse(localStorage.getItem('siteprocure_not_saved') || '[]').length, held: ${heldRace} })`);
+  await sleep(1500);
+  const sentAfterRemove = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
+  check('12 Dec: "Remove from this device" asks first ("It was never saved: it goes from this device only."), Back keeps it, and Yes takes the challan and the notice off the phone, sending nothing',
+    confirmLook === 'It was never saved: it goes from this device only. Yes, remove Back' &&
+      afterBack.entries === 1 && !afterBack.confirm && afterBack.held &&
+      !afterRemove.banner && afterRemove.kept === 0 && !afterRemove.held && !sentAfterRemove,
+    JSON.stringify({ confirmLook, afterBack, afterRemove, sentAfterRemove }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
