@@ -58,7 +58,7 @@ export function NotSavedBanner() {
                           setConfirming(null);
                           dbStore.removeNotSaved(e.key);
                         }}
-                        className={`${BUTTON} bg-amber-600 border-amber-600 text-white hover:bg-amber-700 dark:bg-amber-600 dark:hover:bg-amber-700`}
+                        className={`${BUTTON} bg-amber-700 border-amber-700 text-white hover:bg-amber-800 dark:bg-amber-700 dark:hover:bg-amber-800`}
                         data-testid="not-saved-remove-yes"
                       >
                         {remove.yes}
