@@ -11,6 +11,7 @@ import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
 import { DeletingBanner } from '@/components/common/DeleteEntry';
+import { NotSavedBanner } from '@/components/common/NotSavedBanner';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
@@ -520,6 +521,9 @@ function AppContent() {
 
       {/* While the Director allows deleting (Changes.pdf 3.1), every screen says so */}
       <DeletingBanner />
+
+      {/* An entry the server refused is only on this device: every screen says so until dismissed (12 Dec) */}
+      <NotSavedBanner />
 
       {/* Offline Alert Banner */}
       {!isOnline && (

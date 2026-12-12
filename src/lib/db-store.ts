@@ -133,6 +133,7 @@ import {
   type CreditNoteInput,
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
+import { afterPush, withDismissed, type NotSavedEntry } from './not-saved';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
@@ -220,6 +221,9 @@ const MAX_NOTIFICATIONS = 150;
 
 /** Records removed on this device that Neon has not been told about yet (see removeRecords). */
 const PENDING_REMOVALS_KEY = 'siteprocure_pending_removals';
+/** Entries the server refused, and the notices already dismissed (12 Dec: "Not saved"). */
+const NOT_SAVED_KEY = 'siteprocure_not_saved';
+const NOT_SAVED_DISMISSED_KEY = 'siteprocure_not_saved_dismissed';
 
 function newestNotifications(list: NotificationRecord[]): NotificationRecord[] {
   return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, MAX_NOTIFICATIONS);
@@ -258,6 +262,9 @@ class DatabaseStore {
   private notifications: NotificationRecord[] = [];
   /** By collection: records removed here, sent to Neon marked deleted with the collection's next push. */
   private pendingRemovals: Record<string, Array<{ id: string; deleted_at: string; updated_at: string }>> = {};
+  /** Entries the server refused: they stay on this device only, and it says so until dismissed or saved. */
+  private notSaved: NotSavedEntry[] = [];
+  private notSavedDismissed: string[] = [];
   /** The Director's settings for everyone: a list of one record, synced like any other collection. */
   private appSettings: AppSettings[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
@@ -295,6 +302,8 @@ class DatabaseStore {
         this.grns = this.load(STORAGE_KEYS.GRNS, sample(INITIAL_GRNS));
         this.payments = this.load(STORAGE_KEYS.PAYMENTS, sample(INITIAL_PAYMENTS));
         this.pendingRemovals = this.load(PENDING_REMOVALS_KEY, {});
+        this.notSaved = this.load(NOT_SAVED_KEY, []);
+        this.notSavedDismissed = this.load(NOT_SAVED_DISMISSED_KEY, []);
         this.advancePayments = this.load(STORAGE_KEYS.ADVANCE, sample(INITIAL_ADVANCE_PAYMENTS));
         this.stockLedger = this.load(STORAGE_KEYS.STOCK, sample(INITIAL_STOCK_LEDGER));
         this.dieselLogs = this.load(STORAGE_KEYS.DIESEL, sample(INITIAL_DIESEL_LOGS));
@@ -514,6 +523,7 @@ class DatabaseStore {
     const records = changed.map(({ record }) => record);
     const result = await this.enqueuePush(() => this.pushViaApi(collectionKey, records));
     if (!result) return false;
+    this.noteRefusals(collectionKey, records, result);
     // Saved, or refused for good (not this user's to change): either way, stop sending it. "Retry" waits on
     // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
     changed
@@ -526,6 +536,36 @@ class DatabaseStore {
       this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
     }
     return result.retry.size === 0;
+  }
+
+  /**
+   * A refused entry stays on this device only: it is listed as not saved, with the server's reason, so the person
+   * knows nobody else sees it. An entry saved after all is taken off the list.
+   */
+  private noteRefusals(collectionKey: string, records: Array<{ id?: string }>, result: { retry: Set<string>; rejected: Map<string, string> }): void {
+    const next = afterPush(this.notSaved, this.notSavedDismissed, collectionKey, records as Array<Record<string, unknown>>, result.rejected, result.retry);
+    if (JSON.stringify(next) === JSON.stringify(this.notSaved)) return;
+    this.notSaved = next;
+    this.writeLocal(NOT_SAVED_KEY, next);
+    this.notify();
+  }
+
+  /** The entries the server refused, newest first: kept on this device only (12 Dec). */
+  public getNotSaved(): NotSavedEntry[] {
+    this.init();
+    return this.notSaved;
+  }
+
+  /** The person has read these notices (all of them when no keys are given): they go, and stay gone for that version. */
+  public dismissNotSaved(keys?: readonly string[]): void {
+    this.init();
+    const gone = keys ? this.notSaved.filter((e) => keys.includes(e.key)) : this.notSaved;
+    if (gone.length === 0) return;
+    this.notSavedDismissed = withDismissed(this.notSavedDismissed, gone);
+    this.notSaved = this.notSaved.filter((e) => !gone.includes(e));
+    this.writeLocal(NOT_SAVED_KEY, this.notSaved);
+    this.writeLocal(NOT_SAVED_DISMISSED_KEY, this.notSavedDismissed);
+    this.notify();
   }
 
   private enqueuePush<T>(task: () => Promise<T>): Promise<T> {
@@ -550,6 +590,10 @@ class DatabaseStore {
   private clearLocalData(): void {
     this.pendingRemovals = {};
     this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
+    this.notSaved = [];
+    this.notSavedDismissed = [];
+    this.writeLocal(NOT_SAVED_KEY, this.notSaved);
+    this.writeLocal(NOT_SAVED_DISMISSED_KEY, this.notSavedDismissed);
     this.sites = [...INITIAL_SITES];
     this.items = [...INITIAL_ITEMS];
     this.vendors = [];
@@ -909,9 +953,13 @@ class DatabaseStore {
     this.notifications = [];
     this.appSettings = [];
     this.pendingRemovals = {};
+    this.notSaved = [];
+    this.notSavedDismissed = [];
 
     if (typeof window !== 'undefined') {
       localStorage.setItem(PENDING_REMOVALS_KEY, JSON.stringify(this.pendingRemovals));
+      localStorage.setItem(NOT_SAVED_KEY, '[]');
+      localStorage.setItem(NOT_SAVED_DISMISSED_KEY, '[]');
       Object.keys(STORAGE_KEYS).forEach((k) => {
         const val = this[k.toLowerCase() as keyof DatabaseStore];
         localStorage.setItem((STORAGE_KEYS as Record<string, string>)[k], JSON.stringify(val));

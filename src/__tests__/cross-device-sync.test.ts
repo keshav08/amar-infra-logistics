@@ -319,4 +319,47 @@ describe('devices syncing through the API', () => {
     expect(engineer.store.getPayments()).toEqual([]);
     expect(engineer.store.getRequirements()).toEqual([]);
   });
+
+  it('a challan the server refuses is listed as not saved on the device that made it, until dismissed (12 Dec)', async () => {
+    const at = '2026-12-03T08:00:00.000Z';
+    server.db.put('siteprocure_stock', {
+      id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
+      opening_stock: 10, received_qty: 0, issued_qty: 0, closing_stock: 10, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: at,
+    });
+    server.db.put('siteprocure_requirements', {
+      id: 'REQ-2026-090', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+      items: [{ id: 'REQ-2026-090-1', category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: 10, unit: 'Nos' }], input_mode: 'typed', priority: 'normal',
+      required_by_date: dateKeyDaysFromToday(7), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+      purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: at, updated_at: at,
+    });
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    expect(owner.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(10);
+
+    // Meanwhile all ten were sent out from another device, which this one has not downloaded yet
+    server.db.put('siteprocure_challans', {
+      id: 'CH-OTHER', challan_number: 'CHAL/HO/2026-089/1', stock_issue: true, requirement_id: 'REQ-2026-089', vendor_id: 'head-office-stock',
+      site_from_id: 'site-head-office', site_from_name: 'Head Office (H.O.)', site_to_id: 'site-cg3', status: 'Dispatched', created_at: at, updated_at: at,
+      lines: [{ id: 'CH-OTHER-1', challan_id: 'CH-OTHER', po_line_id: 'stock-qa tyre 1112', item_name: 'QA Tyre 1112', unit: 'Nos', qty_received_shop: 10, qty_sent_site: 10 }],
+    });
+    const karan = DEMO_USERS.find((u) => u.id === 'user-karan')!;
+    const challan = await on(owner, (s) =>
+      s.issueFromStock({ requirementId: 'REQ-2026-090', lines: [{ itemName: 'QA Tyre 1112', unit: 'Nos', qty: 4 }], vehicleNumber: 'CG04JB8821', date: '2026-12-03' }, karan)
+    );
+    expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
+    const notes = owner.store.getNotSaved();
+    expect(notes).toEqual([
+      expect.objectContaining({ what: `Challan ${challan.challan_number}`, reason: 'QA Tyre 1112 is not in hand at Head Office (0 Nos): this sends 4.' }),
+    ]);
+    // What else this saved, the requirement among it, reached the server and is not listed
+    expect(notes.map((n) => n.collection)).toEqual(['siteprocure_challans']);
+
+    owner.store.dismissNotSaved([notes[0].key]);
+    expect(owner.store.getNotSaved()).toEqual([]);
+    // Opening the app again sends it once more: refused again, unchanged, it is not shown again
+    const again = await openApp('user-karan', owner.storage);
+    await on(again, (s) => s.hydrateFromNeon());
+    expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
+    expect(again.store.getNotSaved()).toEqual([]);
+  });
 });
