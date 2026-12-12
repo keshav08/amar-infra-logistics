@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { afterPush, describeRecord, dismissedKey, withDismissed, type NotSavedEntry } from '@/lib/not-saved';
+import { afterPush, describeRecord, dismissedKey, showsRefusal, withDismissed, type NotSavedEntry } from '@/lib/not-saved';
 
 /**
  * 12 Dec: an entry the server refuses stays on the device that made it, so the device says "Not saved", naming the
@@ -53,6 +53,20 @@ describe('the list of entries not saved', () => {
     expect(afterPush(first, [], 'siteprocure_challans', [challan], new Map(), new Set(), AT)).toEqual([]);
     // Another collection's push leaves it alone
     expect(afterPush(first, [], 'siteprocure_pos', [{ id: 'c2' }], new Map(), new Set(), AT)).toEqual(first);
+  });
+
+  it('tells only of refusals the person is to know about, and a copy refused again leaves its notice as it was', () => {
+    const first = refusedOnce();
+    const notMine = () => false;
+    // A copy sent again (not changed here) and refused adds nothing, and does not count as saved either
+    expect(afterPush([], [], 'siteprocure_challans', [challan], new Map([['c2', 'x']]), new Set(), AT, notMine)).toEqual([]);
+    expect(afterPush(first, [], 'siteprocure_challans', [challan], new Map([['c2', 'x']]), new Set(), AT, notMine)).toEqual(first);
+    // History and notices are the app's own; a Site Engineer's payment task is rebuilt by the server
+    expect(showsRefusal('siteprocure_app_notifications', 'purchase_head')).toBe(false);
+    expect(showsRefusal('siteprocure_audit', 'director')).toBe(false);
+    expect(showsRefusal('siteprocure_payments', 'site_engineer')).toBe(false);
+    expect(showsRefusal('siteprocure_payments', 'purchaser')).toBe(true);
+    expect(showsRefusal('siteprocure_challans', 'director')).toBe(true);
   });
 
   it('once dismissed, the same version refused again is not shown again; a changed one is', () => {

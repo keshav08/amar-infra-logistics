@@ -80,10 +80,23 @@ export function describeRecord(collection: string, record: Rec): string {
   return record.deleted_at ? `Deleting ${lower}` : base;
 }
 
+/**
+ * Whether a refusal is the person's to know about. History and notices are written by the app beside what the person
+ * does, and the server keeps them as first saved; a Site Engineer's receipt updates the bill's payment task, which the
+ * server rebuilds itself. Those refusals are expected, and nothing the person entered is lost.
+ */
+export function showsRefusal(collection: string, role: string | undefined): boolean {
+  if (collection === 'siteprocure_audit' || collection === 'siteprocure_app_notifications') return false;
+  return !(role === 'site_engineer' && collection === 'siteprocure_payments');
+}
+
 const MAX_ENTRIES = 50;
 const MAX_DISMISSED = 200;
 
-/** The notices after a push: refused records added (newest first), and any record saved now taken off. */
+/**
+ * The notices after a push: refused records added (newest first), and any record saved now taken off. `shows` says
+ * which refusals the person is told of: what they changed on this device, not copies it sends again.
+ */
 export function afterPush(
   entries: readonly NotSavedEntry[],
   dismissed: readonly string[],
@@ -91,14 +104,15 @@ export function afterPush(
   sent: readonly Rec[],
   rejected: ReadonlyMap<string, string>,
   retry: ReadonlySet<string>,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  shows: (id: string) => boolean = () => true
 ): NotSavedEntry[] {
   const keyOf = (id: string) => `${collection}|${id}`;
   const savedKeys = new Set(
     sent.map((r) => String(r.id ?? '')).filter((id) => id && !rejected.has(id) && !retry.has(id)).map(keyOf)
   );
   const refused = sent
-    .filter((r) => rejected.has(String(r.id ?? '')))
+    .filter((r) => rejected.has(String(r.id ?? '')) && shows(String(r.id)))
     .map((r): NotSavedEntry => {
       const id = String(r.id);
       return { key: keyOf(id), collection, id, what: describeRecord(collection, r), reason: rejected.get(id) ?? '', at: now, version: text(r.updated_at) };

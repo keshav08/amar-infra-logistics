@@ -30,6 +30,8 @@ const { device, server } = vi.hoisted(() => {
       route: null as unknown as typeof import('@/app/api/neon/sync/route'),
       offline: false,
       calls: 0,
+      /** Records the server refused, over all devices. */
+      rejected: 0,
     },
   };
 });
@@ -45,7 +47,11 @@ vi.mock('@/lib/api-client', () => ({
       headers: { ...(init.headers as Record<string, string>), cookie: device.cookie },
     });
     if (!path.startsWith('/api/neon/sync')) return new Response('{}', { status: 404 });
-    return init.method === 'POST' ? sync.POST(request) : sync.GET(request);
+    if (init.method !== 'POST') return sync.GET(request);
+    const res = await sync.POST(request);
+    const body = (await res.clone().json().catch(() => null)) as { rejected?: unknown[] } | null;
+    server.rejected += body?.rejected?.length ?? 0;
+    return res;
   },
 }));
 
@@ -109,6 +115,7 @@ beforeEach(() => {
   server.route = syncRoute;
   server.offline = false;
   server.calls = 0;
+  server.rejected = 0;
   for (const u of DEMO_USERS) {
     server.db.put('siteprocure_users', { ...u, pin: undefined, account_status: 'Approved' });
     server.db.credentials.set(u.id, { user_id: u.id, pin_hash: 'scrypt$unused', pin_version: 1, failed_attempts: 0, locked_until: null });
@@ -318,6 +325,16 @@ describe('devices syncing through the API', () => {
     const engineer = await openApp('user-engineer', shared);
     expect(engineer.store.getPayments()).toEqual([]);
     expect(engineer.store.getRequirements()).toEqual([]);
+  });
+
+  it('what a phone sends again and the server refuses by design is never "Not saved": only what a person changed (12 Dec)', async () => {
+    const phone = await openApp('user-engineer');
+    await on(phone, (s) => s.hydrateFromNeon());
+    const raised = await on(phone, (s) => raiseSlipRequirement(s));
+    expect(stored(raised.id)).toBeDefined();
+    // The built-in parties and item permissions the phone holds are refused for a Site Engineer, as before
+    expect(server.rejected).toBeGreaterThan(0);
+    expect(phone.store.getNotSaved()).toEqual([]);
   });
 
   it('a challan the server refuses is listed as not saved on the device that made it, until dismissed (12 Dec)', async () => {

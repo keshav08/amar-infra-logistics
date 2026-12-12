@@ -133,7 +133,7 @@ import {
   type CreditNoteInput,
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
-import { afterPush, withDismissed, type NotSavedEntry } from './not-saved';
+import { afterPush, showsRefusal, withDismissed, type NotSavedEntry } from './not-saved';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
@@ -265,6 +265,12 @@ class DatabaseStore {
   /** Entries the server refused: they stay on this device only, and it says so until dismissed or saved. */
   private notSaved: NotSavedEntry[] = [];
   private notSavedDismissed: string[] = [];
+  /**
+   * Each record as this device last held it (loaded or downloaded), and the records a person's action changed here
+   * this session: only their refusals are shown as not saved, not copies the device sends again.
+   */
+  private localJson: Record<string, Map<string, string>> = {};
+  private changedHere = new Set<string>();
   /** The Director's settings for everyone: a list of one record, synced like any other collection. */
   private appSettings: AppSettings[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
@@ -391,6 +397,7 @@ class DatabaseStore {
     this.initialized = true;
 
     if (typeof window !== 'undefined') {
+      this.rememberAllLocal();
       this.enableRemoteSync = true;
       offlineSyncManager.registerProcessor(async (action) => {
         try {
@@ -458,6 +465,8 @@ class DatabaseStore {
 
   private save(key: string, data: unknown) {
     if (typeof window !== 'undefined') {
+      // Saves while loading or merging a download are the app's own; after that, a save is a person's action
+      if (this.enableRemoteSync) this.noteLocalChanges(key, data);
       this.writeLocal(key, data);
       // Sent to Neon even when this device's storage is full: the change must not stay on one phone
       if (this.enableRemoteSync && navigator.onLine) {
@@ -491,7 +500,10 @@ class DatabaseStore {
     if (records.length === 0) return;
     const now = new Date().toISOString();
     const list = (this.pendingRemovals[collectionKey] ??= []);
-    for (const record of records) list.push({ ...record, deleted_at: now, updated_at: now });
+    for (const record of records) {
+      list.push({ ...record, deleted_at: now, updated_at: now });
+      this.changedHere.add(`${collectionKey}|${record.id}`);
+    }
     this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
   }
 
@@ -538,12 +550,50 @@ class DatabaseStore {
     return result.retry.size === 0;
   }
 
+  /** Remembers a collection as this device holds it now: what it has not changed since. */
+  private rememberLocal(key: string, records: unknown): void {
+    if (!Array.isArray(records)) return;
+    const held = new Map<string, string>();
+    for (const record of records as Array<{ id?: unknown }>) if (record?.id) held.set(String(record.id), JSON.stringify(record));
+    this.localJson[key] = held;
+  }
+
+  private rememberAllLocal(): void {
+    this.localJson = {};
+    this.changedHere.clear();
+    for (const [key, records] of this.syncedCollections()) this.rememberLocal(key, records);
+  }
+
+  /** The records a save changed on this device: a person's action, so a refusal of one is theirs to know of. */
+  private noteLocalChanges(key: string, records: unknown): void {
+    if (!Array.isArray(records)) return;
+    const held = (this.localJson[key] ??= new Map());
+    for (const record of records as Array<{ id?: unknown }>) {
+      if (!record?.id) continue;
+      const id = String(record.id);
+      const json = JSON.stringify(record);
+      if (held.get(id) === json) continue;
+      held.set(id, json);
+      this.changedHere.add(`${key}|${id}`);
+    }
+  }
+
+  /** The signed-in account's role on this device. */
+  private deviceRole(): UserRole | undefined {
+    const id = typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) : null;
+    return this.users.find((u) => u.id === id)?.role;
+  }
+
   /**
    * A refused entry stays on this device only: it is listed as not saved, with the server's reason, so the person
-   * knows nobody else sees it. An entry saved after all is taken off the list.
+   * knows nobody else sees it. An entry saved after all is taken off the list. Only what a person changed here this
+   * session is told of: not copies sent again (the built-in lists, an entry already told of), nor what the server
+   * refuses by design (history, notices, a Site Engineer's payment task).
    */
   private noteRefusals(collectionKey: string, records: Array<{ id?: string }>, result: { retry: Set<string>; rejected: Map<string, string> }): void {
-    const next = afterPush(this.notSaved, this.notSavedDismissed, collectionKey, records as Array<Record<string, unknown>>, result.rejected, result.retry);
+    const role = this.deviceRole();
+    const shows = (id: string) => showsRefusal(collectionKey, role) && this.changedHere.has(`${collectionKey}|${id}`);
+    const next = afterPush(this.notSaved, this.notSavedDismissed, collectionKey, records as Array<Record<string, unknown>>, result.rejected, result.retry, undefined, shows);
     if (JSON.stringify(next) === JSON.stringify(this.notSaved)) return;
     this.notSaved = next;
     this.writeLocal(NOT_SAVED_KEY, next);
@@ -622,6 +672,7 @@ class DatabaseStore {
     for (const [key, records] of this.syncedCollections()) {
       this.writeLocal(key, records);
     }
+    this.rememberAllLocal();
     this.notify();
   }
 
@@ -913,6 +964,8 @@ class DatabaseStore {
           );
           this.writeLocal(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
         }
+        // What was downloaded is held now without a person changing it
+        for (const [key, records] of this.syncedCollections()) if (collections[key]) this.rememberLocal(key, records);
       } finally {
         this.enableRemoteSync = prevRemoteSync;
       }
