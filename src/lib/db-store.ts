@@ -133,7 +133,7 @@ import {
   type CreditNoteInput,
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
-import { afterPush, showsRefusal, withDismissed, type NotSavedEntry } from './not-saved';
+import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
@@ -285,6 +285,8 @@ class DatabaseStore {
   private warnedStorageFull = false;
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
+  /** The version of a record Neon refused for good (JSON by id, per collection): not sent again unless changed. */
+  private refusedJson: Record<string, Map<string, string>> = {};
   /** Saves go to the server one request at a time, in the order they were made (a receipt before its payment). */
   private pushQueue: Promise<unknown> = Promise.resolve();
   private signedOutListeners: Set<() => void> = new Set();
@@ -526,21 +528,30 @@ class DatabaseStore {
       return false;
     }
     const synced = (this.syncedJson[collectionKey] ??= new Map());
+    const refused = (this.refusedJson[collectionKey] ??= new Map());
     const changed = ([...data, ...removals] as Array<{ id?: string }>)
       .filter((record) => record?.id)
       .map((record) => ({ record, json: JSON.stringify(record) }))
-      .filter(({ record, json }) => synced.get(String(record.id)) !== json);
+      .filter(({ record, json }) => synced.get(String(record.id)) !== json && refused.get(String(record.id)) !== json);
     if (changed.length === 0) return true;
 
     const records = changed.map(({ record }) => record);
     const result = await this.enqueuePush(() => this.pushViaApi(collectionKey, records));
     if (!result) return false;
     this.noteRefusals(collectionKey, records, result);
-    // Saved, or refused for good (not this user's to change): either way, stop sending it. "Retry" waits on
+    // Saved, or refused for good (not this user's to change): either way, stop sending it. A refused version is kept
+    // apart, so Neon's own copy is still known: removing the entry from the device puts that back. "Retry" waits on
     // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
-    changed
-      .filter(({ record }) => !result.retry.has(String(record.id)))
-      .forEach(({ record, json }) => synced.set(String(record.id), json));
+    for (const { record, json } of changed) {
+      const id = String(record.id);
+      if (result.retry.has(id)) continue;
+      if (result.rejected.has(id)) {
+        refused.set(id, json);
+      } else {
+        synced.set(id, json);
+        refused.delete(id);
+      }
+    }
     if (removals.length > 0) {
       // Reported (or refused for good): Neon has been told, so they are no longer kept here
       const sentIds = new Set(removals.map((r) => r.id).filter((id) => !result.retry.has(id)));
@@ -593,7 +604,8 @@ class DatabaseStore {
   private noteRefusals(collectionKey: string, records: Array<{ id?: string }>, result: { retry: Set<string>; rejected: Map<string, string> }): void {
     const role = this.deviceRole();
     const shows = (id: string) => showsRefusal(collectionKey, role) && this.changedHere.has(`${collectionKey}|${id}`);
-    const next = afterPush(this.notSaved, this.notSavedDismissed, collectionKey, records as Array<Record<string, unknown>>, result.rejected, result.retry, undefined, shows);
+    const serverCopyOf = (id: string) => this.serverCopy(collectionKey, id);
+    const next = afterPush(this.notSaved, this.notSavedDismissed, collectionKey, records as Rec[], result.rejected, result.retry, undefined, shows, serverCopyOf);
     if (JSON.stringify(next) === JSON.stringify(this.notSaved)) return;
     this.notSaved = next;
     this.writeLocal(NOT_SAVED_KEY, next);
@@ -604,6 +616,46 @@ class DatabaseStore {
   public getNotSaved(): NotSavedEntry[] {
     this.init();
     return this.notSaved;
+  }
+
+  /** Neon's copy of a record as last downloaded or saved this session, if it holds one. */
+  private serverCopy(collectionKey: string, id: string): Rec | undefined {
+    const json = this.syncedJson[collectionKey]?.get(id);
+    if (!json) return undefined;
+    try {
+      return JSON.parse(json) as Rec;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Removes a refused entry from this device: the server's copy goes back in its place, as everyone else sees it (a
+   * change undone, a delete undone), or the record goes when the server never had it. Nothing is sent: the server
+   * already holds what the device now holds. The newest server copy known is used, else the one kept at refusal.
+   */
+  public removeNotSaved(key: string): boolean {
+    this.init();
+    const entry = this.notSaved.find((e) => e.key === key);
+    if (!entry) return false;
+    const { collection, id } = entry;
+    const server = this.serverCopy(collection, id) ?? entry.serverCopy ?? null;
+    const records = this.syncedCollections().find(([k]) => k === collection)?.[1] as Rec[] | undefined;
+    if (records) {
+      // In place: the store's lists are its fields, and every screen reads them again on notify
+      records.splice(0, records.length, ...withServerCopy(records, id, server));
+      this.writeLocal(collection, records);
+      const held = (this.localJson[collection] ??= new Map());
+      const now = records.find((r) => String(r?.id ?? '') === id);
+      if (now) held.set(id, JSON.stringify(now));
+      else held.delete(id);
+    }
+    this.refusedJson[collection]?.delete(id);
+    this.changedHere.delete(key);
+    this.notSaved = this.notSaved.filter((e) => e !== entry);
+    this.writeLocal(NOT_SAVED_KEY, this.notSaved);
+    this.notify();
+    return true;
   }
 
   /** The person has read these notices (all of them when no keys are given): they go, and stay gone for that version. */
@@ -665,6 +717,7 @@ class DatabaseStore {
     this.notifications = [];
     this.appSettings = [];
     this.syncedJson = {};
+    this.refusedJson = {};
     this.lastHydratedAt = null;
     this.firstSyncDone = false;
     Object.values(this.syncTimers).forEach(clearTimeout);

@@ -17,9 +17,18 @@ export interface NotSavedEntry {
   at: string;
   /** The record's updated_at when refused: the same version, refused again, is not shown again once dismissed. */
   version: string;
+  /**
+   * What the person tried: a new entry (the server never had it), a change to one, or deleting one. Says what removing
+   * it does. Missing on notices kept before removing was offered.
+   */
+  kind?: NotSavedKind;
+  /** The server's copy when refused, put back if the person removes the entry; null for a new one. */
+  serverCopy?: Rec | null;
 }
 
-type Rec = Record<string, unknown> & { id?: unknown };
+export type NotSavedKind = 'new' | 'change' | 'delete';
+
+export type Rec = Record<string, unknown> & { id?: unknown };
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : '');
 
@@ -93,9 +102,20 @@ export function showsRefusal(collection: string, role: string | undefined): bool
 const MAX_ENTRIES = 50;
 const MAX_DISMISSED = 200;
 
+/** What a refused record was: deleting one, a change to one the server holds, or new to it. */
+export function refusalKind(record: Rec, serverCopy: Rec | null | undefined): NotSavedKind {
+  if (record.deleted_at) return 'delete';
+  return serverCopy && !serverCopy.deleted_at ? 'change' : 'new';
+}
+
+/** A notice's kind; one kept before kinds were recorded is told by its words. */
+export const kindOf = (entry: Pick<NotSavedEntry, 'kind' | 'what'>): NotSavedKind =>
+  entry.kind ?? (entry.what.startsWith('Deleting ') ? 'delete' : 'new');
+
 /**
  * The notices after a push: refused records added (newest first), and any record saved now taken off. `shows` says
- * which refusals the person is told of: what they changed on this device, not copies it sends again.
+ * which refusals the person is told of: what they changed on this device, not copies it sends again. `serverCopyOf`
+ * gives the server's copy of a record, as last downloaded, so removing the entry can put it back.
  */
 export function afterPush(
   entries: readonly NotSavedEntry[],
@@ -105,7 +125,8 @@ export function afterPush(
   rejected: ReadonlyMap<string, string>,
   retry: ReadonlySet<string>,
   now = new Date().toISOString(),
-  shows: (id: string) => boolean = () => true
+  shows: (id: string) => boolean = () => true,
+  serverCopyOf: (id: string) => Rec | undefined = () => undefined
 ): NotSavedEntry[] {
   const keyOf = (id: string) => `${collection}|${id}`;
   const savedKeys = new Set(
@@ -115,12 +136,34 @@ export function afterPush(
     .filter((r) => rejected.has(String(r.id ?? '')) && shows(String(r.id)))
     .map((r): NotSavedEntry => {
       const id = String(r.id);
-      return { key: keyOf(id), collection, id, what: describeRecord(collection, r), reason: rejected.get(id) ?? '', at: now, version: text(r.updated_at) };
+      const serverCopy = serverCopyOf(id) ?? null;
+      return {
+        key: keyOf(id),
+        collection,
+        id,
+        what: describeRecord(collection, r),
+        reason: rejected.get(id) ?? '',
+        at: now,
+        version: text(r.updated_at),
+        kind: refusalKind(r, serverCopy),
+        serverCopy,
+      };
     })
     // Dismissed, and sent again unchanged (a new session sends what the server lacks): already seen
     .filter((e) => !dismissed.includes(dismissedKey(e)));
   const refusedKeys = new Set(refused.map((e) => e.key));
   return [...refused, ...entries.filter((e) => !savedKeys.has(e.key) && !refusedKeys.has(e.key))].slice(0, MAX_ENTRIES);
+}
+
+/**
+ * A collection after removing a refused entry from the device: the server's copy back in its place (or back in the
+ * list, for a delete), or the record gone when the server holds none (a new entry, or one deleted there meanwhile).
+ */
+export function withServerCopy<T extends Rec>(records: readonly T[], id: string, server: Rec | null | undefined): T[] {
+  const kept = server && !server.deleted_at ? (server as T) : null;
+  const at = records.findIndex((r) => String(r?.id ?? '') === id);
+  if (at < 0) return kept ? [...records, kept] : [...records];
+  return kept ? records.map((r, i) => (i === at ? kept : r)) : records.filter((_, i) => i !== at);
 }
 
 /** What a dismissed notice is remembered by: the record and the version refused. */

@@ -61,6 +61,7 @@ import { signSession } from '@/lib/server/session';
 import { DEMO_USERS } from '@/lib/seed-data';
 import type { SiteRequirement, UserRole } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
+import { DEFAULT_APP_SETTINGS } from '@/lib/requirement-date';
 
 type Store = (typeof import('@/lib/db-store'))['dbStore'];
 type Device = { storage: Map<string, string>; store: Store; cookie: string; signedOut: number };
@@ -127,6 +128,40 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/**
+ * The stock race (12 Dec): ten tyres in hand at Head Office; another device sends all ten before the Director's
+ * device, not yet downloaded since, issues four. The server refuses that challan.
+ */
+async function stockRaceRefused() {
+  const at = '2026-12-03T08:00:00.000Z';
+  server.db.put('siteprocure_stock', {
+    id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
+    opening_stock: 10, received_qty: 0, issued_qty: 0, closing_stock: 10, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: at,
+  });
+  server.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-090', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+    items: [{ id: 'REQ-2026-090-1', category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: 10, unit: 'Nos' }], input_mode: 'typed', priority: 'normal',
+    required_by_date: dateKeyDaysFromToday(7), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: at, updated_at: at,
+  });
+  const owner = await openApp('user-karan');
+  await on(owner, (s) => s.hydrateFromNeon());
+  expect(owner.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(10);
+
+  // Meanwhile all ten were sent out from another device, which this one has not downloaded yet
+  server.db.put('siteprocure_challans', {
+    id: 'CH-OTHER', challan_number: 'CHAL/HO/2026-089/1', stock_issue: true, requirement_id: 'REQ-2026-089', vendor_id: 'head-office-stock',
+    site_from_id: 'site-head-office', site_from_name: 'Head Office (H.O.)', site_to_id: 'site-cg3', status: 'Dispatched', created_at: at, updated_at: at,
+    lines: [{ id: 'CH-OTHER-1', challan_id: 'CH-OTHER', po_line_id: 'stock-qa tyre 1112', item_name: 'QA Tyre 1112', unit: 'Nos', qty_received_shop: 10, qty_sent_site: 10 }],
+  });
+  const karan = DEMO_USERS.find((u) => u.id === 'user-karan')!;
+  const challan = await on(owner, (s) =>
+    s.issueFromStock({ requirementId: 'REQ-2026-090', lines: [{ itemName: 'QA Tyre 1112', unit: 'Nos', qty: 4 }], vehicleNumber: 'CG04JB8821', date: '2026-12-03' }, karan)
+  );
+  expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
+  return { owner, challan };
+}
 
 describe('devices syncing through the API', () => {
   it('requirements raised on the phone reach the Purchase Head and the Owner, with their notifications', async () => {
@@ -338,32 +373,7 @@ describe('devices syncing through the API', () => {
   });
 
   it('a challan the server refuses is listed as not saved on the device that made it, until dismissed (12 Dec)', async () => {
-    const at = '2026-12-03T08:00:00.000Z';
-    server.db.put('siteprocure_stock', {
-      id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
-      opening_stock: 10, received_qty: 0, issued_qty: 0, closing_stock: 10, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: at,
-    });
-    server.db.put('siteprocure_requirements', {
-      id: 'REQ-2026-090', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
-      items: [{ id: 'REQ-2026-090-1', category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: 10, unit: 'Nos' }], input_mode: 'typed', priority: 'normal',
-      required_by_date: dateKeyDaysFromToday(7), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
-      purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: at, updated_at: at,
-    });
-    const owner = await openApp('user-karan');
-    await on(owner, (s) => s.hydrateFromNeon());
-    expect(owner.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(10);
-
-    // Meanwhile all ten were sent out from another device, which this one has not downloaded yet
-    server.db.put('siteprocure_challans', {
-      id: 'CH-OTHER', challan_number: 'CHAL/HO/2026-089/1', stock_issue: true, requirement_id: 'REQ-2026-089', vendor_id: 'head-office-stock',
-      site_from_id: 'site-head-office', site_from_name: 'Head Office (H.O.)', site_to_id: 'site-cg3', status: 'Dispatched', created_at: at, updated_at: at,
-      lines: [{ id: 'CH-OTHER-1', challan_id: 'CH-OTHER', po_line_id: 'stock-qa tyre 1112', item_name: 'QA Tyre 1112', unit: 'Nos', qty_received_shop: 10, qty_sent_site: 10 }],
-    });
-    const karan = DEMO_USERS.find((u) => u.id === 'user-karan')!;
-    const challan = await on(owner, (s) =>
-      s.issueFromStock({ requirementId: 'REQ-2026-090', lines: [{ itemName: 'QA Tyre 1112', unit: 'Nos', qty: 4 }], vehicleNumber: 'CG04JB8821', date: '2026-12-03' }, karan)
-    );
-    expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
+    const { owner, challan } = await stockRaceRefused();
     const notes = owner.store.getNotSaved();
     expect(notes).toEqual([
       expect.objectContaining({ what: `Challan ${challan.challan_number}`, reason: 'QA Tyre 1112 is not in hand at Head Office (0 Nos): this sends 4.' }),
@@ -378,5 +388,58 @@ describe('devices syncing through the API', () => {
     await on(again, (s) => s.hydrateFromNeon());
     expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
     expect(again.store.getNotSaved()).toEqual([]);
+  });
+
+  it('a refused challan removed from the device goes from it, and the stock there is the server\'s again; nothing is sent (12 Dec)', async () => {
+    const { owner, challan } = await stockRaceRefused();
+    const [note] = owner.store.getNotSaved();
+    expect(note).toMatchObject({ kind: 'new', serverCopy: null });
+    // What the device shows until then: four sent, as if saved
+    expect(owner.store.getChallans().some((c) => c.id === challan.id)).toBe(true);
+
+    const calls = server.calls;
+    expect(owner.store.removeNotSaved(note.key)).toBe(true);
+    expect(owner.store.getNotSaved()).toEqual([]);
+    expect(owner.store.getChallans().some((c) => c.id === challan.id)).toBe(false);
+    expect(JSON.parse(owner.storage.get('siteprocure_challans') ?? '[]').some((c: { id: string }) => c.id === challan.id)).toBe(false);
+    await on(owner, (s) => s.hydrateFromNeon());
+    expect(owner.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(0);
+    expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
+
+    // Opening the app again sends nothing of it: it is gone from the device
+    const again = await openApp('user-karan', owner.storage);
+    await on(again, (s) => s.hydrateFromNeon());
+    expect(again.store.getChallans().some((c) => c.id === challan.id)).toBe(false);
+    expect(again.store.getNotSaved()).toEqual([]);
+    expect(server.calls).toBeGreaterThan(calls);
+  });
+
+  it('a delete refused because the Director turned deleting off elsewhere can be undone on the device: the entry comes back as saved (12 Dec)', async () => {
+    const at = '2026-12-03T08:00:00.000Z';
+    server.db.put('siteprocure_settings', { ...DEFAULT_APP_SETTINGS, allow_deleting_entries: true, updated_at: at });
+    const { owner } = await stockRaceRefused();
+    owner.store.removeNotSaved(owner.store.getNotSaved()[0].key);
+    await on(owner, (s) => s.hydrateFromNeon());
+    const theirs = owner.store.getChallans().find((c) => c.id === 'CH-OTHER');
+    expect(theirs).toBeDefined();
+
+    // Turned off on another device; this one has not downloaded since and still offers Delete
+    server.db.put('siteprocure_settings', { ...DEFAULT_APP_SETTINGS, allow_deleting_entries: false, updated_at: '2026-12-03T08:30:00.000Z' });
+    const karan = DEMO_USERS.find((u) => u.id === 'user-karan')!;
+    await on(owner, (s) => s.deleteEntry('challan', 'CH-OTHER', 'Sent twice by mistake', karan));
+    expect(owner.store.getChallans().some((c) => c.id === 'CH-OTHER')).toBe(false);
+    expect(server.db.payload('siteprocure_challans', 'CH-OTHER')?.deleted_at).toBeUndefined();
+    const notes = owner.store.getNotSaved();
+    const deleting = notes.find((n) => n.key === 'siteprocure_challans|CH-OTHER');
+    expect(deleting).toMatchObject({ kind: 'delete', what: 'Deleting challan CHAL/HO/2026-089/1', reason: 'Deleting is off. The Director turns it on in Settings.' });
+
+    owner.store.removeNotSaved(deleting!.key);
+    const back = owner.store.getChallans().find((c) => c.id === 'CH-OTHER');
+    expect(back).toEqual(server.db.payload('siteprocure_challans', 'CH-OTHER'));
+    expect(owner.store.getNotSaved().some((n) => n.key === deleting!.key)).toBe(false);
+    // Nothing more is sent for it: the device holds the server's copy
+    const sent = server.rejected;
+    await on(owner, (s) => s.pushCollectionToNeon('siteprocure_challans', s.getChallans()));
+    expect(server.rejected).toBe(sent);
   });
 });

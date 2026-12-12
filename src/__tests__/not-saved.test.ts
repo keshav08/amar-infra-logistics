@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { afterPush, describeRecord, dismissedKey, showsRefusal, withDismissed, type NotSavedEntry } from '@/lib/not-saved';
+import { afterPush, describeRecord, dismissedKey, kindOf, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry } from '@/lib/not-saved';
 
 /**
  * 12 Dec: an entry the server refuses stays on the device that made it, so the device says "Not saved", naming the
@@ -40,6 +40,8 @@ describe('the list of entries not saved', () => {
         reason: 'QA Tyre 1112 is not in hand at Head Office (0 Nos): this sends 4.',
         at: AT,
         version: '2026-12-12T01:00:00.000Z',
+        kind: 'new',
+        serverCopy: null,
       },
     ]);
   });
@@ -77,5 +79,40 @@ describe('the list of entries not saved', () => {
     expect(afterPush([], dismissed, 'siteprocure_challans', [challan], reason, new Set(), AT)).toEqual([]);
     const changed = { ...challan, updated_at: '2026-12-12T02:00:00.000Z' };
     expect(afterPush([], dismissed, 'siteprocure_challans', [changed], reason, new Set(), AT)).toHaveLength(1);
+  });
+});
+
+describe('removing a refused entry from the device (12 Dec)', () => {
+  const reason = new Map([['c2', 'Refused.']]);
+  const onServer = { ...challan, vehicle_number: 'CG04JB8821', updated_at: '2026-12-11T09:00:00.000Z' };
+
+  it('keeps the server copy at refusal, and says whether it was new, a change or a delete', () => {
+    const fresh = afterPush([], [], 'siteprocure_challans', [challan], reason, new Set(), AT, undefined, () => undefined);
+    expect(fresh[0]).toMatchObject({ kind: 'new', serverCopy: null });
+    const change = afterPush([], [], 'siteprocure_challans', [challan], reason, new Set(), AT, undefined, () => onServer);
+    expect(change[0]).toMatchObject({ kind: 'change', serverCopy: onServer });
+    const deleting = { ...challan, deleted_at: '2026-12-12T01:00:00.000Z' };
+    expect(afterPush([], [], 'siteprocure_challans', [deleting], reason, new Set(), AT, undefined, () => onServer)[0]).toMatchObject({
+      kind: 'delete',
+      what: 'Deleting challan CHAL/HO/2026-080/2',
+      serverCopy: onServer,
+    });
+    // Deleted on the server meanwhile: nothing there to go back to, so it counts as new
+    expect(afterPush([], [], 'siteprocure_challans', [challan], reason, new Set(), AT, undefined, () => ({ ...onServer, deleted_at: AT }))[0].kind).toBe('new');
+  });
+
+  it('a notice kept before kinds were recorded is told by its words', () => {
+    expect(kindOf({ what: 'Deleting PO PO-1' })).toBe('delete');
+    expect(kindOf({ what: 'Challan CHAL/1' })).toBe('new');
+    expect(kindOf({ what: 'Challan CHAL/1', kind: 'change' })).toBe('change');
+  });
+
+  it('puts the server copy back in its place, brings a deleted one back, or takes a new one off', () => {
+    const other = { id: 'c1', challan_number: 'CHAL/1' };
+    expect(withServerCopy([other, challan], 'c2', onServer)).toEqual([other, onServer]);
+    expect(withServerCopy([other], 'c2', onServer)).toEqual([other, onServer]);
+    expect(withServerCopy([other, challan], 'c2', null)).toEqual([other]);
+    expect(withServerCopy([other, challan], 'c2', { ...onServer, deleted_at: AT })).toEqual([other]);
+    expect(withServerCopy([other], 'c2', null)).toEqual([other]);
   });
 });
