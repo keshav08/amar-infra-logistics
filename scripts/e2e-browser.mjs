@@ -1447,6 +1447,48 @@ try {
   const desktopStock = await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`);
   check('item 2.5 and B2: on a desktop, Head Office stock is its own tab', ownTab && desktopStock, JSON.stringify({ ownTab, desktopStock }));
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+
+  // ---- 12d. 12 Dec: an entry the server refuses is "Not saved" on the device that made it, until dismissed ----
+  // In all the work above no device shows the notice: the copies the server refuses by design (the built-in parties
+  // and item permissions a phone sends again, history, notices) are nothing a person entered
+  const notSavedOn = {};
+  for (const [name, d] of Object.entries({ eng, pur, newbie, owner, head, site, head2 })) {
+    notSavedOn[name] = (await d.store('siteprocure_not_saved')).map((e) => `${e.what}: ${e.reason}`);
+  }
+  check('12 Dec: in the whole run above no device shows "Not saved": nothing a person entered was refused',
+    Object.values(notSavedOn).every((list) => list.length === 0), JSON.stringify(notSavedOn));
+  // The Director issues 2 more tyres for REQ-2026-080 while the 17 left were just sent from another device
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
+  await sleep(600);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
+  await sleep(800);
+  await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '2'); await sleep(300);
+  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8822');
+  const raceAt = new Date().toISOString();
+  fake.db.put('siteprocure_challans', {
+    ...stockChallan, id: 'CHAL-E2E-RACE', challan_number: 'CHAL/HO/2026-079/1', requirement_id: 'REQ-2026-079', site_to_id: 'site-cg3', created_at: raceAt, updated_at: raceAt,
+    lines: [{ ...stockChallan.lines[0], id: 'CHAL-E2E-RACE-1', challan_id: 'CHAL-E2E-RACE', qty_received_shop: 17, qty_required_po: 17, qty_sent_site: 17 }],
+  });
+  await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(3000);
+  const savedHere = await owner.ev(`document.querySelector('[data-testid="stock-issue-saved"]')?.innerText.split('\\n')[0] ?? null`);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-saved"] button')].find((b) => b.textContent.trim() === 'Done')?.click(); true`);
+  await sleep(800);
+  const notSavedLook = await owner.ev(`(() => {
+    const b = document.querySelector('[data-testid="not-saved"]');
+    return b && { visible: Boolean(b.offsetParent), role: b.getAttribute('role'), text: b.innerText.replace(/\\s+/g, ' ').trim(), entries: b.querySelectorAll('[data-testid="not-saved-entry"]').length };
+  })()`);
+  const onServer = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
+  await owner.shot('32-not-saved-notice');
+  await owner.click('Dismiss', '[data-testid="not-saved"] button'); await sleep(600);
+  const afterDismiss = await owner.ev(`({ banner: Boolean(document.querySelector('[data-testid="not-saved"]')), kept: JSON.parse(localStorage.getItem('siteprocure_not_saved') || '[]').length })`);
+  check('12 Dec: a challan the server refuses (the stock was just sent from another device) shows "Not saved" on every screen of the Director\'s phone, with the challan and the reason, until dismissed',
+    savedHere === 'CHAL/HO/2026-080/2 saved' && !onServer && notSavedLook?.visible && notSavedLook.role === 'alert' && notSavedLook.entries === 1 &&
+      notSavedLook.text.startsWith('Not saved. The server refused this entry, so it is only on this device and nobody else sees it.') &&
+      notSavedLook.text.includes('Challan CHAL/HO/2026-080/2: QA Tyre 1112 is not in hand at Head Office (0 Nos): this sends 2.') &&
+      !afterDismiss.banner && afterDismiss.kept === 0,
+    JSON.stringify({ savedHere, onServer, notSavedLook, afterDismiss }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
