@@ -211,9 +211,8 @@ export function isPaymentVisibleToUser(
   if (user.role === 'site_engineer') return false;
   if (!isSiteVisibleToUser(payment.site_id, user)) return false;
 
-  const matScope = getEffectiveMaterialScope(user, allUsers);
-  if (!matScope) return true;
-
+  // A bill or advance on a PO goes with its PO: one sent to another purchase person (T.D's diesel) is theirs, as on
+  // the PO list and in the "Owed to creditors" tile, which left those bills out while the rows kept them (QA 1313)
   const linkedPO = allPOs.find((p) => p.id === payment.po_id);
   if (linkedPO) return isPOVisibleToUser(linkedPO, user, allUsers);
   return true;
