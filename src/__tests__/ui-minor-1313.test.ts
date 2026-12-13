@@ -28,4 +28,12 @@ describe('screen fixes from QA 1312/1313', () => {
     const edit = source('src/components/po/POEditModal.tsx');
     expect(edit).toMatch(/Enter the expected delivery date\./);
   });
+
+  it('the requirement form starts Normal, on no "+ Add a new site", and its help names the purchase person', () => {
+    const form = source('src/components/requirement/RequirementForm.tsx');
+    expect(form).toMatch(/useState<PriorityLevel>\('normal'\)/);
+    expect(form).toMatch(/value=\{siteIsPicked \? siteId : ''\}/);
+    expect(form).toMatch(/currentUser\.role === 'director' \? ''/);
+    expect(form).not.toMatch(/material type above decides which Purchase Head/);
+  });
 });

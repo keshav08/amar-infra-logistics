@@ -138,9 +138,13 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     return allPMs;
   }, [sites]);
 
-  const [siteId, setSiteId] = useState<string>(
-    preselectedSiteId || currentUser.site_id || (sites[0]?.id || '')
-  );
+  // A site the list holds, or none picked: the header's "All sites" is not a site, and the Director starts with none
+  // rather than on "+ Add a new site" (QA 1312 minor 8)
+  const [siteId, setSiteId] = useState<string>(() => {
+    const wanted = [preselectedSiteId, currentUser.site_id].find((id) => id && sites.some((s) => s.id === id));
+    return wanted ?? (currentUser.role === 'director' ? '' : sites[0]?.id || '');
+  });
+  const siteIsPicked = sites.some((s) => s.id === siteId);
 
   // Non-blocking Inline Add New Site State
   const [isNewSiteMode, setIsNewSiteMode] = useState<boolean>(false);
@@ -505,7 +509,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
   const [voiceTranscript, setVoiceTranscript] = useState<string>('');
 
   // Priority & Date
-  const [priority, setPriority] = useState<PriorityLevel>('urgent');
+  // Normal unless the person says it is urgent (QA 1312 minor 8)
+  const [priority, setPriority] = useState<PriorityLevel>('normal');
   // The day the requirement is for: today, or an earlier day within what the Director allows
   const [requirementDate, setRequirementDate] = useState<string>(() => todayDateKey());
   const allowPastDates = dbStore.getAppSettings().allow_past_requirement_dates;
@@ -1009,7 +1014,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 )}
               </div>
               <select
-                value={siteId}
+                value={siteIsPicked ? siteId : ''}
                 onChange={(e) => {
                   if (e.target.value === '__NEW_SITE__') {
                     setIsNewSiteMode(true);
@@ -1026,7 +1031,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 required={!isNewSiteMode}
                 data-testid="requirement-site-select"
               >
-                {!siteId && (
+                {!siteIsPicked && (
                   <option value="" disabled>
                     Select site…
                   </option>
@@ -1423,7 +1428,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {photoOnly
-                    ? 'Photograph the requirement slip. The material type above decides which Purchase Head receives it.'
+                    ? 'Photograph the requirement slip. It goes to the purchase person picked above.'
                     : `${t('photo_hint')} Table entry is optional when a slip photo is uploaded.`}
                 </p>
               </div>
