@@ -44,6 +44,14 @@ describe('screen fixes from QA 1312/1313', () => {
   });
 });
 
+describe('the Director\'s pop-up keeps the page behind it (QA 1312)', () => {
+  it('uses a see-through scrim the light theme does not paint solid', () => {
+    const popup = source('src/components/layout/DirectorApprovalPopup.tsx');
+    expect(popup).toMatch(/z-\[95\][^"]*bg-black\/40/);
+    expect(source('src/app/globals.css')).not.toMatch(/bg-black\\\/40/);
+  });
+});
+
 describe('the message after raising POs (QA 1313)', () => {
   it('says issued for an issued PO, and waits for approval only for one that does', async () => {
     const { poRaisedToast } = await import('@/lib/po-drafts');
