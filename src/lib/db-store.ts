@@ -1225,18 +1225,19 @@ class DatabaseStore {
     return hasAccount ? [headName] : undefined;
   }
 
-  /** Ids of the approved Purchase Associates working under a head; undefined when none are assigned (notify all). */
+  /**
+   * Ids of the approved Purchase Associates a head's team notice goes to: those working under the head, and those
+   * working under no head, who hear every head's notices (QA 1313: Alok heard nothing once anyone was assigned).
+   * Undefined when none are assigned to the head (notify all).
+   */
   private associateIdsFor(headName: string | undefined): string[] | undefined {
     if (!headName) return undefined;
     const key = normaliseName(headName);
-    const assigned = this.users.filter(
-      (u) =>
-        u.role === 'purchaser' &&
-        (u.account_status || 'Approved') === 'Approved' &&
-        u.reports_to_head_name &&
-        normaliseName(u.reports_to_head_name) === key
-    );
-    return assigned.length > 0 ? assigned.map((u) => u.id) : undefined;
+    const associates = this.users.filter((u) => u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved');
+    const assigned = associates.filter((u) => u.reports_to_head_name && normaliseName(u.reports_to_head_name) === key);
+    if (assigned.length === 0) return undefined;
+    const unassigned = associates.filter((u) => !u.reports_to_head_name && !u.reports_to_head_id && !u.transport_department);
+    return [...assigned, ...unassigned].map((u) => u.id);
   }
 
   /**
