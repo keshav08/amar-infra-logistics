@@ -558,17 +558,21 @@ class DatabaseStore {
     // apart, so Neon's own copy is still known: removing the entry from the device puts that back. "Retry" waits on
     // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
     let savedSome = false;
+    const movesPO = new Set<string>();
     for (const { record, json } of changed) {
       const id = String(record.id);
       if (result.retry.has(id)) continue;
       if (result.rejected.has(id)) {
         refused.set(id, json);
       } else {
+        // A receipt that waited (a T.D challan's kept balance), saved for the first time, now moves its PO
+        if (collectionKey === STORAGE_KEYS.GRNS && !synced.has(id) && waitingOn(record)) movesPO.add(String((record as { po_id?: unknown }).po_id ?? ''));
         synced.set(id, json);
         refused.delete(id);
         savedSome = true;
       }
     }
+    for (const poId of movesPO) this.refreshPOReceiptStatus(this.pos.find((p) => p.id === poId));
     // What waited for a record saved now goes after it
     if (savedSome) this.sendWaiting();
     // Receipts at Head Office change what is in hand: a challan refused for stock is tried once more. A T.D challan's
@@ -2856,9 +2860,10 @@ class DatabaseStore {
     // history line wait for it too
     const waitsFor = newGRN.waits_for;
 
-    // Update parent PO status from what has been received on each of its lines
+    // Update parent PO status from what has been received on each of its lines. A receipt that waits moves the PO
+    // once it is saved itself (see pushCollectionToNeon): a refused challan's kept balance never moves it
     const po = this.pos.find((p) => p.id === newGRN.po_id || p.po_number === newGRN.po_number);
-    if (po) {
+    if (po && !waitsFor) {
       const receiptStatus = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns));
       if (receiptStatus) {
         po.status = receiptStatus;

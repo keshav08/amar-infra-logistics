@@ -585,6 +585,9 @@ describe('devices syncing through the API', () => {
     expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
     expect(server.db.payload('siteprocure_grns', kept.id)).toBeUndefined();
     expect(server.db.entities.has(`siteprocure_payments|${owner.store.getPayments().find((p) => p.grn_ids.includes(kept.id))!.id}`)).toBe(false);
+    // Nor did the PO's status move: on the server or here
+    expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Issued');
+    expect(owner.store.getPOById(po.id)!.status).toBe('Issued');
     expect(waitingOnServer(challan.id)).toEqual([]);
     expect(waitingOnDevice(owner, challan.id, ['siteprocure_grns', 'siteprocure_payments']).length).toBe(2);
 
@@ -599,9 +602,13 @@ describe('devices syncing through the API', () => {
     expect(told.filter((c) => c === 'siteprocure_grns' || c === 'siteprocure_payments').sort()).toEqual(['siteprocure_grns', 'siteprocure_payments']);
     expect(told).toContain('siteprocure_app_notifications');
     expect(told).toContain('siteprocure_audit');
-    // In that order: the challan first
+    // The PO now shows what was received at Head Office
+    expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Partially Received');
+    expect(again.store.getPOById(po.id)!.status).toBe('Partially Received');
+    // In that order: the challan, the kept balance, then the PO's status
     const row = (collection: string, id: string) => server.db.entities.get(`${collection}|${id}`)!.updated_at.getTime();
     expect(row('siteprocure_challans', challan.id)).toBeLessThan(row('siteprocure_grns', kept.id));
+    expect(row('siteprocure_grns', kept.id)).toBeLessThan(row('siteprocure_pos', po.id));
   });
 
   it("a T.D challan and a stock issue out of its kept balance, both made offline, are both saved once back online (13 Dec)", async () => {
@@ -623,6 +630,7 @@ describe('devices syncing through the API', () => {
     expect(server.db.payload('siteprocure_challans', challan.id)).toBeDefined();
     expect(server.db.payload('siteprocure_challans', issue.id)).toBeDefined();
     expect(again.store.getNotSaved()).toEqual([]);
+    expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Partially Received');
     const head = await openApp('user-karan');
     await on(head, (s) => s.hydrateFromNeon());
     expect(head.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(3);

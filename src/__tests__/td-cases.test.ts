@@ -192,8 +192,11 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
     const invoiceDue = dbStore.getNotifications().filter((n) => n.type === 'INVOICE_DUE' && n.message.includes('kept in Head Office stock'));
     expect(invoiceDue.length).toBeGreaterThan(0);
     expect(invoiceDue.every((n) => n.waits_for?.id === challan.id)).toBe(true);
+    // The PO moves once the kept balance is saved (never here, with no server); the site's receipt moves it at once
+    expect(dbStore.getPOById(po.id)!.status).toBe('Issued');
     // A receipt at site, as before, waits for nothing
     const { grns } = receive(challan, [4]);
+    expect(dbStore.getPOById(po.id)!.status).toBe('Received');
     expect(grns[0].waits_for).toBeUndefined();
     expect(dbStore.getPayments().find((p) => p.grn_ids.includes(grns[0].id))?.waits_for).toBeUndefined();
   });
