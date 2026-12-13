@@ -337,6 +337,24 @@ describe('payment notifications', () => {
   });
 });
 
+describe('nobody is told what they just did (QA 1313)', () => {
+  it('a payment Yogesh approves on his own phone reaches his team, not him', () => {
+    const challan = dispatch(raisePO('Issued'));
+    receive(challan.id);
+    const payment = dbStore.getPayments().find((p) => p.po_id === challan.po_id)!;
+    memoryStorage.set('siteprocure_device_owner', cast.yogesh.id);
+    const r = sent(() => dbStore.approvePayment(payment.id, 'Yogesh Sir', 'purchase_head'));
+    expect(r.to).toEqual(['alok', 'assocYogesh']);
+    expect(r.notes.every((n) => n.actor_id === cast.yogesh.id)).toBe(true);
+  });
+
+  it('a notice carries who acted, and the bell leaves it out for them alone', () => {
+    const note = { targetRoles: ['purchase_head' as const], actor_id: cast.yogesh.id };
+    expect(shouldDeliverNotification(note, cast.yogesh)).toBe(false);
+    expect(shouldDeliverNotification(note, cast.vijay)).toBe(true);
+  });
+});
+
 describe('account and site notifications', () => {
   it('a new Site Engineer account goes only to the Director', () => {
     expect(sent(() => dbStore.registerUser({ name: 'New Engineer', phone: '9100000009', role: 'site_engineer', pin: '1111', assigned_site_ids: [siteA.id] })).to).toEqual(['director']);

@@ -1171,9 +1171,13 @@ class DatabaseStore {
     targetNames?: string[];
     /** A notice told beside a record the server may refuse waits for it (waits-for.ts). */
     waitsFor?: WaitsFor;
+    /** Who acted, when not the account signed in on this device. */
+    actorId?: string;
   }) {
     this.init();
     const now = new Date().toISOString();
+    // Whoever acted is never told of what they just did (QA 1313: "Ready to pay", "Payment made" to the payer)
+    const actorId = payload.actorId ?? (typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) ?? undefined : undefined);
     const subject = (payload.data ?? {}) as { id?: unknown; po_id?: unknown; requirement_id?: unknown };
     const entityId = typeof subject.id === 'string' ? subject.id : undefined;
     // A PO is its own PO; payments, invoices and challans name theirs. The requirement comes from the PO.
@@ -1195,6 +1199,7 @@ class DatabaseStore {
       targetUserIds: payload.targetUserIds,
       targetNames: payload.targetNames,
       ...(payload.waitsFor ? { waits_for: payload.waitsFor } : {}),
+      ...(actorId ? { actor_id: actorId } : {}),
       created_at: now,
       updated_at: now,
     };

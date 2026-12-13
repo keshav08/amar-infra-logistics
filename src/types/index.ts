@@ -1066,4 +1066,6 @@ export interface NotificationRecord {
   updated_at: string;
   /** Told beside a record the server may refuse (a new challan): waits for it to be saved (12 Dec). */
   waits_for?: WaitsFor;
+  /** Who acted: they are never told of what they just did, on the bell or by push (QA 1313). */
+  actor_id?: string;
 }

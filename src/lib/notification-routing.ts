@@ -4,6 +4,8 @@ export interface NotificationTarget {
   targetRoles?: UserRole[];
   targetUserIds?: string[];
   targetNames?: string[];
+  /** Whoever acted is not told of it (QA 1313). */
+  actor_id?: string;
 }
 
 function normalizePersonName(name: string): string {
@@ -22,6 +24,8 @@ export function shouldDeliverNotification(
   target: NotificationTarget,
   user: Pick<UserProfile, 'id' | 'name' | 'role'>
 ): boolean {
+  if (target.actor_id && target.actor_id === user.id) return false;
+
   if (target.targetRoles && target.targetRoles.length > 0) {
     if (!target.targetRoles.includes(user.role)) {
       return false;
