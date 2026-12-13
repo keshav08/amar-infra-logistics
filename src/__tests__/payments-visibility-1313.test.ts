@@ -32,3 +32,20 @@ describe('a bill goes with its PO', () => {
     expect(tile.total).toBe(ledgerTotals(rows).balance);
   });
 });
+
+describe('goods returned after payment count in what the vendor owes back (QA 1313)', () => {
+  const paid = (id: string, created: string) =>
+    ({ ...bill(id, 'PO-OWN', 1000), amount_paid: 1000, balance_outstanding: 0, status: 'Paid', created_at: created }) as unknown as PaymentRecord;
+  const payments = [paid('PAY-OLD', '2026-12-09T00:00:00Z'), paid('PAY-NEW', '2026-12-10T00:00:00Z')];
+  const returns = [{ id: 'RET-1', po_id: 'PO-OWN', debit_note_amount: 708, debit_note_number: 'DN-2026-0004', credit_unapplied: 708 }] as never[];
+
+  it('on the PO\'s newest bill only, and in the party row and Total', async () => {
+    const { withReturnsOwedBack, partyLedgers } = await import('@/lib/payment-ledger');
+    const rows = withReturnsOwedBack(paymentsLedgerRows(payments, []), returns, payments);
+    const owed = rows.map((r) => (r.kind === 'bill' ? r.returnOwedBack ?? 0 : 0));
+    expect(owed.sort()).toEqual([0, 708]);
+    expect(ledgerTotals(rows).owesBack).toBe(708);
+    expect(partyLedgers(rows)[0].totals.owesBack).toBe(708);
+    expect(ledgerTotals(rows).balance).toBe(0);
+  });
+});

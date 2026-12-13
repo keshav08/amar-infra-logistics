@@ -60,6 +60,7 @@ import {
   ledgerTotals,
   partyKeyOf,
   partyLedgers,
+  withReturnsOwedBack,
   sortPartyLedgers,
   type PartyLedger,
   PAYMENT_STATUS_FILTERS,
@@ -197,7 +198,8 @@ export function PaymentTaskQueue({
   const allAdvances = dbStore
     .getAdvancePayments(selectedSiteId)
     .filter((a) => advanceInPaymentsLedger(a) && isPaymentVisibleToUser(a, currentUser, allUsers, allPOs));
-  const allRows = paymentsLedgerRows(allPayments, allAdvances);
+  // Goods returned after payment count in what the vendor owes back on its PO's newest bill (QA 1313)
+  const allRows = withReturnsOwedBack(paymentsLedgerRows(allPayments, allAdvances), dbStore.getPurchaseReturns(), dbStore.getPayments('all'));
   const allVendors = dbStore.getVendors();
   const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
 

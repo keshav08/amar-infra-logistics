@@ -1,6 +1,6 @@
-import type { AdvancePaymentRecord, PaymentRecord } from '@/types';
+import type { AdvancePaymentRecord, PaymentRecord, PurchaseReturn } from '@/types';
 import { subtractMoney, sumMoney } from './amounts';
-import { advanceOverBill, billCreditNotes, isAwaitingInvoice, outstandingAmountOf } from './finance';
+import { advanceOverBill, billCreditNotes, isAwaitingInvoice, outstandingAmountOf, vendorOwesBackOnPO } from './finance';
 
 /**
  * What the Payments tab lists (client 11 Dec, item 1): one row per bill, with its advance and credit note in their
@@ -9,7 +9,13 @@ import { advanceOverBill, billCreditNotes, isAwaitingInvoice, outstandingAmountO
  * (owed), or paid with no bill yet to take it ("Advance, not yet billed", nothing owed).
  */
 export type LedgerRow =
-  | { kind: 'bill'; id: string; payment: PaymentRecord }
+  | {
+      kind: 'bill';
+      id: string;
+      payment: PaymentRecord;
+      /** Goods returned after the PO's bills were paid: what the vendor owes back, on the PO's newest bill only. */
+      returnOwedBack?: number;
+    }
   | {
       kind: 'advance';
       id: string;
@@ -78,6 +84,29 @@ export function paymentsLedgerRows(payments: PaymentRecord[], advances: AdvanceP
   ];
 }
 
+/**
+ * Puts what the vendor owes back for goods returned after payment on each PO's newest bill (QA 1313), so a party's
+ * row, the Total, the CSV and the PDF count it, as the bill's own line already said. `payments` is every bill, for
+ * the debit notes already taken off one.
+ */
+export function withReturnsOwedBack(
+  rows: LedgerRow[],
+  returns: Parameters<typeof vendorOwesBackOnPO>[1],
+  payments: Parameters<typeof vendorOwesBackOnPO>[2]
+): LedgerRow[] {
+  const newest = new Map<string, PaymentRecord>();
+  for (const row of rows) {
+    if (row.kind !== 'bill') continue;
+    const held = newest.get(row.payment.po_id);
+    if (!held || String(row.payment.created_at).localeCompare(String(held.created_at)) > 0) newest.set(row.payment.po_id, row.payment);
+  }
+  return rows.map((row) => {
+    if (row.kind !== 'bill' || newest.get(row.payment.po_id)?.id !== row.payment.id) return row;
+    const owed = vendorOwesBackOnPO(row.payment.po_id, returns, payments).amount;
+    return owed > 0 ? { ...row, returnOwedBack: owed } : row;
+  });
+}
+
 /** The status filter of the Payments list, and of the Creditors tab, which behaves the same way. */
 export const PAYMENT_STATUS_FILTERS = [
   { value: 'Pending', label: 'Pending approval' },
@@ -101,6 +130,8 @@ export interface LedgerAmounts {
   balance: number;
   /** An advance or a vendor's credit note bigger than its bill: the rest the vendor owes back. */
   owesBack: number;
+  /** Goods returned after payment (withReturnsOwedBack): the vendor owes this back too. */
+  returnOwedBack: number;
 }
 
 /**
@@ -117,9 +148,10 @@ export function ledgerRowAmounts(row: LedgerRow): LedgerAmounts {
       paid: sumMoney([p.amount_paid, p.tds_amount, p.retention_amount]),
       balance: outstandingAmountOf(p),
       owesBack: sumMoney([advanceOverBill(p), p.chain_deleted ? 0 : p.credit_note_owes_back]),
+      returnOwedBack: row.returnOwedBack ?? 0,
     };
   }
-  return { advance: row.amount, creditNote: 0, paid: 0, balance: row.stage === 'to_pay' ? row.amount : 0, owesBack: 0 };
+  return { advance: row.amount, creditNote: 0, paid: 0, balance: row.stage === 'to_pay' ? row.amount : 0, owesBack: 0, returnOwedBack: 0 };
 }
 
 export interface LedgerTotals {
@@ -130,7 +162,7 @@ export interface LedgerTotals {
   creditNote: number;
   paid: number;
   balance: number;
-  /** What vendors owe back where an advance or a credit note was bigger than its bill. */
+  /** What vendors owe back: an advance or a credit note bigger than its bill, and goods returned after payment. */
   owesBack: number;
   /** The part of the balance that is approved advances still to pay, not bills. */
   advancesToPay: number;
@@ -153,7 +185,7 @@ export function ledgerTotals(rows: LedgerRow[]): LedgerTotals {
     creditNote: sumMoney(amounts.map((a) => a.creditNote)),
     paid: sumMoney(amounts.map((a) => a.paid)),
     balance: sumMoney(amounts.map((a) => a.balance)),
-    owesBack: sumMoney(amounts.map((a) => a.owesBack)),
+    owesBack: sumMoney(amounts.flatMap((a) => [a.owesBack, a.returnOwedBack])),
     advancesToPay: stage('to_pay'),
     advancesUnbilled: stage('unbilled'),
   };
