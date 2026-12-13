@@ -161,6 +161,11 @@ describe('a Site Engineer signed in at OD-01', () => {
     expect((await save('ravi', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
     expect((await save('ravi', 'siteprocure_pos', { ...poOdi, grand_total: 1, updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
     expect((await save('ravi', 'siteprocure_users', { ...people.ravi, role: 'director', updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
+    // A receipt moves the PO's status only as far as the receipts the server holds (QA 1312, defect 1): with no GRN
+    // saved yet the change waits for it, and goes through once the GRN is there
+    const early = await save('ravi', 'siteprocure_pos', { ...poOdi, status: 'Partially Received', updated_at: '2026-12-09T00:00:00Z' });
+    expect(early).toMatchObject({ syncedCount: 0, rejected: [], retry: [{ id: 'PO-ODI' }] });
+    neon.current.put('siteprocure_grns', { id: 'GRN-ODI-1', po_id: 'PO-ODI', po_line_id: 'l1', site_id: 'site-odi', item_name: 'OPC 53 Cement', qty_received: 40, updated_at: t });
     expect((await save('ravi', 'siteprocure_pos', { ...poOdi, status: 'Partially Received', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
   });
 

@@ -1187,6 +1187,45 @@ try {
       chPOAfter?.status === 'Received' && chPay?.status === 'Pending' && chPay?.three_way_match?.grn_calculated_value === chPO?.grand_total,
     JSON.stringify({ verifyOpened, receivedStart, receivedBox, grn: chGrn && { challan: chGrn.challan_id, qty: chGrn.qty_received }, po: chPOAfter?.status, pay: chPay && { status: chPay.status, value: chPay.three_way_match?.grn_calculated_value, total: chPO?.grand_total }, alert: await site.alert() }));
 
+  // ---- 8b. QA 1312, defect 1: the site receives 124.78 of 125 Bags on a PO with no challan, "Short: will not come".
+  // The server used to refuse the PO ("Only the purchase team edits a PO"), losing the closure and the status ----
+  const shortAt = new Date().toISOString();
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-1312', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Cement', categories: ['Cement'], items: [], input_mode: 'photo',
+    priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    status: 'Approved', created_at: shortAt, updated_at: shortAt,
+  });
+  fake.db.put('siteprocure_pos', {
+    id: 'PO-E2E-1312', po_number: 'PO-2026-1312-QA', requirement_id: 'REQ-2026-1312', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha',
+    vendor_id: 'vendor-e2e-1312', vendor_name: 'QA Party 1312', status: 'Issued', challan_required: false,
+    items: [{ id: 'cement-b', item_name: 'QA 1312 Cement B', category: 'Cement', specifications: '', unit: 'Bags', quantity: 125, rate: 354, gst_percent: 0, amount: 44250, freight_amount: 0 }],
+    total_base_amount: 44250, total_tax_amount: 0, total_freight: 0, grand_total: 44250, advance_amount_paid: 0, balance_payable: 44250,
+    delivery_date: '2026-12-20', created_by_id: 'user-yogesh', created_by_name: 'Yogesh Sir', created_at: shortAt, updated_at: shortAt,
+  });
+  await site.go('/'); await sleep(2500);
+  await site.tab('GRN'); await sleep(1000);
+  const shortOpened = await site.ev(`(() => { const b = [...(document.getElementById('receive-item-PO-E2E-1312')?.querySelectorAll('button') ?? [])].find((e) => e.textContent.trim() === 'Verify & receive'); b?.click(); return !!b; })()`);
+  await sleep(1000);
+  await site.type('input[aria-label="Received quantity for QA 1312 Cement B"]', '124.78'); await sleep(500);
+  await site.clickSel('[data-testid="short-choice"] input[value="will_not_come"]'); await sleep(200);
+  await site.type('input[id^="direct-remarks-"]', 'Bags torn at the gate');
+  await site.type('input[id^="direct-vehicle-"]', 'CG04AB1312');
+  for (let i = 0; i < 3; i++) {
+    await site.upload('input[type=file][accept="image/*"]', photo);
+    for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.text())) break; }
+  }
+  await site.shot('21b-site-short-will-not-come');
+  await site.click('Mark as received'); await sleep(4000);
+  const shortGrn = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === 'PO-E2E-1312')?.payload;
+  const shortPO = fake.db.payload('siteprocure_pos', 'PO-E2E-1312');
+  const shortNotSaved = await site.store('siteprocure_not_saved');
+  await site.shot('21c-site-short-received');
+  check('QA 1312 defect 1: 124.78 of 125 Bags, "Short: will not come", reaches the server whole: the PO Received with the line closed 0.22 Bags short (₹77.88), and no "Not saved"',
+    shortOpened && shortGrn?.qty_received === 124.78 && shortGrn?.short_choice === 'will_not_come' && shortPO?.status === 'Received' &&
+      shortPO?.short_closures?.length === 1 && shortPO.short_closures[0].qty === 0.22 && shortPO.short_closures[0].value === 77.88 &&
+      shortPO.short_closures[0].grn_id === shortGrn?.id && shortNotSaved.length === 0,
+    JSON.stringify({ shortOpened, grn: shortGrn && { qty: shortGrn.qty_received, choice: shortGrn.short_choice }, status: shortPO?.status, closures: shortPO?.short_closures, notSaved: shortNotSaved, alert: await site.alert() }));
+
   // ---- 9. Approve asks which Director approved, from the Director's own login too, himself picked first (Changes.pdf 2.0) ----
   const reqAt = new Date().toISOString();
   fake.db.put('siteprocure_requirements', {
