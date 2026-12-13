@@ -43,3 +43,12 @@ describe('screen fixes from QA 1312/1313', () => {
     expect(page).toMatch(/<StockPage key=\{stockVisit\} \/>/);
   });
 });
+
+describe('the message after raising POs (QA 1313)', () => {
+  it('says issued for an issued PO, and waits for approval only for one that does', async () => {
+    const { poRaisedToast } = await import('@/lib/po-drafts');
+    expect(poRaisedToast([{ po_number: 'PO-1', status: 'Issued' }])).toBe('PO PO-1 issued.');
+    expect(poRaisedToast([{ po_number: 'PO-1', status: 'Issued' }, { po_number: 'PO-2', status: 'Pending Approval' }])).toBe('PO PO-1 issued. PO-2 waits for approval.');
+    expect(source('src/app/page.tsx')).not.toMatch(/PO submitted to Approve PO queue/);
+  });
+});

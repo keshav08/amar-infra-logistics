@@ -16,6 +16,7 @@ import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard'
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
 import { StockPage } from '@/components/stock/StockPage';
+import { poRaisedToast } from '@/lib/po-drafts';
 import { OPEN_TAB_EVENT } from '@/lib/open-tab';
 import {
   resolveTabForRole,
@@ -715,9 +716,9 @@ function AppContent() {
             {isCreatingPO ? (
               <POCreateForm
                 sourceRequirement={sourceRequirementForPO}
-                onSuccess={() => {
+                onSuccess={(created) => {
                   setIsCreatingPO(false);
-                  showToast('PO submitted to Approve PO queue for Purchase Head approval.', 'success');
+                  showToast(poRaisedToast(created), 'success');
                 }}
                 onCancel={() => setIsCreatingPO(false)}
               />
