@@ -52,6 +52,14 @@ describe('the Director\'s pop-up keeps the page behind it (QA 1312)', () => {
   });
 });
 
+describe('the requirements list on a tablet (QA 1313)', () => {
+  it('shows the cards below 1024px, so the date, ID and Approve/Reject stay in view', () => {
+    const list = source('src/components/requirement/RequirementList.tsx');
+    expect(list).toMatch(/hidden lg:block bg-surface/);
+    expect(list).toMatch(/<ul className="lg:hidden space-y-2\.5" aria-label="Material requirements">/);
+  });
+});
+
 describe('the message after raising POs (QA 1313)', () => {
   it('says issued for an issued PO, and waits for approval only for one that does', async () => {
     const { poRaisedToast } = await import('@/lib/po-drafts');

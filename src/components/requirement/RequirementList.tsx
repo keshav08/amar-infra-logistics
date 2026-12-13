@@ -503,7 +503,8 @@ export function RequirementList({
         </div>
       ) : (
         <>
-        <div className="hidden md:block bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
+        {/* The table from 1024px; a tablet gets the cards, which keep the date, ID and actions in view (QA 1313) */}
+        <div className="hidden lg:block bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
@@ -544,7 +545,7 @@ export function RequirementList({
                         <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[140px] truncate">
                           <div className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500 shrink-0" />{req.site_name}</div>
                         </td>
-                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">{qty}</td>
+                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 max-w-[160px] truncate" title={qty}>{qty}</td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">{req.requested_by_name}</td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <StageBadge stage={rowStage(req)} />
@@ -568,8 +569,8 @@ export function RequirementList({
         </div>
 
         {/* Phone layout: one card per requirement instead of a wide table */}
-        <SortMenu sort={sort} className="md:hidden" />
-        <ul className="md:hidden space-y-2.5" aria-label="Material requirements">
+        <SortMenu sort={sort} className="lg:hidden" />
+        <ul className="lg:hidden space-y-2.5" aria-label="Material requirements">
           {filteredRequirements.map((req) => {
             const isExpanded = expandedReqIds.has(req.id);
             const qty = requirementQuantityText(req);
