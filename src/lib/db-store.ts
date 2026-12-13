@@ -579,6 +579,8 @@ class DatabaseStore {
         savedSome = true;
       }
     }
+    // A receipt's change to its PO waits for the receipt (QA 1312, defect 1): it goes again once a GRN or challan is saved
+    if (collectionKey === STORAGE_KEYS.POS && result.retry.size > 0) this.waitingCollections.add(collectionKey);
     if (waitedReceipts.length > 0) this.waitingReceiptsSaved(waitedReceipts);
     // What waited for a record saved now goes after it
     if (savedSome) this.sendWaiting();

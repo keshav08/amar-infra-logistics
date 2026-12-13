@@ -5,6 +5,7 @@ import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
 import { mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
+import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import type { PublicUser } from './login';
 
 /** Every collection the app syncs. Anything else is refused. */
@@ -157,6 +158,8 @@ export type WriteDecision =
   | { ok: true }
   /** The engineer's receipt payment: stored only as the server rebuilds it. */
   | { ok: true; rebuildPayment: true }
+  /** The engineer's receipt-driven change to a PO: stored only if it agrees with the receipts the server holds. */
+  | { ok: true; checkReceipt: true }
   | { ok: false; reason: string };
 
 const DENY = (reason: string): WriteDecision => ({ ok: false, reason });
@@ -262,12 +265,18 @@ function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefi
       if (!sites.has(str(existing.site_to_id) ?? '') || existing.site_to_id !== item.record.site_to_id) return outside;
       return ALLOW;
     case C.POS:
-      // Receiving goods moves the PO's status, and a delivery refused on a PO with no challan is added to it (client
-      // 11 Dec, item 8); nothing else on a PO is the engineer's to change
+      // Receiving goods moves the PO's status, a delivery refused on a PO with no challan is added to it (client 11 Dec,
+      // item 8), and a line the site says will not come is closed short (item 10b); nothing else on a PO is the
+      // engineer's to change. The status and the closures are checked against the receipts the server holds
       if (!existing) return DENY('Purchase orders are raised by the purchase team.');
       if (!bothInScope()) return outside;
-      if (!onlyChanges(existing, item.record, ['status', 'updated_at', 'delivery_rejections'])) return DENY('Only the purchase team edits a PO.');
-      return onlyAddedTo(existing.delivery_rejections, item.record.delivery_rejections) ? ALLOW : DENY('A refused delivery stays on the PO as it was recorded.');
+      if (!onlyChanges(existing, item.record, RECEIPT_PO_FIELDS)) return DENY('Only the purchase team edits a PO.');
+      if (!onlyAddedTo(existing.delivery_rejections, item.record.delivery_rejections)) return DENY('A refused delivery stays on the PO as it was recorded.');
+      if (!onlyAddedTo(existing.short_closures, item.record.short_closures)) return DENY('A line closed short stays on the PO as it was recorded.');
+      {
+        const closuresAdded = Array.isArray(item.record.short_closures) && item.record.short_closures.length > (Array.isArray(existing.short_closures) ? existing.short_closures.length : 0);
+        return item.record.status !== existing.status || closuresAdded ? { ok: true, checkReceipt: true } : ALLOW;
+      }
     case C.PAYMENTS:
       // A receipt raises a payment task; the server rebuilds it from records the engineer cannot see
       if (existing) return DENY('Payments are handled by the purchase team.');

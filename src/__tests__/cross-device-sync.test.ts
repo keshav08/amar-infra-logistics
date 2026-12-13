@@ -703,4 +703,76 @@ describe('devices syncing through the API', () => {
     await on(head, (s) => s.hydrateFromNeon());
     expect(head.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(8);
   });
+
+  describe("a Site Engineer's short receipt on a PO with no challan reaches the server whole (QA 1312, defect 1)", () => {
+    /** The Director's PO of 125 Bags at ₹354 for OD-01, with no challan; the engineer's phone has downloaded it. */
+    async function noChallanPO() {
+      const at = '2026-12-03T08:00:00.000Z';
+      server.db.put('siteprocure_requirements', {
+        id: 'REQ-2026-1312', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Cement', categories: ['Cement'], items: [], input_mode: 'photo',
+        priority: 'normal', required_by_date: dateKeyDaysFromToday(7), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+        status: 'Approved', created_at: at, updated_at: at,
+      });
+      const owner = await openApp('user-karan');
+      await on(owner, (s) => s.hydrateFromNeon());
+      const vendor = owner.store.getVendors()[0];
+      const po = await on(owner, (s) =>
+        s.createPO(
+          {
+            requirement_id: 'REQ-2026-1312', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', site_address: '', site_incharge_name: 'Ravindra', site_incharge_mobile: '9000000000',
+            vendor_id: vendor.id, vendor_name: vendor.name, vendor_gstin: vendor.gstin, vendor_phone: vendor.phone, vendor_address: vendor.address,
+            items: [{ id: 'cement-b', item_name: 'QA 1312 Cement B', category: 'Cement', specifications: '', unit: 'Bags', quantity: 125, rate: 354, gst_percent: 0, amount: 44250, freight_amount: 0 }],
+            total_base_amount: 44250, total_tax_amount: 0, total_freight: 0, grand_total: 44250, advance_amount_paid: 0, balance_payable: 44250,
+            delivery_date: dateKeyDaysFromToday(5), terms_and_conditions: '', status: 'Issued', challan_required: false, created_by_id: 'user-karan', created_by_name: 'Karan',
+          } as Parameters<Store['createPO']>[0],
+          'Karan',
+          'director'
+        )
+      );
+      const phone = await openApp('user-engineer');
+      await on(phone, (s) => s.hydrateFromNeon());
+      return { po, phone };
+    }
+    const receive = (phone: Device, poId: string, choice: 'more_to_come' | 'will_not_come') =>
+      on(phone, (s) =>
+        s.receivePODirect(poId, {
+          vehicleNumber: 'CG04AB1312',
+          lines: [{ line_id: 'cement-b', qty_received: 124.78, short_choice: choice }],
+          remarks: 'Bags torn at the gate',
+          proof: 'one_file',
+          documentsFile: 'data:application/pdf;base64,AAA',
+          receivedById: 'user-engineer',
+          receivedByName: 'Ramesh Mohanty',
+        } as Parameters<Store['receivePODirect']>[1])
+      );
+
+    it('124.78 of 125, "Short: will not come": the line closes short and the PO is Received, on the server too', async () => {
+      const { po, phone } = await noChallanPO();
+      const refusedBefore = server.rejected;
+      const [grn] = await receive(phone, po.id, 'will_not_come');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(server.db.payload('siteprocure_grns', grn.id)).toMatchObject({ qty_received: 124.78, short_choice: 'will_not_come', short_qty: 0.22 });
+      const onServer = server.db.payload('siteprocure_pos', po.id) as unknown as PurchaseOrder;
+      expect(onServer.status).toBe('Received');
+      expect(onServer.short_closures).toEqual([expect.objectContaining({ po_line_id: 'cement-b', qty: 0.22, value: 77.88, grn_id: grn.id })]);
+      expect(phone.store.getNotSaved()).toEqual([]);
+      expect(server.rejected).toBe(refusedBefore);
+      // And another device sees it so
+      const owner = await openApp('user-karan');
+      await on(owner, (s) => s.hydrateFromNeon());
+      expect(owner.store.getPOById(po.id)).toMatchObject({ status: 'Received', short_closures: [expect.objectContaining({ qty: 0.22 })] });
+    });
+
+    it('124.78 of 125, "More will come later": the PO is Partially Received on the server, nothing closed', async () => {
+      const { po, phone } = await noChallanPO();
+      const refusedBefore = server.rejected;
+      await receive(phone, po.id, 'more_to_come');
+      await vi.advanceTimersByTimeAsync(2000);
+      const onServer = server.db.payload('siteprocure_pos', po.id) as unknown as PurchaseOrder;
+      expect(onServer.status).toBe('Partially Received');
+      expect(onServer.short_closures ?? []).toEqual([]);
+      expect(phone.store.getNotSaved()).toEqual([]);
+      expect(server.rejected).toBe(refusedBefore);
+    });
+  });
 });

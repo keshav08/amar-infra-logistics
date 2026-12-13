@@ -19,6 +19,7 @@ import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
 import { recordKey, waitingOn } from '@/lib/waits-for';
+import { receiptPOCheck } from '@/lib/server/receipt-po-check';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
 import { deleteStockRefusals, isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type DeletingRecord, type StockRecords } from '@/lib/server/stock-check';
@@ -314,6 +315,19 @@ export async function POST(request: Request) {
       if (deleteStock.has(`${item.collection}|${id}`)) {
         rejected.push({ collection: item.collection, id, reason: deleteStock.get(`${item.collection}|${id}`)! });
         continue;
+      }
+
+      // A Site Engineer's receipt moves the PO only as far as the receipts the server holds (QA 1312, defect 1)
+      if ('checkReceipt' in decision) {
+        const check = receiptPOCheck(existing.get(`${item.collection}|${id}`)!, item.record, {
+          grns: await payloadsWhere(sql, C.GRNS, 'po_id', id),
+          challans: await payloadsWhere(sql, C.CHALLANS, 'po_id', id),
+        });
+        if (!check.ok) {
+          if ('retry' in check) retry.push({ collection: item.collection, id });
+          else rejected.push({ collection: item.collection, id, reason: check.reason });
+          continue;
+        }
       }
 
       let record = storable(item.collection, item.record, existing.get(`${item.collection}|${id}`));
