@@ -575,6 +575,11 @@ describe('devices syncing through the API', () => {
   });
 
   it("a T.D challan's balance kept at Head Office, its payment task, notices and history wait for the challan, and follow it once saved (13 Dec)", async () => {
+    // Two tyres of opening stock: the stock ledger row the kept balance adds to
+    server.db.put('siteprocure_stock', {
+      id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
+      opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-03T08:00:00.000Z',
+    });
     const { owner, po } = await tdOrder();
     server.failing = 'siteprocure_challans';
     const challan = await tdDispatch(owner, po, 10, 4);
@@ -585,9 +590,11 @@ describe('devices syncing through the API', () => {
     expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
     expect(server.db.payload('siteprocure_grns', kept.id)).toBeUndefined();
     expect(server.db.entities.has(`siteprocure_payments|${owner.store.getPayments().find((p) => p.grn_ids.includes(kept.id))!.id}`)).toBe(false);
-    // Nor did the PO's status move: on the server or here
+    // Nor did the PO's status move, nor the stock ledger: on the server or here
     expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Issued');
     expect(owner.store.getPOById(po.id)!.status).toBe('Issued');
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-TYRE')?.received_qty).toBe(0);
+    expect(owner.store.getStockLedger().find((r) => r.id === 'HO-OPEN-TYRE')?.received_qty).toBe(0);
     expect(waitingOnServer(challan.id)).toEqual([]);
     expect(waitingOnDevice(owner, challan.id, ['siteprocure_grns', 'siteprocure_payments']).length).toBe(2);
 
@@ -602,13 +609,16 @@ describe('devices syncing through the API', () => {
     expect(told.filter((c) => c === 'siteprocure_grns' || c === 'siteprocure_payments').sort()).toEqual(['siteprocure_grns', 'siteprocure_payments']);
     expect(told).toContain('siteprocure_app_notifications');
     expect(told).toContain('siteprocure_audit');
-    // The PO now shows what was received at Head Office
+    // The PO now shows what was received at Head Office, and the stock ledger counts it
     expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Partially Received');
     expect(again.store.getPOById(po.id)!.status).toBe('Partially Received');
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-TYRE')).toMatchObject({ received_qty: 6, closing_stock: 8 });
+    expect(again.store.getNotSaved()).toEqual([]);
     // In that order: the challan, the kept balance, then the PO's status
     const row = (collection: string, id: string) => server.db.entities.get(`${collection}|${id}`)!.updated_at.getTime();
     expect(row('siteprocure_challans', challan.id)).toBeLessThan(row('siteprocure_grns', kept.id));
     expect(row('siteprocure_grns', kept.id)).toBeLessThan(row('siteprocure_pos', po.id));
+    expect(row('siteprocure_grns', kept.id)).toBeLessThan(row('siteprocure_stock', 'HO-OPEN-TYRE'));
   });
 
   it("a T.D challan and a stock issue out of its kept balance, both made offline, are both saved once back online (13 Dec)", async () => {

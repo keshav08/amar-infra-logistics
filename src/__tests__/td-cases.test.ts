@@ -180,6 +180,7 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
   });
 
   it('has the kept balance, its payment task, notices and history lines wait for the challan to be saved (13 Dec)', () => {
+    const opening = dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2) }, karan);
     const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
     const po = order(req, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 10, rate: 18000 }]);
     const challan = dispatch(po, [{ lineId: 'tyre', fromVendor: 10, toSite: 4 }]);
@@ -192,8 +193,11 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
     const invoiceDue = dbStore.getNotifications().filter((n) => n.type === 'INVOICE_DUE' && n.message.includes('kept in Head Office stock'));
     expect(invoiceDue.length).toBeGreaterThan(0);
     expect(invoiceDue.every((n) => n.waits_for?.id === challan.id)).toBe(true);
-    // The PO moves once the kept balance is saved (never here, with no server); the site's receipt moves it at once
+    // The PO moves, and the stock ledger counts it, once the kept balance is saved (never here, with no server); the
+    // stock itself counts it at once on this device
     expect(dbStore.getPOById(po.id)!.status).toBe('Issued');
+    expect(dbStore.getStockLedger().find((r) => r.id === opening.id)?.received_qty).toBe(0);
+    expect(inHand('Tyre 10.00-20')).toBe(8);
     // A receipt at site, as before, waits for nothing
     const { grns } = receive(challan, [4]);
     expect(dbStore.getPOById(po.id)!.status).toBe('Received');

@@ -558,21 +558,21 @@ class DatabaseStore {
     // apart, so Neon's own copy is still known: removing the entry from the device puts that back. "Retry" waits on
     // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
     let savedSome = false;
-    const movesPO = new Set<string>();
+    const waitedReceipts: GoodsReceiptNote[] = [];
     for (const { record, json } of changed) {
       const id = String(record.id);
       if (result.retry.has(id)) continue;
       if (result.rejected.has(id)) {
         refused.set(id, json);
       } else {
-        // A receipt that waited (a T.D challan's kept balance), saved for the first time, now moves its PO
-        if (collectionKey === STORAGE_KEYS.GRNS && !synced.has(id) && waitingOn(record)) movesPO.add(String((record as { po_id?: unknown }).po_id ?? ''));
+        // A receipt that waited (a T.D challan's kept balance), saved for the first time, now counts on its site
+        if (collectionKey === STORAGE_KEYS.GRNS && !synced.has(id) && waitingOn(record)) waitedReceipts.push(record as GoodsReceiptNote);
         synced.set(id, json);
         refused.delete(id);
         savedSome = true;
       }
     }
-    for (const poId of movesPO) this.refreshPOReceiptStatus(this.pos.find((p) => p.id === poId));
+    if (waitedReceipts.length > 0) this.waitingReceiptsSaved(waitedReceipts);
     // What waited for a record saved now goes after it
     if (savedSome) this.sendWaiting();
     // Receipts at Head Office change what is in hand: a challan refused for stock is tried once more. A T.D challan's
@@ -2705,6 +2705,26 @@ class DatabaseStore {
     });
   }
 
+  /** A receipt adds what came to its site's stock ledger row for the item, if the site keeps one. */
+  private addReceiptToLedger(grn: GoodsReceiptNote): void {
+    const stock = this.stockLedger.find(
+      (s) => s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
+    );
+    if (!stock) return;
+    stock.received_qty = sumQty([stock.received_qty, grn.qty_received]);
+    this.recomputeClosingStock(stock);
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+  }
+
+  /**
+   * What a receipt that waited (a T.D challan's kept balance) does once the server has saved it: it adds to the
+   * stock ledger and moves its PO's status, as any receipt does when made (13 Dec).
+   */
+  private waitingReceiptsSaved(grns: GoodsReceiptNote[]): void {
+    for (const grn of grns) this.addReceiptToLedger(grn);
+    for (const poId of new Set(grns.map((g) => g.po_id))) this.refreshPOReceiptStatus(this.pos.find((p) => p.id === poId));
+  }
+
   /** A PO's status from what has been received and closed short on its lines, once a receipt is saved. */
   private refreshPOReceiptStatus(po: PurchaseOrder | undefined): void {
     if (!po || (po.status !== 'Issued' && po.status !== 'Partially Received' && po.status !== 'Received')) return;
@@ -2872,15 +2892,8 @@ class DatabaseStore {
       this.save(STORAGE_KEYS.POS, this.pos);
     }
 
-    // Update Stock Ledger (received_qty increase)
-    const stock = this.stockLedger.find(
-      (s) => s.site_id === newGRN.site_id && (s.item_name.includes(newGRN.item_name) || newGRN.item_name.includes(s.item_name))
-    );
-    if (stock) {
-      stock.received_qty = sumQty([stock.received_qty, newGRN.qty_received]);
-      this.recomputeClosingStock(stock);
-      this.save(STORAGE_KEYS.STOCK, this.stockLedger);
-    }
+    // Update Stock Ledger (received_qty increase); a receipt that waits does it once saved, as it moves its PO
+    if (!waitsFor) this.addReceiptToLedger(newGRN);
 
     // Every lot generates its own payment task, priced against its own PO line.
     if (po) {
