@@ -22,4 +22,10 @@ describe('screen fixes from QA 1312/1313', () => {
     expect(modal).toMatch(/useState<'damaged' \| 'wrong_spec' \| 'excess' \| ''>\(''\)/);
     expect(modal).toMatch(/Pick the reason for the return\./);
   });
+
+  it('an empty Expected Delivery Date gets the app\'s message, not the browser\'s', () => {
+    expect(source('src/components/po/POPartyTerms.tsx')).not.toMatch(/id="po-delivery-date"[^\n]* required[ />]/);
+    const edit = source('src/components/po/POEditModal.tsx');
+    expect(edit).toMatch(/Enter the expected delivery date\./);
+  });
 });

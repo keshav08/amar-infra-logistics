@@ -133,6 +133,11 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
       setErrorMsg('Please specify a mandatory reason for this revision.');
       return;
     }
+    // The app says what is missing, not the browser's "Please fill in this field" (QA 1312 minor 7)
+    if (!deliveryDate) {
+      setErrorMsg('Enter the expected delivery date.');
+      return;
+    }
 
     // A revised line still needs its quantity and rate; the message says which line
     const gstPicked = new Set([...items.map((line) => line.id), ...addedGstPicked]);
@@ -340,7 +345,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                 onChange={setDeliveryDate}
                 min={poDateOf(po)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
-                required
+                aria-required="true"
               />
             </div>
             <div>
