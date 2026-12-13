@@ -137,7 +137,8 @@ export function PurchaseReturnModal({
   );
   const [vendorReturnChallan, setVendorReturnChallan] = useState('');
 
-  const [returnReason, setReturnReason] = useState<'damaged' | 'wrong_spec' | 'excess'>('damaged');
+  // No reason is picked for the person (QA 1313: it started on "Damaged in Transit / Crushed")
+  const [returnReason, setReturnReason] = useState<'damaged' | 'wrong_spec' | 'excess' | ''>('');
   const [returnDate, setReturnDate] = useState(todayDateKey());
   const [remarks, setRemarks] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
@@ -205,6 +206,10 @@ export function PurchaseReturnModal({
     e.preventDefault();
     setErrorMsg('');
 
+    if (!returnReason) {
+      setErrorMsg('Pick the reason for the return.');
+      return;
+    }
     const linesToReturn = returnLines.filter((l) => l.qty_returned > 0);
     if (linesToReturn.length === 0) {
       setErrorMsg('Please specify return quantity for at least one item line.');
@@ -355,9 +360,13 @@ export function PurchaseReturnModal({
                 </label>
                 <select
                   value={returnReason}
-                  onChange={(e) => setReturnReason(e.target.value as 'damaged' | 'wrong_spec' | 'excess')}
+                  onChange={(e) => setReturnReason(e.target.value as 'damaged' | 'wrong_spec' | 'excess' | '')}
                   className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
+                  aria-label="Return reason"
                 >
+                  <option value="" disabled>
+                    Select the reason
+                  </option>
                   <option value="damaged">Damaged in Transit / Crushed</option>
                   <option value="wrong_spec">Wrong Specification / Grade</option>
                   <option value="excess">Excess Delivery beyond PO</option>

@@ -16,4 +16,10 @@ describe('screen fixes from QA 1312/1313', () => {
     expect(source('src/components/po/POEditModal.tsx')).toMatch(/grandTotalLabel="New total" incomplete=\{Boolean\(linesIncomplete\)\}/);
     expect(source('src/components/po/POChargesEditor.tsx')).toMatch(/incomplete \? 'Not worked out yet' : formatINR\(totals\.grandTotal\)/);
   });
+
+  it('the return reason starts empty and must be picked', () => {
+    const modal = source('src/components/returns/PurchaseReturnModal.tsx');
+    expect(modal).toMatch(/useState<'damaged' \| 'wrong_spec' \| 'excess' \| ''>\(''\)/);
+    expect(modal).toMatch(/Pick the reason for the return\./);
+  });
 });
