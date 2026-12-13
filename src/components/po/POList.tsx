@@ -38,7 +38,8 @@ import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
 import { ReceiveIntoStockButton } from './ReceiveIntoStockButton';
 import { poDateOf } from '@/lib/step-dates';
-import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
+import { formatQty } from '@/lib/amounts';
+import { lineLotTracking } from '@/lib/lot-tracking';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
 const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
@@ -172,20 +173,7 @@ export function POList({
     setStatusFilter('all');
   };
 
-  const getLineLotTracking = (poId: string, itemName: string, orderedQty: number) => {
-    const poChallans = allChallans.filter((c) => c.po_id === poId);
-    const lines = poChallans.flatMap((c) => c.lines).filter((l) => l.item_name.toLowerCase().includes(itemName.toLowerCase()));
-    // Summed in thousandths, so 111.72 − 111.7 shows 0.02 and never 0.0199999 (client 11 Dec, item 10a)
-    const sentSoFar = sumQty(lines.map((l) => l.qty_sent_site));
-    const stock = subtractQty(sumQty(lines.map((l) => l.qty_received_shop)), sentSoFar);
-    const outstanding = Math.max(0, subtractQty(orderedQty, sentSoFar));
-    return {
-      ordered: orderedQty,
-      sentSoFar,
-      outstanding,
-      stock: Math.max(0, stock),
-    };
-  };
+  const allGRNs = dbStore.getGRNs();
 
   const handleDownloadPDF = (po: PurchaseOrder) => {
     try {
@@ -466,7 +454,7 @@ export function POList({
                               <div className="space-y-1.5">
                                 <span className="text-slate-400 block text-xs font-bold">Items & Lot Tracking</span>
                                 {po.items.map((it) => {
-                                  const lot = getLineLotTracking(po.id, it.item_name, it.quantity);
+                                  const lot = lineLotTracking(po, it, allChallans, allGRNs);
                                   const netLine = net?.lines.find((l) => l.lineId === it.id);
                                   return (
                                     <div key={it.id} className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -476,7 +464,7 @@ export function POList({
                                       </div>
                                       <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
                                       <div className="grid grid-cols-4 gap-1 text-xs text-center">
-                                        {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], ['Sent', lot.sentSoFar, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
+                                        {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], [lot.movedLabel, lot.moved, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                             <span className="text-slate-400 block">{label}</span>
                                             <span className={`font-bold ${cls}`}>{formatQty(Number(val))} {it.unit}</span>
