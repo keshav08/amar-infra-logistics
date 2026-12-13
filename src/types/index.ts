@@ -362,6 +362,8 @@ export interface GoodsReceiptNote {
    * Head Office stock when the challan was saved. The vendor is paid for it like any receipt.
    */
   kept_from_challan_id?: string;
+  /** A T.D challan's balance kept at Head Office waits for that challan to be saved first (13 Dec). */
+  waits_for?: WaitsFor;
   /**
    * The PO line received. A PO can list the same material on two lines (two rates, two sizes), so the item name
    * alone does not say which; unset on older receipts, which are matched by name.
@@ -541,6 +543,8 @@ export interface PaymentRecord {
   po_id: string;
   po_number: string;
   grn_ids: string[];
+  /** The payment task for a T.D challan's kept balance waits for that challan to be saved first (13 Dec). */
+  waits_for?: WaitsFor;
   site_id: string;
   site_name: string;
   vendor_id: string;

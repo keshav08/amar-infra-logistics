@@ -15,3 +15,13 @@ export function waitingOn(record: unknown): WaitsFor | null {
 
 /** `${collection}|${id}`, the key records go by in sync. */
 export const recordKey = (w: WaitsFor) => `${w.collection}|${w.id}`;
+
+/**
+ * Whether a record is held back from sending: it waits for a record the server does not hold, and has never been
+ * saved itself. Only the first save waits: once the server holds the record, changes to it (a payment approved on a
+ * phone that never downloaded the challan) go as any other.
+ */
+export function waitsToSend(record: unknown, serverHolds: (record: WaitsFor) => boolean, savedBefore: boolean): boolean {
+  const awaited = waitingOn(record);
+  return Boolean(awaited && !savedBefore && !serverHolds(awaited));
+}

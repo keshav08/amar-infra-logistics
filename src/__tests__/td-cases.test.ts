@@ -179,6 +179,25 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
     expect(dbStore.awaitsOrder(dbStore.getRequirementById(req.id)!)).toBe(false);
   });
 
+  it('has the kept balance, its payment task, notices and history lines wait for the challan to be saved (13 Dec)', () => {
+    const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
+    const po = order(req, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 10, rate: 18000 }]);
+    const challan = dispatch(po, [{ lineId: 'tyre', fromVendor: 10, toSite: 4 }]);
+    const waitsFor = { collection: 'siteprocure_challans', id: challan.id };
+    const [kept] = dbStore.getGRNs().filter((g) => g.kept_from_challan_id === challan.id);
+    expect(kept.waits_for).toEqual(waitsFor);
+    expect(dbStore.getPayments().filter((p) => p.grn_ids.includes(kept.id)).map((p) => p.waits_for)).toEqual([waitsFor]);
+    const lines = dbStore.getAuditLogs().filter((l) => l.entity_id === kept.id || l.action === 'KEPT_IN_STOCK');
+    expect(lines.map((l) => [l.action, l.waits_for])).toEqual(expect.arrayContaining([['KEPT_IN_STOCK', waitsFor], ['CREATED', waitsFor]]));
+    const invoiceDue = dbStore.getNotifications().filter((n) => n.type === 'INVOICE_DUE' && n.message.includes('kept in Head Office stock'));
+    expect(invoiceDue.length).toBeGreaterThan(0);
+    expect(invoiceDue.every((n) => n.waits_for?.id === challan.id)).toBe(true);
+    // A receipt at site, as before, waits for nothing
+    const { grns } = receive(challan, [4]);
+    expect(grns[0].waits_for).toBeUndefined();
+    expect(dbStore.getPayments().find((p) => p.grn_ids.includes(grns[0].id))?.waits_for).toBeUndefined();
+  });
+
   it('keeps nothing for a PO that is not for T.D, as before', () => {
     const req = raise([{ name: 'Cement', qty: 4 }], { id: yogesh.id, name: yogesh.name });
     const po = order(req, [{ id: 'c', item: 'Cement', qty: 10, rate: 400 }]);

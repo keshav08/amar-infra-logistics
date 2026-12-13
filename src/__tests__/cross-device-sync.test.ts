@@ -34,6 +34,8 @@ const { device, server } = vi.hoisted(() => {
       rejected: 0,
       /** Records the server kept back to send again (waiting on another), by id. */
       retried: [] as string[],
+      /** A collection whose saves fail as if the connection dropped (the rest go through). */
+      failing: null as string | null,
     },
   };
 });
@@ -42,6 +44,7 @@ vi.mock('@/lib/neon-postgres', () => ({ getNeonSql: () => server.db.sql }));
 vi.mock('@/lib/api-client', () => ({
   apiFetch: async (path: string, init: RequestInit = {}) => {
     if (server.offline) throw new TypeError('Failed to fetch');
+    if (server.failing && typeof init.body === 'string' && init.body.includes(`"collection":"${server.failing}"`)) throw new TypeError('Failed to fetch');
     server.calls++;
     const sync = server.route;
     const request = new Request(`https://amarinfra.co.in${path}`, {
@@ -62,7 +65,7 @@ import { fakeNeon } from './helpers/fake-neon';
 import * as syncRoute from '@/app/api/neon/sync/route';
 import { signSession } from '@/lib/server/session';
 import { DEMO_USERS } from '@/lib/seed-data';
-import type { SiteRequirement, UserRole } from '@/types';
+import type { PurchaseOrder, SiteRequirement, UserRole } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 import { DEFAULT_APP_SETTINGS } from '@/lib/requirement-date';
 
@@ -121,6 +124,7 @@ beforeEach(() => {
   server.calls = 0;
   server.rejected = 0;
   server.retried = [];
+  server.failing = null;
   for (const u of DEMO_USERS) {
     server.db.put('siteprocure_users', { ...u, pin: undefined, account_status: 'Approved' });
     server.db.credentials.set(u.id, { user_id: u.id, pin_hash: 'scrypt$unused', pin_version: 1, failed_attempts: 0, locked_until: null });
@@ -167,9 +171,63 @@ const toldOfOnServer = (challanId: string) =>
     .map((r) => `${r.collection}: ${String(r.payload.title ?? r.payload.action)}`);
 
 /** What the device holds that waits for a challan. */
-const waitingOnDevice = (d: Device, challanId: string) =>
-  ['siteprocure_app_notifications', 'siteprocure_audit'].flatMap((key) =>
+const waitingOnDevice = (d: Device, challanId: string, keys = ['siteprocure_app_notifications', 'siteprocure_audit']) =>
+  keys.flatMap((key) =>
     (JSON.parse(d.storage.get(key) ?? '[]') as Array<{ waits_for?: { id?: string } }>).filter((r) => r.waits_for?.id === challanId)
+  );
+
+/** The collections of what the server holds that waited for a challan. */
+const waitingOnServer = (challanId: string) =>
+  [...server.db.entities.values()].filter((r) => (r.payload.waits_for as { id?: string } | undefined)?.id === challanId).map((r) => r.collection);
+
+/**
+ * A T.D order (13 Dec): REQ-2026-091 asks OD-01 four tyres through the Transport Department, and the Director orders
+ * ten from the vendor. REQ-2026-092 asks three more, to be sent from stock. Nothing is in Head Office stock.
+ */
+async function tdOrder() {
+  const at = '2026-12-03T08:00:00.000Z';
+  for (const [id, qty] of [['REQ-2026-091', 4], ['REQ-2026-092', 3]] as const) {
+    server.db.put('siteprocure_requirements', {
+      id, site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+      items: [{ id: `${id}-1`, category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: qty, unit: 'Nos' }], input_mode: 'typed', priority: 'normal',
+      required_by_date: dateKeyDaysFromToday(7), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+      purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: at, updated_at: at,
+    });
+  }
+  const owner = await openApp('user-karan');
+  await on(owner, (s) => s.hydrateFromNeon());
+  const vendor = owner.store.getVendors()[0];
+  const po = await on(owner, (s) =>
+    s.createPO(
+      {
+        requirement_id: 'REQ-2026-091', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', site_address: '', site_incharge_name: 'Ravindra', site_incharge_mobile: '9000000000',
+        vendor_id: vendor.id, vendor_name: vendor.name, vendor_gstin: vendor.gstin, vendor_phone: vendor.phone, vendor_address: vendor.address,
+        items: [{ id: 'tyre', item_name: 'QA Tyre 1112', category: 'Spare Parts', specifications: '', unit: 'Nos', quantity: 10, rate: 100, gst_percent: 0, amount: 1000, freight_amount: 0 }],
+        total_base_amount: 1000, total_tax_amount: 0, total_freight: 0, grand_total: 1000, advance_amount_paid: 0, balance_payable: 1000,
+        delivery_date: dateKeyDaysFromToday(5), terms_and_conditions: '', status: 'Issued', challan_required: true, created_by_id: 'user-karan', created_by_name: 'Karan',
+      } as Parameters<Store['createPO']>[0],
+      'Karan',
+      'director'
+    )
+  );
+  expect(owner.store.isTDPO(po)).toBe(true);
+  expect(server.db.payload('siteprocure_pos', po.id)).toBeDefined();
+  return { owner, po };
+}
+
+/** The vendor's challan on the T.D order: so many from the vendor, so many on to the site, the rest kept at Head Office. */
+const tdDispatch = (owner: Device, po: PurchaseOrder, fromVendor: number, toSite: number) =>
+  on(owner, (s) =>
+    s.addChallan(
+      {
+        challan_number: `CHAL/${po.po_number}/1`, po_id: po.id, po_number: po.po_number, requirement_id: po.requirement_id, vendor_id: po.vendor_id, vendor_name: po.vendor_name,
+        site_from_id: 'shop-vendor', site_from_name: po.vendor_name, site_to_id: po.site_id, site_to_name: po.site_name, date: dateKeyDaysFromToday(0), vehicle_number: 'CG-04-JB-8821',
+        actual_qty: toSite, attachments: {}, created_by_id: 'user-karan', created_by_name: 'Karan',
+        lines: [{ id: 'cl-1', challan_id: '', po_line_id: 'tyre', item_name: 'QA Tyre 1112', qty_received_shop: fromVendor, qty_required_po: 10, qty_sent_site: toSite, outstanding_qty: 0, stock_qty: fromVendor - toSite }],
+      },
+      'Karan',
+      'director'
+    )
   );
 
 /**
@@ -514,5 +572,59 @@ describe('devices syncing through the API', () => {
     await vi.advanceTimersByTimeAsync(1200);
     expect(toldOfOnServer(refused.id)).toEqual([]);
     expect(server.retried.filter((id) => held.some((r) => r.id === id))).toEqual([]);
+  });
+
+  it("a T.D challan's balance kept at Head Office, its payment task, notices and history wait for the challan, and follow it once saved (13 Dec)", async () => {
+    const { owner, po } = await tdOrder();
+    server.failing = 'siteprocure_challans';
+    const challan = await tdDispatch(owner, po, 10, 4);
+    await vi.advanceTimersByTimeAsync(3000);
+    const [kept] = owner.store.getGRNs().filter((g) => g.kept_from_challan_id === challan.id);
+    expect(kept.qty_received).toBe(6);
+    // The challan did not reach the server, so nothing kept from it did: no stock to issue, nothing to pay
+    expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
+    expect(server.db.payload('siteprocure_grns', kept.id)).toBeUndefined();
+    expect(server.db.entities.has(`siteprocure_payments|${owner.store.getPayments().find((p) => p.grn_ids.includes(kept.id))!.id}`)).toBe(false);
+    expect(waitingOnServer(challan.id)).toEqual([]);
+    expect(waitingOnDevice(owner, challan.id, ['siteprocure_grns', 'siteprocure_payments']).length).toBe(2);
+
+    // The connection is back; the app opens again and sends the challan, then what waited for it
+    server.failing = null;
+    const again = await openApp('user-karan', owner.storage);
+    await on(again, (s) => s.hydrateFromNeon());
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(server.db.payload('siteprocure_challans', challan.id)).toBeDefined();
+    expect(server.db.payload('siteprocure_grns', kept.id)).toMatchObject({ qty_received: 6, kept_from_challan_id: challan.id });
+    const told = waitingOnServer(challan.id);
+    expect(told.filter((c) => c === 'siteprocure_grns' || c === 'siteprocure_payments').sort()).toEqual(['siteprocure_grns', 'siteprocure_payments']);
+    expect(told).toContain('siteprocure_app_notifications');
+    expect(told).toContain('siteprocure_audit');
+    // In that order: the challan first
+    const row = (collection: string, id: string) => server.db.entities.get(`${collection}|${id}`)!.updated_at.getTime();
+    expect(row('siteprocure_challans', challan.id)).toBeLessThan(row('siteprocure_grns', kept.id));
+  });
+
+  it("a T.D challan and a stock issue out of its kept balance, both made offline, are both saved once back online (13 Dec)", async () => {
+    const { owner, po } = await tdOrder();
+    server.offline = true;
+    const challan = await tdDispatch(owner, po, 10, 4);
+    const issue = await on(owner, (s) =>
+      s.issueFromStock(
+        { requirementId: 'REQ-2026-092', lines: [{ itemName: 'QA Tyre 1112', unit: 'Nos', qty: 3 }], vehicleNumber: 'CG04JB8823', date: '2026-12-03' },
+        DEMO_USERS.find((u) => u.id === 'user-karan')!
+      )
+    );
+    server.offline = false;
+    const again = await openApp('user-karan', owner.storage);
+    await on(again, (s) => s.hydrateFromNeon());
+    await vi.advanceTimersByTimeAsync(5000);
+    // The stock issue went with the T.D challan, before the kept balance it takes from; it is tried again once the
+    // balance is saved
+    expect(server.db.payload('siteprocure_challans', challan.id)).toBeDefined();
+    expect(server.db.payload('siteprocure_challans', issue.id)).toBeDefined();
+    expect(again.store.getNotSaved()).toEqual([]);
+    const head = await openApp('user-karan');
+    await on(head, (s) => s.hydrateFromNeon());
+    expect(head.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(3);
   });
 });

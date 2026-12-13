@@ -135,7 +135,7 @@ import {
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
-import { recordKey, waitingOn } from './waits-for';
+import { recordKey, waitingOn, waitsToSend } from './waits-for';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
@@ -538,10 +538,11 @@ class DatabaseStore {
       .filter((record) => record?.id)
       .map((record) => ({ record, json: JSON.stringify(record) }))
       .filter(({ record, json }) => synced.get(String(record.id)) !== json && refused.get(String(record.id)) !== json)
-      // A notice or history line about a record Neon does not hold yet (a new challan, maybe refused) waits for it
+      // A record written beside one Neon does not hold yet (a new challan, maybe refused) waits for it: a notice, a
+      // history line, a T.D challan's balance kept at Head Office. Only its first save waits: once Neon holds it,
+      // changes to it (a payment approved on another device) go as any other
       .filter(({ record }) => {
-        const awaited = waitingOn(record);
-        const waits = Boolean(awaited && !this.serverHolds(awaited));
+        const waits = waitsToSend(record, (awaited) => this.serverHolds(awaited), synced.has(String(record.id)));
         if (waits) waitingOnServer = true;
         return !waits;
       });
@@ -570,6 +571,12 @@ class DatabaseStore {
     }
     // What waited for a record saved now goes after it
     if (savedSome) this.sendWaiting();
+    // Receipts at Head Office change what is in hand: a challan refused for stock is tried once more. A T.D challan's
+    // kept balance is saved after its challan, and a stock issue sent with that challan may have needed it
+    if (savedSome && collectionKey === STORAGE_KEYS.GRNS && this.refusedJson[STORAGE_KEYS.CHALLANS]?.size) {
+      this.refusedJson[STORAGE_KEYS.CHALLANS].clear();
+      this.scheduleRemoteSync(STORAGE_KEYS.CHALLANS, this.challans);
+    }
     if (removals.length > 0) {
       // Reported (or refused for good): Neon has been told, so they are no longer kept here
       const sentIds = new Set(removals.map((r) => r.id).filter((id) => !result.retry.has(id)));
@@ -1356,7 +1363,7 @@ class DatabaseStore {
 
   /** Notifies the Purchase Head for a material and the associates working under them. */
   private notifyPurchaseTeam(
-    note: { type: NotificationType; title: string; message: string; data: unknown },
+    note: { type: NotificationType; title: string; message: string; data: unknown; waitsFor?: WaitsFor },
     headName: string | undefined
   ): void {
     if (headName === TD_PERSON_NAME) {
@@ -2735,7 +2742,7 @@ class DatabaseStore {
     if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors });
   }
 
-  private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined): void {
+  private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined, waitsFor?: WaitsFor): void {
     if (!po) return;
     this.notifyPurchaseTeam(
       {
@@ -2743,6 +2750,7 @@ class DatabaseStore {
         title: `Upload invoice: ${po.po_number}`,
         message: `${received} Upload ${po.vendor_name}'s invoice to move it to payment.`,
         data: po,
+        waitsFor,
       },
       headName
     );
@@ -2753,6 +2761,7 @@ class DatabaseStore {
         message: `${received} ${po.vendor_name}'s invoice is now awaited from the purchase team.`,
         data: po,
         targetRoles: ['director'],
+        waitsFor,
       });
     }
   }
@@ -2843,6 +2852,9 @@ class DatabaseStore {
 
     this.grns = [newGRN, ...this.grns];
     this.save(STORAGE_KEYS.GRNS, this.grns);
+    // A receipt that waits for another record (a T.D challan's kept balance) has its payment task, notice and
+    // history line wait for it too
+    const waitsFor = newGRN.waits_for;
 
     // Update parent PO status from what has been received on each of its lines
     const po = this.pos.find((p) => p.id === newGRN.po_id || p.po_number === newGRN.po_number);
@@ -2868,7 +2880,7 @@ class DatabaseStore {
     // Every lot generates its own payment task, priced against its own PO line.
     if (po) {
       const payId = this.nextNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89);
-      const newPayment = buildReceiptPayment({
+      const built = buildReceiptPayment({
         id: payId,
         po,
         grn: newGRN,
@@ -2879,6 +2891,7 @@ class DatabaseStore {
         vendor: this.vendors.find((v) => v.id === po.vendor_id),
         now: new Date().toISOString(),
       });
+      const newPayment: PaymentRecord = waitsFor ? { ...built, waits_for: waitsFor } : built;
 
       this.payments = [newPayment, ...this.payments];
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
@@ -2894,6 +2907,7 @@ class DatabaseStore {
         } against invoice ${newPayment.bill_number} (₹${newPayment.bill_amount.toLocaleString('en-IN')}), logged earlier. Check it against the GRN and approve the payment.`,
         data: newPayment,
         targetRoles: ['director'],
+        waitsFor,
       });
     }
 
@@ -2905,6 +2919,7 @@ class DatabaseStore {
       actor_name: actorName,
       actor_role: actorRole,
       comment: `Recorded GRN Lot ${newGRN.lot_number} (${newGRN.qty_received} ${newGRN.unit}) via vehicle ${newGRN.vehicle_number}`,
+      ...(waitsFor ? { waits_for: waitsFor } : {}),
     });
 
     this.notify();
@@ -4933,6 +4948,8 @@ class DatabaseStore {
     const hoIds = headOfficeSiteIds(this.sites);
     const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
     const kept: GoodsReceiptNote[] = [];
+    // Kept only once the challan is saved: until then nobody may count, issue or pay for it (13 Dec)
+    const waitsFor: WaitsFor = { collection: STORAGE_KEYS.CHALLANS, id: challan.id };
     for (const line of challan.lines) {
       const balance = subtractQty(line.qty_received_shop, line.qty_sent_site);
       if (!(balance > 0)) continue;
@@ -4952,6 +4969,7 @@ class DatabaseStore {
             unit: poLine?.unit ?? 'Nos',
             lot_number: this.grns.filter((g) => g.po_id === po.id && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1,
             kept_from_challan_id: challan.id,
+            waits_for: waitsFor,
             ...(poLine ? { po_line_id: poLine.id } : {}),
             vehicle_number: challan.vehicle_number,
             qty_ordered: ordered,
@@ -4986,8 +5004,14 @@ class DatabaseStore {
         actor_name: actorName,
         actor_role: actorRole,
         comment: `Challan ${challan.challan_number} on ${po.po_number}: ${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock.`,
+        waits_for: waitsFor,
       });
-      this.notifyInvoiceDue(po, `${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock from challan ${challan.challan_number}.`, this.purchaseHeadForPO(po));
+      this.notifyInvoiceDue(
+        po,
+        `${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock from challan ${challan.challan_number}.`,
+        this.purchaseHeadForPO(po),
+        waitsFor
+      );
     }
     return kept;
   }
