@@ -185,6 +185,13 @@ function normaliseName(name: string): string {
 /** Fallback when no company-level re-approval threshold is configured. */
 export const DEFAULT_REAPPROVAL_THRESHOLD_PCT = 10;
 
+/**
+ * Whether receipts (and returns, and deleted receipts) count on a stock ledger row. Not on Head Office opening stock:
+ * that row holds the opening figure, the Director's alone to change, and Head Office stock counts each receipt from
+ * the receipt itself (13 Dec). Before, a receipt into stock by anyone else was refused there and showed "Not saved".
+ */
+const countsReceipts = (row: Pick<StockLedgerEntry, 'item_category'>) => row.item_category !== OPENING_STOCK_CATEGORY;
+
 const STORAGE_KEYS = {
   SITES: 'siteprocure_sites',
   ITEMS: 'siteprocure_items',
@@ -2708,7 +2715,7 @@ class DatabaseStore {
   /** A receipt adds what came to its site's stock ledger row for the item, if the site keeps one. */
   private addReceiptToLedger(grn: GoodsReceiptNote): void {
     const stock = this.stockLedger.find(
-      (s) => s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
+      (s) => countsReceipts(s) && s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
     );
     if (!stock) return;
     stock.received_qty = sumQty([stock.received_qty, grn.qty_received]);
@@ -4196,7 +4203,7 @@ class DatabaseStore {
       const returned = line.item_name.toLowerCase();
       const stock = this.stockLedger.find((s) => {
         const held = s.item_name.toLowerCase();
-        return s.site_id === entry.site_id && (held.includes(returned) || returned.includes(held));
+        return countsReceipts(s) && s.site_id === entry.site_id && (held.includes(returned) || returned.includes(held));
       });
       if (stock) {
         stock.received_qty = Math.max(0, subtractQty(stock.received_qty, line.qty_returned));
@@ -5528,7 +5535,7 @@ class DatabaseStore {
       let stockChanged = false;
       for (const grn of goingGrns) {
         const stock = this.stockLedger.find(
-          (s) => s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
+          (s) => countsReceipts(s) && s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
         );
         if (stock) {
           stock.received_qty = Math.max(0, subtractQty(stock.received_qty, grn.qty_received));

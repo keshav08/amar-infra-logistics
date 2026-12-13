@@ -575,10 +575,14 @@ describe('devices syncing through the API', () => {
   });
 
   it("a T.D challan's balance kept at Head Office, its payment task, notices and history wait for the challan, and follow it once saved (13 Dec)", async () => {
-    // Two tyres of opening stock: the stock ledger row the kept balance adds to
+    // Two tyres of opening stock, which receipts leave as entered, and a Head Office stock ledger row the kept balance adds to
     server.db.put('siteprocure_stock', {
       id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
       opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-03T08:00:00.000Z',
+    });
+    server.db.put('siteprocure_stock', {
+      id: 'HO-LEDGER-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Spare Parts', item_name: 'QA Tyre 1112', unit: 'Nos',
+      opening_stock: 0, received_qty: 0, issued_qty: 0, closing_stock: 0, minimum_threshold: 0, updated_at: '2026-12-03T08:00:00.000Z',
     });
     const { owner, po } = await tdOrder();
     server.failing = 'siteprocure_challans';
@@ -593,8 +597,8 @@ describe('devices syncing through the API', () => {
     // Nor did the PO's status move, nor the stock ledger: on the server or here
     expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Issued');
     expect(owner.store.getPOById(po.id)!.status).toBe('Issued');
-    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-TYRE')?.received_qty).toBe(0);
-    expect(owner.store.getStockLedger().find((r) => r.id === 'HO-OPEN-TYRE')?.received_qty).toBe(0);
+    expect(server.db.payload('siteprocure_stock', 'HO-LEDGER-TYRE')?.received_qty).toBe(0);
+    expect(owner.store.getStockLedger().find((r) => r.id === 'HO-LEDGER-TYRE')?.received_qty).toBe(0);
     expect(waitingOnServer(challan.id)).toEqual([]);
     expect(waitingOnDevice(owner, challan.id, ['siteprocure_grns', 'siteprocure_payments']).length).toBe(2);
 
@@ -612,13 +616,14 @@ describe('devices syncing through the API', () => {
     // The PO now shows what was received at Head Office, and the stock ledger counts it
     expect(server.db.payload('siteprocure_pos', po.id)?.status).toBe('Partially Received');
     expect(again.store.getPOById(po.id)!.status).toBe('Partially Received');
-    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-TYRE')).toMatchObject({ received_qty: 6, closing_stock: 8 });
+    expect(server.db.payload('siteprocure_stock', 'HO-LEDGER-TYRE')).toMatchObject({ received_qty: 6, closing_stock: 6 });
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-TYRE')).toMatchObject({ opening_stock: 2, received_qty: 0, closing_stock: 2 });
     expect(again.store.getNotSaved()).toEqual([]);
     // In that order: the challan, the kept balance, then the PO's status
     const row = (collection: string, id: string) => server.db.entities.get(`${collection}|${id}`)!.updated_at.getTime();
     expect(row('siteprocure_challans', challan.id)).toBeLessThan(row('siteprocure_grns', kept.id));
     expect(row('siteprocure_grns', kept.id)).toBeLessThan(row('siteprocure_pos', po.id));
-    expect(row('siteprocure_grns', kept.id)).toBeLessThan(row('siteprocure_stock', 'HO-OPEN-TYRE'));
+    expect(row('siteprocure_grns', kept.id)).toBeLessThan(row('siteprocure_stock', 'HO-LEDGER-TYRE'));
   });
 
   it("a T.D challan and a stock issue out of its kept balance, both made offline, are both saved once back online (13 Dec)", async () => {
@@ -644,5 +649,58 @@ describe('devices syncing through the API', () => {
     const head = await openApp('user-karan');
     await on(head, (s) => s.hydrateFromNeon());
     expect(head.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(3);
+  });
+
+  it('the Transport Department keeping a balance of an item with opening stock sees no "Not saved": receipts leave the opening stock as the Director entered it (13 Dec)', async () => {
+    const at = '2026-12-03T08:00:00.000Z';
+    const yogesh = DEMO_USERS.find((u) => u.id === 'user-yogesh')!;
+    server.db.put('siteprocure_users', { ...yogesh, pin: undefined, account_status: 'Approved', transport_department: true, may_issue_from_stock: true, updated_at: at });
+    server.db.put('siteprocure_stock', {
+      id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
+      opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: at,
+    });
+    server.db.put('siteprocure_requirements', {
+      id: 'REQ-2026-091', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+      items: [{ id: 'REQ-2026-091-1', category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: 4, unit: 'Nos' }], input_mode: 'typed', priority: 'normal',
+      required_by_date: dateKeyDaysFromToday(7), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+      purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: at, updated_at: at,
+    });
+    const td = await openApp('user-yogesh');
+    await on(td, (s) => s.hydrateFromNeon());
+    const vendor = td.store.getVendors()[0];
+    const po = await on(td, (s) =>
+      s.createPO(
+        {
+          requirement_id: 'REQ-2026-091', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', site_address: '', site_incharge_name: 'Ravindra', site_incharge_mobile: '9000000000',
+          vendor_id: vendor.id, vendor_name: vendor.name, vendor_gstin: vendor.gstin, vendor_phone: vendor.phone, vendor_address: vendor.address,
+          items: [{ id: 'tyre', item_name: 'QA Tyre 1112', category: 'Spare Parts', specifications: '', unit: 'Nos', quantity: 10, rate: 100, gst_percent: 0, amount: 1000, freight_amount: 0 }],
+          total_base_amount: 1000, total_tax_amount: 0, total_freight: 0, grand_total: 1000, advance_amount_paid: 0, balance_payable: 1000,
+          delivery_date: dateKeyDaysFromToday(5), terms_and_conditions: '', status: 'Issued', challan_required: true, created_by_id: 'user-yogesh', created_by_name: 'Yogesh',
+        } as Parameters<Store['createPO']>[0],
+        'Yogesh',
+        'purchase_head'
+      )
+    );
+    const challan = await on(td, (s) =>
+      s.addChallan(
+        {
+          challan_number: `CHAL/${po.po_number}/1`, po_id: po.id, po_number: po.po_number, requirement_id: po.requirement_id, vendor_id: po.vendor_id, vendor_name: po.vendor_name,
+          site_from_id: 'shop-vendor', site_from_name: po.vendor_name, site_to_id: po.site_id, site_to_name: po.site_name, date: dateKeyDaysFromToday(0), vehicle_number: 'CG-04-JB-8821',
+          actual_qty: 4, attachments: {}, created_by_id: 'user-yogesh', created_by_name: 'Yogesh',
+          lines: [{ id: 'cl-1', challan_id: '', po_line_id: 'tyre', item_name: 'QA Tyre 1112', qty_received_shop: 10, qty_required_po: 10, qty_sent_site: 4, outstanding_qty: 0, stock_qty: 6 }],
+        },
+        'Yogesh',
+        'purchase_head'
+      )
+    );
+    await vi.advanceTimersByTimeAsync(4000);
+    expect([...server.db.entities.values()].filter((r) => r.collection === 'siteprocure_grns' && r.payload.kept_from_challan_id === challan.id)).toHaveLength(1);
+    expect(td.store.getNotSaved()).toEqual([]);
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-TYRE')).toMatchObject({ opening_stock: 2, received_qty: 0, closing_stock: 2 });
+    expect(td.store.getStockLedger().find((r) => r.id === 'HO-OPEN-TYRE')).toMatchObject({ received_qty: 0, closing_stock: 2 });
+    // Head Office stock counts the opening two and the six kept, everywhere
+    const head = await openApp('user-karan');
+    await on(head, (s) => s.hydrateFromNeon());
+    expect(head.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(8);
   });
 });

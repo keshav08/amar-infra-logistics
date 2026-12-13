@@ -193,10 +193,10 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
     const invoiceDue = dbStore.getNotifications().filter((n) => n.type === 'INVOICE_DUE' && n.message.includes('kept in Head Office stock'));
     expect(invoiceDue.length).toBeGreaterThan(0);
     expect(invoiceDue.every((n) => n.waits_for?.id === challan.id)).toBe(true);
-    // The PO moves, and the stock ledger counts it, once the kept balance is saved (never here, with no server); the
-    // stock itself counts it at once on this device
+    // The PO moves once the kept balance is saved (never here, with no server); the stock counts it at once on this
+    // device. The opening stock stays as entered: receipts never change it
     expect(dbStore.getPOById(po.id)!.status).toBe('Issued');
-    expect(dbStore.getStockLedger().find((r) => r.id === opening.id)?.received_qty).toBe(0);
+    expect(dbStore.getStockLedger().find((r) => r.id === opening.id)).toMatchObject({ opening_stock: 2, received_qty: 0, closing_stock: 2 });
     expect(inHand('Tyre 10.00-20')).toBe(8);
     // A receipt at site, as before, waits for nothing
     const { grns } = receive(challan, [4]);
@@ -234,6 +234,39 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
     expect(inHand('Battery 12V')).toBe(3);
     expect(dbStore.getPOById(po.id)!.status).toBe('Received');
     expect(paidQty(po)).toBe(5);
+  });
+});
+
+describe('opening stock stays as the Director entered it (13 Dec)', () => {
+  it('a receipt into stock, a return of it and deleting it count in Head Office stock, and never change the opening stock row', () => {
+    const opening = dbStore.addOpeningStock({ itemName: 'Battery 12V', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2) }, karan);
+    const row = () => dbStore.getStockLedger().find((r) => r.id === opening.id)!;
+    // As a row earlier receipts by the Director added to (before 13 Dec): those figures stay as they are
+    Object.assign(row(), { received_qty: 4, closing_stock: 6 });
+    const asEntered = { opening_stock: 2, received_qty: 4, closing_stock: 6 };
+    const req = raise([{ name: 'Battery 12V', qty: 2 }]);
+    const po = order(req, [{ id: 'bat', item: 'Battery 12V', qty: 5, rate: 9000 }], false);
+    dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'bat', qty_received: 2, short_choice: 'more_to_come' }], remarks: '3 go to Head Office', attachments: PHOTOS, receivedById: 'user-engineer', receivedByName: 'Ramesh Mohanty' });
+    const [intoStock] = dbStore.receiveIntoStock(po.id, { lines: [{ line_id: 'bat', qty_received: 3 }] }, sandeep);
+    expect(inHand('Battery 12V')).toBe(5);
+    expect(row()).toMatchObject(asEntered);
+
+    dbStore.addPurchaseReturn(
+      {
+        return_number: 'RET-BAT', po_id: po.id, po_number: po.po_number, vendor_id: po.vendor_id, vendor_name: po.vendor_name, site_id: 'site-head-office', site_name: 'Head Office',
+        date: dateKeyDaysFromToday(0), reason: 'damaged', status: 'Raised', photos: [], debit_note_amount: 9000,
+        lines: [{ id: 'rl-1', return_id: '', item_name: 'Battery 12V', qty_returned: 1, unit: 'Nos', unit_rate: 9000, total_deduction: 9000 }],
+        created_by_id: sandeep.id, created_by_name: sandeep.name,
+      },
+      sandeep.name,
+      'purchase_head'
+    );
+    expect(row()).toMatchObject(asEntered);
+
+    dbStore.setAllowDeletingEntries(true, karan);
+    dbStore.deleteEntry('grn', intoStock.id, 'Wrong quantity', karan);
+    expect(inHand('Battery 12V')).toBe(2);
+    expect(row()).toMatchObject(asEntered);
   });
 });
 
