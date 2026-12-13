@@ -1348,6 +1348,15 @@ try {
     stockChallan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload?.stock_issue && r.payload.requirement_id === 'REQ-2026-080')?.payload;
     if (!stockChallan) await sleep(500);
   }
+  // Its notice and history lines go once the challan is saved (12 Dec: they wait for it)
+  const toldOf = (id) => [...fake.db.entities.values()]
+    .filter((r) => (r.collection === 'siteprocure_app_notifications' || r.collection === 'siteprocure_audit') && id && (r.payload.entity_id === id || r.payload.waits_for?.id === id))
+    .map((r) => r.payload.title ?? r.payload.action);
+  for (let i = 0; i < 20 && stockChallan && toldOf(stockChallan.id).length < 3; i++) await sleep(500);
+  const stockTold = toldOf(stockChallan?.id).sort();
+  check('12 Dec: once the stock challan is saved, its "Challan dispatched" notice and both history lines reach the database',
+    JSON.stringify(stockTold) === JSON.stringify(['CHALLAN_DELIVERY_RECORDED', `Challan dispatched: ${stockChallan?.challan_number}`, 'ISSUED_FROM_STOCK'].sort()),
+    JSON.stringify(stockTold));
   const restText = await owner.ev(`document.querySelector('[data-testid="stock-issue-rest"]')?.innerText.trim() ?? null`);
   const savedButtons = await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-saved"] button')].map((b) => b.innerText.trim())`);
   await owner.shot('27-stock-issue-saved');
@@ -1480,6 +1489,13 @@ try {
     return b && { visible: Boolean(b.offsetParent), role: b.getAttribute('role'), text: b.innerText.replace(/\\s+/g, ' ').trim(), entries: b.querySelectorAll('[data-testid="not-saved-entry"]').length };
   })()`);
   const onServer = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
+  // Nobody is told of the refused challan: its notice and history lines wait for it on the phone
+  const raceId = await owner.ev(`JSON.parse(localStorage.getItem('siteprocure_challans') || '[]').find((c) => c.challan_number === 'CHAL/HO/2026-080/2')?.id ?? null`);
+  const waitingRace = `['siteprocure_app_notifications', 'siteprocure_audit'].flatMap((k) => JSON.parse(localStorage.getItem(k) || '[]')).filter((r) => r.waits_for?.id === ${JSON.stringify(raceId)}).length`;
+  await sleep(1500);
+  const raceTold = { server: toldOf(raceId), heldOnPhone: await owner.ev(waitingRace) };
+  check('12 Dec: the refused stock challan tells nobody: no "Challan dispatched" notice or history line reaches the database; they wait on the Director\'s phone',
+    raceId && raceTold.server.length === 0 && raceTold.heldOnPhone === 3, JSON.stringify({ raceId, raceTold }));
   await owner.shot('32-not-saved-notice');
   check('12 Dec: a challan the server refuses (the stock was just sent from another device) shows "Not saved" on every screen of the Director\'s phone, with the challan and the reason',
     savedHere === 'CHAL/HO/2026-080/2 saved' && !onServer && notSavedLook?.visible && notSavedLook.role === 'alert' && notSavedLook.entries === 1 &&
@@ -1496,13 +1512,13 @@ try {
   const afterBack = await owner.ev(`({ entries: document.querySelectorAll('[data-testid="not-saved-entry"]').length, confirm: Boolean(document.querySelector('[data-testid="not-saved-confirm"]')), held: ${heldRace} })`);
   await owner.clickSel('[data-testid="not-saved-remove"]'); await sleep(400);
   await owner.clickSel('[data-testid="not-saved-remove-yes"]'); await sleep(800);
-  const afterRemove = await owner.ev(`({ banner: Boolean(document.querySelector('[data-testid="not-saved"]')), kept: JSON.parse(localStorage.getItem('siteprocure_not_saved') || '[]').length, held: ${heldRace} })`);
+  const afterRemove = await owner.ev(`({ banner: Boolean(document.querySelector('[data-testid="not-saved"]')), kept: JSON.parse(localStorage.getItem('siteprocure_not_saved') || '[]').length, held: ${heldRace}, waiting: ${waitingRace} })`);
   await sleep(1500);
   const sentAfterRemove = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
-  check('12 Dec: "Remove from this device" asks first ("It was never saved: it goes from this device only."), Back keeps it, and Yes takes the challan and the notice off the phone, sending nothing',
+  check('12 Dec: "Remove from this device" asks first ("It was never saved: it goes from this device only."), Back keeps it, and Yes takes the challan, its held notice and history lines and the Not saved notice off the phone, sending nothing',
     confirmLook === 'It was never saved: it goes from this device only. Yes, remove Back' &&
       afterBack.entries === 1 && !afterBack.confirm && afterBack.held &&
-      !afterRemove.banner && afterRemove.kept === 0 && !afterRemove.held && !sentAfterRemove,
+      !afterRemove.banner && afterRemove.kept === 0 && !afterRemove.held && afterRemove.waiting === 0 && !sentAfterRemove && toldOf(raceId).length === 0,
     JSON.stringify({ confirmLook, afterBack, afterRemove, sentAfterRemove }));
 } catch (err) {
   console.log('ERROR', err.message);
