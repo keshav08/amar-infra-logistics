@@ -212,6 +212,39 @@ describe('requirement notifications', () => {
     expect(sent(() => dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head')).to).toEqual(['engA']);
   });
 
+  it('the engineer answers a query: the requirement goes back to Submitted and the head is told (QA 1313)', () => {
+    const req = raiseRequirement('Steel');
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head');
+    const r = sent(() => dbStore.replyToRequirementQuery(req.id, '12 mm', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' }));
+    expect(r.to).toEqual(['yogesh']);
+    expect(r.notes[0].message).toContain('12 mm');
+    const after = dbStore.getRequirements().find((x) => x.id === req.id)!;
+    expect(after.status).toBe('Submitted');
+    expect(after.approval_comment).toContain('12 mm');
+  });
+
+  it('only the engineer who raised it answers, and only while it has a query', () => {
+    const req = raiseRequirement('Steel');
+    expect(() => dbStore.replyToRequirementQuery(req.id, 'x', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' })).toThrow(/query/i);
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head');
+    expect(() => dbStore.replyToRequirementQuery(req.id, 'x', { id: cast.engB.id, name: cast.engB.name, role: 'site_engineer' })).toThrow(/raised/i);
+    expect(() => dbStore.replyToRequirementQuery(req.id, '  ', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' })).toThrow(/answer/i);
+  });
+
+  it('a Director who asked hears the answer', () => {
+    const req = raiseRequirement('Steel');
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Is this urgent?', cast.director.name, 'director');
+    const r = sent(() => dbStore.replyToRequirementQuery(req.id, 'Yes', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' }));
+    expect(r.to).toEqual(['director', 'yogesh']);
+  });
+
+  it('a queried requirement can still be approved or rejected straight away', () => {
+    const req = raiseRequirement('Steel');
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
+    expect(dbStore.getRequirements().find((x) => x.id === req.id)!.status).toBe('Approved');
+  });
+
   it('a rejection goes only to the engineer who raised the requirement, with the reason', () => {
     const req = raiseRequirement('Steel');
     const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Rejected', 'Already in stock', 'Yogesh Sir', 'purchase_head'));

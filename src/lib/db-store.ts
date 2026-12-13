@@ -1793,6 +1793,62 @@ class DatabaseStore {
     return newReq;
   }
 
+  /**
+   * The answer to a query (QA 1313): whoever raised the requirement replies, and it goes back to Submitted for the
+   * Purchase Head (or Director) to decide again. Whoever asked the question is told, with the reply.
+   */
+  public replyToRequirementQuery(id: string, reply: string, actor: { id: string; name: string; role: UserRole }): SiteRequirement {
+    this.init();
+    const req = this.requirements.find((r) => r.id === id);
+    if (!req) throw new Error('That requirement was not found.');
+    if (req.status !== 'Query') throw new Error('Only a requirement with a query can be answered.');
+    if (!reply.trim()) throw new Error('Type your answer to the query before sending it back.');
+    if (actor.role === 'site_engineer' && req.requested_by_id !== actor.id) {
+      throw new Error('Only the person who raised this requirement can answer its query.');
+    }
+    const asker = req.reviewed_by;
+    const question = req.approval_comment;
+    req.status = 'Submitted';
+    req.approval_comment = `Reply from ${actor.name}: ${reply.trim()}`;
+    req.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
+    this.logAudit({
+      entity_type: 'requirement',
+      entity_id: id,
+      action: 'STATUS_CHANGED',
+      from_status: 'Query',
+      to_status: 'Submitted',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Answered the query${question ? ` "${question}"` : ''}: ${reply.trim()}`,
+    });
+
+    const note = {
+      type: 'NEW_REQUIREMENT' as const,
+      title: `Query answered: ${requirementSubject(req)}`,
+      message: `${actor.name} answered the query on ${req.id} at ${req.site_name}: "${reply.trim()}". It waits for approval again.`,
+      data: req,
+    };
+    const head = this.purchaseHeadForRequirement(req);
+    if (isTDOwnRequirement(req, this.sites)) {
+      this.notifyTDApprovers(req);
+    } else if (head === TD_PERSON_NAME) {
+      this.notifyTD(note, actor.id);
+    } else {
+      const headIds = this.headIdsFor(head, actor);
+      if (headIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetUserIds: headIds });
+    }
+    // A Director who asked hears the answer too
+    const askingDirector = asker
+      ? this.users.find((u) => u.role === 'director' && u.id !== actor.id && normaliseName(u.name) === normaliseName(asker))
+      : undefined;
+    if (askingDirector) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: [askingDirector.id] });
+
+    this.notify();
+    return req;
+  }
+
   public updateRequirementStatus(
     id: string,
     newStatus: RequirementStatus,
