@@ -26,7 +26,7 @@ export function VehicleNumberField({ value, onChange, showProblem, labelClassNam
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value.toUpperCase())}
-        placeholder="CG-04-JB-8821"
+        placeholder="e.g. CG07LY4441"
         autoComplete="off"
         aria-invalid={Boolean(visibleProblem)}
         aria-describedby={visibleProblem ? 'po-vehicle-number-problem' : undefined}

@@ -7,6 +7,7 @@ const VALID_TABS = new Set<ActiveTab>([
   'pos',
   'challan',
   'grn',
+  'stock',
   'invoice',
   'payments',
   'users',

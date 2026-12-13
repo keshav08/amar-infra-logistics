@@ -16,9 +16,14 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import type { PaymentRecord } from '@/types';
+import { billRefOf } from '@/lib/finance';
+import { paymentDifferenceText } from '@/lib/invoice-difference';
 
 interface FinalChecklistModalProps {
   poId: string;
+  /** The bill being paid: its invoice, and any difference from the PO amount with the reason (Changes.pdf 5.2). */
+  payment?: PaymentRecord;
   isOpen: boolean;
   onClose: () => void;
   onProceedToPayment: () => void;
@@ -26,6 +31,7 @@ interface FinalChecklistModalProps {
 
 export function FinalChecklistModal({
   poId,
+  payment,
   isOpen,
   onClose,
   onProceedToPayment,
@@ -87,7 +93,9 @@ export function FinalChecklistModal({
       title: '5. Vendor Tax Invoice Uploaded',
       description: 'Vendor tax invoice scanned and bundled with procurement package',
       passed: status.has_invoice,
-      refId: 'Invoice Uploaded',
+      refId: payment && billRefOf(payment) ? `Invoice ${billRefOf(payment)}` : 'Invoice Uploaded',
+      // A bill that differs from the PO amount says by how much and why
+      note: payment ? paymentDifferenceText(payment) : '',
     },
   ];
 
@@ -247,6 +255,11 @@ export function FinalChecklistModal({
                   <p className="mt-0.5 text-xs font-mono font-semibold text-slate-600 dark:text-slate-300 break-words">
                     {item.refId}
                   </p>
+                  {'note' in item && item.note && (
+                    <p className="mt-0.5 text-xs font-semibold text-amber-800 dark:text-amber-200 break-words" data-testid="checklist-invoice-difference">
+                      Invoice differs: {item.note}
+                    </p>
+                  )}
                 </div>
               </div>
             </motion.div>

@@ -12,6 +12,8 @@ import { UserRole } from '@/types';
 import {
   Bell,
   BellRing,
+  MessageSquare,
+  MessageSquareOff,
   Sun,
   Moon,
   Globe,
@@ -50,6 +52,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
     unreadCount,
     markAsRead,
     markAllAsRead,
+    popupsMuted,
+    setPopupsMuted,
   } = useRealtime();
 
   const [activeMenu, setActiveMenu] = useState<'period' | 'notifications' | 'profile' | null>(null);
@@ -162,7 +166,9 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               className="hidden min-[420px]:block h-7 sm:h-9 w-auto object-contain"
             />
           </div>
-          <div className="min-w-0 hidden md:block">
+          {/* The name beside the logo only where the header has room: on a tablet it pushed the bell and account menu off
+              screen (QA 1112, defect 10) */}
+          <div className="min-w-0 hidden xl:block">
             <span className="inline-block text-xs font-bold px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 whitespace-nowrap">
               SiteProcure
             </span>
@@ -187,7 +193,7 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               title="Quick Search (Ctrl/⌘ + K)"
             >
               <Search className="w-3.5 h-3.5" />
-              <span className="hidden md:inline text-xs font-mono text-slate-400">⌘K</span>
+              <span className="hidden lg:inline text-xs font-mono text-slate-400">⌘K</span>
             </button>
           )}
           {/* Global Period Filter Control */}
@@ -258,7 +264,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
             {/* Notification Flyout Menu */}
             {showNotifications && (
               <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-3.5 sm:p-4 z-50 text-slate-900 dark:text-slate-100">
-                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                {/* The switches go under the title when they do not fit beside it (the "new" count overlapped them) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-bold text-sm truncate">{t('notification_center')}</span>
                     {unreadCount > 0 && (
@@ -282,6 +289,24 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
                     >
                       <BellRing className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                       <span className="hidden sm:inline">{pushEnabled ? 'Alerts on' : t('enable_alerts')}</span>
+                    </button>
+                    {/* Pop-ups on screen for new notices: a user who finds them in the way turns them off */}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!popupsMuted}
+                      onClick={() => setPopupsMuted(!popupsMuted)}
+                      aria-label="Pop-ups for new notices"
+                      title={popupsMuted ? 'Pop-ups off: new notices only show here and on the badges' : 'Pop-ups on: tap to turn them off'}
+                      data-testid="popups-switch"
+                      className={`px-2 py-1 min-h-[30px] rounded-lg text-xs font-bold flex items-center gap-1 border transition-colors ${
+                        popupsMuted
+                          ? 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30'
+                          : 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
+                      }`}
+                    >
+                      {popupsMuted ? <MessageSquareOff className="w-3.5 h-3.5 sm:w-3 sm:h-3" /> : <MessageSquare className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
+                      <span className="hidden sm:inline">{popupsMuted ? 'Pop-ups off' : 'Pop-ups on'}</span>
                     </button>
                     {unreadCount > 0 && (
                       <button
@@ -363,11 +388,12 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
               }`}
             >
               <div className="w-2 h-2 rounded-full bg-current animate-pulse shrink-0" />
-              <div className="text-left hidden sm:block">
+              {/* Name and role from a laptop up; initials on phones and tablets (QA 1112, defect 10) */}
+              <div className="text-left hidden lg:block">
                 <span className="block font-bold leading-none">{mounted ? currentUser.name.split(' ')[0] : 'Director'}</span>
                 <span className="text-xs opacity-80 leading-none">{mounted ? getRoleDisplayName(currentUser.role) : getRoleDisplayName('director')}</span>
               </div>
-              <span className="sm:hidden font-black text-xs">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
+              <span className="lg:hidden font-black text-xs">{mounted ? getInitials(currentUser.name) : 'DIR'}</span>
               {/* Phone: sign-ups are waiting behind the Users link in this menu */}
               {mounted && onOpenUsers && pendingUsersCount > 0 && (
                 <span aria-hidden="true" className="sm:hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-950" />

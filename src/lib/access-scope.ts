@@ -8,6 +8,8 @@ import {
   UserRole,
 } from '@/types';
 import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
+import { isForPurchasePerson } from './purchase-person';
+import { isTDOwnRequirement } from './transport-dept';
 
 export const CORE_MATERIAL_CATEGORIES = [
   'Steel',
@@ -105,6 +107,9 @@ function requirementCategories(req: SiteRequirement): string[] {
 
 /** Whether this user may raise a PO against the requirement: a Purchase Head only for their own materials. */
 export function canCreatePOForRequirement(req: SiteRequirement, user: UserProfile): boolean {
+  // A requirement sent to a person is that person's (and their associates') to order (Changes.pdf 1.1)
+  const forPerson = isForPurchasePerson(req, user);
+  if (forPerson !== undefined) return forPerson;
   const scope = getPOMaterialScope(user);
   if (!scope) return true;
   return requirementCategories(req).some((c) => isCategoryInMaterials(c, scope));
@@ -134,6 +139,10 @@ export function isRequirementVisibleToUser(
 ): boolean {
   if (user.role === 'director') return true;
   if (!isSiteVisibleToUser(req.site_id, user)) return false;
+  // T.D's own requirements go to whoever the Director named to approve them, whatever their materials
+  if (user.approves_td_requirements && isTDOwnRequirement(req, [{ id: req.site_id, code: '', name: req.site_name }])) return true;
+  const forPerson = isForPurchasePerson(req, user);
+  if (forPerson !== undefined) return forPerson;
 
   const matScope = getEffectiveMaterialScope(user, allUsers);
   if (!matScope) return true;
@@ -154,6 +163,8 @@ export function isPOVisibleToUser(
 ): boolean {
   if (user.role === 'director') return true;
   if (!isSiteVisibleToUser(po.site_id, user)) return false;
+  const forPerson = isForPurchasePerson(po, user);
+  if (forPerson !== undefined) return forPerson;
 
   const matScope = getEffectiveMaterialScope(user, allUsers);
   if (!matScope) return true;

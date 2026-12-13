@@ -1,5 +1,7 @@
 'use client';
 
+import { PaymentViewButtons } from '@/components/common/RecordViews';
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { AdvancePaymentRecord, PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
@@ -8,14 +10,16 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
-import { formatINR, formatDate, compressAndWatermarkImage } from '@/lib/utils';
+import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforePayment } from '@/lib/step-dates';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
-import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
-import { ageingBucket, billRefOf, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentShownInPeriod } from '@/lib/finance';
+import { paymentPartsOf } from '@/lib/payment-parts';
+import { advanceOverBill, ageingBucket, billRefOf, billRefText, chainDeletedRef, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -34,20 +38,41 @@ import {
   FileSpreadsheet,
   MoreHorizontal,
   SlidersHorizontal,
+  FileText,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
-import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
+import { RecordAdvanceModal } from './RecordAdvanceModal';
+import { CreditNoteModal } from './CreditNoteModal';
+import { BillCreditNotes } from './BillCreditNotes';
+import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
+import { NumberField } from '@/components/common/NumberField';
 import {
   advanceInPaymentsLedger,
   advanceLedgerDate,
   advanceShownInPeriod,
   billInPaymentsLedger,
+  isAdvancePaid,
+  ledgerRowAmounts,
+  ledgerTotals,
+  partyKeyOf,
+  partyLedgers,
+  sortPartyLedgers,
+  type PartyLedger,
+  PAYMENT_STATUS_FILTERS,
+  paymentStatusFilterLabel,
   paymentsLedgerRows,
   type LedgerRow,
 } from '@/lib/payment-ledger';
+import { paymentsLedgerCsv, paymentsLedgerPdf, paymentsPartyCsv, paymentsPartyPdf } from '@/lib/payments-ledger-export';
+import { downloadCsv } from '@/lib/csv-export';
+import { periodDescription } from '@/lib/period-presets';
+import { toLocalDateKey } from '@/lib/utils';
+import { sortNamesAZ } from '@/lib/sort-az';
+import { paymentDifferenceText } from '@/lib/invoice-difference';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -63,10 +88,10 @@ interface PaymentTaskQueueProps {
 function paymentStatusText(p: PaymentRecord): string {
   if (p.status === 'Paid') return 'Paid & Closed';
   if (outstandingAmountOf(p) <= 0) return 'Nothing due';
+  if (!paymentReleaseAllowed(p)) return 'Awaiting approval';
   return 'Release Pay';
 }
 
-const isAdvancePaid = (a: AdvancePaymentRecord) => a.status === 'Paid';
 /** The record behind a ledger row: a payment task, or an advance on a PO. */
 const recordOf = (row: LedgerRow) => (row.kind === 'bill' ? row.payment : row.advance);
 
@@ -75,14 +100,20 @@ const PAYMENT_SORT_COLUMNS: SortColumn<LedgerRow>[] = [
   dateColumn('date', 'Date', (r) => (r.kind === 'bill' ? r.payment.created_at : advanceLedgerDate(r.advance))),
   textColumn('party', 'Party Name', (r) => recordOf(r).vendor_name),
   textColumn('ref', 'Invoice / PO', (r) =>
-    r.kind === 'bill' ? `${billRefOf(r.payment) ?? 'No invoice yet'} ${r.payment.po_number ?? ''}` : `Advance ${r.advance.po_number ?? ''}`
+    r.kind === 'bill' ? `${billRefText(r.payment)} ${r.payment.po_number ?? ''}` : `Advance ${r.advance.po_number ?? ''}`
   ),
-  textColumn('mode', 'Cash / Credit', (r) => (r.kind === 'bill' ? 'Credit' : 'Advance')),
-  numberColumn('bill', 'Bill Amount', (r) => (r.kind === 'bill' ? r.payment.bill_amount : undefined)),
-  numberColumn('paid', 'Paid', (r) => (r.kind === 'bill' ? r.payment.amount_paid || 0 : isAdvancePaid(r.advance) ? r.advance.amount : 0)),
-  numberColumn('balance', 'Balance O/S', (r) => (r.kind === 'bill' ? outstandingAmountOf(r.payment) : isAdvancePaid(r.advance) ? 0 : r.advance.amount)),
+  // One row per bill: Bill | Advance | Credit note | Paid | Balance O/S (client 11 Dec, item 1)
+  numberColumn('bill', 'Bill', (r) => ledgerRowAmounts(r).bill),
+  numberColumn('advance', 'Advance', (r) => ledgerRowAmounts(r).advance),
+  numberColumn('credit', 'Credit note', (r) => ledgerRowAmounts(r).creditNote),
+  numberColumn('paid', 'Paid', (r) => ledgerRowAmounts(r).paid),
+  numberColumn('balance', 'Balance O/S', (r) => ledgerRowAmounts(r).balance),
   textColumn('status', 'Status / Action', (r) =>
-    r.kind === 'bill' ? paymentStatusText(r.payment) : isAdvancePaid(r.advance) ? 'Advance paid' : 'Pay advance'
+    r.kind === 'bill' ? paymentStatusText(r.payment) : r.stage === 'to_pay' ? 'Pay advance' : 'Comes off the bill'
+  ),
+  // Bills and advances still to pay, oldest first
+  waitingColumn((r) =>
+    r.kind === 'bill' ? (outstandingAmountOf(r.payment) > 0 ? r.payment.created_at : undefined) : r.stage === 'to_pay' ? advanceLedgerDate(r.advance) : undefined
   ),
 ];
 
@@ -95,7 +126,7 @@ export function PaymentTaskQueue({
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
-  const { isDateInRange, presetLabel } = usePeriodFilter();
+  const { isDateInRange, presetLabel, preset, range } = usePeriodFilter();
 
   // Two Tabs: Material Wise vs Party Wise
   const [activeTab, setActiveTab] = useState<'material' | 'party'>('party');
@@ -113,6 +144,8 @@ export function PaymentTaskQueue({
 
   // Expanded Row IDs
   const [expandedPaymentIds, setExpandedPaymentIds] = useState<Set<string>>(new Set());
+  // The party-wise ledger's parties opened to show their bills (client 11 Dec, item 3)
+  const [expandedParties, setExpandedParties] = useState<Set<string>>(new Set());
 
   // Release Pay opens the 5-point checklist first; the disbursal form opens only once it passes (or the Director overrides it)
   const [checklistPayment, setChecklistPayment] = useState<PaymentRecord | null>(null);
@@ -129,6 +162,8 @@ export function PaymentTaskQueue({
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payMode, setPayMode] = useState<PaymentMode>('NEFT/RTGS');
   const [utrNumber, setUtrNumber] = useState<string>('');
+  // The Director entering an old purchase dates the payment (QA 1112, K1)
+  const paymentDate = useStepDate();
   const [proofUrl, setProofUrl] = useState<string>('');
   const [tdsRate, setTdsRate] = useState<number>(0);
   const [retentionAmount, setRetentionAmount] = useState<number>(0);
@@ -139,6 +174,11 @@ export function PaymentTaskQueue({
 
   // An approved advance being paid from here (it is also payable on its PO)
   const [payingAdvance, setPayingAdvance] = useState<AdvancePaymentRecord | null>(null);
+  // A vendor's credit note being uploaded against a bill (client 11 Dec, item 11)
+  const [creditNoteFor, setCreditNoteFor] = useState<PaymentRecord | null>(null);
+  const mayUploadCreditNote = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
+  // An advance recorded from here, on a PO picked in the dialog (client 11 Dec, item 1)
+  const [recordingAdvance, setRecordingAdvance] = useState(false);
   useModalDismiss({
     isOpen: Boolean(payingAdvance),
     onDismiss: () => setPayingAdvance(null),
@@ -212,7 +252,6 @@ export function PaymentTaskQueue({
     return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
   });
   const billsOf = (rows: LedgerRow[]) => rows.flatMap((r) => (r.kind === 'bill' ? [r.payment] : []));
-  const ledgerPayments = billsOf(ledgerRows);
 
   // Rows in the ledger table: everything still owed, whatever the period, and what was paid in the period
   const filteredRows = ledgerRows.filter((r) =>
@@ -228,34 +267,73 @@ export function PaymentTaskQueue({
   const creditors = creditorsVisibleTo(
     currentUser,
     allUsers,
-    { pos: allPOs, invoices: dbStore.getInvoices(), payments: dbStore.getPayments('all') },
+    {
+      pos: allPOs,
+      invoices: dbStore.getInvoices(),
+      payments: dbStore.getPayments('all'),
+      returns: dbStore.getPurchaseReturns(),
+      advances: dbStore.getAdvancePayments(),
+      creditNotes: dbStore.getCreditNotes(),
+    },
     selectedSiteId
   );
   const totalOutstanding = creditors.total;
+  // Goods returned after a PO's bills were paid: the vendor owes that back. The newest bill of the PO says so, with
+  // the debit notes, the same figure as the Creditors tab (Changes.pdf 3.2)
+  const allReturns = dbStore.getPurchaseReturns();
+  const everyPayment = dbStore.getPayments('all');
+  const newestBillOfPO = new Map<string, string>();
+  for (const p of [...allPayments].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
+    if (!newestBillOfPO.has(p.po_id)) newestBillOfPO.set(p.po_id, p.id);
+  }
+  const owedBackOn = (p: PaymentRecord) => (newestBillOfPO.get(p.po_id) === p.id ? vendorOwesBackOnPO(p.po_id, allReturns, everyPayment) : undefined);
   const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
   const filtersActive = ledgerRows.length !== allRows.length;
   const activeFilterCount =
     (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
     Number(selectedOwner !== 'all') +
     Number(statusFilter !== 'all');
-  const filteredOutstanding = filtersActive
-    ? [...new Set(ledgerPayments.map((p) => p.po_id))].reduce((sum, poId) => sum + creditors.balanceOfPO(poId), 0)
-    : totalOutstanding;
+  // The Total row under the list. Its balance is also what the tile says matches the filters: a row the period hides
+  // owes nothing, so the rows shown carry the whole balance of the filtered list (Changes.pdf 6.3).
+  const totals = ledgerTotals(filteredRows);
+  // Party Wise Ledger (client 11 Dec, item 3): one row per party for the filters, A to Z; a tap opens its bills. A
+  // list of one party opens it. Material Wise Ledger stays one row per bill.
+  const parties: PartyLedger[] = activeTab === 'party' ? sortPartyLedgers(partyLedgers(filteredRows), sort.key, sort.direction) : [];
+  const partyOpen = (key: string) => parties.length === 1 || expandedParties.has(key);
+  const displayItems: Array<{ type: 'party'; party: PartyLedger } | { type: 'row'; row: LedgerRow }> =
+    activeTab === 'party'
+      ? parties.flatMap((party) => [
+          { type: 'party' as const, party },
+          ...(partyOpen(party.key) ? party.rows.map((row) => ({ type: 'row' as const, row })) : []),
+        ])
+      : filteredRows.map((row) => ({ type: 'row' as const, row }));
+  const toggleParty = (key: string) =>
+    setExpandedParties((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const ownerOfParty = (party: PartyLedger) => {
+    const first = party.rows[0];
+    const owner = first ? getVendorMeta(recordOf(first))?.assigned_owner : undefined;
+    return owner && owner !== 'General' ? owner : undefined;
+  };
 
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
-  const distinctParties = Array.from(
-    new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name)))
+  const distinctParties = sortNamesAZ(
+    Array.from(new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name))))
   );
-  const distinctOwners = Array.from(
-    new Set(
-      allVendors
-        .map((v) => v.assigned_owner)
-        .filter((o): o is string => Boolean(o && o !== 'General'))
+  const distinctOwners = sortNamesAZ(
+    Array.from(
+      new Set(
+        allVendors
+          .map((v) => v.assigned_owner)
+          .filter((o): o is string => Boolean(o && o !== 'General'))
+      )
     )
-  ).sort();
-  const distinctItems = Array.from(
-    new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))
   );
+  const distinctItems = sortNamesAZ(Array.from(new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))));
 
   // Opened from a notification: clear the filters that could hide the task, then open and show its row
   const [highlightedPaymentId, setHighlightedPaymentId] = useState<string | null>(null);
@@ -270,6 +348,9 @@ export function PaymentTaskQueue({
       setSearchQuery('');
       setExpandedPaymentIds(new Set([focusPaymentId]));
       setHighlightedPaymentId(focusPaymentId);
+      // In the party-wise ledger the row sits under its party: open it
+      const focused = dbStore.getPayments('all').find((p) => p.id === focusPaymentId) ?? dbStore.getAdvancePayments().find((a) => a.id === focusPaymentId);
+      if (focused) setExpandedParties((prev) => new Set([...prev, partyKeyOf(focused)]));
       // Scroll once the row has rendered, then let the parent clear the request (clearing it first would cancel this)
       frame = requestAnimationFrame(() => {
         document.getElementById(`payment-row-${focusPaymentId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -305,6 +386,7 @@ export function PaymentTaskQueue({
     setUtrNumber('');
     setProofUrl('');
     setPayAmount(outstandingAmountOf(pay));
+    paymentDate.setDate(todayDateKey());
     setActivePaymentForModal(pay);
   };
 
@@ -334,9 +416,10 @@ export function PaymentTaskQueue({
 
   // What this payment leaves to pay on the bill (TDS and retention count towards it): kept open until it is paid
   const payLeavesOpen = (payment: PaymentRecord) => {
-    const tds = tdsRate > 0 ? Math.round((payAmount * tdsRate) / 100) : 0;
-    const left = outstandingAmountOf(payment) - (payAmount + tds + Math.max(0, retentionAmount));
-    return left > 1 ? Math.round(left) : 0;
+    // The same sums the store does when the payment is saved (markPaymentPaid), to the paisa
+    const tds = tdsRate > 0 ? roundMoney((payAmount * tdsRate) / 100) : 0;
+    const left = subtractMoney(outstandingAmountOf(payment), sumMoney([payAmount, tds, Math.max(0, retentionAmount)]));
+    return left > 1 ? left : 0;
   };
 
   const handleDisbursePayment = (e: React.FormEvent) => {
@@ -368,7 +451,8 @@ export function PaymentTaskQueue({
         payLeavesOpen(activePaymentForModal) > 0,
         currentUser.name,
         remarks,
-        { tdsRate, retentionAmount }
+        { tdsRate, retentionAmount },
+        { date: paymentDate.dateFor(), actorRole: currentUser.role }
       );
 
       try {
@@ -383,72 +467,63 @@ export function PaymentTaskQueue({
     }
   };
 
+  // The exports hold the rows shown, in the order shown, and end with the Total row (Changes.pdf 6.2, 6.3)
+  const ownerOfRow = (row: LedgerRow) => {
+    const owner = getVendorMeta(recordOf(row))?.assigned_owner;
+    return owner && owner !== 'General' ? owner : undefined;
+  };
+
+  /** The filters the list was taken with, as the PDF heading states them. */
+  const activeFilterLabels = () => {
+    const site = selectedSiteId && selectedSiteId !== 'all' ? dbStore.getSites(false).find((st) => st.id === selectedSiteId)?.name : undefined;
+    return [
+      `Period: ${periodDescription(preset, range)}`,
+      site && `Site: ${site}`,
+      selectedParty !== 'all' && `Vendor: ${selectedParty}`,
+      selectedItem !== 'all' && `Material: ${selectedItem}`,
+      selectedOwner !== 'all' && `Creditor owner: ${selectedOwner}`,
+      statusFilter !== 'all' && `Status: ${paymentStatusFilterLabel(statusFilter)}`,
+      searchQuery.trim() && `Search: "${searchQuery.trim()}"`,
+    ].filter((label): label is string => Boolean(label));
+  };
+
+  const exportFileName = (kind: string, extension: string) =>
+    `AmarInfra_${kind}${selectedOwner !== 'all' ? `_${selectedOwner.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}_${toLocalDateKey(new Date().toISOString())}.${extension}`;
+
   const handleExportLedgerCSV = () => {
     if (filteredRows.length === 0) return;
-    const headers = [
-      'Payment ID',
-      'PO Number',
-      'Vendor',
-      'Site',
-      'Bill Number',
-      'PO Value',
-      'Advance Adjusted',
-      'Net Payable',
-      'TDS Deducted',
-      'Retention Held',
-      'Amount Paid',
-      'Balance O/S',
-      'Status',
-      'UTR Reference',
-    ];
-    const rows = filteredPayments.map((p) => {
-      const tdsAmt = p.tds_amount || 0;
-      const retAmt = p.retention_amount || 0;
-      const bal = outstandingAmountOf(p);
-      return [
-        p.id,
-        p.po_number,
-        `"${p.vendor_name}"`,
-        `"${p.site_name}"`,
-        `"${billRefOf(p) ?? ''}"`,
-        p.po_value,
-        p.advance_adjusted,
-        p.net_payable,
-        tdsAmt,
-        retAmt,
-        p.amount_paid || 0,
-        bal,
-        p.status,
-        p.utr_number || '',
-      ].join(',');
+    // The CSV follows the view: one row per party in the party-wise ledger (client 11 Dec, item 3)
+    if (activeTab === 'party') {
+      const { headers, rows } = paymentsPartyCsv(parties, { ownerOfParty });
+      downloadCsv(exportFileName('Vendor_Ledger_By_Party', 'csv'), headers, rows);
+      return;
+    }
+    const { headers, rows } = paymentsLedgerCsv(filteredRows, {
+      ownerOf: ownerOfRow,
+      poValueOf: (poId) => allPOs.find((o) => o.id === poId)?.grand_total,
     });
-    // Advances: what is to pay, and what was paid, before any bill
-    const advanceRows = filteredAdvances.map((a) => {
-      const paid = isAdvancePaid(a);
-      return [
-        a.id,
-        a.po_number ?? '',
-        `"${a.vendor_name ?? ''}"`,
-        `"${a.site_name}"`,
-        '"Advance"',
-        allPOs.find((o) => o.id === a.po_id)?.grand_total ?? '',
-        '',
-        a.amount,
-        0,
-        0,
-        paid ? a.amount : 0,
-        paid ? 0 : a.amount,
-        paid ? 'Advance Paid' : 'Advance Approved',
-        a.utr_reference || '',
-      ].join(',');
-    });
-    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...rows, ...advanceRows].join('\n'));
-    const link = document.createElement('a');
-    link.href = csv;
-    link.download = `AmarInfra_Vendor_Ledger_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(exportFileName('Vendor_Ledger', 'csv'), headers, rows);
+  };
+
+  const handleExportLedgerPDF = () => {
+    if (filteredRows.length === 0) return;
+    try {
+      paymentsLedgerPdf(filteredRows, { ownerOf: ownerOfRow, filters: activeFilterLabels() }).save(exportFileName('Payments_Ledger', 'pdf'));
+    } catch (err) {
+      console.error('Payments ledger PDF error:', err);
+    }
+  };
+
+  /** The party-wise ledger's PDF: one row per party, or each party with its bills (client 11 Dec, item 3). */
+  const handleExportPartyPDF = (withBills: boolean) => {
+    if (parties.length === 0) return;
+    try {
+      paymentsPartyPdf(parties, { ownerOfParty, withBills, filters: activeFilterLabels() }).save(
+        exportFileName(withBills ? 'Payments_By_Party_With_Bills' : 'Payments_By_Party', 'pdf')
+      );
+    } catch (err) {
+      console.error('Payments party PDF error:', err);
+    }
   };
 
   const handleExportBankNEFT = () => {
@@ -526,15 +601,6 @@ export function PaymentTaskQueue({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadPaymentAdvice = (pay: PaymentRecord) => {
-    try {
-      const doc = generatePaymentAdvicePDF(pay);
-      doc.save(`PaymentAdvice_${pay.id}.pdf`);
-    } catch (err) {
-      console.error('Payment advice PDF error:', err);
-    }
-  };
-
   return (
     <div className="space-y-4 max-w-7xl mx-auto text-slate-800 dark:text-slate-100">
       {/* Workflow Stepper */}
@@ -548,8 +614,15 @@ export function PaymentTaskQueue({
             {formatINR(totalOutstanding)}
           </span>
           <span className="text-xs text-slate-500 block mt-0.5" data-testid="creditors-total-note">
-            {filtersActive ? `${formatINR(filteredOutstanding)} matches your filters` : 'All dates, all creditors'}
+            {filtersActive
+              ? `${formatINR(totals.balance)} matches your filters${totals.advancesToPay > 0 ? `, of it ${formatINR(totals.advancesToPay)} advances to pay` : ''}`
+              : 'All dates, all creditors'}
           </span>
+          {creditors.credit > 0 && (
+            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block mt-0.5" data-testid="vendor-credit-total">
+              Vendors owe back {formatINR(creditors.credit)} for goods returned or credit notes after payment
+            </span>
+          )}
           <p className="sm:hidden mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold" data-testid="creditors-ageing-line">
             {totalOutstanding <= 0 ? (
               <span className="text-slate-500">Nothing owed</span>
@@ -627,6 +700,41 @@ export function PaymentTaskQueue({
               <Download className="w-3.5 h-3.5 text-emerald-500" />
               <span>CSV</span>
             </button>
+            {activeTab === 'party' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleExportPartyPDF(false)}
+                  data-testid="party-pdf"
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+                  title="One row per party, with the totals (PDF)"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-500" />
+                  <span>PDF: parties</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportPartyPDF(true)}
+                  data-testid="party-pdf-bills"
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+                  title="Each party with its bills under it (PDF)"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-500" />
+                  <span>PDF: with bills</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleExportLedgerPDF}
+              data-testid="ledger-pdf"
+              hidden={activeTab === 'party'}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+              title="The list as filtered, with its totals (PDF)"
+            >
+              <FileText className="w-3.5 h-3.5 text-rose-500" />
+              <span>PDF</span>
+            </button>
             <button
               type="button"
               onClick={handleExportBankNEFT}
@@ -648,6 +756,15 @@ export function PaymentTaskQueue({
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20">
               {filteredPayments.length} Bills in Ledger
             </span>
+            <button
+              type="button"
+              onClick={() => setRecordingAdvance(true)}
+              data-testid="record-advance"
+              className="px-3 py-1.5 rounded-xl border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 font-bold text-xs flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Banknote className="w-3.5 h-3.5" />
+              <span>Record advance</span>
+            </button>
             {onOpenInvoiceUpload && (
               <button
                 type="button"
@@ -694,7 +811,7 @@ export function PaymentTaskQueue({
               onClick={() => setShowMoreMenu((v) => !v)}
               aria-expanded={showMoreMenu}
               aria-haspopup="menu"
-              aria-label="More: exports and invoice upload"
+              aria-label="More: exports, invoice upload and advance"
               className="h-10 w-10 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center"
             >
               <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
@@ -716,8 +833,25 @@ export function PaymentTaskQueue({
                       <Upload className="w-4 h-4 text-teal-600" aria-hidden="true" /> Upload vendor invoice
                     </button>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setRecordingAdvance(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
+                  >
+                    <Banknote className="w-4 h-4 text-teal-600" aria-hidden="true" /> Record advance
+                  </button>
                   {[
-                    { label: 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
+                    { label: activeTab === 'party' ? 'Ledger by party (CSV)' : 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
+                    ...(activeTab === 'party'
+                      ? [
+                          { label: 'PDF: parties', icon: FileText, run: () => handleExportPartyPDF(false) },
+                          { label: 'PDF: with bills', icon: FileText, run: () => handleExportPartyPDF(true) },
+                        ]
+                      : [{ label: 'Ledger (PDF)', icon: FileText, run: handleExportLedgerPDF }]),
                     { label: 'Bank NEFT file', icon: Banknote, run: handleExportBankNEFT },
                     { label: 'Tally vouchers (XML)', icon: FileSpreadsheet, run: handleExportTallyXML },
                   ].map(({ label, icon: Icon, run }) => (
@@ -800,9 +934,11 @@ export function PaymentTaskQueue({
               className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
               <option value="all">All statuses</option>
-              <option value="Pending">Pending approval</option>
-              <option value="Approved">Approved (ready to pay)</option>
-              <option value="Paid">Paid</option>
+              {PAYMENT_STATUS_FILTERS.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -824,7 +960,7 @@ export function PaymentTaskQueue({
 
       {filteredRows.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
 
-      {/* Ledger Table: Date | Party Name | Invoice / PO | Cash / Credit | Bill Amount | Paid | Balance O/S */}
+      {/* Ledger Table: Date | Party Name | Invoice / PO | Bill | Advance | Credit note | Paid | Balance O/S | Status */}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
           <PeriodEmptyState
@@ -844,15 +980,31 @@ export function PaymentTaskQueue({
                   <SortableTh sort={sort} column="date" className="p-3" />
                   <SortableTh sort={sort} column="party" className="p-3" />
                   <SortableTh sort={sort} column="ref" className="p-3" />
-                  <SortableTh sort={sort} column="mode" className="p-3" />
-                  <SortableTh sort={sort} column="bill" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="bill" className="p-3 text-right">
+                    {activeTab === 'party' ? 'Purchase' : undefined}
+                  </SortableTh>
+                  <SortableTh sort={sort} column="advance" className="p-3 text-right" />
+                  <SortableTh sort={sort} column="credit" className="p-3 text-right" />
                   <SortableTh sort={sort} column="paid" className="p-3 text-right" />
                   <SortableTh sort={sort} column="balance" className="p-3 text-right" />
                   <SortableTh sort={sort} column="status" className="p-3 text-center" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
-                {filteredRows.map((row) => {
+                {displayItems.map((item) => {
+                  if (item.type === 'party') {
+                    const party = item.party;
+                    return (
+                      <PartyLedgerRow
+                        key={`party-${party.key}`}
+                        party={party}
+                        owner={ownerOfParty(party)}
+                        open={partyOpen(party.key)}
+                        onToggle={parties.length === 1 ? undefined : () => toggleParty(party.key)}
+                      />
+                    );
+                  }
+                  const row = item.row;
                   if (row.kind === 'advance') {
                     const a = row.advance;
                     const owner = getVendorMeta(a)?.assigned_owner;
@@ -860,6 +1012,8 @@ export function PaymentTaskQueue({
                       <AdvanceLedgerRow
                         key={a.id}
                         advance={a}
+                        stage={row.stage}
+                        amount={row.amount}
                         owner={owner && owner !== 'General' ? owner : undefined}
                         expanded={expandedPaymentIds.has(a.id)}
                         highlighted={highlightedPaymentId === a.id}
@@ -874,6 +1028,7 @@ export function PaymentTaskQueue({
                   const isPaid = p.status === 'Paid';
                   const balanceOS = outstandingAmountOf(p);
                   const billRef = billRefOf(p);
+                  const amounts = ledgerRowAmounts(row);
 
                   return (
                     <React.Fragment key={p.id}>
@@ -912,6 +1067,8 @@ export function PaymentTaskQueue({
                         <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
                           {billRef ? (
                             <span className="font-semibold block max-md:inline">{billRef}</span>
+                          ) : p.chain_deleted ? (
+                            <span className="font-sans italic text-slate-500 dark:text-slate-400 block max-md:inline">{chainDeletedRef(p)}</span>
                           ) : (
                             <span className="font-sans italic text-slate-500 dark:text-slate-400 block max-md:inline">No invoice yet</span>
                           )}
@@ -923,20 +1080,71 @@ export function PaymentTaskQueue({
                               {p.debit_note_numbers?.length ? ` (${p.debit_note_numbers.join(', ')})` : ''}
                             </span>
                           )}
-                        </td>
-
-                        <td className="p-3 max-md:hidden">
-                          <span className="px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                            Credit
-                          </span>
+                          {/* The vendor's credit notes, named on the bill beside our debit notes (item 11, A5) */}
+                          {(p.credit_note_ids?.length ?? 0) > 0 && (
+                            <span className="block font-sans text-xs text-rose-600 dark:text-rose-400" data-testid={`credit-note-line-${p.id}`}>
+                              Credit note{' '}
+                              {dbStore
+                                .getCreditNotes()
+                                .filter((n) => p.credit_note_ids?.includes(n.id))
+                                .map((n) => n.credit_note_number)
+                                .join(', ')}
+                              {(p.credit_note_adjusted ?? 0) !== 0 &&
+                                `: ${(p.credit_note_adjusted ?? 0) < 0 ? '+' : '-'}${formatINR(Math.abs(p.credit_note_adjusted ?? 0))}`}
+                            </span>
+                          )}
+                          {amounts.advance > 0 && (
+                            <span className="md:hidden block font-sans text-xs text-sky-700 dark:text-sky-300" data-testid={`bill-advance-${p.id}`}>
+                              Advance: -{formatINR(amounts.advance)}
+                            </span>
+                          )}
+                          {amounts.owesBack > 0 && (
+                            <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`advance-owed-back-${p.id}`}>
+                              Vendor owes back {formatINR(amounts.owesBack)}:{' '}
+                              {advanceOverBill(p) > 0 && (p.credit_note_owes_back ?? 0) > 0
+                                ? 'the advance and credit note are more than this bill'
+                                : advanceOverBill(p) > 0
+                                  ? 'the advance is more than this bill'
+                                  : 'the credit note is more than what was left on this bill'}
+                            </span>
+                          )}
+                          {p.chain_deleted && (
+                            // Paid on a chain the Director deleted: the money stays in Paid, owed back (QA 1112, J5)
+                            <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`chain-deleted-${p.id}`}>
+                              Vendor owes back {formatINR(p.chain_deleted.owed_back)}: {p.chain_deleted.root_label} was deleted by {p.chain_deleted.by_name}
+                            </span>
+                          )}
+                          {(() => {
+                            const owed = owedBackOn(p);
+                            return owed && owed.amount > 0 ? (
+                              <span className="block font-sans text-xs font-semibold text-emerald-700 dark:text-emerald-400 max-md:whitespace-normal" data-testid={`owed-back-${p.id}`}>
+                                Vendor owes back {formatINR(owed.amount)}: goods returned after payment
+                                {owed.debitNotes.length ? ` (${owed.debitNotes.join(', ')})` : ''}
+                              </span>
+                            ) : null;
+                          })()}
+                          {paymentDifferenceText(p) && (
+                            // The invoice differs from the PO amount: by how much and why (Changes.pdf 5.2)
+                            <span className="block font-sans text-xs text-slate-600 dark:text-slate-300 max-md:whitespace-normal" data-testid={`bill-difference-${p.id}`}>
+                              Invoice {paymentDifferenceText(p)}
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-3 max-md:hidden text-right font-mono font-bold text-slate-800 dark:text-slate-200">
                           {formatINR(p.bill_amount)}
                         </td>
 
-                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                          {formatINR(p.amount_paid || 0)}
+                        <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-testid={`row-advance-${p.id}`} data-value={amounts.advance}>
+                          {formatINR(amounts.advance)}
+                        </td>
+
+                        <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-testid={`row-credit-${p.id}`} data-value={amounts.creditNote}>
+                          {formatINR(amounts.creditNote)}
+                        </td>
+
+                        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400" data-testid={`row-paid-${p.id}`} data-value={amounts.paid}>
+                          {formatINR(amounts.paid)}
                         </td>
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-600 dark:text-amber-400 max-md:text-sm whitespace-nowrap">
@@ -954,7 +1162,11 @@ export function PaymentTaskQueue({
                         </td>
 
                         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
-                          {isPaid ? (
+                          {p.chain_deleted ? (
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap">
+                              Owed back
+                            </span>
+                          ) : isPaid ? (
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                               Paid &amp; Closed
                             </span>
@@ -963,6 +1175,25 @@ export function PaymentTaskQueue({
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-line">
                               Nothing due
                             </span>
+                          ) : !paymentReleaseAllowed(p) ? (
+                            // Money goes out only once the Director has approved the bill
+                            currentUser.role === 'director' ? (
+                              <button
+                                onClick={() => dbStore.approvePayment(p.id, currentUser.name, currentUser.role)}
+                                data-testid="approve-payment"
+                                className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1 mx-auto transition-all active:scale-95"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Approve</span>
+                              </button>
+                            ) : (
+                              <span
+                                data-testid="awaiting-approval"
+                                className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap"
+                              >
+                                Awaiting approval
+                              </span>
+                            )
                           ) : (
                             <button
                               onClick={() => handleOpenChecklistOrPay(p)}
@@ -978,27 +1209,47 @@ export function PaymentTaskQueue({
                       {/* Expandable Row Details */}
                       {isExpanded && (
                         <tr className="max-md:block">
-                          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+                          <td colSpan={9} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                              <div>
-                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
-                                {p.payment_date ? (
-                                  <>
-                                    <span className="font-semibold block">{formatDate(p.payment_date)}</span>
-                                    <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
-                                  </>
+                              {(() => {
+                                // A bill paid in parts shows each part (QA 1112, E6)
+                                const parts = paymentPartsOf(p);
+                                return parts.length > 1 ? (
+                                  <div className="col-span-2" data-testid={`payment-parts-${p.id}`}>
+                                    <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid in {parts.length} parts</span>
+                                    {parts.map((part, i) => (
+                                      <span key={i} className="block">
+                                        <span className="font-semibold">{part.date ? formatDate(part.date) : '—'}</span>: {formatINR(part.amount)}
+                                        {part.mode ? `, ${part.mode}` : ''}
+                                        {part.utr ? <span className="font-mono text-teal-600 dark:text-teal-400">, UTR {part.utr}</span> : ''}
+                                        {part.paid_by ? <span className="text-slate-500">, by {part.paid_by}</span> : ''}
+                                      </span>
+                                    ))}
+                                  </div>
                                 ) : (
-                                  <span className="font-semibold block text-slate-500 dark:text-slate-400">Not paid yet</span>
-                                )}
-                              </div>
+                                  <>
+                                    <div>
+                                      <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
+                                      {p.payment_date ? (
+                                        <>
+                                          <span className="font-semibold block">{formatDate(p.payment_date)}</span>
+                                          <span className="text-slate-500 block">Mode: {p.payment_mode || 'NEFT/RTGS'}</span>
+                                        </>
+                                      ) : (
+                                        <span className="font-semibold block text-slate-500 dark:text-slate-400">Not paid yet</span>
+                                      )}
+                                    </div>
 
-                              <div>
-                                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
-                                <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
-                                  {p.utr_number || '—'}
-                                </span>
-                                {p.paid_by && <span className="text-slate-500 block">Disbursed by: {p.paid_by}</span>}
-                              </div>
+                                    <div>
+                                      <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
+                                      <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
+                                        {p.utr_number || '—'}
+                                      </span>
+                                      {p.paid_by && <span className="text-slate-500 block">Disbursed by: {p.paid_by}</span>}
+                                    </div>
+                                  </>
+                                );
+                              })()}
 
                               <div>
                                 <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Director approval</span>
@@ -1007,7 +1258,7 @@ export function PaymentTaskQueue({
                                 ) : (
                                   <span className="font-semibold block text-amber-600 dark:text-amber-400">Awaiting approval</span>
                                 )}
-                                {(() => {
+                                {!p.chain_deleted && (() => {
                                   const checklist = dbStore.getFinalChecklistStatus(p.po_id);
                                   return checklist.is_all_passed ? (
                                     <span className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
@@ -1023,13 +1274,8 @@ export function PaymentTaskQueue({
                               </div>
 
                               <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
-                                <button
-                                  onClick={() => handleDownloadPaymentAdvice(p)}
-                                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  <span>Payment Advice PDF</span>
-                                </button>
+                                {/* View and Download proof (Changes.pdf point 10) */}
+                                <PaymentViewButtons payment={p} />
                                 {p.payment_proof_url && (
                                   <button
                                     onClick={() => openLightbox({ url: p.payment_proof_url!, title: `Bank Proof - ${p.id}` })}
@@ -1038,7 +1284,16 @@ export function PaymentTaskQueue({
                                     <Eye className="w-3 h-3" /> View Bank Slip Scan
                                   </button>
                                 )}
+                                {/* Deleting a kept row's payment would make its money owed again: it stays as it is */}
+                                {!p.chain_deleted && <DeleteEntryButton kind="payment" record={p as unknown as { id: string } & Record<string, unknown>} />}
                               </div>
+                              {/* The vendor's credit notes on this bill, and "Upload credit note" (client 11 Dec, item 11) */}
+                              {!p.chain_deleted && (
+                                <BillCreditNotes
+                                  payment={p}
+                                  onUpload={mayUploadCreditNote && (p.bill_amount ?? 0) > 0 ? () => setCreditNoteFor(p) : undefined}
+                                />
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1047,10 +1302,49 @@ export function PaymentTaskQueue({
                   );
                 })}
               </tbody>
+              {/* The Total row: the sums of the rows above, the same as the tile and the exports (Changes.pdf 6.3) */}
+              <tfoot className="border-t-2 border-slate-300 dark:border-slate-600 bg-amber-50/70 dark:bg-amber-500/5 font-bold max-md:block" data-testid="ledger-total">
+                <tr className="max-md:grid max-md:grid-cols-3 max-md:gap-x-3 max-md:gap-y-1 max-md:p-3">
+                  <td colSpan={3} className="p-3 max-md:p-0 max-md:col-span-3 text-slate-900 dark:text-slate-100">
+                    {activeTab === 'party' ? `Total, ${parties.length === 1 ? '1 party' : `${parties.length} parties`} ` : 'Total '}
+                    <span className="font-normal text-slate-500 dark:text-slate-400">({totals.rows === 1 ? '1 row' : `${totals.rows} rows`})</span>
+                  </td>
+                  <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-slate-800 dark:text-slate-200" data-testid="ledger-total-bill" data-value={totals.bill}>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Bill</span>
+                    {formatINR(totals.bill)}
+                  </td>
+                  <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-testid="ledger-total-advance" data-value={totals.advance}>
+                    {formatINR(totals.advance)}
+                  </td>
+                  <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-testid="ledger-total-credit" data-value={totals.creditNote}>
+                    {formatINR(totals.creditNote)}
+                  </td>
+                  <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono text-emerald-700 dark:text-emerald-400" data-testid="ledger-total-paid" data-value={totals.paid}>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Paid</span>
+                    {formatINR(totals.paid)}
+                  </td>
+                  <td className="p-3 max-md:p-0 text-right max-md:text-left font-mono font-black text-amber-700 dark:text-amber-400" data-testid="ledger-total-balance" data-value={totals.balance}>
+                    <span className="md:hidden block font-sans font-semibold text-xs text-slate-500 dark:text-slate-400">Balance O/S</span>
+                    {formatINR(totals.balance)}
+                  </td>
+                  <td className="p-3 max-md:p-0 max-md:col-span-3 text-xs font-normal text-slate-500 dark:text-slate-400" data-testid="ledger-total-note">
+                    {[
+                      totals.advancesToPay > 0 && `Includes ${formatINR(totals.advancesToPay)} of advances to pay`,
+                      totals.advancesUnbilled > 0 && `${formatINR(totals.advancesUnbilled)} advance not yet billed`,
+                      totals.owesBack > 0 && `Vendors owe back ${formatINR(totals.owesBack)}`,
+                    ]
+                      .filter(Boolean)
+                      .join('. ')}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
       </div>
+
+      {recordingAdvance && <RecordAdvanceModal user={currentUser} siteId={selectedSiteId} onClose={() => setRecordingAdvance(false)} />}
+      {creditNoteFor && <CreditNoteModal payment={creditNoteFor} onClose={() => setCreditNoteFor(null)} />}
 
       {/* Paying an approved advance */}
       {payingAdvance && (
@@ -1088,6 +1382,7 @@ export function PaymentTaskQueue({
       {checklistPOId && (
         <FinalChecklistModal
           poId={checklistPOId}
+          payment={checklistPayment ?? undefined}
           isOpen={Boolean(checklistPOId)}
           onClose={() => setChecklistPayment(null)}
           onProceedToPayment={handleChecklistPassed}
@@ -1142,10 +1437,11 @@ export function PaymentTaskQueue({
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Disbursal Amount (₹) *
                   </label>
-                  <input
-                    type="number"
+                  <NumberField
+                    decimals={2}
                     value={payAmount}
-                    onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setPayAmount(v ?? 0)}
+                    aria-label="Disbursal amount in rupees"
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
                   />
@@ -1189,11 +1485,11 @@ export function PaymentTaskQueue({
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
                     DLP / Security Retention (₹)
                   </label>
-                  <input
-                    type="number"
-                    min={0}
+                  <NumberField
+                    decimals={2}
                     value={retentionAmount}
-                    onChange={(e) => setRetentionAmount(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setRetentionAmount(v ?? 0)}
+                    aria-label="Retention amount in rupees"
                     className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-xs"
                   />
                 </div>
@@ -1212,6 +1508,21 @@ export function PaymentTaskQueue({
                   required
                 />
               </div>
+
+              {paymentDate.show && (
+                <StepDateField
+                  id={`payment-date-${activePaymentForModal.id}`}
+                  label="Payment date"
+                  value={paymentDate.date}
+                  onChange={paymentDate.setDate}
+                  before={stepBeforePayment(
+                    activePaymentForModal,
+                    dbStore.getGRNs(),
+                    dbStore.getPOs().find((po) => po.id === activePaymentForModal.po_id)
+                  )}
+                  className="sm:w-64"
+                />
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -1281,9 +1592,104 @@ function PaymentAge({ payment }: { payment: PaymentRecord }) {
   );
 }
 
-/** An advance on a PO in the payments ledger: approved and to pay (payable here), or paid. A tap shows its trail. */
+/**
+ * An advance on a PO in the payments ledger, while no bill has taken it (client 11 Dec, item 1): approved and still to
+ * pay (owed, payable here), or paid and not yet billed (owing nothing; it comes off the vendor's next bill). A tap shows
+ * its trail.
+ */
+/**
+ * A party in the party-wise ledger (client 11 Dec, item 3): its totals, the sums of its bills, under Purchase,
+ * Advance, Credit note, Paid and Balance O/S. A tap opens its bills beneath it.
+ */
+function PartyLedgerRow({
+  party,
+  owner,
+  open,
+  onToggle,
+}: {
+  party: PartyLedger;
+  owner?: string;
+  open: boolean;
+  /** Absent when the list has one party, which stays open. */
+  onToggle?: () => void;
+}) {
+  const t = party.totals;
+  const advances = t.rows - t.bills;
+  const count = [t.bills > 0 && `${t.bills} ${t.bills === 1 ? 'bill' : 'bills'}`, advances > 0 && `${advances} ${advances === 1 ? 'advance' : 'advances'}`]
+    .filter(Boolean)
+    .join(', ');
+  const note = [t.advancesToPay > 0 && `Incl. ${formatINR(t.advancesToPay)} advance to pay`, t.owesBack > 0 && `Owes back ${formatINR(t.owesBack)}`].filter(Boolean).join('. ');
+  return (
+    <tr
+      data-testid={`party-row-${party.key}`}
+      data-party={party.name}
+      onClick={onToggle}
+      className={`bg-surface-muted/70 font-semibold transition-colors max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'party_balance'_'sums_sums'] ${
+        onToggle ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/60' : ''
+      }`}
+    >
+      <td colSpan={3} className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0">
+        <button
+          type="button"
+          data-testid={`party-toggle-${party.key}`}
+          aria-expanded={open}
+          disabled={!onToggle}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle?.();
+          }}
+          className="flex items-center gap-1.5 text-left font-bold text-slate-900 dark:text-slate-100 max-md:min-w-0 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-500 rounded"
+        >
+          {open ? <ChevronDown className="w-4 h-4 text-teal-500 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
+          <span className="max-md:truncate">{party.name}</span>
+        </button>
+        <span className="block pl-5.5 text-xs font-normal text-slate-500 dark:text-slate-400 max-md:truncate">
+          {count}
+          {owner ? ` • ${owner}` : ''}
+        </span>
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-slate-800 dark:text-slate-200" data-testid={`party-purchase-${party.key}`} data-value={t.bill}>
+        {formatINR(t.bill)}
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-sky-700 dark:text-sky-300" data-value={t.advance}>
+        {formatINR(t.advance)}
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-rose-700 dark:text-rose-300" data-value={t.creditNote}>
+        {formatINR(t.creditNote)}
+      </td>
+      <td className="p-3 max-md:hidden text-right font-mono text-emerald-700 dark:text-emerald-400" data-value={t.paid}>
+        {formatINR(t.paid)}
+      </td>
+      <td
+        className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-700 dark:text-amber-400 max-md:text-sm whitespace-nowrap"
+        data-testid={`party-balance-${party.key}`}
+        data-value={t.balance}
+      >
+        {formatINR(t.balance)}
+        <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">balance O/S</span>
+      </td>
+      <td className="p-3 max-md:p-0 max-md:[grid-area:sums] text-xs font-normal text-slate-500 dark:text-slate-400">
+        <span className="md:hidden">
+          {[
+            `Purchase ${formatINR(t.bill)}`,
+            t.advance > 0 && `Advance ${formatINR(t.advance)}`,
+            t.creditNote !== 0 && `Credit note ${formatINR(t.creditNote)}`,
+            `Paid ${formatINR(t.paid)}`,
+          ]
+            .filter(Boolean)
+            .join(' • ')}
+          {note ? '. ' : ''}
+        </span>
+        {note}
+      </td>
+    </tr>
+  );
+}
+
 function AdvanceLedgerRow({
   advance: a,
+  stage,
+  amount,
   owner,
   expanded,
   highlighted,
@@ -1292,6 +1698,9 @@ function AdvanceLedgerRow({
   onViewSlip,
 }: {
   advance: AdvancePaymentRecord;
+  stage: 'to_pay' | 'unbilled';
+  /** The whole advance to pay, or the part of a paid one no bill has taken yet. */
+  amount: number;
   owner?: string;
   expanded: boolean;
   highlighted: boolean;
@@ -1299,13 +1708,15 @@ function AdvanceLedgerRow({
   onPay?: () => void;
   onViewSlip: (url: string) => void;
 }) {
-  const paid = a.status === 'Paid';
+  const toPay = stage === 'to_pay';
+  const paidDay = a.paid_on || a.paid_at;
   return (
     <>
       <tr
         id={`payment-row-${a.id}`}
         data-testid={`advance-row-${a.id}`}
         data-status={a.status}
+        data-stage={stage}
         onClick={onToggle}
         aria-current={highlighted ? 'true' : undefined}
         className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer transition-colors scroll-mt-24 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[grid-template-areas:'party_balance'_'ref_action'_'date_action'] ${
@@ -1328,37 +1739,44 @@ function AdvanceLedgerRow({
         </td>
 
         <td className="p-3 max-md:p-0 max-md:[grid-area:ref] max-md:min-w-0 max-md:truncate font-mono">
-          <span className="font-sans font-semibold text-sky-700 dark:text-sky-300 block max-md:inline">Advance</span>
+          <span className="font-sans font-semibold text-sky-700 dark:text-sky-300 block max-md:inline">{toPay ? 'Advance to pay' : 'Advance, not yet billed'}</span>
           <span className="hidden max-md:inline" aria-hidden="true"> • </span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">{a.po_number ?? a.id}</span>
-        </td>
-
-        <td className="p-3 max-md:hidden">
-          <span className="px-2 py-0.5 rounded text-xs font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300">Advance</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {a.po_number ?? a.id}
+            <span className="max-md:hidden"> ({a.id})</span>
+          </span>
         </td>
 
         <td className="p-3 max-md:hidden text-right font-mono text-slate-400" aria-label="No bill">
           —
         </td>
 
-        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatINR(paid ? a.amount : 0)}</td>
+        <td className="p-3 max-md:hidden text-right font-mono font-bold text-sky-700 dark:text-sky-300" data-value={amount}>
+          {formatINR(amount)}
+        </td>
+
+        <td className="p-3 max-md:hidden text-right font-mono text-slate-400" aria-label="No credit note">
+          —
+        </td>
+
+        <td className="p-3 max-md:hidden text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">{toPay ? formatINR(0) : '—'}</td>
 
         <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-black text-amber-600 dark:text-amber-400 max-md:text-sm whitespace-nowrap">
-          {paid ? (
+          {toPay ? (
+            formatINR(amount)
+          ) : (
             <>
-              <span className="md:hidden text-emerald-700 dark:text-emerald-400">{formatINR(a.amount)}</span>
+              <span className="md:hidden text-sky-700 dark:text-sky-300">{formatINR(amount)}</span>
               <span className="max-md:hidden">{formatINR(0)}</span>
             </>
-          ) : (
-            formatINR(a.amount)
           )}
-          <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">{paid ? 'advance paid' : 'advance to pay'}</span>
+          <span className="md:hidden block font-sans font-normal text-xs text-slate-500 dark:text-slate-400">{toPay ? 'advance to pay' : 'advance paid'}</span>
         </td>
 
         <td className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
-          {paid ? (
-            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-              Advance paid
+          {!toPay ? (
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap">
+              Comes off the bill
             </span>
           ) : onPay ? (
             <button
@@ -1379,13 +1797,13 @@ function AdvanceLedgerRow({
 
       {expanded && (
         <tr className="max-md:block">
-          <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
+          <td colSpan={9} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
               <div>
                 <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Paid on</span>
-                {paid && a.paid_at ? (
+                {!toPay && paidDay ? (
                   <>
-                    <span className="font-semibold block">{formatDate(a.paid_at)}</span>
+                    <span className="font-semibold block">{formatDate(paidDay)}</span>
                     <span className="text-slate-500 block">Mode: {a.payment_mode}</span>
                   </>
                 ) : (
@@ -1398,21 +1816,27 @@ function AdvanceLedgerRow({
                 {a.paid_by && <span className="text-slate-500 block">Paid by: {a.paid_by}</span>}
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Director approval</span>
+                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Approved by</span>
                 <span className="font-semibold block">
                   {a.approved_by_name ?? 'Approved'}
                   {a.approved_at ? `, ${formatDate(a.approved_at)}` : ''}
                 </span>
                 {a.requested_by_name && (
                   <span className="text-slate-500 block">
-                    Asked by {a.requested_by_name}
+                    {a.recorded_at_po ? 'Recorded by' : 'Asked by'} {a.requested_by_name}
                     {a.percent_of_po !== undefined ? ` (${a.percent_of_po}% of PO)` : ''}
                   </span>
                 )}
                 {a.notes && <span className="text-slate-500 block">{a.notes}</span>}
               </div>
               <div className="flex flex-col justify-center items-start md:items-end gap-1.5">
-                <span className="text-slate-500 dark:text-slate-400">Comes off this PO&apos;s bills once paid</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {toPay
+                    ? 'Owed until paid. If the bill comes first, this advance closes and the bill is owed in full.'
+                    : amount < a.amount
+                      ? `${formatINR(subtractMoney(a.amount, amount))} of ${formatINR(a.amount)} already off a bill; the rest comes off the next one`
+                      : 'Comes off this PO\'s next bill'}
+                </span>
                 {a.proof_url && (
                   <button
                     type="button"

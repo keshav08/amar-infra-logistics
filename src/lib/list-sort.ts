@@ -73,6 +73,14 @@ export function useListSort<T>(columns: SortColumn<T>[], initialKey: string, ini
   };
 }
 
+/**
+ * "Longest waiting": a work queue in the order things started waiting, oldest first. Rows with no date (not waiting,
+ * such as a bill already paid) go last. Lists open newest first; this is the other order people pick to work a queue.
+ */
+export function waitingColumn<T>(value: (row: T) => string | null | undefined): SortColumn<T> {
+  return { key: 'waiting', label: 'Longest waiting', value, firstDirection: 'asc' };
+}
+
 /** A date column: compared as ISO text, newest first on the first tap. */
 export function dateColumn<T>(key: string, label: string, value: (row: T) => string | null | undefined): SortColumn<T> {
   return { key, label, value, firstDirection: 'desc' };

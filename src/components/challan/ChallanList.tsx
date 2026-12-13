@@ -1,5 +1,7 @@
 'use client';
 
+import { ChallanViewButton } from '@/components/common/RecordViews';
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
@@ -9,9 +11,11 @@ import { formatDate, formatINR } from '@/lib/utils';
 import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
 import type { Challan, PurchaseOrder } from '@/types';
-import { ChevronDown, ChevronRight, Plus, RotateCcw, Search, Truck } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Search, Truck } from 'lucide-react';
+import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
+import { formatQty } from '@/lib/amounts';
 
 /** How the PO cards can be sorted: by the PO's date (newest first) unless the "Sort by" menu says otherwise. */
 const PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
@@ -64,17 +68,22 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
   const [highlightedChallanId, setHighlightedChallanId] = useState<string | null>(null);
   const sort = useListSort(PO_SORT_COLUMNS, 'date');
 
-  // A notice about a challan opens its PO and scrolls to it
+  // A notice about a challan opens its PO and scrolls to it; "Challan due" names the PO itself
   useEffect(() => {
     if (!focusChallanId) return;
-    const poId = dbStore.getChallans().find((c) => c.id === focusChallanId)?.po_id;
+    const poId =
+      dbStore.getChallans().find((c) => c.id === focusChallanId)?.po_id ??
+      (dbStore.getPOs().some((p) => p.id === focusChallanId) ? focusChallanId : undefined);
     let frame = 0;
     const t = setTimeout(() => {
       setSearch('');
       if (poId) setExpanded((prev) => new Set(prev).add(poId));
       setHighlightedChallanId(focusChallanId);
       frame = requestAnimationFrame(() => {
-        document.getElementById(`challan-row-${focusChallanId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        (document.getElementById(`challan-row-${focusChallanId}`) ?? document.getElementById(`challan-po-${focusChallanId}`))?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
         onFocusHandled?.();
       });
     }, 0);
@@ -160,7 +169,11 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
             const isOpen = expanded.has(po.id);
 
             return (
-              <li key={po.id} className="rounded-2xl border border-line bg-surface shadow-xs overflow-hidden">
+              <li
+                key={po.id}
+                id={`challan-po-${po.id}`}
+                className={`rounded-2xl border bg-surface shadow-xs overflow-hidden ${highlightedChallanId === po.id ? 'border-teal-500 ring-2 ring-teal-500/40' : 'border-line'}`}
+              >
                 {/* Phone: PO and stage on top, the sent bar and New challan below. Wider screens: one row. */}
                 <div className="p-3.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-3">
                   <button type="button" onClick={() => toggle(po.id)} className="max-sm:order-1 flex items-center gap-2 text-left min-w-0" aria-expanded={isOpen}>
@@ -217,9 +230,9 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                             <tr key={row.lineId}>
                               <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-100">{row.itemName}</td>
                               <td className="p-2.5 text-right font-mono">{row.ordered} {row.unit}</td>
-                              <td className="p-2.5 text-right font-mono">{row.sent}</td>
+                              <td className="p-2.5 text-right font-mono">{formatQty(row.sent)}</td>
                               <td className="p-2.5 text-right font-mono text-blue-600 dark:text-blue-400">{row.inTransit}</td>
-                              <td className="p-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{row.received}</td>
+                              <td className="p-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{formatQty(row.received)}</td>
                               {hasReturns && (
                                 <td className="p-2.5 text-right font-mono text-rose-600 dark:text-rose-400">
                                   {net?.lines.find((l) => l.lineId === row.lineId)?.returned ?? 0}
@@ -229,7 +242,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                 <td className="p-2.5 text-right font-mono font-bold">{net?.lines.find((l) => l.lineId === row.lineId)?.net ?? 0}</td>
                               )}
                               <td className={`p-2.5 text-right font-mono font-bold ${row.outstandingToSend > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
-                                {row.outstandingToSend}
+                                {formatQty(row.outstandingToSend)}
                               </td>
                             </tr>
                           ))}
@@ -257,7 +270,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                               <div className="min-w-0">
                                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
                                 <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                                  {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${l.qty_sent_site}`).join(', ')}
+                                  {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}`).join(', ')}
                                 </span>
                                 {challan.status === 'Rejected' ? (
                                   <span className="text-xs text-rose-500 block">
@@ -270,7 +283,17 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <ChallanViewButton challan={challan} onDownload={() => downloadDeliveryChallanPDF(challan, po)} />
+                                <button
+                                  type="button"
+                                  onClick={() => downloadDeliveryChallanPDF(challan, po)}
+                                  aria-label={`Download challan ${challan.challan_number} as a PDF`}
+                                  data-testid="challan-pdf"
+                                  className="px-2.5 py-1 rounded-xl border border-line text-slate-700 dark:text-slate-200 bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1 active:scale-95"
+                                >
+                                  <FileDown className="w-3.5 h-3.5" /> PDF
+                                </button>
                                 {canReturnGoods && isDeliveredChallan(challan) && (
                                   <button
                                     type="button"
@@ -280,6 +303,7 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                     <RotateCcw className="w-3.5 h-3.5" /> Return to vendor
                                   </button>
                                 )}
+                                <DeleteEntryButton kind="challan" record={challan as unknown as { id: string } & Record<string, unknown>} />
                                 <ChallanStatusBadge status={challan.status} />
                               </div>
                             </li>

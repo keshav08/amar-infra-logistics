@@ -7,7 +7,15 @@ const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?%?$/;
  * vendor, site or item names cannot inject formulas; real numbers and percentages are left as they are.
  */
 function escapeCsvCell(value: string | number | null | undefined): string {
-  let str = value === null || value === undefined ? '' : String(value);
+  // A number is written without binary noise (111.72, never 111.71999999999999); nothing is rounded off
+  let str =
+    value === null || value === undefined
+      ? ''
+      : typeof value === 'number'
+        ? Number.isFinite(value)
+          ? String(Number(value.toPrecision(15)))
+          : ''
+        : String(value);
   if (typeof value === 'string' && FORMULA_PREFIX.test(str) && !PLAIN_NUMBER.test(str)) {
     str = `'${str}`;
   }

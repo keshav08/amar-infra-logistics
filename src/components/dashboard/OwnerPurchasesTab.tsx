@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { dbStore } from '@/lib/db-store';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
+import { compareAZ, sortNamesAZ } from '@/lib/sort-az';
 import {
   buildPurchaseRows,
   filterPurchaseRows,
@@ -38,7 +39,7 @@ const PURCHASE_SORT_COLUMNS: SortColumn<PurchaseRow>[] = [
   textColumn('material', 'Material', (row) => row.materials.join(', ')),
   textColumn('site', 'Site', (row) => row.siteName),
   textColumn('vendor', 'Vendor / PO', (row) =>
-    row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${row.pos.map((po) => po.po_number).join(', ')}` : ''
+    row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${row.pos.map((po) => po.po_number).join(', ')}` : row.stockChallans.length > 0 ? 'From stock' : ''
   ),
   textColumn('stage', 'Stage', (row) => row.stage),
   numberColumn('ordered', 'Ordered', (row) => row.ordered),
@@ -73,6 +74,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     invoices: dbStore.getInvoices(),
     payments: dbStore.getPayments(),
     returns: dbStore.getPurchaseReturns(),
+    creditNotes: dbStore.getCreditNotes(),
   };
   const everyRow = buildPurchaseRows(data);
   // Open purchases show whatever the period, because they still need someone; finished ones by the day raised
@@ -82,9 +84,9 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const openRow = openRowId ? everyRow.find((r) => r.id === openRowId) : undefined;
 
   const siteOptions = Array.from(new Map(allRows.map((r) => [r.siteId, r.siteName])).entries()).sort((a, b) =>
-    a[1].localeCompare(b[1])
+    compareAZ(a[1], b[1])
   );
-  const materialOptions = Array.from(new Set(allRows.flatMap((r) => r.materials))).sort();
+  const materialOptions = sortNamesAZ(Array.from(new Set(allRows.flatMap((r) => r.materials))));
   const stageOptions = Array.from(new Set(allRows.map((r) => r.stage))).sort();
 
   // Sorted before grouping and paging, so each group and each page follows the chosen order
@@ -99,7 +101,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const exportCsv = () =>
     downloadCsv(
       `purchases-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Purchase', 'Raised', 'Site', 'Material', 'Vendor', 'PO', 'Stage', 'Ordered', 'Received', 'Invoiced', 'Paid', 'Outstanding'],
+      ['Purchase', 'Raised', 'Site', 'Material', 'Vendor', 'PO', 'Stage', 'Ordered', 'Of Which Freight & Charges', 'Received', 'Invoiced', 'Paid', 'Outstanding', 'Vendor Owes Back', 'Invoice Differences'],
       rows.map((r) => [
         r.id,
         r.raisedAt.slice(0, 10),
@@ -109,10 +111,13 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
         r.pos.map((po) => po.po_number).join(' / '),
         r.stage,
         r.ordered,
+        r.charges,
         r.received,
         r.invoiced,
         r.paid,
         r.outstanding,
+        r.owedBack,
+        r.invoiceDifferences.join('; '),
       ])
     );
 
@@ -361,7 +366,9 @@ function PurchaseList({
               <span className="min-w-0 col-span-2 md:col-span-1">
                 {where && <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{where}</span>}
                 <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${poNumbers}` : 'No PO yet'}
+                  {row.vendorNames.length > 0 ? `${row.vendorNames.join(', ')}, ${poNumbers}` : row.stockChallans.length > 0 ? 'No PO' : 'No PO yet'}
+                  {row.stockChallans.length > 0 &&
+                    `${row.vendorNames.length > 0 ? ' + ' : ', '}from Head Office stock, nothing owed`}
                 </span>
               </span>
               <span className="hidden md:block">

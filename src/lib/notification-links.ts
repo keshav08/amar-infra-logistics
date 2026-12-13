@@ -17,15 +17,25 @@ export function notificationTab(
     case 'PO_ISSUED':
       return 'pos';
     case 'RECEIVE_AT_SITE':
-      return role === 'site_engineer' || role === 'director' ? 'grn' : 'pos';
+      // Only whoever receives it hears: the site, the Director where it has no engineer, T.D at Transport Dept
+      return 'grn';
+    case 'CHALLAN_DUE':
+      return 'challan';
     case 'INVOICE_DUE':
       return 'invoice';
     case 'GRN_CREATED':
+      // A challan sent from stock has no PO: T.D follows it on its requirement (T.D note, case 1)
+      if (notification.title.startsWith('Stock challan')) return 'requirements';
+      // A delivery refused on a PO with no challan: the purchase team opens the PO (client 11 Dec, item 8)
+      if (notification.title.startsWith('Delivery rejected')) return role === 'site_engineer' ? 'grn' : 'pos';
       // A dispatched challan is received on the GRN tab (by the Director where the site has no engineer); the
       // purchase team follows challans up on the Challan tab
       return role === 'site_engineer' || (role === 'director' && notification.title.startsWith('Challan dispatched'))
         ? 'grn'
         : 'challan';
+    case 'SHORT_RECEIPT':
+      // A PO that arrived short opens on the POs tab; a stock challan has no PO, so its requirement opens
+      return notification.title.startsWith('Stock challan') ? 'requirements' : 'pos';
     case 'INVOICE_LOGGED':
     case 'PAYMENT_READY':
     case 'PAYMENT_DUE':
@@ -38,6 +48,10 @@ export function notificationTab(
     case 'ADVANCE_APPROVED':
     case 'ADVANCE_PAID':
       // An approved advance is paid from Payments, and shows there once paid
+      return 'payments';
+    case 'CREDIT_NOTE_RECORDED':
+    case 'CREDIT_NOTE_DELETED':
+      // A vendor's credit note sits on its bill in Payments (client 11 Dec, item 11)
       return 'payments';
     case 'PAYMENT_PAID':
       // The site cannot open Payments: it follows its requirement through to payment on Requirements
@@ -98,7 +112,8 @@ export function notificationTarget(
     case 'grn':
       return { tab, receiveItemId: id };
     case 'challan':
-      return { tab, challanId: id };
+      // A challan, or (for "Challan due") the PO the challan is to be entered against
+      return { tab, challanId: id ?? poId };
     default:
       return { tab };
   }

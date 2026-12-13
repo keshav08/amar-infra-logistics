@@ -133,7 +133,7 @@ function raisePO(status: 'Issued' | 'Pending Approval', challanRequired = true, 
       grand_total: 708000,
       advance_amount_paid: 0,
       balance_payable: 708000,
-      delivery_date: '2026-12-10',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '30 days net',
       status,
       challan_required: challanRequired,
@@ -448,9 +448,12 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
 });
 
 /** Receives material for a PO that has no challan, as the Site Engineer of its site. */
+/** A delivery of `qty`; when that is short of what is due, the rest will come (item 10b), with the remark. */
 const receiveDirect = (po: PurchaseOrder, qty: number, by: UserProfile = cast.engA) =>
   dbStore.receivePODirect(po.id, {
-    lines: [{ line_id: 'steel', qty_received: qty }],
+    vehicleNumber: 'CG07LY4441',
+    lines: [{ line_id: 'steel', qty_received: qty, short_choice: 'more_to_come' }],
+    remarks: 'Rest on the next truck',
     attachments: REQUIRED_PHOTOS,
     receivedById: by.id,
     receivedByName: by.name,
@@ -626,7 +629,7 @@ describe('receiving a PO that has no challan', () => {
     expect(() => receiveDirect(po, 10, cast.engB)).toThrow(/not assigned to this site/);
     expect(() => receiveDirect(po, 0)).toThrow(/quantity that arrived/);
     expect(() =>
-      dbStore.receivePODirect(po.id, { lines: [{ line_id: 'steel', qty_received: 10 }], attachments: {}, receivedById: cast.engA.id, receivedByName: cast.engA.name })
+      dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'steel', qty_received: 10 }], attachments: {}, receivedById: cast.engA.id, receivedByName: cast.engA.name })
     ).toThrow(/required photos/);
     expect(() => receiveDirect(po, 10, cast.assocYogesh)).toThrow(/Only the Site Engineer/);
   });
@@ -846,6 +849,7 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     receiveDirect(po, 10);
     invoice(po, 'JSPL/E9', 708000);
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(payment.id, 'Karan', 'director');
     const r = sent(() => dbStore.markPaymentPaid(payment.id, 708000, 'NEFT/RTGS', 'UTR-E9', '', false, 'Alok'));
     const note = r.notes.find((n) => shouldDeliverNotification(n, cast.engA))!;
     expect(notificationTab(note, 'site_engineer')).toBe('requirements');
@@ -892,6 +896,7 @@ describe('tapping a notice opens the record it is about', () => {
     receiveDirect(po, 10);
     invoice(po, 'JSPL/T1', 708000);
     const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     const paid = sent(() => dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-T1', '', false, 'Alok'));
     const siteNote = paid.notes.find((n) => shouldDeliverNotification(n, cast.engA))!;
     expect(siteNote).toMatchObject({ entity_id: task.id, po_id: po.id, requirement_id: po.requirement_id });
@@ -941,6 +946,7 @@ describe('notices for a site reach only the people at that site', () => {
     receiveDirect(directPO, 10, cast.director); // the Director receives at Head Office
     invoice(directPO, 'HO/1', 708000);
     const task = dbStore.getPayments().find((p) => p.po_id === directPO.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     const paid = sent(() => dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-HO', '', false, 'Alok'));
     for (const engineer of others) {
       expect(paid.notes.some((n) => shouldDeliverNotification(n, engineer))).toBe(false); // amounts stay with the people paying
@@ -977,16 +983,38 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(audit('RECEIVED_WITHOUT_PHOTO')).toEqual([]);
   });
 
-  it('cannot be saved with neither the PDF nor a reason (nor, from an older phone, the separate photos)', () => {
+  it('cannot be saved without the PDF while the Director requires it, even with a reason (nor, from an older phone, without the separate photos)', () => {
     const challan = dispatch(raisePO('Issued'));
     expect(() => receiveWith(challan.id, {})).toThrow(/required photos/);
     expect(() => receiveWith(challan.id, { proof: 'one_file' })).toThrow(/one PDF/);
+    // "Required means required" (QA 1112, C5): a reason does not stand in for the document
+    expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: 'Driver had no bill copy' })).toThrow(/The Director requires the receipt document/);
+    const direct = raisePO('Issued', false);
+    expect(() =>
+      dbStore.receivePODirect(direct.id, {
+        vehicleNumber: 'CG07LY4441',
+        lines: [{ line_id: 'steel', qty_received: 10 }],
+        attachments: {},
+        proof: 'none',
+        noPhotoReason: 'Camera not working at site',
+        receivedById: cast.engA.id,
+        receivedByName: cast.engA.name,
+      })
+    ).toThrow(/The Director requires the receipt document/);
+    expect(dbStore.getChallanById(challan.id)!.status).toBe('Dispatched');
+    expect(audit('RECEIVED_WITHOUT_PHOTO')).toEqual([]);
+  });
+
+  it('with the document optional, no document needs a reason of a few words', () => {
+    dbStore.setGrnPhotosRequired(false, cast.director);
+    const challan = dispatch(raisePO('Issued'));
     expect(() => receiveWith(challan.id, { proof: 'none' })).toThrow(/why there is no document/);
     expect(() => receiveWith(challan.id, { proof: 'none', noPhotoReason: ' na ' })).toThrow(/why there is no document/);
     expect(dbStore.getChallanById(challan.id)!.status).toBe('Dispatched');
   });
 
   it('no photo: the reason is recorded in the audit log, kept on the payment, and put to the Director with the invoice', () => {
+    dbStore.setGrnPhotosRequired(false, cast.director);
     const po = raisePO('Issued');
     const challan = dispatch(po);
     const { grns } = receiveWith(challan.id, { proof: 'none', noPhotoReason: 'Driver had no bill copy' });
@@ -1000,9 +1028,11 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(told.notes.find((n) => n.title.startsWith('Approve payment'))!.message).toContain('without documents: Driver had no bill copy');
   });
 
-  it('a PO without a challan can be received without photos too', () => {
+  it('a PO without a challan can be received without photos too, with the document optional', () => {
+    dbStore.setGrnPhotosRequired(false, cast.director);
     const po = raisePO('Issued', false);
     const grns = dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'steel', qty_received: 10 }],
       attachments: {},
       proof: 'none',
@@ -1027,6 +1057,7 @@ describe('receiving with one PDF of the documents, or none with a reason', () =>
     expect(grns[0].documents_file).toBeUndefined();
     expect(dbStore.getPayments().find((p) => p.po_id === po.id)!.receipt_without_photo).toBeUndefined();
     const direct = dbStore.receivePODirect(raisePO('Issued', false).id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'steel', qty_received: 10 }],
       attachments: {},
       proof: 'one_file',
@@ -1170,5 +1201,43 @@ describe('an advance on a PO: asked for by the purchase team, approved by the Di
     receive(dispatch(po, 6).id); // 6 MT: ₹4,24,800
     const second = dbStore.getPayments().filter((p) => p.po_id === po.id).find((p) => p.id !== first.id)!;
     expect(second).toMatchObject({ advance_adjusted: 16800, amount_to_pay: 408000 });
+  });
+});
+
+/*
+ * Item 42 of the client's list (C5): approving a request must reach the PO side, and issuing a PO the Challan side.
+ * Nobody is told what they just did themselves.
+ */
+describe('the PO side is told of an approval, and the Challan side of a PO', () => {
+  it('a requirement the Director approves reaches the Purchase Head and their associates', () => {
+    const req = raiseRequirement('Steel');
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Karan', 'director'));
+    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.toFor('Your requirement')).toEqual(['engA']);
+  });
+
+  it('a requirement the Purchase Head approves reaches their associates, not the head who approved it', () => {
+    const req = raiseRequirement('Steel');
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh']);
+  });
+
+  it('a PO that takes a challan tells the purchase team a challan is due, except whoever issued it', () => {
+    const r = sent(() => raisePO('Issued', true));
+    expect(r.toFor('Challan due')).toEqual(['yogesh']);
+    expect(r.toFor('PO issued')).toEqual(['engA']);
+    const note = r.notes.find((n) => n.title.startsWith('Challan due'))!;
+    expect(note.type).toBe('CHALLAN_DUE');
+    // Tapping it opens the Challan tab on that PO
+    expect(notificationTarget({ type: note.type, title: note.title, entityId: note.entity_id, poId: note.po_id }, 'purchase_head', { pos: dbStore.getPOs(), payments: [], invoices: [] })).toEqual({
+      tab: 'challan',
+      challanId: note.entity_id,
+    });
+  });
+
+  it('a PO with no challan asks for no challan', () => {
+    const r = sent(() => raisePO('Issued', false));
+    expect(r.toFor('Challan due')).toEqual([]);
+    expect(r.toFor('Receive at site')).toEqual(['engA']);
   });
 });

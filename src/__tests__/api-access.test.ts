@@ -161,6 +161,11 @@ describe('a Site Engineer signed in at OD-01', () => {
     expect((await save('ravi', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
     expect((await save('ravi', 'siteprocure_pos', { ...poOdi, grand_total: 1, updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
     expect((await save('ravi', 'siteprocure_users', { ...people.ravi, role: 'director', updated_at: '2026-12-09T00:00:00Z' })).rejected).toHaveLength(1);
+    // A receipt moves the PO's status only as far as the receipts the server holds (QA 1312, defect 1): with no GRN
+    // saved yet the change waits for it, and goes through once the GRN is there
+    const early = await save('ravi', 'siteprocure_pos', { ...poOdi, status: 'Partially Received', updated_at: '2026-12-09T00:00:00Z' });
+    expect(early).toMatchObject({ syncedCount: 0, rejected: [], retry: [{ id: 'PO-ODI' }] });
+    neon.current.put('siteprocure_grns', { id: 'GRN-ODI-1', po_id: 'PO-ODI', po_line_id: 'l1', site_id: 'site-odi', item_name: 'OPC 53 Cement', qty_received: 40, updated_at: t });
     expect((await save('ravi', 'siteprocure_pos', { ...poOdi, status: 'Partially Received', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
   });
 
@@ -219,7 +224,8 @@ describe('the purchase team and the Director', () => {
   });
 
   it('a Purchase Associate can settle a payment but cannot edit sites, permissions or anyone’s role', async () => {
-    expect((await save('alok', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    expect((await save('karan', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', status: 'Paid', updated_at: '2026-12-09T00:00:01Z' })).syncedCount).toBe(1);
     const site = neon.current.payload('siteprocure_sites', 'site-odi')!;
     expect((await save('alok', 'siteprocure_sites', { ...site, spent_amount: 9000 })).syncedCount).toBe(1);
     expect((await save('alok', 'siteprocure_sites', { ...site, name: 'Renamed' })).rejected).toHaveLength(1);
@@ -280,9 +286,9 @@ describe('the purchase team and the Director', () => {
     expect(neon.current.payload('siteprocure_users', 'user-new')?.pin).toBeUndefined();
   });
 
-  it('the Director approves every advance: the purchase team asks for it, and pays it only once approved', async () => {
+  it('an advance asked for the old way: the Director approves it, and the purchase team pays it only once approved', async () => {
     const asked = { id: 'ADV-9', po_id: 'PO-ODI', site_id: 'site-odi', amount: 50000, status: 'Requested', utr_reference: '', updated_at: '2026-12-09T00:00:00Z' };
-    // Recording an advance as paid, or approved, straight away is refused
+    // Not recorded as paid, or approved, without the Director who approved it
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1' })).rejected).toHaveLength(1);
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Approved' })).rejected).toHaveLength(1);
     expect((await save('alok', 'siteprocure_advance', asked)).syncedCount).toBe(1);
@@ -294,6 +300,46 @@ describe('the purchase team and the Director', () => {
     expect((await save('karan', 'siteprocure_advance', { ...asked, status: 'Approved', approved_by_name: 'Karan', updated_at: '2026-12-09T00:02:00Z' })).syncedCount).toBe(1);
     expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Paid', utr_reference: 'UTR1', updated_at: '2026-12-09T00:03:00Z' })).syncedCount).toBe(1);
     expect(neon.current.payload('siteprocure_advance', 'ADV-9')).toMatchObject({ status: 'Paid', utr_reference: 'UTR1' });
+    // A paid advance does not close
+    expect((await save('alok', 'siteprocure_advance', { ...asked, status: 'Closed', updated_at: '2026-12-09T00:04:00Z' })).rejected).toHaveLength(1);
+  });
+
+  it('an advance recorded once at the PO names its Director; a paid one has its mode, reference and a day not after today (client 11 Dec, item 1)', async () => {
+    const day = (offset: number) => new Date(Date.now() + 330 * 60_000 + offset * 86_400_000).toISOString().slice(0, 10);
+    const paid = {
+      id: 'ADV-10', po_id: 'PO-ODI', site_id: 'site-odi', amount: 20000, status: 'Paid', recorded_at_po: true, approved_by_name: 'Karan', approved_by_id: 'user-karan',
+      payment_mode: 'Cash', utr_reference: '168196541', paid_on: day(-2), updated_at: '2026-12-11T00:00:00Z',
+    };
+    const without = (field: string) => Object.fromEntries(Object.entries(paid).filter(([k]) => k !== field));
+    for (const field of ['approved_by_name', 'payment_mode', 'utr_reference', 'paid_on']) {
+      expect((await save('alok', 'siteprocure_advance', without(field))).rejected, field).toHaveLength(1);
+    }
+    expect((await save('alok', 'siteprocure_advance', { ...paid, paid_on: day(1) })).rejected).toHaveLength(1);
+    // The Director's own record is checked the same way
+    expect((await save('karan', 'siteprocure_advance', without('utr_reference'))).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', paid)).syncedCount).toBe(1);
+
+    // To be paid: recorded as approved by the Director named, then paid with its day, or closed when the bill came first
+    const toPay = { id: 'ADV-11', po_id: 'PO-ODI', site_id: 'site-odi', amount: 5000, status: 'Approved', recorded_at_po: true, approved_by_name: 'Karan', utr_reference: '', updated_at: '2026-12-11T00:00:00Z' };
+    expect((await save('alok', 'siteprocure_advance', { ...toPay, approved_by_name: '' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', toPay)).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_advance', { ...toPay, status: 'Paid', utr_reference: 'UPI-1', paid_on: day(1), updated_at: '2026-12-11T00:01:00Z' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_advance', { ...toPay, status: 'Closed', closed_reason: 'Not paid when invoice X arrived', updated_at: '2026-12-11T00:02:00Z' })).syncedCount).toBe(1);
+  });
+
+  it('the Director approves every bill: the purchase team cannot approve one, or pay one before it is approved', async () => {
+    const bill = { ...neon.current.payload('siteprocure_payments', 'PAY-1')!, bill_amount: 13000, status: 'Pending' };
+    for (const who of ['alok', 'yogesh'] as const) {
+      expect((await save(who, 'siteprocure_payments', { ...bill, status: 'Approved', approved_by: 'Yogesh', updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+      expect((await save(who, 'siteprocure_payments', { ...bill, status: 'Paid', amount_paid: 9000, updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+      expect((await save(who, 'siteprocure_payments', { ...bill, status: 'Partially Paid', amount_paid: 100, updated_at: '2026-12-09T00:01:00Z' })).rejected).toHaveLength(1);
+    }
+    expect(neon.current.payload('siteprocure_payments', 'PAY-1')?.status).toBe('Pending');
+    // Approved by the Director: paid in part, then the rest
+    expect((await save('karan', 'siteprocure_payments', { ...bill, status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:02:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_payments', { ...bill, status: 'Partially Paid', amount_paid: 4000, approved_by: 'Karan', updated_at: '2026-12-09T00:03:00Z' })).syncedCount).toBe(1);
+    expect((await save('alok', 'siteprocure_payments', { ...bill, status: 'Paid', amount_paid: 9000, approved_by: 'Karan', updated_at: '2026-12-09T00:04:00Z' })).syncedCount).toBe(1);
+    expect(neon.current.payload('siteprocure_payments', 'PAY-1')).toMatchObject({ status: 'Paid', amount_paid: 9000 });
   });
 
   it('only the Director sees service status', async () => {
@@ -400,6 +446,30 @@ describe('push alerts from saved notifications', () => {
     expect(sendPushForNotifications).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sendPushForNotifications).mock.calls[0][0].map((n) => n.id)).toEqual(['N-NEW']);
     expect(vi.mocked(sendPushForNotifications).mock.calls[0][1]).toBe('user-ravi');
+  });
+
+  it('keeps back a notice and a history line that wait for a challan the server does not hold: nothing is stored or pushed until it is saved (12 Dec)', async () => {
+    vi.mocked(sendPushForNotifications).mockClear();
+    const waitsFor = { collection: 'siteprocure_challans', id: 'CHAL-WAIT' };
+    const note = { ...newNote, id: 'N-WAIT', type: 'GRN_CREATED', title: 'Challan dispatched: CHAL/HO/2026-080/2', targetRoles: ['site_engineer'], waits_for: waitsFor };
+    const line = { id: 'aud-wait', entity_type: 'requirement', entity_id: 'REQ-2026-080', action: 'ISSUED_FROM_STOCK', actor_id: 'user-karan', actor_name: 'Karan', actor_role: 'director', created_at: t, waits_for: waitsFor };
+    const send = () =>
+      sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_app_notifications', record: note }, { collection: 'siteprocure_audit', record: line }] }, 'karan'));
+
+    const first = (await (await send()).json()) as { retry: Array<{ id: string }>; rejected: unknown[] };
+    expect(first.retry.map((r) => r.id)).toEqual(['N-WAIT', 'aud-wait']);
+    expect(first.rejected).toEqual([]);
+    expect(neon.current.payload('siteprocure_app_notifications', 'N-WAIT')).toBeUndefined();
+    expect(neon.current.payload('siteprocure_audit', 'aud-wait')).toBeUndefined();
+    expect(sendPushForNotifications).not.toHaveBeenCalled();
+
+    // Once the challan is saved they go, and the engineers' phones are alerted
+    neon.current.put('siteprocure_challans', { id: 'CHAL-WAIT', challan_number: 'CHAL/HO/2026-080/2', site_to_id: 'site-odi', status: 'Dispatched', lines: [], updated_at: t });
+    const second = (await (await send()).json()) as { retry: unknown[] };
+    expect(second.retry).toEqual([]);
+    expect(neon.current.payload('siteprocure_app_notifications', 'N-WAIT')).toMatchObject({ waits_for: waitsFor });
+    expect(neon.current.payload('siteprocure_audit', 'aud-wait')).toBeDefined();
+    expect(vi.mocked(sendPushForNotifications).mock.calls.map((c) => c[0].map((n) => n.id))).toEqual([['N-WAIT']]);
   });
 
   it('sends nothing when the same notification is sent again, or when other records are saved', async () => {

@@ -153,7 +153,7 @@ export function vehicleNumberProblem(raw?: string | null): string | null {
   const value = (raw ?? '').trim();
   if (!value) return 'Enter the vehicle number.';
   if (value.length > 4 && !validateIndianVehicleNumber(value)) {
-    return 'Enter a valid vehicle registration number (e.g. CG-04-JB-8821).';
+    return 'Enter a valid vehicle registration number (e.g. CG07LY4441).';
   }
   return null;
 }

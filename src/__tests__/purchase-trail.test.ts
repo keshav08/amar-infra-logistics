@@ -28,6 +28,7 @@ import {
   isPurchaseOpen,
   purchaseRowsForPeriod,
   purchaseTimeline,
+  trailOrder,
   totalsOf,
 } from '@/lib/purchase-trail';
 import { addDaysToDateKey, monthStartOf } from '@/lib/requirement-date';
@@ -61,7 +62,8 @@ describe("the Owner's list of purchases", () => {
     expect(row.material).toBe('Steel');
     expect(row.ordered).toBe(po.grand_total);
     expect(row.stage).toBe('Partially Received');
-    expect(row.outstanding).toBeGreaterThan(0); // the delivered steel is now a payment due
+    // Owed only once the vendor's invoice is logged, at the invoice amount (Changes.pdf 5.3)
+    expect(row.outstanding).toBe(0);
     // Every requirement appears, whether or not a PO was raised
     expect(rows.filter((r) => r.requirement).length).toBe(dbStore.getRequirements().length);
   });
@@ -107,6 +109,7 @@ describe('the trail of one purchase', () => {
     // A second PO for the same requirement, delivered straight to site without a challan
     const second = dbStore.createPO({ ...po, po_number: undefined as never, items: [po.items[1]], grand_total: 472000, challan_required: false, created_by_name: 'Alok' } as never);
     dbStore.receivePODirect(second.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'cement', qty_received: 1000 }],
       attachments: REQUIRED_PHOTOS,
       receivedById: 'user-se-1',
@@ -146,7 +149,7 @@ describe('the trail of one purchase', () => {
     // In order: the request comes first and the payment last
     expect(trail[0].step).toBe('requirement');
     expect(trail[trail.length - 1].title).toBe('Paid in full');
-    expect([...trail].sort((a, b) => a.at.localeCompare(b.at))).toEqual(trail);
+    expect([...trail].sort(trailOrder)).toEqual(trail);
   });
 
   it('a purchase raised without a requirement starts at its PO', () => {

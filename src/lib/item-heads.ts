@@ -1,0 +1,87 @@
+import type { UserProfile, VendorMaster } from '@/types';
+import { MATERIAL_TYPES, materialTypeFor, materialTypeLabel, materialTypesHeadedBy } from './material-types';
+import { sortAZ } from './sort-az';
+
+/**
+ * Each purchase person's item heads (Changes.pdf point 7) and parties (2.3).
+ *
+ * A person's heads are data the Director edits (Users, "Item heads"), kept on their account as assigned_materials.
+ * Until the Director sets them, a person has the materials the client's sheet gives them (Yogesh: cement, steel,
+ * sand, gitti, concrete, hume pipe, murum, rental vehicle). Everyone also has their own Miscellaneous.
+ */
+
+type Person = Pick<UserProfile, 'name' | 'assigned_materials'>;
+
+/** "Miscellaneous (Yogesh Sir)": the person's own catch-all head. */
+export function miscellaneousOf(personName: string): string {
+  return `Miscellaneous (${personName.trim()})`;
+}
+
+export function isMiscellaneousHead(material: string | undefined): boolean {
+  return Boolean(material && /^miscellaneous\b/i.test(material.trim()));
+}
+
+/** A person's item heads, A to Z by the name shown: the Director's list, else the client's sheet. */
+export function itemHeadsOf(person: Person): string[] {
+  const set = person.assigned_materials?.filter((m) => m.trim()) ?? [];
+  const heads = set.length > 0 ? set : materialTypesHeadedBy(person.name).map((t) => t.category);
+  return sortAZ([...new Set(heads.filter((h) => !isMiscellaneousHead(h)))], materialTypeLabel);
+}
+
+/** What the PO's material box offers for a person: their heads, then their Miscellaneous. */
+export function materialChoicesFor(person: Person): { value: string; label: string }[] {
+  return [
+    ...itemHeadsOf(person).map((h) => ({ value: h, label: materialTypeLabel(h) })),
+    { value: miscellaneousOf(person.name), label: miscellaneousOf(person.name) },
+  ];
+}
+
+/** The heads the Director can tick for a person: the client's 16 material types, A to Z. */
+export const SHEET_HEADS = sortAZ(
+  MATERIAL_TYPES.map((t) => ({ value: t.category, label: t.label })),
+  (h) => h.label
+);
+
+/** The heads as saved from the Director's list: trimmed, without repeats (by material), Miscellaneous left out. */
+export function headsToSave(heads: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of heads) {
+    const head = raw.replace(/\s+/g, ' ').trim();
+    if (!head || isMiscellaneousHead(head)) continue;
+    const key = (materialTypeFor(head)?.category ?? head).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(materialTypeFor(head)?.category ?? head);
+  }
+  return out;
+}
+
+const HONORIFICS = new Set(['sir', 'ji', 'sahab', 'saheb', 'shri', 'mr']);
+const personWords = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !HONORIFICS.has(w));
+
+/**
+ * Whether a party is the person's: its creditor owner is that person, written the way the vendor register writes
+ * them ("YOGESH SIR", "Yogesh", "Yogesh Sir" are all Yogesh Sir).
+ */
+export function isPartyOf(vendor: Pick<VendorMaster, 'assigned_owner'>, personName: string): boolean {
+  const owner = personWords(vendor.assigned_owner ?? '');
+  const person = personWords(personName);
+  if (owner.length === 0 || person.length === 0) return false;
+  if (owner.join(' ') === person.join(' ')) return true;
+  // A one-word owner names the person by their first name
+  return owner.length === 1 && owner[0] === person[0];
+}
+
+/** The person's parties, A to Z. */
+export function partiesOf<T extends Pick<VendorMaster, 'assigned_owner' | 'name'>>(vendors: readonly T[], personName: string): T[] {
+  return sortAZ(
+    vendors.filter((v) => isPartyOf(v, personName)),
+    (v) => v.name
+  );
+}

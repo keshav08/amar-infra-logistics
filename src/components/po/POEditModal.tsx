@@ -1,19 +1,30 @@
 'use client';
 
 import React, { useState } from 'react';
-import { PurchaseOrder, POLineItem } from '@/types';
+import { PurchaseOrder, POLineItem, POCharge } from '@/types';
 import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
+import { poDateOf } from '@/lib/step-dates';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
+import { lineAmount, subtractMoney } from '@/lib/amounts';
+import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
+import { POChargesEditor, POTotalsRows } from './POChargesEditor';
+import { emptyPOLine, linesGstProblem, poLinesProblem, typedSpecification } from '@/lib/po-lines';
+import { withMaterial } from '@/lib/po-drafts';
+import { lineRemovalProblem } from '@/lib/po-revision';
+import { POLinesEditor } from './POLinesEditor';
+import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
 import {
   X,
   ArrowLeft,
   FileEdit,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 
 interface POEditModalProps {
@@ -45,31 +56,74 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
 
   // Editable line items
   const [items, setItems] = useState<POLineItem[]>(JSON.parse(JSON.stringify(po.items)));
+  // Freight and other charges under the lines; an old PO shows its line freights as freight at 0% GST (Changes.pdf 2.6)
+  const [chargeRows, setChargeRows] = useState<POCharge[]>(() => chargeRowsOf(po));
+  // The PO's own charges keep their GST; a new row, or the empty Freight row once given an amount, has it picked
+  // (client 11 Dec, item 6)
+  const [chargeGstPicked, setChargeGstPicked] = useState<ReadonlySet<string>>(() => new Set(chargeRowsOf(po).filter((r) => r.amount > 0).map((r) => r.id)));
+  // Items added at this revision ("bring this too", client 11 Dec, item 12b): the Issue PO boxes, empty, GST picked
+  const [addedLines, setAddedLines] = useState<POLineItem[]>([]);
+  const [addedGstPicked, setAddedGstPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // A line the revision may not take off, with why, shown under that line
+  const [removeRefused, setRemoveRefused] = useState<{ lineId: string; message: string } | null>(null);
 
   if (!isOpen) return null;
+
+  // The PO's material, given to the added lines so the item names suggested are this material's
+  const material = po.items.find((line) => line.category)?.category ?? '';
+  const allItems = [...items, ...withMaterial(addedLines, material)];
+  const matrix = dbStore.getPODeliveryMatrix(po.id);
+
+  const removeLine = (index: number) => {
+    const line = items[index];
+    const problem = lineRemovalProblem(line, matrix.find((row) => row.lineId === line.id));
+    if (problem) {
+      setRemoveRefused({ lineId: line.id, message: problem });
+      return;
+    }
+    setRemoveRefused(null);
+    setItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const updateAddedLine = (index: number, field: keyof POLineItem, value: unknown) => {
+    const lineId = addedLines[index]?.id;
+    setAddedLines((prev) =>
+      prev.map((line, i) => {
+        if (i !== index) return line;
+        const next = { ...line, [field]: value } as POLineItem;
+        next.amount = lineAmount(next.quantity, next.rate);
+        return next;
+      })
+    );
+    if (field === 'gst_percent' && lineId) setAddedGstPicked((prev) => new Set([...prev, lineId]));
+  };
+  const addLine = () => setAddedLines((prev) => [...prev, emptyPOLine(`item-${Date.now()}`)]);
+  const removeAddedLine = (index: number) => setAddedLines((prev) => prev.filter((_, i) => i !== index));
 
   const handleItemChange = (index: number, field: keyof POLineItem, value: number) => {
     setItems((prev) => {
       const next = [...prev];
       const target = { ...next[index], [field]: value };
-      target.amount = Math.round(target.quantity * target.rate * (1 + target.gst_percent / 100) + (target.freight_amount || 0));
+      // A line's amount is quantity × rate, as when the PO was raised; GST and the charges are totalled below
+      target.amount = lineAmount(target.quantity, target.rate);
       next[index] = target;
       return next;
     });
   };
 
   // Recalculate totals
-  const totalBase = items.reduce((sum, it) => sum + it.quantity * it.rate, 0);
-  const totalTax = items.reduce((sum, it) => sum + (it.quantity * it.rate * it.gst_percent) / 100, 0);
-  const totalFreight = items.reduce((sum, it) => sum + (it.freight_amount || 0), 0);
-  const newGrandTotal = Math.round(totalBase + totalTax + totalFreight);
-  const newBalancePayable = Math.max(0, newGrandTotal - (po.advance_amount_paid || 0));
+  const edited = editedLinesAndCharges(allItems, chargeRows);
+  const { totals, fields: totalsFields } = poTotalsFields(edited.items, edited.charges);
+  const newGrandTotal = totals.grandTotal;
+  const newBalancePayable = Math.max(0, subtractMoney(newGrandTotal, po.advance_amount_paid || 0));
 
   const threshold = companySettings.reapproval_threshold_percentage ?? DEFAULT_REAPPROVAL_THRESHOLD_PCT;
   const approvedBaseline = po.approved_grand_total ?? po.grand_total;
   const percentageIncrease =
     approvedBaseline > 0 ? ((newGrandTotal - approvedBaseline) / approvedBaseline) * 100 : 0;
   const willTriggerReapproval = Boolean(po.requires_director_reapproval) || percentageIncrease > threshold;
+  // A cleared box is a line not yet priced, not a ₹0 line: the new total waits for it (client 11 Dec, item 12a)
+  const linesIncomplete = poLinesProblem(allItems);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,8 +134,21 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
       return;
     }
 
-    const needsVehicle = poNeedsVehicleNumber({ items });
-    const vehicleProblem = poVehicleNumberProblem({ items, vehicle_number: vehicleNumber });
+    // A revised line still needs its quantity and rate; the message says which line
+    const gstPicked = new Set([...items.map((line) => line.id), ...addedGstPicked]);
+    const lineProblem =
+      (allItems.length === 0 ? 'Keep at least one line on the PO.' : null) ??
+      poLinesProblem(allItems) ??
+      linesGstProblem(allItems, gstPicked) ??
+      chargesProblem(chargeRows) ??
+      chargesGstProblem(chargeRows, chargeGstPicked);
+    if (lineProblem) {
+      setErrorMsg(lineProblem);
+      return;
+    }
+
+    const needsVehicle = poNeedsVehicleNumber({ items: allItems });
+    const vehicleProblem = poVehicleNumberProblem({ items: allItems, vehicle_number: vehicleNumber });
     if (vehicleProblem) {
       setTriedSave(true);
       setErrorMsg(vehicleProblem);
@@ -93,11 +160,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
       dbStore.editPO(
         po.id,
         {
-          items,
-          total_base_amount: totalBase,
-          total_tax_amount: totalTax,
-          total_freight: totalFreight,
-          grand_total: newGrandTotal,
+          items: edited.items,
+          charges: edited.charges,
+          ...totalsFields,
           balance_payable: newBalancePayable,
           delivery_date: deliveryDate,
           remarks,
@@ -130,8 +195,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
                 <span>Edit PO {po.po_number}</span>
-                <span className="text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono">
-                  Rev. {(po.revision_number || 0) + 1}
+                {/* The revision this save makes, not the PO's current one (client 11 Dec, item 12b) */}
+                <span className="text-xs px-2 py-0.5 rounded bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono" data-testid="po-edit-next-rev">
+                  Saves as Rev. {(po.revision_number || 0) + 1}
                 </span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -159,7 +225,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
         </div>
 
         {errorMsg && (
-          <div className="mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+          <div role="alert" className="mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -177,45 +243,102 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                   key={item.id}
                   className="p-3 rounded-xl bg-surface-muted border border-line grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
                 >
-                  <div className="sm:col-span-2">
-                    <span className="font-bold block truncate">{item.item_name}</span>
-                    <span className="text-xs text-slate-400">{item.specifications}</span>
+                  <div className="sm:col-span-2 flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <span className="font-bold block truncate">{item.item_name}</span>
+                      <span className="text-xs text-slate-400">{typedSpecification(item)}</span>
+                    </div>
+                    {allItems.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeLine(idx)}
+                        aria-label={`Remove ${item.item_name}`}
+                        className="p-2 -m-1 shrink-0 text-slate-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
-                    <input
-                      type="number"
+                    <NumberField
+                      decimals={2}
                       value={item.rate}
-                      onChange={(e) => handleItemChange(idx, 'rate', parseFloat(e.target.value) || 0)}
+                      onValueChange={(v) => handleItemChange(idx, 'rate', v ?? 0)}
+                      placeholder="Enter rate"
+                      aria-label={`${item.item_name} rate`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-                      min="0"
                     />
                   </div>
                   <div>
                     <label className="block text-xs text-slate-400">Quantity ({item.unit})</label>
-                    <input
-                      type="number"
+                    <NumberField
+                      decimals={3}
                       value={item.quantity}
-                      onChange={(e) => handleItemChange(idx, 'quantity', parseFloat(e.target.value) || 0)}
+                      onValueChange={(v) => handleItemChange(idx, 'quantity', v ?? 0)}
+                      placeholder="Enter quantity"
+                      aria-label={`${item.item_name} quantity`}
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-                      min="0"
                     />
                   </div>
+                  {removeRefused?.lineId === item.id && (
+                    <p role="alert" className="sm:col-span-4 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                      {removeRefused.message}
+                    </p>
+                  )}
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* An item added at the shop, as on Issue PO; saving makes the next revision of this PO (client 11 Dec, item 12b) */}
+          <div className="space-y-2" data-testid="po-edit-added-lines">
+            {addedLines.length > 0 && <span className="block text-xs font-bold text-slate-700 dark:text-slate-300">Added on this revision</span>}
+            <POLinesEditor
+              variant="form"
+              lines={addedLines}
+              onChange={updateAddedLine}
+              onRemove={removeAddedLine}
+              units={dbStore.getUnits()}
+              suggestions={dbStore.getItemNameSuggestions(material)}
+              vendorId={po.vendor_id}
+              allPOs={dbStore.getPOs()}
+              itemsMaster={dbStore.getItems()}
+              gstPicked={addedGstPicked}
+              addLineLabel="Add material item"
+              onAdd={addLine}
+              rateLabel="Rate (₹)"
+              gstLabel="GST %"
+              firstLineNumber={items.length + 1}
+              minLines={0}
+            />
+          </div>
+
+          {/* Freight and other charges under the lines, the grand total last (Changes.pdf 2.6) */}
+          <div className="space-y-2">
+            <span className="block text-xs font-bold text-slate-700 dark:text-slate-300">Freight &amp; other charges</span>
+            <POChargesEditor
+              rows={chargeRows}
+              onChange={setChargeRows}
+              gstPicked={chargeGstPicked}
+              onGstPicked={(id) => setChargeGstPicked((prev) => new Set([...prev, id]))}
+            />
+            <div className="p-3 rounded-xl bg-surface-muted border border-line">
+              <POTotalsRows totals={totals} grandTotalLabel="New total" />
             </div>
           </div>
 
           {/* Delivery Date & Remarks */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="po-edit-delivery-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Expected Delivery Date
               </label>
-              <input
-                type="date"
+              <DateField
+                id="po-edit-delivery-date"
                 value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
+                onChange={setDeliveryDate}
+                min={poDateOf(po)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                 required
               />
@@ -234,7 +357,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             </div>
           </div>
 
-          {poNeedsVehicleNumber({ items }) && (
+          {poNeedsVehicleNumber({ items: allItems }) && (
             <div className="text-xs">
               <VehicleNumberField value={vehicleNumber} onChange={setVehicleNumber} showProblem={triedSave} />
             </div>
@@ -267,10 +390,15 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             <div className="flex items-center justify-between text-xs border-t border-slate-200 dark:border-slate-800 pt-1">
               <span className="text-slate-700 dark:text-slate-200 font-bold">New Revised Total:</span>
               <span className="text-sm font-bold text-teal-600 dark:text-teal-400">
-                {formatINR(newGrandTotal)}
+                {linesIncomplete ? 'Not worked out yet' : formatINR(newGrandTotal)}
               </span>
             </div>
-            {percentageIncrease !== 0 && (
+            {linesIncomplete && (
+              <p role="status" data-testid="po-edit-lines-incomplete" className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                {linesIncomplete}
+              </p>
+            )}
+            {!linesIncomplete && percentageIncrease !== 0 && (
               <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                 <span>Value Delta (vs approved total):</span>
                 <span className={`font-bold ${percentageIncrease > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
@@ -279,7 +407,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
               </div>
             )}
 
-            {willTriggerReapproval && (
+            {!linesIncomplete && willTriggerReapproval && (
               <div className="mt-2 p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-amber-500" />
                 <span>

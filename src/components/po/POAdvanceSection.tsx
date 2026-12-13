@@ -3,11 +3,12 @@
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
-import { advanceAmountFor, isAdvanceOpen } from '@/lib/finance';
+import { isAdvanceOpen } from '@/lib/finance';
 import { formatDate, formatINR, playChime } from '@/lib/utils';
 import type { AdvancePaymentRecord, PurchaseOrder } from '@/types';
 import { Banknote, CheckCircle2, XCircle } from 'lucide-react';
 import { AdvancePayForm } from './AdvancePayForm';
+import { RecordAdvanceForm } from './RecordAdvanceForm';
 
 const STAGES_TAKING_ADVANCE: PurchaseOrder['status'][] = ['Pending Approval', 'Issued', 'Partially Received'];
 
@@ -26,17 +27,25 @@ function statusLine(advance: AdvancePaymentRecord): { text: string; tone: string
       return { text: `Approved by ${advance.approved_by_name ?? 'the Director'}: to pay`, tone: 'text-teal-700 dark:text-teal-300' };
     case 'Rejected':
       return { text: `Rejected by ${advance.rejected_by_name ?? 'the Director'}: ${advance.rejected_reason ?? ''}`, tone: 'text-rose-600 dark:text-rose-400' };
-    default:
+    case 'Closed':
+      return { text: advance.closed_reason ?? 'Closed: not paid before the bill came.', tone: 'text-slate-500 dark:text-slate-400' };
+    default: {
+      const day = advance.paid_on || advance.paid_at;
       return {
-        text: `Paid${advance.paid_at ? ` ${formatDate(advance.paid_at)}` : ''}${advance.utr_reference ? `, UTR ${advance.utr_reference}` : ''}`,
+        text: `Paid${day ? ` ${formatDate(day)}` : ''}${advance.utr_reference ? `, UTR ${advance.utr_reference}` : ''}${
+          advance.approved_by_name ? `, approved by ${advance.approved_by_name}` : ''
+        }`,
         tone: 'text-emerald-700 dark:text-emerald-400',
       };
+    }
   }
 }
 
 /**
- * The advances on one PO: the purchase team asks for one (an amount or a percentage of the PO value), the Director
- * approves or rejects it, and the purchase team pays it with the bank reference. A paid advance comes off the bills.
+ * The advances on one PO. An advance is recorded once (client 11 Dec, item 1): an amount or a percentage of the PO
+ * value, the Director who approved it, and whether it is paid already or to be paid. One to be paid is paid here or in
+ * Payments. An older advance still asked for waits for the Director to approve or reject it. A paid advance comes off
+ * the bills.
  */
 export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
   const { currentUser } = useAuth();
@@ -45,10 +54,7 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
   const canAsk = currentUser.role !== 'site_engineer' && STAGES_TAKING_ADVANCE.includes(po.status) && !advances.some(isAdvanceOpen);
   const actor = { id: currentUser.id, name: currentUser.name, role: currentUser.role };
 
-  const [mode, setMode] = useState<'idle' | 'ask' | 'reject' | 'pay'>('idle');
-  const [basis, setBasis] = useState<'amount' | 'percent'>('amount');
-  const [value, setValue] = useState('');
-  const [notes, setNotes] = useState('');
+  const [mode, setMode] = useState<'idle' | 'record' | 'reject' | 'pay'>('idle');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
 
@@ -56,7 +62,6 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
   if (advances.length === 0 && !canAsk) return null;
 
   const open = advances.find(isAdvanceOpen);
-  const asked = value ? advanceAmountFor(po, basis === 'percent' ? { percent: Number(value) } : { amount: Number(value) }) : 0;
 
   const run = (action: () => void) => {
     setError('');
@@ -64,8 +69,6 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
       action();
       playChime('success');
       setMode('idle');
-      setValue('');
-      setNotes('');
       setReason('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That did not work. Please try again.');
@@ -96,8 +99,12 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
         {mode === 'idle' && (
           <div className="flex flex-wrap gap-2">
             {canAsk && (
-              <button type="button" onClick={() => setMode('ask')} className={quietButton}>
-                <span className="flex items-center gap-1"><Banknote className="w-3.5 h-3.5" />Ask for an advance</span>
+              <button
+                type="button"
+                onClick={() => setMode('record')}
+                className={quietButton}
+              >
+                <span className="flex items-center gap-1"><Banknote className="w-3.5 h-3.5" />Record advance</span>
               </button>
             )}
             {open?.status === 'Requested' && isDirector && (
@@ -118,52 +125,16 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
           </div>
         )}
 
-        {mode === 'ask' && (
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(() =>
-                dbStore.requestPOAdvance(
-                  po.id,
-                  basis === 'percent' ? { percent: Number(value), notes } : { amount: Number(value), notes },
-                  actor
-                )
-              );
+        {mode === 'record' && (
+          <RecordAdvanceForm
+            po={po}
+            actor={actor}
+            onRecorded={() => {
+              playChime('success');
+              setMode('idle');
             }}
-          >
-            <div className="flex gap-2" role="radiogroup" aria-label="Advance as">
-              {(['amount', 'percent'] as const).map((b) => (
-                <label key={b} className={`px-3 py-1.5 rounded-xl border cursor-pointer font-semibold ${basis === b ? 'border-teal-500 bg-teal-500/10 text-teal-800 dark:text-teal-300' : 'border-line'}`}>
-                  <input type="radio" name={`advance-basis-${po.id}`} checked={basis === b} onChange={() => setBasis(b)} className="sr-only" />
-                  {b === 'amount' ? 'Amount (₹)' : '% of PO value'}
-                </label>
-              ))}
-            </div>
-            <input
-              type="number"
-              inputMode="decimal"
-              min="1"
-              max={basis === 'percent' ? 100 : po.grand_total}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder={basis === 'percent' ? 'e.g. 20' : 'e.g. 100000'}
-              aria-label={basis === 'percent' ? 'Advance as a percentage of the PO value' : 'Advance amount in rupees'}
-              className={inputClass}
-              required
-            />
-            {basis === 'percent' && asked > 0 && (
-              <span className="block text-slate-600 dark:text-slate-300">
-                {formatINR(asked)} of {formatINR(po.grand_total)}
-              </span>
-            )}
-            <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Why an advance (optional)" aria-label="Why an advance" className={inputClass} />
-            <p className="text-slate-500 dark:text-slate-400">The Director approves it before it is paid.</p>
-            <div className="flex gap-2">
-              <button type="submit" className={primaryButton}>Ask the Director</button>
-              <button type="button" onClick={() => setMode('idle')} className={quietButton}>Cancel</button>
-            </div>
-          </form>
+            onCancel={() => setMode('idle')}
+          />
         )}
 
         {mode === 'reject' && open && (

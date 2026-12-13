@@ -7,6 +7,7 @@ import { formatINR } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
 import { FileDown, FileText } from 'lucide-react';
 import { requirementDateOf } from '@/lib/requirement-date';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface ExportToolbarProps {
   selectedSiteId?: string;
@@ -36,7 +37,7 @@ export function ExportToolbar({ selectedSiteId }: ExportToolbarProps) {
     const rows = requirements.map((r) => [
       r.id,
       r.site_name,
-      r.item_category,
+      requirementSubject(r),
       r.steel_details
         ? `${r.steel_details.total_ton} MT`
         : `${r.item_details?.quantity || ''} ${r.item_details?.unit || ''}`.trim(),

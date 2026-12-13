@@ -1,39 +1,42 @@
 'use client';
 
 import React from 'react';
-import { dbStore } from '@/lib/db-store';
-import type { UserProfile } from '@/types';
-
-/** Directors a Purchase Head can name as having confirmed an approval. */
-export function getApprovedDirectors(): UserProfile[] {
-  return dbStore
-    .getUsers()
-    .filter((user) => user.role === 'director' && (user.account_status || 'Approved') === 'Approved');
-}
+import type { DirectorChoice } from '@/lib/directors';
 
 interface DirectorSelectProps {
-  directors: UserProfile[];
+  /** The Director accounts and the Settings list (dbStore.getDirectorChoices()), A to Z. */
+  directors: DirectorChoice[];
   value: string;
-  onChange: (directorId: string) => void;
+  onChange: (directorKey: string) => void;
   className?: string;
   id?: string;
+  /** An empty first choice, for a form where nothing is picked for the person (client 11 Dec, item 5). */
+  placeholder?: string;
+  required?: boolean;
 }
 
-/** Dropdown of real director accounts; the value is the director's user id. */
-export function DirectorSelect({ directors, value, onChange, className, id }: DirectorSelectProps) {
+/** Which Director approved: a dropdown of every Director; the value is the choice's key. */
+export function DirectorSelect({ directors, value, onChange, className, id, placeholder, required }: DirectorSelectProps) {
   return (
     <select
       id={id}
       value={value}
+      required={required}
       onChange={(e) => onChange(e.target.value)}
+      data-testid="director-select"
       className={
         className ??
         'w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200'
       }
     >
-      {directors.length === 0 && <option value="">No approved director available</option>}
+      {directors.length === 0 && <option value="">No director to pick: add one in Settings</option>}
+      {directors.length > 0 && placeholder && (
+        <option value="" disabled>
+          {placeholder}
+        </option>
+      )}
       {directors.map((director) => (
-        <option key={director.id} value={director.id}>
+        <option key={director.key} value={director.key}>
           {director.name}
         </option>
       ))}

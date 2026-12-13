@@ -15,12 +15,17 @@ import {
   PaymentMode,
   UserRole,
   Challan,
+  ChallanLine,
   GRNAttachments,
   ReceiptProof,
   AttachmentTimestamps,
   GRNDiscrepancy,
   Invoice,
+  InvoicingClosure,
+  POShortClosure,
+  ShortReceiptChoice,
   PurchaseReturn,
+  VendorCreditNote,
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
@@ -28,14 +33,26 @@ import {
   NotificationRecord,
   NotificationType,
   AppSettings,
+  WaitsFor,
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
-import { deliveriesAwaitingInvoice, deliveriesCoveredBy, foldDeliveries } from './invoice-billing';
+import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, deliveryValueOf, foldDeliveries, splitForPartBill } from './invoice-billing';
+import {
+  CLOSING_REASONS,
+  differenceText,
+  invoiceDifferenceProblem,
+  paymentNeedsDirectorForDifference,
+} from './invoice-difference';
+import { posAwaitingInvoice } from './invoice-queue';
+import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
-import { materialTypeFor } from './material-types';
+import { chargesText } from './po-charges';
+import { poLinesProblem } from './po-lines';
+import { changeText, lineChanges, lineRemovalProblem } from './po-revision';
+import { MATERIAL_TYPES, materialTypeFor } from './material-types';
 import {
   INITIAL_SITES,
   INITIAL_ITEMS,
@@ -59,30 +76,88 @@ import { offlineSyncManager } from './offline-sync';
 import {
   advanceAmountFor,
   advanceRequestProblem,
+  isAdvanceOpen,
   advanceToTakeOffTasks,
   allocateCredit,
   applyDebitNote,
   availableReturnCredit,
-  computeThreeWayMatch,
-  debitNoteAgainstBill,
-  debitNoteLeftOutOfBill,
   findPOLine,
   invoiceSettlement,
   isAwaitingInvoice,
   outstandingAmountOf,
+  paymentReleaseAllowed,
   poDeliveryMatrix,
   poNetPosition,
   poReceiptStatus,
   type DeliveryMatrixLine,
   type PONetPosition,
 } from './finance';
+import { formatQty, lineValueAt, roundMoney, roundQty, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
+import { shortBy, shortLineText, shortReceiptProblem, type ReceiptLineCheck } from './short-receipt';
 import { grnPhotosRequired, receiptProofFields, receiptProofProblem } from './grn-rules';
 import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser } from './access-scope';
-import { formatVehicleNumber, todayDateKey } from './utils';
+import { formatDate, formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
-import { mergeHighestNumbers } from './record-numbers';
+import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
+import { deleteRefusal, keptCreditRow, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
+import { withPaymentPart } from './payment-parts';
+import {
+  HEAD_OFFICE_FROM,
+  HEAD_OFFICE_SITE_ID,
+  HEAD_OFFICE_STOCK_VENDOR_ID,
+  OPENING_STOCK_CATEGORY,
+  challanLineReturn,
+  headOfficeSiteIds,
+  headOfficeStock,
+  mergedItemKey,
+  openingStockOf,
+  openingTakenMessage,
+  overIssueMessage,
+  overIssued,
+  takesFromHeadOfficeStock,
+  type HeadOfficeItem,
+} from './head-office-stock';
+import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
+import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
+import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
+import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
+import {
+  applyCreditNoteToPayment,
+  creditNoteEffect,
+  creditNoteFormProblem,
+  creditNoteNumberTaken,
+  creditNoteReasonLabel,
+  isCreditNoteActive,
+  returnsForCreditNote,
+  shortReceiptsForCreditNote,
+  type CreditNoteInput,
+} from './credit-notes';
+import { canAddParty, findSameParty, tidyPartyName } from './party-add';
+import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
+import { recordKey, waitingOn, waitsToSend } from './waits-for';
+import { purchasePersons, requirementSubject } from './purchase-person';
+import {
+  TD_PERSON,
+  TD_PERSON_NAME,
+  isTDOwnRequirement,
+  isTDRequirement,
+  isTransportAccount,
+  isTransportSite,
+  mayApproveTDRequirement,
+  mayEnterOpeningStock,
+  mayIssueFromStock,
+  receivesAtSite,
+  takesTDSettings,
+  tdApproverText,
+  tdApprovers,
+  transportAccounts,
+  type TDFlags,
+} from './transport-dept';
+import { headsToSave, itemHeadsOf } from './item-heads';
+import { itemNameSuggestions, unitsFrom } from './po-units';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
+import { deliveryDateProblem, mayBackDate, poDateOf, stepBeforeApproval, stepBeforePayment, stepBeforePO, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
 /** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
@@ -110,6 +185,13 @@ function normaliseName(name: string): string {
 /** Fallback when no company-level re-approval threshold is configured. */
 export const DEFAULT_REAPPROVAL_THRESHOLD_PCT = 10;
 
+/**
+ * Whether receipts (and returns, and deleted receipts) count on a stock ledger row. Not on Head Office opening stock:
+ * that row holds the opening figure, the Director's alone to change, and Head Office stock counts each receipt from
+ * the receipt itself (13 Dec). Before, a receipt into stock by anyone else was refused there and showed "Not saved".
+ */
+const countsReceipts = (row: Pick<StockLedgerEntry, 'item_category'>) => row.item_category !== OPENING_STOCK_CATEGORY;
+
 const STORAGE_KEYS = {
   SITES: 'siteprocure_sites',
   ITEMS: 'siteprocure_items',
@@ -125,6 +207,7 @@ const STORAGE_KEYS = {
   CHALLANS: 'siteprocure_challans',
   INVOICES: 'siteprocure_invoices',
   RETURNS: 'siteprocure_returns',
+  CREDIT_NOTES: 'siteprocure_credit_notes',
   REVISIONS: 'siteprocure_po_revisions',
   PERMISSIONS: 'siteprocure_permissions',
   USERS: 'siteprocure_users',
@@ -147,6 +230,9 @@ const MAX_NOTIFICATIONS = 150;
 
 /** Records removed on this device that Neon has not been told about yet (see removeRecords). */
 const PENDING_REMOVALS_KEY = 'siteprocure_pending_removals';
+/** Entries the server refused, and the notices already dismissed (12 Dec: "Not saved"). */
+const NOT_SAVED_KEY = 'siteprocure_not_saved';
+const NOT_SAVED_DISMISSED_KEY = 'siteprocure_not_saved_dismissed';
 
 function newestNotifications(list: NotificationRecord[]): NotificationRecord[] {
   return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, MAX_NOTIFICATIONS);
@@ -178,12 +264,22 @@ class DatabaseStore {
   private challans: Challan[] = [];
   private invoices: Invoice[] = [];
   private purchaseReturns: PurchaseReturn[] = [];
+  private creditNotes: VendorCreditNote[] = [];
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
   private notifications: NotificationRecord[] = [];
   /** By collection: records removed here, sent to Neon marked deleted with the collection's next push. */
   private pendingRemovals: Record<string, Array<{ id: string; deleted_at: string; updated_at: string }>> = {};
+  /** Entries the server refused: they stay on this device only, and it says so until dismissed or saved. */
+  private notSaved: NotSavedEntry[] = [];
+  private notSavedDismissed: string[] = [];
+  /**
+   * Each record as this device last held it (loaded or downloaded), and the records a person's action changed here
+   * this session: only their refusals are shown as not saved, not copies the device sends again.
+   */
+  private localJson: Record<string, Map<string, string>> = {};
+  private changedHere = new Set<string>();
   /** The Director's settings for everyone: a list of one record, synced like any other collection. */
   private appSettings: AppSettings[] = [];
   private checklistOverrides: Record<string, { reason: string; by: string; at: string }> = {};
@@ -198,6 +294,10 @@ class DatabaseStore {
   private warnedStorageFull = false;
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
+  /** The version of a record Neon refused for good (JSON by id, per collection): not sent again unless changed. */
+  private refusedJson: Record<string, Map<string, string>> = {};
+  /** Collections holding a notice or history line that waits for a record Neon does not hold yet (see waits-for.ts). */
+  private waitingCollections = new Set<string>();
   /** Saves go to the server one request at a time, in the order they were made (a receipt before its payment). */
   private pushQueue: Promise<unknown> = Promise.resolve();
   private signedOutListeners: Set<() => void> = new Set();
@@ -221,6 +321,8 @@ class DatabaseStore {
         this.grns = this.load(STORAGE_KEYS.GRNS, sample(INITIAL_GRNS));
         this.payments = this.load(STORAGE_KEYS.PAYMENTS, sample(INITIAL_PAYMENTS));
         this.pendingRemovals = this.load(PENDING_REMOVALS_KEY, {});
+        this.notSaved = this.load(NOT_SAVED_KEY, []);
+        this.notSavedDismissed = this.load(NOT_SAVED_DISMISSED_KEY, []);
         this.advancePayments = this.load(STORAGE_KEYS.ADVANCE, sample(INITIAL_ADVANCE_PAYMENTS));
         this.stockLedger = this.load(STORAGE_KEYS.STOCK, sample(INITIAL_STOCK_LEDGER));
         this.dieselLogs = this.load(STORAGE_KEYS.DIESEL, sample(INITIAL_DIESEL_LOGS));
@@ -228,6 +330,7 @@ class DatabaseStore {
         this.challans = this.load(STORAGE_KEYS.CHALLANS, sample(INITIAL_CHALLANS));
         this.invoices = this.load(STORAGE_KEYS.INVOICES, sample(INITIAL_INVOICES));
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, sample(INITIAL_PURCHASE_RETURNS));
+        this.creditNotes = this.load<VendorCreditNote[]>(STORAGE_KEYS.CREDIT_NOTES, []);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
@@ -307,6 +410,7 @@ class DatabaseStore {
     this.initialized = true;
 
     if (typeof window !== 'undefined') {
+      this.rememberAllLocal();
       this.enableRemoteSync = true;
       offlineSyncManager.registerProcessor(async (action) => {
         try {
@@ -374,6 +478,8 @@ class DatabaseStore {
 
   private save(key: string, data: unknown) {
     if (typeof window !== 'undefined') {
+      // Saves while loading or merging a download are the app's own; after that, a save is a person's action
+      if (this.enableRemoteSync) this.noteLocalChanges(key, data);
       this.writeLocal(key, data);
       // Sent to Neon even when this device's storage is full: the change must not stay on one phone
       if (this.enableRemoteSync && navigator.onLine) {
@@ -407,7 +513,10 @@ class DatabaseStore {
     if (records.length === 0) return;
     const now = new Date().toISOString();
     const list = (this.pendingRemovals[collectionKey] ??= []);
-    for (const record of records) list.push({ ...record, deleted_at: now, updated_at: now });
+    for (const record of records) {
+      list.push({ ...record, deleted_at: now, updated_at: now });
+      this.changedHere.add(`${collectionKey}|${record.id}`);
+    }
     this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
   }
 
@@ -430,20 +539,57 @@ class DatabaseStore {
       return false;
     }
     const synced = (this.syncedJson[collectionKey] ??= new Map());
+    const refused = (this.refusedJson[collectionKey] ??= new Map());
+    let waitingOnServer = false;
     const changed = ([...data, ...removals] as Array<{ id?: string }>)
       .filter((record) => record?.id)
       .map((record) => ({ record, json: JSON.stringify(record) }))
-      .filter(({ record, json }) => synced.get(String(record.id)) !== json);
+      .filter(({ record, json }) => synced.get(String(record.id)) !== json && refused.get(String(record.id)) !== json)
+      // A record written beside one Neon does not hold yet (a new challan, maybe refused) waits for it: a notice, a
+      // history line, a T.D challan's balance kept at Head Office. Only its first save waits: once Neon holds it,
+      // changes to it (a payment approved on another device) go as any other
+      .filter(({ record }) => {
+        const waits = waitsToSend(record, (awaited) => this.serverHolds(awaited), synced.has(String(record.id)));
+        if (waits) waitingOnServer = true;
+        return !waits;
+      });
+    if (waitingOnServer) this.waitingCollections.add(collectionKey);
+    else this.waitingCollections.delete(collectionKey);
     if (changed.length === 0) return true;
 
     const records = changed.map(({ record }) => record);
     const result = await this.enqueuePush(() => this.pushViaApi(collectionKey, records));
     if (!result) return false;
-    // Saved, or refused for good (not this user's to change): either way, stop sending it. "Retry" waits on
+    this.noteRefusals(collectionKey, records, result);
+    // Saved, or refused for good (not this user's to change): either way, stop sending it. A refused version is kept
+    // apart, so Neon's own copy is still known: removing the entry from the device puts that back. "Retry" waits on
     // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
-    changed
-      .filter(({ record }) => !result.retry.has(String(record.id)))
-      .forEach(({ record, json }) => synced.set(String(record.id), json));
+    let savedSome = false;
+    const waitedReceipts: GoodsReceiptNote[] = [];
+    for (const { record, json } of changed) {
+      const id = String(record.id);
+      if (result.retry.has(id)) continue;
+      if (result.rejected.has(id)) {
+        refused.set(id, json);
+      } else {
+        // A receipt that waited (a T.D challan's kept balance), saved for the first time, now counts on its site
+        if (collectionKey === STORAGE_KEYS.GRNS && !synced.has(id) && waitingOn(record)) waitedReceipts.push(record as GoodsReceiptNote);
+        synced.set(id, json);
+        refused.delete(id);
+        savedSome = true;
+      }
+    }
+    // A receipt's change to its PO waits for the receipt (QA 1312, defect 1): it goes again once a GRN or challan is saved
+    if (collectionKey === STORAGE_KEYS.POS && result.retry.size > 0) this.waitingCollections.add(collectionKey);
+    if (waitedReceipts.length > 0) this.waitingReceiptsSaved(waitedReceipts);
+    // What waited for a record saved now goes after it
+    if (savedSome) this.sendWaiting();
+    // Receipts at Head Office change what is in hand: a challan refused for stock is tried once more. A T.D challan's
+    // kept balance is saved after its challan, and a stock issue sent with that challan may have needed it
+    if (savedSome && collectionKey === STORAGE_KEYS.GRNS && this.refusedJson[STORAGE_KEYS.CHALLANS]?.size) {
+      this.refusedJson[STORAGE_KEYS.CHALLANS].clear();
+      this.scheduleRemoteSync(STORAGE_KEYS.CHALLANS, this.challans);
+    }
     if (removals.length > 0) {
       // Reported (or refused for good): Neon has been told, so they are no longer kept here
       const sentIds = new Set(removals.map((r) => r.id).filter((id) => !result.retry.has(id)));
@@ -451,6 +597,145 @@ class DatabaseStore {
       this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
     }
     return result.retry.size === 0;
+  }
+
+  /** Remembers a collection as this device holds it now: what it has not changed since. */
+  private rememberLocal(key: string, records: unknown): void {
+    if (!Array.isArray(records)) return;
+    const held = new Map<string, string>();
+    for (const record of records as Array<{ id?: unknown }>) if (record?.id) held.set(String(record.id), JSON.stringify(record));
+    this.localJson[key] = held;
+  }
+
+  private rememberAllLocal(): void {
+    this.localJson = {};
+    this.changedHere.clear();
+    for (const [key, records] of this.syncedCollections()) this.rememberLocal(key, records);
+  }
+
+  /** The records a save changed on this device: a person's action, so a refusal of one is theirs to know of. */
+  private noteLocalChanges(key: string, records: unknown): void {
+    if (!Array.isArray(records)) return;
+    const held = (this.localJson[key] ??= new Map());
+    for (const record of records as Array<{ id?: unknown }>) {
+      if (!record?.id) continue;
+      const id = String(record.id);
+      const json = JSON.stringify(record);
+      if (held.get(id) === json) continue;
+      held.set(id, json);
+      this.changedHere.add(`${key}|${id}`);
+    }
+  }
+
+  /** The signed-in account's role on this device. */
+  private deviceRole(): UserRole | undefined {
+    const id = typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) : null;
+    return this.users.find((u) => u.id === id)?.role;
+  }
+
+  /**
+   * A refused entry stays on this device only: it is listed as not saved, with the server's reason, so the person
+   * knows nobody else sees it. An entry saved after all is taken off the list. Only what a person changed here this
+   * session is told of: not copies sent again (the built-in lists, an entry already told of), nor what the server
+   * refuses by design (history, notices, a Site Engineer's payment task).
+   */
+  private noteRefusals(collectionKey: string, records: Array<{ id?: string }>, result: { retry: Set<string>; rejected: Map<string, string> }): void {
+    const role = this.deviceRole();
+    const shows = (id: string) => showsRefusal(collectionKey, role) && this.changedHere.has(`${collectionKey}|${id}`);
+    const serverCopyOf = (id: string) => this.serverCopy(collectionKey, id);
+    const next = afterPush(this.notSaved, this.notSavedDismissed, collectionKey, records as Rec[], result.rejected, result.retry, undefined, shows, serverCopyOf);
+    if (JSON.stringify(next) === JSON.stringify(this.notSaved)) return;
+    this.notSaved = next;
+    this.writeLocal(NOT_SAVED_KEY, next);
+    this.notify();
+  }
+
+  /** The entries the server refused, newest first: kept on this device only (12 Dec). */
+  public getNotSaved(): NotSavedEntry[] {
+    this.init();
+    return this.notSaved;
+  }
+
+  /** Neon's copy of a record as last downloaded or saved this session, if it holds one. */
+  private serverCopy(collectionKey: string, id: string): Rec | undefined {
+    const json = this.syncedJson[collectionKey]?.get(id);
+    if (!json) return undefined;
+    try {
+      return JSON.parse(json) as Rec;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether Neon holds a record: saved or downloaded this session. */
+  private serverHolds(record: WaitsFor): boolean {
+    return Boolean(this.syncedJson[record.collection]?.has(record.id));
+  }
+
+  /** Sends again each collection holding something that waits for a record: it goes if that record is saved now. */
+  private sendWaiting(): void {
+    if (this.waitingCollections.size === 0) return;
+    for (const [key, records] of this.syncedCollections()) {
+      if (this.waitingCollections.has(key)) this.scheduleRemoteSync(key, records);
+    }
+  }
+
+  /**
+   * Removes a refused entry from this device: the server's copy goes back in its place, as everyone else sees it (a
+   * change undone, a delete undone), or the record goes when the server never had it. Nothing is sent: the server
+   * already holds what the device now holds. The newest server copy known is used, else the one kept at refusal.
+   */
+  public removeNotSaved(key: string): boolean {
+    this.init();
+    const entry = this.notSaved.find((e) => e.key === key);
+    if (!entry) return false;
+    const { collection, id } = entry;
+    const server = this.serverCopy(collection, id) ?? entry.serverCopy ?? null;
+    const records = this.syncedCollections().find(([k]) => k === collection)?.[1] as Rec[] | undefined;
+    if (records) {
+      // In place: the store's lists are its fields, and every screen reads them again on notify
+      records.splice(0, records.length, ...withServerCopy(records, id, server));
+      this.writeLocal(collection, records);
+      const held = (this.localJson[collection] ??= new Map());
+      const now = records.find((r) => String(r?.id ?? '') === id);
+      if (now) held.set(id, JSON.stringify(now));
+      else held.delete(id);
+    }
+    // Gone from the device: its notice and history line, which waited for it and were never sent, go with it
+    if (!records?.some((r) => String(r?.id ?? '') === id)) this.dropWaitingOn(key);
+    this.refusedJson[collection]?.delete(id);
+    this.changedHere.delete(key);
+    this.notSaved = this.notSaved.filter((e) => e !== entry);
+    this.writeLocal(NOT_SAVED_KEY, this.notSaved);
+    this.notify();
+    return true;
+  }
+
+  /** Takes off this device what waits for a record that will never be saved, and was never sent. */
+  private dropWaitingOn(key: string): void {
+    for (const [collection, records] of this.syncedCollections()) {
+      const going = (records as Rec[]).filter((r) => {
+        const awaited = waitingOn(r);
+        return awaited && recordKey(awaited) === key && !this.serverHolds({ collection, id: String(r.id ?? '') });
+      });
+      if (going.length === 0) continue;
+      const left = (records as Rec[]).filter((r) => !going.includes(r));
+      records.splice(0, records.length, ...left);
+      this.writeLocal(collection, records);
+      for (const r of going) this.localJson[collection]?.delete(String(r.id));
+    }
+  }
+
+  /** The person has read these notices (all of them when no keys are given): they go, and stay gone for that version. */
+  public dismissNotSaved(keys?: readonly string[]): void {
+    this.init();
+    const gone = keys ? this.notSaved.filter((e) => keys.includes(e.key)) : this.notSaved;
+    if (gone.length === 0) return;
+    this.notSavedDismissed = withDismissed(this.notSavedDismissed, gone);
+    this.notSaved = this.notSaved.filter((e) => !gone.includes(e));
+    this.writeLocal(NOT_SAVED_KEY, this.notSaved);
+    this.writeLocal(NOT_SAVED_DISMISSED_KEY, this.notSavedDismissed);
+    this.notify();
   }
 
   private enqueuePush<T>(task: () => Promise<T>): Promise<T> {
@@ -475,6 +760,10 @@ class DatabaseStore {
   private clearLocalData(): void {
     this.pendingRemovals = {};
     this.writeLocal(PENDING_REMOVALS_KEY, this.pendingRemovals);
+    this.notSaved = [];
+    this.notSavedDismissed = [];
+    this.writeLocal(NOT_SAVED_KEY, this.notSaved);
+    this.writeLocal(NOT_SAVED_DISMISSED_KEY, this.notSavedDismissed);
     this.sites = [...INITIAL_SITES];
     this.items = [...INITIAL_ITEMS];
     this.vendors = [];
@@ -489,12 +778,15 @@ class DatabaseStore {
     this.challans = [];
     this.invoices = [];
     this.purchaseReturns = [];
+    this.creditNotes = [];
     this.poRevisions = [];
     this.userItemPermissions = [];
     this.users = [];
     this.notifications = [];
     this.appSettings = [];
     this.syncedJson = {};
+    this.refusedJson = {};
+    this.waitingCollections.clear();
     this.lastHydratedAt = null;
     this.firstSyncDone = false;
     Object.values(this.syncTimers).forEach(clearTimeout);
@@ -502,6 +794,7 @@ class DatabaseStore {
     for (const [key, records] of this.syncedCollections()) {
       this.writeLocal(key, records);
     }
+    this.rememberAllLocal();
     this.notify();
   }
 
@@ -610,14 +903,16 @@ class DatabaseStore {
       [STORAGE_KEYS.REQUIREMENTS, this.requirements],
       [STORAGE_KEYS.POS, this.pos],
       [STORAGE_KEYS.GRNS, this.grns],
+      // Opening stock before challans: the server checks a challan out of Head Office stock against what is in hand
+      [STORAGE_KEYS.STOCK, this.stockLedger],
       [STORAGE_KEYS.CHALLANS, this.challans],
       [STORAGE_KEYS.INVOICES, this.invoices],
       [STORAGE_KEYS.PAYMENTS, this.payments],
       [STORAGE_KEYS.ADVANCE, this.advancePayments],
-      [STORAGE_KEYS.STOCK, this.stockLedger],
       [STORAGE_KEYS.DIESEL, this.dieselLogs],
       [STORAGE_KEYS.AUDIT, this.auditLogs],
       [STORAGE_KEYS.RETURNS, this.purchaseReturns],
+      [STORAGE_KEYS.CREDIT_NOTES, this.creditNotes],
       [STORAGE_KEYS.REVISIONS, this.poRevisions],
       [STORAGE_KEYS.USERS, this.users],
       [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
@@ -765,6 +1060,10 @@ class DatabaseStore {
           this.purchaseReturns = mergeById(this.purchaseReturns, collections[STORAGE_KEYS.RETURNS] as PurchaseReturn[]);
           this.writeLocal(STORAGE_KEYS.RETURNS, this.purchaseReturns);
         }
+        if (collections[STORAGE_KEYS.CREDIT_NOTES]) {
+          this.creditNotes = mergeById(this.creditNotes, collections[STORAGE_KEYS.CREDIT_NOTES] as VendorCreditNote[]);
+          this.writeLocal(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
+        }
         if (collections[STORAGE_KEYS.REVISIONS]) {
           this.poRevisions = mergeById(this.poRevisions, collections[STORAGE_KEYS.REVISIONS] as PORevision[]);
           this.writeLocal(STORAGE_KEYS.REVISIONS, this.poRevisions);
@@ -787,6 +1086,8 @@ class DatabaseStore {
           );
           this.writeLocal(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
         }
+        // What was downloaded is held now without a person changing it
+        for (const [key, records] of this.syncedCollections()) if (collections[key]) this.rememberLocal(key, records);
       } finally {
         this.enableRemoteSync = prevRemoteSync;
       }
@@ -820,15 +1121,20 @@ class DatabaseStore {
     }));
     this.invoices = [...INITIAL_INVOICES];
     this.purchaseReturns = [...INITIAL_PURCHASE_RETURNS];
+    this.creditNotes = [];
     this.poRevisions = [...INITIAL_PO_REVISIONS];
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
     this.notifications = [];
     this.appSettings = [];
     this.pendingRemovals = {};
+    this.notSaved = [];
+    this.notSavedDismissed = [];
 
     if (typeof window !== 'undefined') {
       localStorage.setItem(PENDING_REMOVALS_KEY, JSON.stringify(this.pendingRemovals));
+      localStorage.setItem(NOT_SAVED_KEY, '[]');
+      localStorage.setItem(NOT_SAVED_DISMISSED_KEY, '[]');
       Object.keys(STORAGE_KEYS).forEach((k) => {
         const val = this[k.toLowerCase() as keyof DatabaseStore];
         localStorage.setItem((STORAGE_KEYS as Record<string, string>)[k], JSON.stringify(val));
@@ -863,6 +1169,8 @@ class DatabaseStore {
     targetRoles?: UserRole[];
     targetUserIds?: string[];
     targetNames?: string[];
+    /** A notice told beside a record the server may refuse waits for it (waits-for.ts). */
+    waitsFor?: WaitsFor;
   }) {
     this.init();
     const now = new Date().toISOString();
@@ -886,6 +1194,7 @@ class DatabaseStore {
       targetRoles: payload.targetRoles,
       targetUserIds: payload.targetUserIds,
       targetNames: payload.targetNames,
+      ...(payload.waitsFor ? { waits_for: payload.waitsFor } : {}),
       created_at: now,
       updated_at: now,
     };
@@ -958,8 +1267,13 @@ class DatabaseStore {
    */
   private notifySiteReceivers(
     siteId: string,
-    note: { type: NotificationType; title: string; message: string; data: unknown }
+    note: { type: NotificationType; title: string; message: string; data: unknown; waitsFor?: WaitsFor }
   ): void {
+    // At Transport Dept, T.D receives (case 4)
+    if (isTransportSite(siteId, this.sites)) {
+      this.notifyTD(note);
+      return;
+    }
     const engineers = this.siteEngineerIdsFor(siteId);
     if (engineers.length > 0) {
       this.broadcastNotification({ ...note, targetRoles: ['site_engineer'], targetUserIds: engineers });
@@ -968,19 +1282,107 @@ class DatabaseStore {
     }
   }
 
-  /** The Purchase Head responsible for a PO's material, from its requirement, else its first line. */
+  /**
+   * The Purchase Head a PO goes to: its purchase person (Changes.pdf 1.1), else its requirement's, else the head of
+   * its material, from its requirement, else its first line.
+   */
   private purchaseHeadForPO(po: PurchaseOrder): string | undefined {
+    if (po.purchase_person_name) return po.purchase_person_name;
     const linkedRequirement = this.requirements.find((r) => r.id === po.requirement_id);
+    if (linkedRequirement?.purchase_person_name) return linkedRequirement.purchase_person_name;
     return this.getResponsiblePurchaseHead(
-      linkedRequirement?.item_category ?? po.items[0]?.category ?? po.items[0]?.item_name
+      linkedRequirement?.item_category || po.items[0]?.category || po.items[0]?.item_name
     );
+  }
+
+  /** The Purchase Head a requirement goes to: the person the site picked, else the head of its material. */
+  public purchaseHeadForRequirement(req: Pick<SiteRequirement, 'item_category' | 'purchase_person_name'>): string | undefined {
+    return req.purchase_person_name || this.getResponsiblePurchaseHead(req.item_category);
+  }
+
+  /**
+   * The people a requirement can be sent to: the active Purchase Head accounts, A to Z (Changes.pdf 1.1), then the
+   * Transport Department, which every T.D account sees (and the Director, while no account is in T.D).
+   */
+  public getPurchasePersons(): UserProfile[] {
+    this.init();
+    return [...purchasePersons(this.users), TD_PERSON];
+  }
+
+  /**
+   * Ids of the approved Purchase Heads a notice about a material goes to: its head when they have an account, else
+   * every head (as headTargetNames does), leaving out whoever acted, so nobody is told what they just did.
+   */
+  private headIdsFor(headName: string | undefined, actor?: { id?: string; name?: string }): string[] {
+    const heads = this.users.filter((u) => u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved');
+    const key = headName ? normaliseName(headName) : '';
+    const named = key
+      ? heads.filter((u) => {
+          const name = normaliseName(u.name);
+          return Boolean(name && (name.includes(key) || key.includes(name)));
+        })
+      : [];
+    const isActor = (u: UserProfile) => u.id === actor?.id || (Boolean(actor?.name) && normaliseName(u.name) === normaliseName(actor!.name!));
+    return (named.length > 0 ? named : heads).filter((u) => !isActor(u)).map((u) => u.id);
+  }
+
+  /** Ids of the associates a notice for a head's team goes to (all associates when none report to the head), less the actor. */
+  private associateIdsExcept(headName: string | undefined, actorId?: string): string[] {
+    const assigned = this.associateIdsFor(headName);
+    const ids =
+      assigned ??
+      this.users.filter((u) => u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved').map((u) => u.id);
+    return ids.filter((id) => id !== actorId);
+  }
+
+  /**
+   * A notice for the Transport Department: its accounts (only its Purchase Heads, with `roles`), leaving out whoever
+   * acted, or the Directors while T.D has nobody to take it (decision B: with nobody set up, the Director does every
+   * step). Nobody is told what they just did.
+   */
+  private notifyTD(
+    note: { type: NotificationType; title: string; message: string; data: unknown; waitsFor?: WaitsFor },
+    except?: string | (string | undefined)[],
+    roles: UserRole[] = ['purchase_head', 'purchaser']
+  ): void {
+    const left = new Set((Array.isArray(except) ? except : [except]).filter(Boolean));
+    const accounts = transportAccounts(this.users).filter((u) => roles.includes(u.role));
+    if (accounts.length === 0) {
+      const directors = this.users
+        .filter((u) => u.role === 'director' && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && !left.has(u.id))
+        .map((u) => u.id);
+      if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors });
+      return;
+    }
+    const ids = accounts.map((u) => u.id).filter((id) => !left.has(id));
+    if (ids.length > 0) this.broadcastNotification({ ...note, targetRoles: roles, targetUserIds: ids });
+  }
+
+  /** T.D's own requirement (case 4) waits for whoever the Director named to approve it, else the Director. */
+  private notifyTDApprovers(req: SiteRequirement): void {
+    const note = {
+      type: 'NEW_REQUIREMENT' as const,
+      title: `Approve T.D requirement: ${requirementSubject(req)}`,
+      message: `${req.requested_by_name} raised a requirement at ${req.site_name} for the Transport Department to buy. It needs your approval.`,
+      data: req,
+    };
+    const approvers = tdApprovers(this.users).filter((u) => u.id !== req.requested_by_id);
+    if (approvers.length > 0) {
+      this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: approvers.map((u) => u.id) });
+    } else {
+      this.broadcastNotification({ ...note, targetRoles: ['director'] });
+    }
   }
 
   /** Notifies the Purchase Head for a material and the associates working under them. */
   private notifyPurchaseTeam(
-    note: { type: NotificationType; title: string; message: string; data: unknown },
+    note: { type: NotificationType; title: string; message: string; data: unknown; waitsFor?: WaitsFor },
     headName: string | undefined
   ): void {
+    if (headName === TD_PERSON_NAME) {
+      this.notifyTD(note);
+      return;
+    }
     this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
     this.broadcastNotification({ ...note, targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) });
   }
@@ -1174,10 +1576,27 @@ class DatabaseStore {
     });
   }
 
-  public addVendor(vendorData: Omit<VendorMaster, 'id' | 'last_rates'>): VendorMaster {
+  /**
+   * Adds a party to the vendor master (Changes.pdf point 6): by the purchase team or the Director, never twice under
+   * one name (ignoring case and spaces), and always with its creditor owner.
+   */
+  public addVendor(
+    vendorData: Omit<VendorMaster, 'id' | 'last_rates'>,
+    actor: Pick<UserProfile, 'role'>
+  ): VendorMaster {
+    this.init();
+    if (!canAddParty(actor)) throw new Error('Only the purchase team and the Director add a party.');
+    const name = tidyPartyName(vendorData.name ?? '');
+    if (!name) throw new Error('Type the party name.');
+    const same = findSameParty(this.vendors, name);
+    if (same) throw new Error(`"${same.name}" is already in the party list. Pick it from the list.`);
+    const owner = vendorData.assigned_owner?.replace(/\s+/g, ' ').trim();
+    if (!owner) throw new Error('Pick the creditor owner of this party.');
     const newVendor: VendorMaster = {
       id: `vendor-${Date.now()}`,
       ...vendorData,
+      name,
+      assigned_owner: owner,
       last_rates: [],
     };
     this.vendors = [...this.vendors, newVendor];
@@ -1214,8 +1633,43 @@ class DatabaseStore {
     return this.changeAppSettings({ grn_photos_required: required }, actor);
   }
 
+  /** The Directors without a login, offered when an approval names which Director approved. The Director's list. */
+  public setDirectorNames(names: string[], actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ director_names: cleanDirectorNames(names) }, actor);
+  }
+
+  /**
+   * Turns deleting on or off (Changes.pdf 3.1). Off by default; it stays on until the Director turns it off, and a
+   * banner on every screen says who turned it on and when.
+   */
+  public setAllowDeletingEntries(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings(
+      allow
+        ? { allow_deleting_entries: true, deleting_turned_on_by: actor.name, deleting_turned_on_at: new Date().toISOString() }
+        : { allow_deleting_entries: false },
+      actor
+    );
+  }
+
+  /** Who can be named as the Director who approved: the Director accounts and the Settings list, A to Z. */
+  public getDirectorChoices(): DirectorChoice[] {
+    this.init();
+    return directorChoices(this.users, this.getAppSettings());
+  }
+
   private changeAppSettings(
-    change: Partial<Pick<AppSettings, 'allow_past_requirement_dates' | 'grn_photos_required'>>,
+    change: Partial<
+      Pick<
+        AppSettings,
+        | 'allow_past_requirement_dates'
+        | 'grn_photos_required'
+        | 'director_names'
+        | 'allow_deleting_entries'
+        | 'deleting_turned_on_by'
+        | 'deleting_turned_on_at'
+        | 'stock_item_aliases'
+      >
+    >,
     actor: Pick<UserProfile, 'name' | 'role'>
   ): AppSettings {
     this.init();
@@ -1256,6 +1710,8 @@ class DatabaseStore {
     const newReq: SiteRequirement = {
       id,
       ...reqData,
+      // T.D's own requirement (case 4) is the Transport Department's to buy, whoever the form named
+      ...(isTDOwnRequirement(reqData, this.sites) ? { purchase_person_id: TD_PERSON.id, purchase_person_name: TD_PERSON.name } : {}),
       requirement_date: requirementDate,
       status: resolvedStatus,
       reviewed_by:
@@ -1278,15 +1734,31 @@ class DatabaseStore {
       actor_id: newReq.requested_by_id,
       actor_name: newReq.requested_by_name,
       actor_role: actorRole,
-      comment: `Raised requirement for ${newReq.item_category} (${newReq.priority.toUpperCase()})`,
+      comment: `Raised requirement for ${requirementSubject(newReq)} (${newReq.priority.toUpperCase()})`,
     });
 
     // Route requirement notification exclusively to the respective Purchase Head (no other Purchase Head or Admin)
-    if (newReq.status !== 'Draft') {
-      const respectiveHead = this.getResponsiblePurchaseHead(newReq.item_category);
+    if (newReq.status !== 'Draft' && isTDOwnRequirement(newReq, this.sites)) {
+      // T.D's own requirement (case 4) goes to whoever the Director named to approve it, else the Director
+      this.notifyTDApprovers(newReq);
+    } else if (newReq.status !== 'Draft' && this.purchaseHeadForRequirement(newReq) === TD_PERSON_NAME) {
+      const note = {
+        type: 'NEW_REQUIREMENT' as const,
+        title: `New Requirement: ${requirementSubject(newReq)}`,
+        message: `${newReq.requested_by_name} raised a request at ${newReq.site_name} for the Transport Department.`,
+        data: newReq,
+      };
+      this.notifyTD(note, newReq.requested_by_id);
+      // A requirement is approved by a Purchase Head: with none in T.D, the Director decides it, so is told
+      const tdHasHead = transportAccounts(this.users).some((u) => u.role === 'purchase_head');
+      if (newReq.status === 'Submitted' && !tdHasHead && transportAccounts(this.users).length > 0) {
+        this.broadcastNotification({ ...note, targetRoles: ['director'] });
+      }
+    } else if (newReq.status !== 'Draft') {
+      const respectiveHead = this.purchaseHeadForRequirement(newReq);
       this.broadcastNotification({
         type: 'NEW_REQUIREMENT',
-        title: `New Requirement: ${newReq.item_category}`,
+        title: `New Requirement: ${requirementSubject(newReq)}`,
         message:
           newReq.status === 'Submitted'
             ? `${newReq.requested_by_name} raised request at ${newReq.site_name} (Awaiting Purchase Head Approval)`
@@ -1298,7 +1770,7 @@ class DatabaseStore {
       if (this.directorIsTold('newRequirement')) {
         this.broadcastNotification({
           type: 'NEW_REQUIREMENT',
-          title: `New Requirement: ${newReq.item_category}`,
+          title: `New Requirement: ${requirementSubject(newReq)}`,
           message: `${newReq.requested_by_name} raised a request at ${newReq.site_name}.`,
           data: newReq,
           targetRoles: ['director'],
@@ -1327,17 +1799,28 @@ class DatabaseStore {
     comment?: string,
     actorName: string = 'Yogesh Sir',
     actorRole: UserRole = 'purchase_head',
-    confirmedWithDirector?: { id: string; name: string }
+    confirmedWithDirector?: { id?: string; name: string },
+    actorId?: string,
+    /** An approval's date: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+    options?: { date?: string }
   ): SiteRequirement | undefined {
     this.init();
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
+    const approvalDate = newStatus === 'Approved' ? this.stepDate(options?.date, 'approval date', actorRole, stepBeforeApproval(req)) : undefined;
 
-    if (
-      (newStatus === 'Approved' || newStatus === 'Rejected') &&
-      actorRole !== 'purchase_head' &&
-      actorRole !== 'director'
-    ) {
+    // T.D's own requirement (case 4, decision D): approved by the account the Director named, else the Director.
+    // Their approval is final: no Director step, no "which Director" question.
+    const tdOwn = isTDOwnRequirement(req, this.sites);
+    const actorAccount =
+      (actorId ? this.users.find((u) => u.id === actorId) : undefined) ??
+      this.users.find((u) => u.role === actorRole && normaliseName(u.name) === normaliseName(actorName));
+    const deciding = newStatus === 'Approved' || newStatus === 'Rejected';
+    if (deciding && tdOwn) {
+      if (!mayApproveTDRequirement(actorAccount ?? { id: actorId ?? '', role: actorRole }, this.users)) {
+        throw new Error(`Transport Dept requirements are approved by ${tdApproverText(this.users)}.`);
+      }
+    } else if (deciding && actorRole !== 'purchase_head' && actorRole !== 'director') {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
@@ -1346,7 +1829,7 @@ class DatabaseStore {
     }
 
     // A Purchase Head acts only on requirements for the materials they are responsible for.
-    if (actorRole === 'purchase_head') {
+    if (actorRole === 'purchase_head' && !(tdOwn && deciding)) {
       const actorUser = this.users.find(
         (u) => u.role === 'purchase_head' && normaliseName(u.name) === normaliseName(actorName)
       );
@@ -1355,14 +1838,22 @@ class DatabaseStore {
       }
     }
 
-    // A Purchase Head approves on behalf of a director, so the approval must name who was consulted.
-    let consultedDirector: UserProfile | undefined;
-    if (newStatus === 'Approved' && actorRole === 'purchase_head') {
-      consultedDirector = this.users.find(
-        (u) => u.id === confirmedWithDirector?.id && u.role === 'director' && (u.account_status || 'Approved') === 'Approved'
-      );
-      if (!consultedDirector) {
-        throw new Error('Select the director who confirmed this approval before approving the requirement.');
+    // An approval names the Director who approved it (Changes.pdf 2.0): a Director account, or a name on the
+    // Settings list. A Purchase Head must pick one; a Director who picks none is taken to be the one approving.
+    let consultedDirector: { id?: string; name: string } | undefined;
+    if (newStatus === 'Approved' && !tdOwn && (actorRole === 'purchase_head' || actorRole === 'director')) {
+      if (confirmedWithDirector) {
+        const wanted = confirmedWithDirector.name.trim().toLowerCase();
+        const picked = directorChoices(this.users, this.getAppSettings()).find((d) =>
+          confirmedWithDirector.id ? d.userId === confirmedWithDirector.id : !d.userId && d.name.toLowerCase() === wanted
+        );
+        if (!picked) throw new Error('Select the director who approved this requirement before approving it.');
+        consultedDirector = { id: picked.userId, name: picked.name };
+      } else if (actorRole === 'director') {
+        const self = this.users.find((u) => u.role === 'director' && normaliseName(u.name) === normaliseName(actorName));
+        consultedDirector = { id: self?.id, name: self?.name ?? actorName };
+      } else {
+        throw new Error('Select the director who approved this requirement before approving it.');
       }
     }
 
@@ -1371,10 +1862,22 @@ class DatabaseStore {
     req.approval_comment = comment || req.approval_comment;
     req.reviewed_by = actorName;
     req.reviewed_at = new Date().toISOString();
+    if (approvalDate) req.approval_date = approvalDate;
     if (consultedDirector) {
       req.confirmed_with_director_id = consultedDirector.id;
       req.confirmed_with_director_name = consultedDirector.name;
     }
+    if (tdOwn && newStatus === 'Approved') {
+      req.td_approver_id = actorAccount?.id;
+      req.td_approver_name = actorAccount?.name ?? actorName;
+    }
+    // The audit log names the Director, whatever the note says (or T.D's approver, for T.D's own requirement)
+    const directorNote =
+      consultedDirector && !(comment ?? '').includes(consultedDirector.name)
+        ? ` (Director: ${consultedDirector.name})`
+        : tdOwn && newStatus === 'Approved'
+          ? ` (T.D approver: ${req.td_approver_name})`
+          : '';
     req.updated_at = new Date().toISOString();
 
     this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
@@ -1385,29 +1888,64 @@ class DatabaseStore {
       action: 'STATUS_CHANGED',
       from_status: oldStatus,
       to_status: newStatus,
-      actor_id: 'actor',
+      actor_id: actorAccount?.id ?? 'actor',
       actor_name: actorName,
       actor_role: actorRole,
-      comment: comment || `Status updated from ${oldStatus} to ${newStatus}`,
+      comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote + this.datedNote(approvalDate),
     });
 
-    if (newStatus === 'Approved') {
-      // Tell the Purchase Associates who work under this head (or all of them if none are assigned),
-      // and let the requesting Site Engineer know it was approved.
+    if (newStatus === 'Approved' && this.purchaseHeadForRequirement(req) === TD_PERSON_NAME) {
+      // Sent to the Transport Department: T.D raises the PO or issues from stock
+      // (whoever raised it hears once, below)
+      this.notifyTD(
+        {
+          type: 'REQUIREMENT_APPROVED',
+          title: `Requirement Approved: ${req.id}`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. Issue it from stock or raise the PO.`,
+          data: req,
+        },
+        [actorAccount?.id, req.requested_by_id]
+      );
+      if (req.requested_by_id !== actorAccount?.id) {
+        this.broadcastNotification({
+          type: 'REQUIREMENT_APPROVED',
+          title: `Your requirement ${req.id} was approved`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}.${tdOwn ? ' Raise the PO.' : ''}`,
+          data: req,
+          targetUserIds: [req.requested_by_id],
+        });
+      }
+    } else if (newStatus === 'Approved') {
+      // Tell the material's Purchase Head (unless they approved it themselves), the Purchase Associates who work
+      // under them (or all of them if none are assigned), and the requesting Site Engineer.
+      const responsibleHead = this.purchaseHeadForRequirement(req);
+      const headIds = this.headIdsFor(responsibleHead, actorRole === 'purchase_head' ? { name: actorName } : undefined);
+      if (headIds.length > 0) {
+        this.broadcastNotification({
+          type: 'REQUIREMENT_APPROVED',
+          title: `Requirement Approved: ${req.id}`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}${
+            consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
+          }. Your team can raise the PO.`,
+          data: req,
+          targetRoles: ['purchase_head'],
+          targetUserIds: headIds,
+        });
+      }
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Requirement Approved: ${req.id}`,
-        message: `${req.item_category} approved by ${actorName}${
+        message: `${requirementSubject(req)} approved by ${actorName}${
           consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
         }. Ready for PO creation.`,
         data: req,
         targetRoles: ['purchaser'],
-        targetUserIds: this.associateIdsFor(this.getResponsiblePurchaseHead(req.item_category) ?? actorName),
+        targetUserIds: this.associateIdsFor(this.purchaseHeadForRequirement(req) ?? actorName),
       });
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Your requirement ${req.id} was approved`,
-        message: `${req.item_category} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
+        message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],
@@ -1572,8 +2110,10 @@ class DatabaseStore {
     const asker = this.users.find((u) => u.id === advance.requested_by_id);
     const toldAlready =
       asker &&
-      (shouldDeliverNotification({ targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) }, asker) ||
-        shouldDeliverNotification({ targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) }, asker));
+      (headName === TD_PERSON_NAME
+        ? isTransportAccount(asker)
+        : shouldDeliverNotification({ targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) }, asker) ||
+          shouldDeliverNotification({ targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) }, asker));
     if (asker && asker.role !== 'director' && !toldAlready) {
       this.broadcastNotification({ ...note, data: advance, targetUserIds: [asker.id] });
     }
@@ -1642,17 +2182,124 @@ class DatabaseStore {
   }
 
   /**
+   * A paid advance joins the PO's advance, which comes off its bills: off the payment tasks nothing has been paid from
+   * yet, and off the lots still to arrive.
+   */
+  private applyPaidAdvance(po: PurchaseOrder, amount: number, now: string): void {
+    po.advance_amount_paid = sumMoney([po.advance_amount_paid, amount]);
+    po.balance_payable = Math.max(0, subtractMoney(po.grand_total, po.advance_amount_paid));
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+
+    const takes = advanceToTakeOffTasks(this.payments.filter((p) => p.po_id === po.id), amount);
+    for (const { id, take } of takes) {
+      const task = this.payments.find((p) => p.id === id)!;
+      task.advance_adjusted = sumMoney([task.advance_adjusted, take]);
+      task.amount_to_pay = subtractMoney(task.amount_to_pay, take);
+      task.net_payable = subtractMoney(task.net_payable, take);
+      task.updated_at = now;
+    }
+    if (takes.length > 0) this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+  }
+
+  /**
+   * An advance recorded once (client 11 Dec, item 1): with the PO, or later with "Record advance". Whoever records it
+   * names the Director who approved it, so there is no separate approval. Paid already, it comes off the bills at once;
+   * to be paid, it shows in Payments as an advance to pay. The Director named is told straight away (A1).
+   */
+  public recordPOAdvance(poId: string, input: AdvanceRecordInput, actor: { id: string; name: string; role: UserRole }): AdvancePaymentRecord {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('Advances are recorded by the purchase team.');
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    const ask = input.percent !== undefined ? { percent: input.percent } : { amount: input.amount };
+    const amount = advanceAmountFor(po, ask);
+    const problem = advanceRequestProblem(po, amount, this.getAdvancesForPO(po.id), input.percent) ?? advanceDetailsProblem(input);
+    if (problem) throw new Error(problem);
+    const director = directorChoices(this.users, this.getAppSettings()).find((d) => d.key === input.directorKey);
+    if (!director) throw new Error('Pick the Director who approved the advance.');
+
+    const now = new Date().toISOString();
+    const id = this.nextNumber('ADV-2026-', this.advancePayments.map((a) => a.id), 3, this.advancePayments.length + 1);
+    const utr = input.utr?.trim() ?? '';
+    const advance: AdvancePaymentRecord = {
+      id,
+      requirement_id: po.requirement_id,
+      po_id: po.id,
+      po_number: po.po_number,
+      site_id: po.site_id,
+      site_name: po.site_name,
+      vendor_id: po.vendor_id,
+      vendor_name: po.vendor_name,
+      amount,
+      ...(input.percent !== undefined ? { percent_of_po: input.percent } : {}),
+      payment_mode: input.paid && input.mode ? input.mode : 'NEFT/RTGS',
+      utr_reference: input.paid ? utr : '',
+      ...(input.paid && input.proofUrl ? { proof_url: input.proofUrl } : {}),
+      status: input.paid ? 'Paid' : 'Approved',
+      recorded_at_po: true,
+      requested_by_id: actor.id,
+      requested_by_name: actor.name,
+      requested_at: now,
+      approved_by_name: director.name,
+      ...(director.userId ? { approved_by_id: director.userId } : {}),
+      approved_at: now,
+      ...(input.paid ? { paid_at: now, paid_on: input.datePaid, paid_by: actor.name } : {}),
+      notes: input.notes?.trim() || undefined,
+      created_at: now,
+      updated_at: now,
+    };
+    this.advancePayments = [advance, ...this.advancePayments];
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+    if (input.paid) this.applyPaidAdvance(po, amount, now);
+
+    const rupees = `₹${amount.toLocaleString('en-IN')}`;
+    const paidText = input.paid
+      ? `paid ${advance.payment_mode === 'Cash' ? 'in cash' : `by ${advance.payment_mode}`} on ${formatDate(input.datePaid)}, reference ${utr}`
+      : 'to be paid';
+    this.logAudit({
+      entity_type: 'advance_payment',
+      entity_id: id,
+      action: input.paid ? 'ADVANCE_RECORDED_PAID' : 'ADVANCE_RECORDED_TO_PAY',
+      to_status: advance.status,
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} recorded an advance of ${rupees} on ${po.po_number} to ${po.vendor_name}, approved by ${director.name}, ${paidText}.${
+        advance.notes ? ` Note: ${advance.notes}` : ''
+      }`,
+    });
+    // The Director named hears at once, unless they recorded it themselves; a Director with no login: every Director
+    const toldDirector = director.userId !== actor.id;
+    if (toldDirector) {
+      this.broadcastNotification({
+        type: input.paid ? 'ADVANCE_PAID' : 'ADVANCE_APPROVED',
+        title: `Advance recorded: ${po.po_number}`,
+        message: `Advance ${rupees} recorded on ${po.po_number} (${po.vendor_name}), approved by ${director.userId ? 'you' : director.name}, ${paidText}, entered by ${actor.name}.`,
+        data: advance,
+        ...(director.userId ? { targetUserIds: [director.userId] } : { targetRoles: ['director'] }),
+      });
+    }
+    this.notify();
+    return advance;
+  }
+
+  /**
    * The purchase team pays an approved advance. It is added to the PO's advance, which comes off its bills: off the
    * payment tasks nothing has been paid from yet, and off the lots still to arrive.
    */
   public payPOAdvance(
     advanceId: string,
-    payment: { payment_mode: PaymentMode; utr_reference: string; proof_url?: string },
+    payment: { payment_mode: PaymentMode; utr_reference: string; proof_url?: string; date_paid?: string },
     actor: { id: string; name: string; role: UserRole }
   ): AdvancePaymentRecord {
     if (actor.role === 'site_engineer') throw new Error('Advances are paid by the purchase team.');
     const utr = payment.utr_reference.trim();
     if (!utr) throw new Error('Enter the bank UTR / reference of the payment.');
+    // The day the money went: today unless an earlier day is given, never a later one (client 11 Dec, item 1, A3)
+    const paidOn = payment.date_paid ?? todayDateKey();
+    const dateProblem = paidOnProblem(paidOn);
+    if (dateProblem) throw new Error(dateProblem);
     const advance = this.openAdvance(advanceId, 'Approved');
     const po = this.pos.find((p) => p.id === advance.po_id);
     if (!po) throw new Error('Purchase order not found.');
@@ -1663,24 +2310,11 @@ class DatabaseStore {
     advance.utr_reference = utr;
     advance.proof_url = payment.proof_url || undefined;
     advance.paid_at = now;
+    advance.paid_on = paidOn;
     advance.paid_by = actor.name;
     advance.updated_at = now;
     this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
-
-    po.advance_amount_paid = (po.advance_amount_paid || 0) + advance.amount;
-    po.balance_payable = Math.max(0, po.grand_total - po.advance_amount_paid);
-    po.updated_at = now;
-    this.save(STORAGE_KEYS.POS, this.pos);
-
-    const takes = advanceToTakeOffTasks(this.payments.filter((p) => p.po_id === po.id), advance.amount);
-    for (const { id, take } of takes) {
-      const task = this.payments.find((p) => p.id === id)!;
-      task.advance_adjusted = (task.advance_adjusted || 0) + take;
-      task.amount_to_pay -= take;
-      task.net_payable -= take;
-      task.updated_at = now;
-    }
-    if (takes.length > 0) this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    this.applyPaidAdvance(po, advance.amount, now);
 
     this.logAudit({
       entity_type: 'advance_payment',
@@ -1718,48 +2352,139 @@ class DatabaseStore {
     return this.pos.find((p) => p.id === id || p.po_number === id);
   }
 
+  private isInHousePOData(poData: Pick<PurchaseOrder, 'is_inhouse_store' | 'requirement_id' | 'items'>): boolean {
+    return (
+      Boolean(poData.is_inhouse_store) ||
+      (!poData.requirement_id &&
+        poData.items.length > 0 &&
+        poData.items.every((it) => isInHouseStoreCategory(it.category || it.item_name)))
+    );
+  }
+
+  /** What stops a PO being created, or null: a site PO needs its approved requirement, a diesel PO its vehicle. */
+  private poDataProblem(poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>): string | null {
+    if (!this.isInHousePOData(poData)) {
+      if (!poData.requirement_id) return 'Purchase Order cannot be created without an approved requirement.';
+      const linkedReq = this.requirements.find((r) => r.id === poData.requirement_id);
+      if (!linkedReq) return `Requirement ${poData.requirement_id} not found.`;
+      if (linkedReq.status !== 'Approved') {
+        return `Purchase Order cannot be created: Requirement ${linkedReq.id} is "${linkedReq.status}" and must be approved by the Purchase Head first.`;
+      }
+    }
+    return poVehicleNumberProblem(poData);
+  }
+
+  /**
+   * Several POs issued in one submit (Changes.pdf 2.1, Multiple PO): one per party, each with its own number and PDF,
+   * marked as PO 1 of 2, 2 of 2. Nothing is created unless every one of them can be.
+   */
+  /**
+   * A step's date (QA 1112, K1): today, or the day given, which only the Director with past dates on may set before
+   * today, never after today and never before the step before it. Throws why a date is not allowed.
+   */
+  private stepDate(given: string | undefined, label: string, actorRole: UserRole | undefined, before?: StepBefore): string {
+    const today = todayDateKey();
+    if (!given || given === today) return today;
+    const problem = stepDateProblem(given, label, { backDating: mayBackDate(actorRole, this.getAppSettings()), before, today });
+    if (problem) throw new Error(problem);
+    return given;
+  }
+
+  /** ", dated 26 Nov 2026" for a step dated before today, for its audit entry. */
+  private datedNote(date: string | undefined): string {
+    return date && date < todayDateKey() ? `, dated ${formatDate(date)}` : '';
+  }
+
+  /** A new PO's date: after its requirement's approval. */
+  private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'>, creatorRole: UserRole): string {
+    const req = poData.requirement_id ? this.requirements.find((r) => r.id === poData.requirement_id) : undefined;
+    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req));
+  }
+
+  public createPOSet(
+    orders: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>[],
+    creatorName: string,
+    creatorRole: UserRole
+  ): PurchaseOrder[] {
+    this.init();
+    if (orders.length === 0) throw new Error('There is no PO to issue.');
+    orders.forEach((order, i) => {
+      let problem = this.poDataProblem(order);
+      // Every PO's date, and its delivery date after it, is checked before any is issued (QA 1112, K1; item 9)
+      if (!problem) {
+        try {
+          problem = deliveryDateProblem(order.delivery_date, this.poStepDate(order, creatorRole));
+        } catch (err) {
+          problem = err instanceof Error ? err.message : String(err);
+        }
+      }
+      if (problem) throw new Error(orders.length > 1 ? `PO ${i + 1}: ${problem}` : problem);
+    });
+    if (orders.length === 1) return [this.createPO(orders[0], creatorName, creatorRole)];
+    const setId = `POSET-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    return orders.map((order, i) =>
+      this.createPO({ ...order, po_set_id: setId, po_set_index: i + 1, po_set_size: orders.length }, creatorName, creatorRole)
+    );
+  }
+
+  /** The units already used in the data (item master, material types, PO and requirement lines), A to Z (2.5). */
+  public getUnits(): string[] {
+    this.init();
+    return unitsFrom([
+      ...this.items.map((i) => i.default_unit),
+      ...MATERIAL_TYPES.map((t) => t.unit),
+      ...this.pos.flatMap((po) => po.items.map((l) => l.unit)),
+      ...this.requirements.flatMap((r) => (r.items ?? []).map((l) => l.unit)),
+    ]);
+  }
+
+  /** Item names to suggest on a PO line for a material: the item master's and the names already ordered (2.5). */
+  public getItemNameSuggestions(material: string | undefined): string[] {
+    this.init();
+    return itemNameSuggestions(material, this.items, this.pos);
+  }
+
   public createPO(
     poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>,
     creatorName: string = 'Alok Khandelwal',
     creatorRole: UserRole = 'purchaser'
   ): PurchaseOrder {
     this.init();
-    const isInHousePurchase =
-      Boolean(poData.is_inhouse_store) ||
-      (!poData.requirement_id &&
-        poData.items.length > 0 &&
-        poData.items.every((it) => isInHouseStoreCategory(it.category || it.item_name)));
-
-    if (!isInHousePurchase) {
-      if (!poData.requirement_id) {
-        throw new Error('Purchase Order cannot be created without an approved requirement.');
-      }
-      const linkedReq = this.requirements.find((r) => r.id === poData.requirement_id);
-      if (!linkedReq) {
-        throw new Error(`Requirement ${poData.requirement_id} not found.`);
-      }
-      if (linkedReq.status !== 'Approved') {
-        throw new Error(
-          `Purchase Order cannot be created: Requirement ${linkedReq.id} is "${linkedReq.status}" and must be approved by the Purchase Head first.`
-        );
-      }
-    }
-
-    const vehicleProblem = poVehicleNumberProblem(poData);
-    if (vehicleProblem) throw new Error(vehicleProblem);
+    const problem = this.poDataProblem(poData);
+    if (problem) throw new Error(problem);
+    const poDate = this.poStepDate(poData, creatorRole);
+    // The goods cannot be due before the PO is placed (client 11 Dec, item 9)
+    const deliveryProblem = deliveryDateProblem(poData.delivery_date, poDate);
+    if (deliveryProblem) throw new Error(deliveryProblem);
+    const isInHousePurchase = this.isInHousePOData(poData);
 
     const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
     const id = poNumber;
 
     // Only a diesel PO carries a vehicle number
     const { vehicle_number: vehicleNumber, ...orderData } = poData;
+    // The Director who approved the requirement is printed on the PO (Changes.pdf 2.0)
+    const sourceRequirement = this.requirements.find((r) => r.id === poData.requirement_id);
+    const approvingDirector = sourceRequirement?.confirmed_with_director_name;
+    // T.D's own requirement (case 4) names its T.D approver instead, and its PO takes no challan unless asked
+    const tdOwn = sourceRequirement ? isTDOwnRequirement(sourceRequirement, this.sites) : false;
+    const tdApprover = tdOwn ? sourceRequirement?.td_approver_name : undefined;
+    // The PO goes to the requirement's purchase person, like the requirement (Changes.pdf 1.1)
+    const person =
+      sourceRequirement?.purchase_person_id && !orderData.purchase_person_id
+        ? { purchase_person_id: sourceRequirement.purchase_person_id, purchase_person_name: sourceRequirement.purchase_person_name }
+        : {};
     const newPO: PurchaseOrder = {
       id,
       po_number: poNumber,
       ...orderData,
+      ...person,
+      ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
+      ...(tdApprover && !orderData.td_approver_name ? { td_approver_name: tdApprover } : {}),
       ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
-      challan_required: isInHousePurchase ? false : poData.challan_required,
+      challan_required: isInHousePurchase ? false : tdOwn && poData.challan_required === undefined ? false : poData.challan_required,
+      po_date: poDate,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -1771,14 +2496,17 @@ class DatabaseStore {
     if (newPO.requirement_id) {
       const req = this.requirements.find((r) => r.id === newPO.requirement_id);
       if (req) {
-        req.po_id = id;
+        // A requirement can take a PO per party (Changes.pdf 2.1): po_id stays the first, po_ids lists them all
+        req.po_ids = [...new Set([...(req.po_ids ?? (req.po_id ? [req.po_id] : [])), id])];
+        req.po_id = req.po_id || id;
         req.updated_at = newPO.created_at;
         this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
       }
 
       // Also link any advance payment for this requirement to this PO
+      // (Only the first PO: the next ones of a requirement must not take it over)
       const adv = this.advancePayments.find((a) => a.requirement_id === newPO.requirement_id);
-      if (adv) {
+      if (adv && !adv.po_id) {
         adv.po_id = id;
         this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
       }
@@ -1830,29 +2558,26 @@ class DatabaseStore {
           targetRoles: ['director'],
         });
       }
-      const headName = this.getResponsiblePurchaseHead(newPO.items[0]?.category);
-      this.broadcastNotification({
-        type: 'PO_SUBMITTED',
-        title: `PO waiting for approval: ${poNumber}`,
-        message,
-        data: newPO,
-        targetRoles: ['purchase_head'],
-        targetNames: this.headTargetNames(headName),
-      });
+      const headName = this.purchaseHeadForPO(newPO);
+      const note = { type: 'PO_SUBMITTED' as const, title: `PO waiting for approval: ${poNumber}`, message, data: newPO };
+      if (headName === TD_PERSON_NAME) this.notifyTD(note, newPO.created_by_id, ['purchase_head']);
+      else this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
     } else {
       this.notifyPOIssued(newPO);
-      if (creatorRole !== 'purchase_head') {
-        // The Purchase Head approved the requirement; tell them their associate has ordered it.
-        this.broadcastNotification({
-          type: 'PO_ISSUED',
+      // The Purchase Head approved the requirement; tell them their associate has ordered it. A PO that takes a
+      // challan already told them, with "Challan due" (notifyPOIssued), so they get one notice, not two.
+      if (creatorRole !== 'purchase_head' && !this.takesChallan(newPO)) {
+        const note = {
+          type: 'PO_ISSUED' as const,
           title: `PO issued: ${poNumber}`,
           message: `${creatorName} issued ${poNumber} to ${newPO.vendor_name} (${amount}) for ${newPO.site_name}${
             newPO.requirement_id ? `, against ${newPO.requirement_id}` : ''
           }.`,
           data: newPO,
-          targetRoles: ['purchase_head'],
-          targetNames: this.headTargetNames(this.purchaseHeadForPO(newPO)),
-        });
+        };
+        const headName = this.purchaseHeadForPO(newPO);
+        if (headName === TD_PERSON_NAME) this.notifyTD(note, newPO.created_by_id, ['purchase_head']);
+        else this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
       }
     }
 
@@ -1907,9 +2632,15 @@ class DatabaseStore {
     return po;
   }
 
+  /** A PO whose material comes with a challan the purchase team enters (not in-house, not "challan not required"). */
+  private takesChallan(po: PurchaseOrder): boolean {
+    return !po.is_inhouse_store && po.challan_required !== false;
+  }
+
   /**
    * Tells the Site Engineers of the PO's site that material has been ordered for them. With a challan they are told
    * again when it is dispatched; without one, this is their cue to receive the material on the GRN tab when it arrives.
+   * A PO with a challan also tells the purchase team to enter the challan when the vendor dispatches.
    */
   private notifyPOIssued(po: PurchaseOrder): void {
     if (po.is_inhouse_store) return;
@@ -1923,13 +2654,128 @@ class DatabaseStore {
         : `${items} ordered from ${po.vendor_name}. You will be notified when the challan is dispatched, to receive it on the GRN tab.`,
       data: po,
     });
+    if (noChallan) return;
+    // The purchase team enters the challan when the vendor dispatches: tell the material's head and associates,
+    // but not whoever issued the PO
+    const head = this.purchaseHeadForPO(po);
+    const actor = { id: po.created_by_id, name: po.created_by_name };
+    const note = {
+      type: 'CHALLAN_DUE' as const,
+      title: `Challan due: ${po.po_number}`,
+      message: `${po.created_by_name} issued ${po.po_number} to ${po.vendor_name} (${formatINR(po.grand_total)}) for ${po.site_name}: ${items}. Enter the challan on the Challan tab when the vendor dispatches.`,
+      data: po,
+    };
+    if (head === TD_PERSON_NAME) {
+      this.notifyTD(note, po.created_by_id);
+      return;
+    }
+    const headIds = this.headIdsFor(head, actor);
+    if (headIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetUserIds: headIds });
+    const associateIds = this.associateIdsExcept(head, po.created_by_id);
+    if (associateIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchaser'], targetUserIds: associateIds });
   }
 
   /**
    * Goods have arrived at site: the purchase team for the material uploads the vendor's invoice for the PO, and the
    * Director is told the invoice is now awaited.
    */
-  private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined): void {
+  /**
+   * Closes a PO line short at receipt (client 11 Dec, item 10b): the site said the shortfall will not come, so the line
+   * is complete at what arrived and the shortfall, at the line's price with GST, is not owed.
+   */
+  private closePOLineShort(
+    po: PurchaseOrder,
+    short: { lineId?: string; itemName: string; unit: string; qty: number; grnId?: string; challanId?: string; remark: string; byName: string; byId: string; byRole: UserRole }
+  ): void {
+    const line = (short.lineId ? po.items.find((it) => it.id === short.lineId) : undefined) ?? findPOLine(po.items, short.itemName);
+    if (!line || !(short.qty > 0)) return;
+    const closure: POShortClosure = {
+      po_line_id: line.id,
+      item_name: line.item_name,
+      unit: line.unit || short.unit,
+      qty: short.qty,
+      value: lineValueAt(line, short.qty),
+      ...(short.grnId ? { grn_id: short.grnId } : {}),
+      ...(short.challanId ? { challan_id: short.challanId } : {}),
+      remark: short.remark.trim(),
+      closed_by_name: short.byName,
+      closed_at: new Date().toISOString(),
+    };
+    po.short_closures = [...(po.short_closures ?? []), closure];
+    po.updated_at = closure.closed_at;
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'LINE_CLOSED_SHORT',
+      actor_id: short.byId,
+      actor_name: short.byName,
+      actor_role: short.byRole,
+      comment: `${line.item_name}: ${formatQty(short.qty)} ${closure.unit} will not come. The line is complete at what arrived; ${formatINR(closure.value)} is not owed. Remark: ${closure.remark}`,
+    });
+  }
+
+  /** A receipt adds what came to its site's stock ledger row for the item, if the site keeps one. */
+  private addReceiptToLedger(grn: GoodsReceiptNote): void {
+    const stock = this.stockLedger.find(
+      (s) => countsReceipts(s) && s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
+    );
+    if (!stock) return;
+    stock.received_qty = sumQty([stock.received_qty, grn.qty_received]);
+    this.recomputeClosingStock(stock);
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+  }
+
+  /**
+   * What a receipt that waited (a T.D challan's kept balance) does once the server has saved it: it adds to the
+   * stock ledger and moves its PO's status, as any receipt does when made (13 Dec).
+   */
+  private waitingReceiptsSaved(grns: GoodsReceiptNote[]): void {
+    for (const grn of grns) this.addReceiptToLedger(grn);
+    for (const poId of new Set(grns.map((g) => g.po_id))) this.refreshPOReceiptStatus(this.pos.find((p) => p.id === poId));
+  }
+
+  /** A PO's status from what has been received and closed short on its lines, once a receipt is saved. */
+  private refreshPOReceiptStatus(po: PurchaseOrder | undefined): void {
+    if (!po || (po.status !== 'Issued' && po.status !== 'Partially Received' && po.status !== 'Received')) return;
+    const status = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns));
+    if (status && status !== po.status) {
+      po.status = status;
+      po.updated_at = new Date().toISOString();
+    }
+    this.save(STORAGE_KEYS.POS, this.pos);
+  }
+
+  /**
+   * A receipt short of what was due, however small (client 11 Dec, item 10c): the purchase person of the requirement
+   * (T.D for T.D) and the Director are told the PO, each short line with what was due and what arrived, the site's
+   * choice and its remark. Whoever received it is not told what they just did.
+   */
+  private notifyShortReceipt(
+    subject: { title: string; where: string; data: unknown },
+    lines: ReceiptLineCheck[],
+    remark: string,
+    actor: { id: string; name: string },
+    headName: string | undefined
+  ): void {
+    const short = lines.filter((l) => shortBy(l.due, l.arrived) > 0);
+    if (short.length === 0) return;
+    const note = {
+      type: 'SHORT_RECEIPT' as const,
+      title: subject.title,
+      message: `${subject.where} arrived short. ${short.map(shortLineText).join('; ')}. Remark: "${remark.trim()}" (${actor.name}).`,
+      data: subject.data,
+    };
+    this.notifyPurchaseTeam(note, headName);
+    // T.D with nobody set up passes its notices to the Directors already
+    const toldByTD = headName === TD_PERSON_NAME && !transportAccounts(this.users).some((u) => u.role === 'purchase_head' || u.role === 'purchaser');
+    if (toldByTD) return;
+    const directors = this.users
+      .filter((u) => u.role === 'director' && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && u.id !== actor.id)
+      .map((u) => u.id);
+    if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors });
+  }
+
+  private notifyInvoiceDue(po: PurchaseOrder | undefined, received: string, headName: string | undefined, waitsFor?: WaitsFor): void {
     if (!po) return;
     this.notifyPurchaseTeam(
       {
@@ -1937,6 +2783,7 @@ class DatabaseStore {
         title: `Upload invoice: ${po.po_number}`,
         message: `${received} Upload ${po.vendor_name}'s invoice to move it to payment.`,
         data: po,
+        waitsFor,
       },
       headName
     );
@@ -1947,6 +2794,7 @@ class DatabaseStore {
         message: `${received} ${po.vendor_name}'s invoice is now awaited from the purchase team.`,
         data: po,
         targetRoles: ['director'],
+        waitsFor,
       });
     }
   }
@@ -2031,15 +2879,20 @@ class DatabaseStore {
     const newGRN: GoodsReceiptNote = {
       id,
       ...grnData,
+      received_date: grnData.received_date || todayDateKey(),
       created_at: new Date().toISOString(),
     };
 
     this.grns = [newGRN, ...this.grns];
     this.save(STORAGE_KEYS.GRNS, this.grns);
+    // A receipt that waits for another record (a T.D challan's kept balance) has its payment task, notice and
+    // history line wait for it too
+    const waitsFor = newGRN.waits_for;
 
-    // Update parent PO status from what has been received on each of its lines
+    // Update parent PO status from what has been received on each of its lines. A receipt that waits moves the PO
+    // once it is saved itself (see pushCollectionToNeon): a refused challan's kept balance never moves it
     const po = this.pos.find((p) => p.id === newGRN.po_id || p.po_number === newGRN.po_number);
-    if (po) {
+    if (po && !waitsFor) {
       const receiptStatus = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns));
       if (receiptStatus) {
         po.status = receiptStatus;
@@ -2048,29 +2901,24 @@ class DatabaseStore {
       this.save(STORAGE_KEYS.POS, this.pos);
     }
 
-    // Update Stock Ledger (received_qty increase)
-    const stock = this.stockLedger.find(
-      (s) => s.site_id === newGRN.site_id && (s.item_name.includes(newGRN.item_name) || newGRN.item_name.includes(s.item_name))
-    );
-    if (stock) {
-      stock.received_qty += newGRN.qty_received;
-      this.recomputeClosingStock(stock);
-      this.save(STORAGE_KEYS.STOCK, this.stockLedger);
-    }
+    // Update Stock Ledger (received_qty increase); a receipt that waits does it once saved, as it moves its PO
+    if (!waitsFor) this.addReceiptToLedger(newGRN);
 
     // Every lot generates its own payment task, priced against its own PO line.
     if (po) {
       const payId = this.nextNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89);
-      const newPayment = buildReceiptPayment({
+      const built = buildReceiptPayment({
         id: payId,
         po,
         grn: newGRN,
+        grnsOfPO: this.grns.filter((g) => g.po_id === po.id),
         paymentsOfPO: this.payments.filter((p) => p.po_id === po.id),
         invoicesOfPO: this.invoices.filter((inv) => inv.po_id === po.id),
         returnsOfPO: this.purchaseReturns.filter((r) => r.po_id === po.id),
         vendor: this.vendors.find((v) => v.id === po.vendor_id),
         now: new Date().toISOString(),
       });
+      const newPayment: PaymentRecord = waitsFor ? { ...built, waits_for: waitsFor } : built;
 
       this.payments = [newPayment, ...this.payments];
       this.save(STORAGE_KEYS.PAYMENTS, this.payments);
@@ -2086,6 +2934,7 @@ class DatabaseStore {
         } against invoice ${newPayment.bill_number} (₹${newPayment.bill_amount.toLocaleString('en-IN')}), logged earlier. Check it against the GRN and approve the payment.`,
         data: newPayment,
         targetRoles: ['director'],
+        waitsFor,
       });
     }
 
@@ -2097,6 +2946,7 @@ class DatabaseStore {
       actor_name: actorName,
       actor_role: actorRole,
       comment: `Recorded GRN Lot ${newGRN.lot_number} (${newGRN.qty_received} ${newGRN.unit}) via vehicle ${newGRN.vehicle_number}`,
+      ...(waitsFor ? { waits_for: waitsFor } : {}),
     });
 
     this.notify();
@@ -2151,6 +3001,14 @@ class DatabaseStore {
     return payment;
   }
 
+  /** Money goes to a vendor only against a bill the Director has approved. */
+  private assertPaymentApproved(payment: PaymentRecord): void {
+    if (paymentReleaseAllowed(payment)) return;
+    throw new Error(
+      `The Director has not approved this payment yet (${payment.po_number ?? payment.id}). Release it once it is approved.`
+    );
+  }
+
   /**
    * Records money paid against a bill. The bill stays open (Partially Paid) while anything is left to pay, and is
    * Paid only once nothing is: `isPartial` is what the payer meant, kept for the audit entry, and does not close a
@@ -2165,12 +3023,15 @@ class DatabaseStore {
     isPartial: boolean,
     paidBy: string,
     remarks?: string,
-    deductions?: { tdsRate?: number; retentionAmount?: number }
+    deductions?: { tdsRate?: number; retentionAmount?: number },
+    /** The payment's date: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+    options?: { date?: string; actorRole?: UserRole }
   ): PaymentRecord | undefined {
     this.init();
     const payment = this.payments.find((p) => p.id === id);
     if (!payment) return undefined;
 
+    this.assertPaymentApproved(payment);
     const linkedPO = this.pos.find((p) => p.id === payment.po_id);
     if (linkedPO?.requires_director_reapproval) {
       throw new Error(
@@ -2179,18 +3040,32 @@ class DatabaseStore {
     }
 
     const tdsRate = deductions?.tdsRate ?? 0;
-    const tdsAmount = tdsRate > 0 ? Math.round((amount * tdsRate) / 100) : 0;
+    const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
-    const settledCredit = amount + tdsAmount + retentionAmount;
+    const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
+    const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO));
+    const now = new Date().toISOString();
+    // Every part keeps its own details: the fields below hold only the latest (QA 1112, E6)
+    payment.payment_parts = withPaymentPart(payment, {
+      amount,
+      ...(tdsAmount ? { tds_amount: tdsAmount } : {}),
+      ...(retentionAmount ? { retention_amount: retentionAmount } : {}),
+      mode,
+      utr,
+      ...(proofUrl ? { proof_url: proofUrl } : {}),
+      paid_by: paidBy,
+      date: paidOn,
+      at: now,
+    });
 
-    payment.amount_paid = (payment.amount_paid || 0) + amount;
+    payment.amount_paid = sumMoney([payment.amount_paid, amount]);
     payment.paid_amount = payment.amount_paid;
     payment.tds_rate = tdsRate;
-    payment.tds_amount = (payment.tds_amount || 0) + tdsAmount;
-    payment.retention_amount = (payment.retention_amount || 0) + retentionAmount;
+    payment.tds_amount = sumMoney([payment.tds_amount, tdsAmount]);
+    payment.retention_amount = sumMoney([payment.retention_amount, retentionAmount]);
     payment.balance_outstanding = Math.max(
       0,
-      payment.amount_to_pay - (payment.amount_paid + (payment.tds_amount || 0) + (payment.retention_amount || 0))
+      subtractMoney(payment.amount_to_pay, sumMoney([payment.amount_paid, payment.tds_amount, payment.retention_amount]))
     );
     const leftOpen = payment.balance_outstanding > 1;
     payment.status = leftOpen ? 'Partially Paid' : 'Paid';
@@ -2199,15 +3074,15 @@ class DatabaseStore {
     payment.reference_number = utr;
     payment.payment_proof_url = proofUrl;
     payment.paid_by = paidBy;
-    payment.payment_date = todayDateKey();
+    payment.payment_date = paidOn;
     payment.is_partial = leftOpen;
     if (remarks) payment.remarks = remarks;
-    payment.updated_at = new Date().toISOString();
+    payment.updated_at = now;
 
     // Update site spent amount with gross settled value
     const site = this.sites.find((s) => s.id === payment.site_id);
     if (site) {
-      site.spent_amount += settledCredit;
+      site.spent_amount = sumMoney([site.spent_amount, settledCredit]);
       this.save(STORAGE_KEYS.SITES, this.sites);
     }
 
@@ -2223,7 +3098,7 @@ class DatabaseStore {
       actor_id: 'purchaser',
       actor_name: paidBy,
       actor_role: 'purchaser',
-      comment: `Disbursed ₹${amount.toLocaleString('en-IN')} via ${mode} (UTR: ${utr}). Remaining: ₹${payment.balance_outstanding.toLocaleString('en-IN')}${
+      comment: `Disbursed ${formatINR(amount)} via ${mode} (UTR: ${utr})${this.datedNote(paidOn)}. Remaining: ${formatINR(payment.balance_outstanding)}${
         leftOpen && !isPartial ? ' (recorded as full payment; the balance stays open)' : ''
       }`,
     });
@@ -2267,6 +3142,7 @@ class DatabaseStore {
   ): PaymentRecord | undefined {
     const payment = this.payments.find((p) => p.id === id);
     if (!payment) return undefined;
+    this.assertPaymentApproved(payment);
 
     payment.status = 'Paid';
     payment.amount_paid = details.amountPaid;
@@ -2283,7 +3159,7 @@ class DatabaseStore {
     // Update site spent amount
     const site = this.sites.find((s) => s.id === payment.site_id);
     if (site) {
-      site.spent_amount += details.amountPaid;
+      site.spent_amount = sumMoney([site.spent_amount, details.amountPaid]);
       this.save(STORAGE_KEYS.SITES, this.sites);
     }
 
@@ -2307,7 +3183,7 @@ class DatabaseStore {
   // --- Stock & Diesel ---
   /** Keeps the ledger identity Opening + Received - Issued = Closing true after any movement. */
   private recomputeClosingStock(stock: StockLedgerEntry): void {
-    stock.closing_stock = stock.opening_stock + stock.received_qty - stock.issued_qty;
+    stock.closing_stock = subtractQty(sumQty([stock.opening_stock, stock.received_qty]), stock.issued_qty);
     stock.updated_at = new Date().toISOString();
   }
 
@@ -2337,7 +3213,7 @@ class DatabaseStore {
       (s) => s.site_id === entry.site_id && s.item_category === 'Diesel'
     );
     if (dieselStock) {
-      dieselStock.issued_qty += entry.litres_filled;
+      dieselStock.issued_qty = sumQty([dieselStock.issued_qty, entry.litres_filled]);
       this.recomputeClosingStock(dieselStock);
       this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     }
@@ -2365,6 +3241,24 @@ class DatabaseStore {
   ): Challan {
     this.init();
 
+    // A challan carries something (client 11 Dec, item 5): its boxes start empty, so one saved with nothing typed is
+    // refused instead of recorded as an empty delivery. Received with nothing sent stays allowed: on a T.D PO that
+    // balance goes into Head Office stock.
+    if (entry.lines.length > 0 && entry.lines.every((l) => !(l.qty_sent_site > 0) && !(l.qty_received_shop > 0))) {
+      throw new Error('Enter the quantity sent to site (or received from the shop) on at least one line.');
+    }
+
+    // Out of Head Office stock (4.1, and T.D's issues): only T.D accounts the Director allowed, or the Director
+    // (decision C), and never more than is in hand, for anyone
+    if (takesFromHeadOfficeStock(entry, headOfficeSiteIds(this.sites))) {
+      const actor = this.users.find((u) => u.id === entry.created_by_id) ?? { id: entry.created_by_id, role: actorRole };
+      if (!mayIssueFromStock(actor)) {
+        throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+      }
+      const over = overIssued(this.getHeadOfficeStock(), entry.lines, this.stockAliases());
+      if (over) throw new Error(overIssueMessage(over, formatQty));
+    }
+
     // A challan cannot send more than is still outstanding on its PO (the Director may override).
     const orderPO = entry.po_id ? this.pos.find((p) => p.id === entry.po_id) : undefined;
     if (orderPO && actorRole !== 'director') {
@@ -2377,7 +3271,7 @@ class DatabaseStore {
       const over = after.find((row, i) => row.sent > row.ordered + 1e-9 && row.sent > before[i].sent + 1e-9);
       if (over) {
         throw new Error(
-          `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${before[after.indexOf(over)].outstandingToSend} ${over.unit} left to send.`
+          `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${formatQty(before[after.indexOf(over)].outstandingToSend)} ${over.unit} left to send.`
         );
       }
     }
@@ -2395,12 +3289,17 @@ class DatabaseStore {
     this.challans = [newChallan, ...this.challans];
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
 
+    // A T.D PO's challan (case 2): what came from the vendor but was not sent on to the site goes into Head Office stock
+    if (orderPO && this.isTDPO(orderPO)) this.keepChallanBalance(newChallan, orderPO, actorName, actorRole);
+
     // Tell the Site Engineers of the destination site that a delivery is on its way.
     this.notifySiteReceivers(newChallan.site_to_id, {
       type: 'GRN_CREATED',
       title: `Challan dispatched: ${newChallan.challan_number}`,
       message: `${newChallan.lines.length} line(s) on vehicle ${newChallan.vehicle_number} for ${newChallan.site_to_name}. Verify and receive it at site.`,
       data: newChallan,
+      // Told only once the server has saved the challan: it may refuse it (stock just sent from another device)
+      waitsFor: { collection: STORAGE_KEYS.CHALLANS, id },
     });
 
     // Audit log
@@ -2412,6 +3311,7 @@ class DatabaseStore {
       actor_name: actorName,
       actor_role: actorRole,
       comment: `Delivery Challan ${entry.challan_number} recorded for vehicle ${entry.vehicle_number}. Actual Qty: ${entry.actual_qty}`,
+      waits_for: { collection: STORAGE_KEYS.CHALLANS, id },
     });
 
     this.notify();
@@ -2423,16 +3323,76 @@ class DatabaseStore {
     this.assertCanReceiveAt(challan.site_to_id, challan.site_to_name, userId);
   }
 
-  /** Only the Site Engineer of the site (or the Director) receives material there. */
+  /** Only the Site Engineer of the site (or the Director) receives material there; at Transport Dept, T.D too. */
   private assertCanReceiveAt(siteId: string, siteName: string, userId: string): void {
     const user = this.users.find((u) => u.id === userId);
     if (!user || user.role === 'director') return;
+    if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites)) return;
     if (user.role !== 'site_engineer') {
       throw new Error('Only the Site Engineer of the destination site can receive material.');
     }
     if (!isSiteVisibleToUser(siteId, user)) {
       throw new Error(`You are not assigned to this site (${siteName}), so you cannot receive material for it.`);
     }
+  }
+
+  /**
+   * The Site Engineer refuses a delivery on a PO with no challan (client 11 Dec, item 8), as on a challan: wrong
+   * material, damaged lot. Nothing is received: no GRN, no payment task, no stock. The whole quantity stays open on the
+   * PO, the refusal is kept on it with the reason, and the purchase person is told.
+   */
+  public rejectDirectDelivery(
+    poId: string,
+    input: { reason: string; vehicleNumber?: string; rejectedById: string; rejectedByName: string; actorRole?: UserRole }
+  ): PurchaseOrder {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    if (po.challan_required !== false) throw new Error('This PO has a challan: reject the challan when it is dispatched.');
+    if (po.status !== 'Issued' && po.status !== 'Partially Received') {
+      throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
+    }
+    this.assertCanReceiveAt(po.site_id, po.site_name, input.rejectedById);
+    const reason = input.reason.trim();
+    if (!reason) throw new Error('Enter the reason for rejecting this delivery.');
+    const vehicle = input.vehicleNumber?.trim() ? formatVehicleNumber(input.vehicleNumber) : undefined;
+
+    const now = new Date().toISOString();
+    po.delivery_rejections = [
+      ...(po.delivery_rejections ?? []),
+      {
+        id: `DR-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        reason,
+        ...(vehicle ? { vehicle_number: vehicle } : {}),
+        rejected_by_id: input.rejectedById,
+        rejected_by_name: input.rejectedByName,
+        rejected_at: now,
+      },
+    ];
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'DELIVERY_REJECTED',
+      actor_id: input.rejectedById,
+      actor_name: input.rejectedByName,
+      actor_role: input.actorRole ?? 'site_engineer',
+      comment: `Delivery for ${po.po_number} rejected at ${po.site_name}${vehicle ? ` (vehicle ${vehicle})` : ''}: ${reason}`,
+    });
+
+    const headName = this.purchaseHeadForPO(po);
+    const title = `Delivery rejected: ${po.po_number}`;
+    const message = `${reason} (rejected by ${input.rejectedByName} at ${po.site_name}${vehicle ? `, vehicle ${vehicle}` : ''}). Nothing was received; the whole quantity is still open on the PO.`;
+    if (headName === TD_PERSON_NAME) {
+      this.notifyTD({ type: 'GRN_CREATED', title, message, data: po }, input.rejectedById);
+    } else {
+      this.broadcastNotification({ type: 'GRN_CREATED', title, message, data: po, targetRoles: ['purchase_head'], targetNames: this.headTargetNames(headName) });
+      this.broadcastNotification({ type: 'GRN_CREATED', title, message, data: po, targetRoles: ['purchaser'], targetUserIds: this.associateIdsFor(headName) });
+    }
+    this.notify();
+    return po;
   }
 
   /**
@@ -2469,26 +3429,35 @@ class DatabaseStore {
 
     const po = this.pos.find((p) => p.id === challan.po_id);
     const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
-    const headName = this.getResponsiblePurchaseHead(
-      linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
-    );
-    const message = `${challan.rejection_reason} (rejected by ${input.rejectedByName} at ${challan.site_to_name}). The quantity is outstanding again.`;
-    this.broadcastNotification({
-      type: 'GRN_CREATED',
-      title: `Challan rejected: ${challan.challan_number}`,
-      message,
-      data: challan,
-      targetRoles: ['purchase_head'],
-      targetNames: this.headTargetNames(headName),
-    });
-    this.broadcastNotification({
-      type: 'GRN_CREATED',
-      title: `Challan rejected: ${challan.challan_number}`,
-      message,
-      data: challan,
-      targetRoles: ['purchaser'],
-      targetUserIds: this.associateIdsFor(headName),
-    });
+    const headName = po
+      ? this.purchaseHeadForPO(po)
+      : linkedRequirement
+        ? this.purchaseHeadForRequirement(linkedRequirement)
+        : this.getResponsiblePurchaseHead(challan.lines[0]?.item_name);
+    const message = `${challan.rejection_reason} (rejected by ${input.rejectedByName} at ${challan.site_to_name}). ${
+      challan.stock_issue ? 'It is back in Head Office stock, and the requirement is open again.' : 'The quantity is outstanding again.'
+    }`;
+    if (headName === TD_PERSON_NAME) {
+      const title = `${challan.stock_issue ? 'Stock challan' : 'Challan'} rejected: ${challan.challan_number}`;
+      this.notifyTD({ type: 'GRN_CREATED', title, message, data: challan }, input.rejectedById);
+    } else {
+      this.broadcastNotification({
+        type: 'GRN_CREATED',
+        title: `Challan rejected: ${challan.challan_number}`,
+        message,
+        data: challan,
+        targetRoles: ['purchase_head'],
+        targetNames: this.headTargetNames(headName),
+      });
+      this.broadcastNotification({
+        type: 'GRN_CREATED',
+        title: `Challan rejected: ${challan.challan_number}`,
+        message,
+        data: challan,
+        targetRoles: ['purchaser'],
+        targetUserIds: this.associateIdsFor(headName),
+      });
+    }
 
     this.notify();
     return challan;
@@ -2525,7 +3494,8 @@ class DatabaseStore {
   public receiveChallan(
     challanId: string,
     input: {
-      lines: { line_id: string; qty_received: number }[];
+      /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
+      lines: { line_id: string; qty_received: number; short_choice?: ShortReceiptChoice }[];
       attachments: GRNAttachments;
       attachment_timestamps?: AttachmentTimestamps;
       /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
@@ -2536,6 +3506,8 @@ class DatabaseStore {
       receivedById: string;
       receivedByName: string;
       actorRole?: UserRole;
+      /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+      receivedDate?: string;
     }
   ): { challan: Challan; grns: GoodsReceiptNote[] } {
     this.init();
@@ -2555,17 +3527,34 @@ class DatabaseStore {
       if (entered === undefined || !Number.isFinite(entered) || entered < 0) {
         throw new Error('Enter the received quantity (zero or more) for every challan line.');
       }
+      if (roundQty(entered) !== entered) throw new Error(`${line.item_name}: the quantity can have up to 3 decimals.`);
       receivedByLine.set(line.id, entered);
     }
+    // A line short of what the challan sent says whether the rest will come, with a remark (item 10b)
+    const choices = new Map<string, ShortReceiptChoice | undefined>(input.lines.map((l) => [l.line_id, l.short_choice]));
+    const checks: ReceiptLineCheck[] = challan.lines.map((line) => ({
+      itemName: line.item_name,
+      unit: line.unit ?? this.pos.find((p) => p.id === challan.po_id)?.items.find((it) => it.id === line.po_line_id)?.unit,
+      due: line.qty_sent_site,
+      arrived: receivedByLine.get(line.id) ?? 0,
+      choice: choices.get(line.id),
+    }));
+    const shortProblem = shortReceiptProblem(checks, input.remarks);
+    if (shortProblem) throw new Error(shortProblem);
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
     const po = this.pos.find((p) => p.id === challan.po_id);
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan));
     const grns: GoodsReceiptNote[] = [];
 
     challan.lines.forEach((line) => {
       const qtyReceived = receivedByLine.get(line.id) ?? 0;
       line.qty_received_site = qtyReceived;
+      const shortQty = shortBy(line.qty_sent_site, qtyReceived);
+      const choice = shortQty > 0 ? choices.get(line.id) : undefined;
+      if (choice) line.short_choice = choice;
+      else delete line.short_choice;
       if (qtyReceived <= 0) return;
 
       // The challan line names its PO line; older challans are matched by the item's name
@@ -2573,9 +3562,9 @@ class DatabaseStore {
       const matrixLine = po ? poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
       const ordered = poLine?.quantity ?? line.qty_required_po;
       const receivedBefore = matrixLine?.received ?? 0;
-      const poRef = challan.po_id || 'IN-HOUSE-STORE';
+      const poRef = challan.po_id || (challan.stock_issue ? 'FROM-STOCK' : 'IN-HOUSE-STORE');
       const lotNumber = this.grns.filter((g) => g.po_id === poRef && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1;
-      const difference = qtyReceived - line.qty_sent_site;
+      const difference = subtractQty(qtyReceived, line.qty_sent_site);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
 
       grns.push(
@@ -2587,20 +3576,23 @@ class DatabaseStore {
             site_id: challan.site_to_id,
             site_name: challan.site_to_name,
             item_name: line.item_name,
-            unit: poLine?.unit ?? 'Nos',
+            unit: poLine?.unit ?? line.unit ?? 'Nos',
             lot_number: lotNumber,
             challan_id: challan.id,
             ...(poLine ? { po_line_id: poLine.id } : {}),
             vehicle_number: challan.vehicle_number,
             qty_ordered: ordered,
             qty_received: qtyReceived,
-            cumulative_received_so_far: receivedBefore + qtyReceived,
-            balance_remaining: ordered - (receivedBefore + qtyReceived),
+            cumulative_received_so_far: sumQty([receivedBefore, qtyReceived]),
+            balance_remaining: subtractQty(ordered, sumQty([receivedBefore, qtyReceived])),
             discrepancy_flag: flag,
             discrepancy_notes:
               flag === 'exact'
                 ? `Received in full against challan ${challan.challan_number}.`
-                : `${flag === 'short' ? 'Short' : 'Excess'} against challan ${challan.challan_number}: sent ${line.qty_sent_site}, received ${qtyReceived}.`,
+                : `${flag === 'short' ? 'Short' : 'Excess'} against challan ${challan.challan_number}: sent ${formatQty(line.qty_sent_site)}, received ${formatQty(qtyReceived)}.${
+                    choice ? ` ${choice === 'will_not_come' ? 'The rest will not come.' : 'More will come later.'}` : ''
+                  }`,
+            ...(choice ? { short_choice: choice, short_qty: shortQty } : {}),
             // Only the paperwork of the option chosen is kept
             attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
             attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
@@ -2611,6 +3603,7 @@ class DatabaseStore {
             site_validation_status: 'Validated',
             validated_by_name: input.receivedByName,
             validated_at: now,
+            received_date: receivedDate,
           },
           input.receivedByName,
           actorRole
@@ -2626,6 +3619,27 @@ class DatabaseStore {
     challan.received_by_name = input.receivedByName;
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
 
+    // "Short: will not come" on a PO's challan closes the PO line at what arrived (item 10b). On a stock challan the
+    // shortfall is back in Head Office stock either way, and the requirement line closes at what arrived
+    if (po) {
+      for (const line of challan.lines.filter((l) => l.short_choice === 'will_not_come')) {
+        const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
+        this.closePOLineShort(po, {
+          lineId: poLine?.id,
+          itemName: line.item_name,
+          unit: poLine?.unit ?? line.unit ?? '',
+          qty: shortBy(line.qty_sent_site, line.qty_received_site ?? 0),
+          grnId: grns.find((g) => g.challan_id === challan.id && g.item_name === line.item_name)?.id,
+          challanId: challan.id,
+          remark: input.remarks ?? '',
+          byName: input.receivedByName,
+          byId: input.receivedById,
+          byRole: actorRole,
+        });
+      }
+      this.refreshPOReceiptStatus(po);
+    }
+
     this.logAudit({
       entity_type: 'grn',
       entity_id: challan.id,
@@ -2635,15 +3649,17 @@ class DatabaseStore {
       actor_role: actorRole,
       comment: `Challan ${challan.challan_number} received at ${challan.site_to_name}${
         hasDiscrepancy ? ' with a quantity discrepancy' : ' in full'
-      }.`,
+      }${this.datedNote(receivedDate)}.`,
     });
     this.logReceiptProof(challan.id, `challan ${challan.challan_number}`, proof, input.receivedById, input.receivedByName, actorRole);
 
     // Tell the Purchase Head responsible for the material and their associates that the goods have arrived.
     const linkedRequirement = this.requirements.find((r) => r.id === challan.requirement_id);
-    const headName = this.getResponsiblePurchaseHead(
-      linkedRequirement?.item_category ?? po?.items[0]?.category ?? challan.lines[0]?.item_name
-    );
+    const headName = po
+      ? this.purchaseHeadForPO(po)
+      : linkedRequirement
+        ? this.purchaseHeadForRequirement(linkedRequirement)
+        : this.getResponsiblePurchaseHead(challan.lines[0]?.item_name);
     if (grns.length > 0) {
       this.notifyInvoiceDue(
         po,
@@ -2651,6 +3667,31 @@ class DatabaseStore {
           hasDiscrepancy ? ' with a quantity discrepancy' : ''
         } by ${input.receivedByName}.`,
         headName
+      );
+    }
+    // Every short line, however small, is told to the purchase person and the Director (item 10c)
+    this.notifyShortReceipt(
+      challan.stock_issue
+        ? { title: `Stock challan received short: ${challan.challan_number}`, where: `${challan.challan_number} from Head Office stock at ${challan.site_to_name}`, data: challan }
+        : { title: `Received short: ${challan.po_number}`, where: `Challan ${challan.challan_number} from ${challan.vendor_name} at ${challan.site_to_name}`, data: po ?? challan },
+      checks,
+      input.remarks ?? '',
+      { id: input.receivedById, name: input.receivedByName },
+      headName
+    );
+    // Sent from stock (T.D case 1): no invoice follows, so T.D is told here, with anything short back in stock
+    if (challan.stock_issue) {
+      const qty = (n: number, l: Challan['lines'][number]) => `${formatQty(n)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ').trim();
+      const got = challan.lines.map((l) => qty(l.qty_received_site ?? 0, l)).join(', ');
+      const back = challan.lines.filter((l) => challanLineReturn(challan, l) > 0).map((l) => qty(challanLineReturn(challan, l), l));
+      this.notifyTD(
+        {
+          type: 'GRN_CREATED',
+          title: `Stock challan received: ${challan.challan_number}`,
+          message: `${challan.site_to_name} received ${got} (${input.receivedByName}).${back.length > 0 ? ` ${back.join(', ')} went back into Head Office stock.` : ''}`,
+          data: challan,
+        },
+        input.receivedById
       );
     }
 
@@ -2672,7 +3713,8 @@ class DatabaseStore {
       unit: row.unit,
       ordered: row.ordered,
       received: row.received,
-      toReceive: Math.max(0, row.ordered - row.received),
+      // A shortfall the site said will not come is no longer to receive (item 10b)
+      toReceive: Math.max(0, subtractQty(row.ordered, sumQty([row.received, row.closedShort]))),
     }));
   }
 
@@ -2695,7 +3737,8 @@ class DatabaseStore {
   public receivePODirect(
     poId: string,
     input: {
-      lines: { line_id: string; qty_received: number }[];
+      /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
+      lines: { line_id: string; qty_received: number; short_choice?: ShortReceiptChoice }[];
       attachments: GRNAttachments;
       attachment_timestamps?: AttachmentTimestamps;
       /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
@@ -2707,6 +3750,8 @@ class DatabaseStore {
       receivedById: string;
       receivedByName: string;
       actorRole?: UserRole;
+      /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+      receivedDate?: string;
     }
   ): GoodsReceiptNote[] {
     this.init();
@@ -2717,6 +3762,9 @@ class DatabaseStore {
       throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
     }
     this.assertCanReceiveAt(po.site_id, po.site_name, input.receivedById);
+    // The vehicle that brought it, as on a challan (client 11 Dec, item 5): required, and kept as CG-07-LY-4441
+    const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
+    if (vehicleProblem) throw new Error(vehicleProblem);
 
     const proofProblem = receiptProofProblem({ ...input, photosRequired: grnPhotosRequired(this.getAppSettings()) });
     if (proofProblem) throw new Error(proofProblem);
@@ -2724,23 +3772,35 @@ class DatabaseStore {
 
     const lines = this.getDirectReceiptLines(po.id);
     const entered = new Map<string, number>();
+    const choices = new Map<string, ShortReceiptChoice | undefined>(input.lines.map((l) => [l.line_id, l.short_choice]));
     for (const line of input.lines) {
       if (!Number.isFinite(line.qty_received) || line.qty_received < 0) {
         throw new Error('Enter the received quantity (zero or more) for every line.');
       }
+      if (roundQty(line.qty_received) !== line.qty_received) throw new Error('A received quantity can have up to 3 decimals.');
       entered.set(line.line_id, line.qty_received);
     }
     if (![...entered.values()].some((qty) => qty > 0)) throw new Error('Enter the quantity that arrived.');
+    // A line that arrived short of what was still to come says whether the rest will come, with a remark (item 10b).
+    // A line with nothing on this delivery stays open, as before.
+    const checks = lines
+      .filter((line) => (entered.get(line.lineId) ?? 0) > 0)
+      .map((line) => ({ lineId: line.lineId, itemName: line.itemName, unit: line.unit, due: line.toReceive, arrived: entered.get(line.lineId) ?? 0, choice: choices.get(line.lineId) }));
+    const shortProblem = shortReceiptProblem(checks, input.remarks);
+    if (shortProblem) throw new Error(shortProblem);
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
-    const vehicle = input.vehicleNumber?.trim().toUpperCase() || 'Not recorded';
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po));
+    const vehicle = formatVehicleNumber(input.vehicleNumber!);
     const grns: GoodsReceiptNote[] = [];
     for (const line of lines) {
       const qtyReceived = entered.get(line.lineId) ?? 0;
       if (qtyReceived <= 0) continue;
-      const difference = qtyReceived - line.toReceive;
+      const difference = subtractQty(qtyReceived, line.toReceive);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
+      const shortQty = shortBy(line.toReceive, qtyReceived);
+      const choice = shortQty > 0 ? choices.get(line.lineId) : undefined;
       const lotNumber = this.grns.filter((g) => g.po_id === po.id && (g.po_line_id ? g.po_line_id === line.lineId : g.item_name === line.itemName)).length + 1;
       grns.push(
         this.createGRN(
@@ -2757,15 +3817,18 @@ class DatabaseStore {
             vehicle_number: vehicle,
             qty_ordered: line.ordered,
             qty_received: qtyReceived,
-            cumulative_received_so_far: line.received + qtyReceived,
-            balance_remaining: line.ordered - (line.received + qtyReceived),
+            cumulative_received_so_far: sumQty([line.received, qtyReceived]),
+            balance_remaining: subtractQty(line.ordered, sumQty([line.received, qtyReceived])),
             discrepancy_flag: flag,
             discrepancy_notes:
               flag === 'exact'
                 ? 'Received in full at site (PO without challan).'
                 : flag === 'short'
-                  ? `Part delivery: ${line.toReceive - qtyReceived} ${line.unit} still to come.`
-                  : `Excess: ${difference} ${line.unit} more than was outstanding.`,
+                  ? choice === 'will_not_come'
+                    ? `Short by ${formatQty(shortQty)} ${line.unit}: will not come. The line is complete at what arrived.`
+                    : `Part delivery: ${formatQty(shortQty)} ${line.unit} still to come.`
+                  : `Excess: ${formatQty(difference)} ${line.unit} more than was outstanding.`,
+            ...(choice ? { short_choice: choice, short_qty: shortQty } : {}),
             // Only the paperwork of the option chosen is kept
             attachments: proof.receipt_proof === 'photos' ? input.attachments : {},
             attachment_timestamps: proof.receipt_proof === 'photos' ? input.attachment_timestamps ?? {} : {},
@@ -2776,12 +3839,19 @@ class DatabaseStore {
             site_validation_status: 'Validated',
             validated_by_name: input.receivedByName,
             validated_at: now,
+            received_date: receivedDate,
           },
           input.receivedByName,
           actorRole
         )
       );
     }
+
+    // "Short: will not come": each such line closes at what arrived, and the shortfall is not owed (item 10b)
+    for (const grn of grns.filter((g) => g.short_choice === 'will_not_come' && (g.short_qty ?? 0) > 0)) {
+      this.closePOLineShort(po, { lineId: grn.po_line_id, itemName: grn.item_name, unit: grn.unit, qty: grn.short_qty!, grnId: grn.id, remark: input.remarks ?? '', byName: input.receivedByName, byId: input.receivedById, byRole: actorRole });
+    }
+    this.refreshPOReceiptStatus(po);
 
     this.logAudit({
       entity_type: 'grn',
@@ -2790,11 +3860,19 @@ class DatabaseStore {
       actor_id: input.receivedById,
       actor_name: input.receivedByName,
       actor_role: actorRole,
-      comment: `Material for ${po.po_number} received at ${po.site_name} without a challan (${grns.length} line(s)).`,
+      comment: `Material for ${po.po_number} received at ${po.site_name} without a challan (${grns.length} line(s))${this.datedNote(receivedDate)}.`,
     });
     this.logReceiptProof(po.id, po.po_number, proof, input.receivedById, input.receivedByName, actorRole);
 
     this.notifyInvoiceDue(po, `${grns.map((g) => `${g.qty_received} ${g.unit} ${g.item_name}`).join(', ')} received at ${po.site_name} by ${input.receivedByName}.`, this.purchaseHeadForPO(po));
+    // Every short line, however small, is told to the purchase person and the Director (item 10c)
+    this.notifyShortReceipt(
+      { title: `Received short: ${po.po_number}`, where: `${po.vendor_name}'s delivery at ${po.site_name}`, data: po },
+      checks,
+      input.remarks ?? '',
+      { id: input.receivedById, name: input.receivedByName },
+      this.purchaseHeadForPO(po)
+    );
 
     this.notify();
     return grns;
@@ -2840,6 +3918,18 @@ class DatabaseStore {
     actorRole: UserRole
   ): Invoice {
     this.init();
+    // A vendor's invoice number is logged once a financial year, on whichever PO it came
+    const earlier = findDuplicateInvoice(entry, loggedBills(this.invoices, this.payments));
+    if (earlier) throw new Error(duplicateInvoiceMessage(entry, earlier));
+    // A difference from the PO amount needs its reason (Changes.pdf 5.2), here as well as in the form
+    if (entry.po_amount !== undefined) {
+      const differenceProblem = invoiceDifferenceProblem({
+        difference: entry.difference ?? 0,
+        reason: entry.difference_reason,
+        note: entry.difference_note,
+      });
+      if (differenceProblem) throw new Error(differenceProblem);
+    }
     const id = `INV-${Date.now()}`;
     const newInvoice: Invoice = {
       id,
@@ -2850,6 +3940,7 @@ class DatabaseStore {
     this.invoices = [newInvoice, ...this.invoices];
     this.save(STORAGE_KEYS.INVOICES, this.invoices);
     const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
+    this.closeUnpaidAdvancesOnBill(newInvoice, actorName, actorRole);
 
     this.logAudit({
       entity_type: 'payment',
@@ -2860,7 +3951,7 @@ class DatabaseStore {
       actor_role: actorRole,
       comment: `Vendor Invoice ${entry.invoice_number} uploaded for ₹${entry.amount.toLocaleString('en-IN')}${
         billedPayment && billedPayment.grn_ids.length > 1 ? `, covering ${billedPayment.grn_ids.join(', ')} as one payment` : ''
-      }`,
+      }${differenceText(entry) ? `. ${differenceText(entry)}` : ''}`,
     });
 
     this.notifyPaymentStage(newInvoice, billedPayment, actorName);
@@ -2882,7 +3973,9 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'INVOICE_LOGGED',
         title: `Approve payment: ${invoice.po_number}`,
-        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. Check it against the GRN and approve the payment.${
+        message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. ${
+          differenceText(invoice) ? `It is ${differenceText(invoice)}. ` : ''
+        }Check it against the GRN and approve the payment.${
           payment?.receipt_without_photo ? ` The goods were received without documents: ${payment.receipt_without_photo}.` : ''
         }`,
         data: subject,
@@ -2930,35 +4023,124 @@ class DatabaseStore {
    * Bills the deliveries the invoice covers (see deliveriesCoveredBy) as one payment task: their tasks are folded
    * into the oldest, which takes the bill and re-runs its 3-way match; the others are removed.
    */
+  /**
+   * An advance still unpaid when the vendor's bill arrives folds into the bill (client 11 Dec, item 1, A2): it closes,
+   * and the bill is owed in full, so the same money is never counted as both an advance to pay and a bill.
+   */
+  private closeUnpaidAdvancesOnBill(invoice: Invoice, actorName: string, actorRole: UserRole): void {
+    const open = this.advancePayments.filter((a) => a.po_id === invoice.po_id && isAdvanceOpen(a));
+    if (open.length === 0) return;
+    const now = new Date().toISOString();
+    for (const advance of open) {
+      const from = advance.status;
+      advance.status = 'Closed';
+      advance.closed_at = now;
+      advance.closed_reason = `Not paid when invoice ${invoice.invoice_number} arrived: the bill is owed in full.`;
+      advance.updated_at = now;
+      this.logAudit({
+        entity_type: 'advance_payment',
+        entity_id: advance.id,
+        action: 'ADVANCE_CLOSED',
+        from_status: from,
+        to_status: 'Closed',
+        actor_id: 'system',
+        actor_name: actorName,
+        actor_role: actorRole,
+        comment: `${advance.id} (₹${advance.amount.toLocaleString('en-IN')}) on ${advance.po_number} closed: ${advance.closed_reason}`,
+      });
+    }
+    this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+  }
+
   private billDeliveriesWithInvoice(invoice: Invoice): PaymentRecord | undefined {
     const covered = deliveriesCoveredBy(invoice, this.payments);
     if (covered.length === 0) return undefined;
-    const payment = foldDeliveries(covered, new Date().toISOString());
+    const now = new Date().toISOString();
+    let deliveries = foldDeliveries(covered, now);
+    // A part bill covers only part of the deliveries: the rest waits for the next invoice (Changes.pdf 5.4)
+    let rest: PaymentRecord | undefined;
+    const billedValue = subtractMoney(invoice.amount, invoice.returned_in_invoice ?? 0);
+    if (invoice.difference_reason === 'part_bill' && billedValue < deliveryValueOf(deliveries)) {
+      const restId = this.nextNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89);
+      ({ billed: deliveries, rest } = splitForPartBill(deliveries, billedValue, { id: restId, partBill: invoice.invoice_number }, now));
+    }
+    // The row owes the invoice, not the goods at PO prices (client item 40)
+    let payment = billPayment(deliveries, invoice, now);
+    // An invoice above the PO amount beyond the 2% tolerance waits for the Director, even if its deliveries were
+    // approved (Changes.pdf 5.2)
+    if (paymentNeedsDirectorForDifference(payment) && payment.status !== 'Pending') {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { approved_by, approved_at, ...unapproved } = payment;
+      payment = { ...unapproved, status: 'Pending', approval_requested_at: now };
+    }
     const folded = covered.filter((p) => p.id !== payment.id);
     const foldedIds = new Set(folded.map((p) => p.id));
-    this.payments = this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p));
+    this.payments = [
+      ...this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p)),
+      ...(rest ? [rest] : []),
+    ];
     this.removeRecords(STORAGE_KEYS.PAYMENTS, folded);
-
-    payment.bill_number = invoice.invoice_number;
-    payment.invoice_number = invoice.invoice_number;
-    payment.bill_amount = invoice.amount;
-    // Goods sent back before the bill were already taken off this task. A bill that leaves them out must not have
-    // their debit note taken off again; a bill that still includes them does.
-    const leftOut = debitNoteLeftOutOfBill(payment, invoice.amount);
-    if (leftOut > 0) payment.debit_note_in_bill = leftOut;
-    const stillOff = debitNoteAgainstBill(payment);
-    const match = computeThreeWayMatch({
-      poAmount: payment.three_way_match.po_amount,
-      grnValue: payment.three_way_match.grn_calculated_value,
-      billAmount: Math.max(0, invoice.amount - stillOff),
-    });
-    payment.three_way_match = payment.debit_note_adjusted
-      ? { ...match, bill_amount: invoice.amount, debit_note_amount: payment.three_way_match.debit_note_amount }
-      : match;
-    payment.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
     this.syncInvoiceSettlement(invoice.po_id);
     return payment;
+  }
+
+  /**
+   * Closes a part-billed PO for invoicing (Changes.pdf 5.4): the vendor will not bill the rest. What the part bills
+   * left is written off with the reason, their rest rows leave the Invoice tab, and the PO leaves "POs waiting for an
+   * invoice". Deliveries still waiting for their own invoice are not closed: they keep the PO on the list.
+   */
+  public closePOInvoicing(
+    poId: string,
+    closing: { reason: InvoicingClosure['reason']; note?: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): InvoicingClosure {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('The purchase team closes a PO for invoicing.');
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('PO not found');
+    if (!CLOSING_REASONS.some((r) => r.value === closing.reason)) throw new Error('Pick the reason the rest will not be billed.');
+    if (closing.reason === 'other' && !closing.note?.trim()) throw new Error('Write a note saying why: it is needed for "Other".');
+    const row = posAwaitingInvoice([po], { grns: this.grns, invoices: this.invoices, returns: this.purchaseReturns })[0];
+    const waiting = deliveriesAwaitingInvoice(poId, this.payments);
+    const restRows = waiting.filter((p) => p.rest_of_bill);
+    const otherWaiting = sumMoney(waiting.filter((p) => !p.rest_of_bill).map(deliveryValueOf));
+    const amount = Math.max(0, subtractMoney(row?.balanceToInvoice ?? 0, otherWaiting));
+    if (amount <= 0) throw new Error('Nothing a part bill left is waiting on this PO. Log the invoice for the deliveries still waiting.');
+
+    const now = new Date().toISOString();
+    const closure: InvoicingClosure = {
+      id: `CLOSE-${Date.now()}`,
+      amount,
+      rows_value: Math.min(amount, sumMoney(restRows.map(deliveryValueOf))),
+      reason: closing.reason,
+      ...(closing.note?.trim() ? { note: closing.note.trim() } : {}),
+      closed_by_id: actor.id,
+      closed_by_name: actor.name,
+      closed_at: now,
+    };
+    po.invoicing_closures = [...(po.invoicing_closures ?? []), closure];
+    po.updated_at = now;
+    this.save(STORAGE_KEYS.POS, this.pos);
+    if (restRows.length > 0) {
+      const restIds = new Set(restRows.map((p) => p.id));
+      this.payments = this.payments.filter((p) => !restIds.has(p.id));
+      this.removeRecords(STORAGE_KEYS.PAYMENTS, restRows);
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    }
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'PO_INVOICING_CLOSED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${po.po_number} closed for invoicing: ₹${amount.toLocaleString('en-IN')} the part bills left will not be billed. ${
+        [CLOSING_REASONS.find((r) => r.value === closing.reason)?.label, closure.note].filter(Boolean).join(', ')
+      }`,
+    });
+    this.notify();
+    return closure;
   }
 
   public updateInvoiceStatus(id: string, status: Invoice['status']) {
@@ -2993,10 +4175,15 @@ class DatabaseStore {
       created_at: new Date().toISOString(),
     };
 
-    // Apply the debit note to the PO's open payment tasks; any excess becomes a vendor receivable.
-    const openPayments = this.payments.filter(
-      (p) => p.po_id === entry.po_id && outstandingAmountOf(p) > 0
+    // Apply the debit note to the PO's open payment tasks, the delivery the goods came back from first; any excess
+    // becomes a credit the vendor owes (shown in Creditors, and taken off this PO's next delivery)
+    const returnedGrnIds = new Set(
+      entry.grn_id ? [entry.grn_id] : entry.challan_id ? this.grns.filter((g) => g.challan_id === entry.challan_id).map((g) => g.id) : []
     );
+    const fromReturnedDelivery = (p: PaymentRecord) => (p.grn_ids ?? []).some((id) => returnedGrnIds.has(id));
+    const openPayments = this.payments
+      .filter((p) => p.po_id === entry.po_id && outstandingAmountOf(p) > 0)
+      .sort((a, b) => Number(fromReturnedDelivery(b)) - Number(fromReturnedDelivery(a)));
     const { allocations, unapplied } = allocateCredit(
       openPayments.map((p) => outstandingAmountOf(p)),
       entry.debit_note_amount
@@ -3007,7 +4194,7 @@ class DatabaseStore {
       Object.assign(payment, applyDebitNote(payment, credit, debitNoteNumber), { updated_at: new Date().toISOString() });
     });
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
-    newReturn.credit_applied = entry.debit_note_amount - unapplied;
+    newReturn.credit_applied = subtractMoney(entry.debit_note_amount, unapplied);
     newReturn.credit_unapplied = unapplied;
 
     this.purchaseReturns = [newReturn, ...this.purchaseReturns];
@@ -3018,10 +4205,10 @@ class DatabaseStore {
       const returned = line.item_name.toLowerCase();
       const stock = this.stockLedger.find((s) => {
         const held = s.item_name.toLowerCase();
-        return s.site_id === entry.site_id && (held.includes(returned) || returned.includes(held));
+        return countsReceipts(s) && s.site_id === entry.site_id && (held.includes(returned) || returned.includes(held));
       });
       if (stock) {
-        stock.received_qty = Math.max(0, stock.received_qty - line.qty_returned);
+        stock.received_qty = Math.max(0, subtractQty(stock.received_qty, line.qty_returned));
         this.recomputeClosingStock(stock);
       }
     });
@@ -3070,6 +4257,153 @@ class DatabaseStore {
     }
   }
 
+  // --- Vendors' credit notes (client 11 Dec, item 11) ---
+  /** Every credit note, deleted ones too (they show as deleted on their bill). */
+  public getCreditNotes(): VendorCreditNote[] {
+    this.init();
+    return this.creditNotes;
+  }
+
+  /**
+   * A vendor's credit note against one of its bills: it takes effect at once (A4). It comes off what is left on the
+   * bill, and anything beyond that the vendor owes back. For returned goods it replaces the return's debit note, so
+   * only the difference counts. The Director is told.
+   */
+  public addVendorCreditNote(input: CreditNoteInput, actor: { id: string; name: string; role: UserRole }): VendorCreditNote {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('Credit notes are uploaded by the purchase team.');
+    const problem = creditNoteFormProblem(input, todayDateKey());
+    if (problem) throw new Error(problem);
+    const payment = this.payments.find((p) => p.id === input.paymentId);
+    if (!payment || payment.chain_deleted || !((payment.bill_amount ?? 0) > 0)) {
+      throw new Error("A credit note goes against a bill: log the vendor's invoice first.");
+    }
+    const number = input.number.trim();
+    const taken = creditNoteNumberTaken(
+      { credit_note_number: number, credit_note_date: input.date, vendor_id: payment.vendor_id, vendor_name: payment.vendor_name },
+      this.creditNotes
+    );
+    if (taken) {
+      throw new Error(
+        `Credit note ${taken.credit_note_number} from ${payment.vendor_name} is already saved, on ${taken.bill_number || taken.po_number} (${formatDate(taken.credit_note_date)}).`
+      );
+    }
+    const ret = input.reason === 'damaged' ? returnsForCreditNote(payment.po_id, this.purchaseReturns, this.creditNotes).find((r) => r.id === input.returnId) : undefined;
+    if (input.reason === 'damaged' && !ret) throw new Error('That return is not on this PO, or another credit note already covers it.');
+    const shortGrn =
+      input.reason === 'short_supply' && input.shortGrnId
+        ? shortReceiptsForCreditNote(payment.po_id, this.grns, this.creditNotes).find((g) => g.id === input.shortGrnId)
+        : undefined;
+    if (input.reason === 'short_supply' && input.shortGrnId && !shortGrn) {
+      throw new Error('That short receipt is not on this PO, or another credit note already covers it.');
+    }
+
+    const amount = roundMoney(input.amount);
+    const effect = creditNoteEffect(amount, outstandingAmountOf(payment), ret?.debit_note_amount ?? 0);
+    const now = new Date().toISOString();
+    const note: VendorCreditNote = {
+      id: `CN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      credit_note_number: number,
+      credit_note_date: input.date,
+      amount,
+      reason: input.reason as VendorCreditNote['reason'],
+      ...(input.reasonNote?.trim() ? { reason_note: input.reasonNote.trim() } : {}),
+      file_url: input.fileUrl,
+      payment_id: payment.id,
+      ...(payment.bill_number || payment.invoice_number ? { bill_number: payment.bill_number || payment.invoice_number } : {}),
+      po_id: payment.po_id,
+      po_number: payment.po_number,
+      ...(payment.vendor_id ? { vendor_id: payment.vendor_id } : {}),
+      vendor_name: payment.vendor_name,
+      site_id: payment.site_id,
+      site_name: payment.site_name,
+      ...(shortGrn ? { short_grn_id: shortGrn.id } : {}),
+      ...(ret ? { return_id: ret.id, replaces_debit_note: ret.debit_note_amount } : {}),
+      applied: effect.applied,
+      owes_back: effect.owesBack,
+      status: 'Active',
+      created_by_id: actor.id,
+      created_by_name: actor.name,
+      created_at: now,
+      updated_at: now,
+    };
+    Object.assign(payment, applyCreditNoteToPayment(payment, effect, note.id), { updated_at: now });
+    this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+    this.creditNotes = [note, ...this.creditNotes];
+    this.save(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
+    this.syncInvoiceSettlement(payment.po_id);
+
+    const bill = note.bill_number ? `bill ${note.bill_number}` : `the bill on ${note.po_number}`;
+    const effectText =
+      effect.applied < 0
+        ? `It is ${formatINR(-effect.net)} less than our debit note ${ret?.debit_note_number ?? ''}: the bill owes that much more.`
+        : `${formatINR(effect.applied)} off the balance${effect.owesBack > 0 ? `; the vendor owes back ${formatINR(effect.owesBack)}` : ''}.`;
+    this.logAudit({
+      entity_type: 'payment',
+      entity_id: payment.id,
+      action: 'CREDIT_NOTE_RECORDED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} saved credit note ${number} from ${payment.vendor_name} for ${formatINR(amount)} (${creditNoteReasonLabel(note.reason)}) on ${bill}. ${effectText}`,
+    });
+    // The Director is told at once (A4), unless they saved it themselves
+    if (actor.role !== 'director') {
+      this.broadcastNotification({
+        type: 'CREDIT_NOTE_RECORDED',
+        title: `Credit note on ${note.po_number}`,
+        message: `${actor.name} saved credit note ${number} from ${payment.vendor_name} for ${formatINR(amount)} (${creditNoteReasonLabel(note.reason)}) on ${bill}. ${effectText} You can delete it in Payments.`,
+        data: { id: payment.id, po_id: payment.po_id },
+        targetRoles: ['director'],
+      });
+    }
+    this.notify();
+    return note;
+  }
+
+  /** The Director deletes a credit note, with a reason (A4): its effect on the bill is undone, and the uploader told. */
+  public deleteVendorCreditNote(id: string, reason: string, actor: { id: string; name: string; role: UserRole }): VendorCreditNote {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director deletes a credit note.');
+    const why = reason.trim();
+    if (!why) throw new Error('Give the reason for deleting the credit note.');
+    const note = this.creditNotes.find((n) => n.id === id);
+    if (!note || !isCreditNoteActive(note)) throw new Error('That credit note is not active.');
+    const now = new Date().toISOString();
+    const payment = this.payments.find((p) => p.id === note.payment_id);
+    if (payment) {
+      Object.assign(payment, applyCreditNoteToPayment(payment, { applied: note.applied, owesBack: note.owes_back }, note.id, true), { updated_at: now });
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+      this.syncInvoiceSettlement(payment.po_id);
+    }
+    note.status = 'Deleted';
+    note.removed_by_name = actor.name;
+    note.removed_at = now;
+    note.removed_reason = why;
+    note.updated_at = now;
+    this.save(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
+    this.logAudit({
+      entity_type: 'payment',
+      entity_id: note.payment_id,
+      action: 'CREDIT_NOTE_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} deleted credit note ${note.credit_note_number} from ${note.vendor_name} (${formatINR(note.amount)}): ${why}`,
+    });
+    if (note.created_by_id !== actor.id) {
+      this.broadcastNotification({
+        type: 'CREDIT_NOTE_DELETED',
+        title: `Credit note deleted: ${note.credit_note_number}`,
+        message: `${actor.name} deleted credit note ${note.credit_note_number} from ${note.vendor_name} (${formatINR(note.amount)}) on ${note.po_number}: ${why}. The bill is owed as before it.`,
+        data: { id: note.payment_id, po_id: note.po_id },
+        targetUserIds: [note.created_by_id],
+      });
+    }
+    this.notify();
+    return note;
+  }
+
   // --- PO Revisions & Edits ---
   public getPORevisions(poId?: string): PORevision[] {
     this.init();
@@ -3093,6 +4427,29 @@ class DatabaseStore {
     const oldPO = this.pos[poIndex];
     const revNo = (oldPO.revision_number || 0) + 1;
 
+    // A revision never takes a line's rate or quantity, or the PO's value, to nothing (client 11 Dec, item 12a)
+    if (updatedPO.items) {
+      if (updatedPO.items.length === 0) throw new Error(`${oldPO.po_number} keeps at least one line.`);
+      const lineProblem = poLinesProblem(updatedPO.items);
+      if (lineProblem) throw new Error(lineProblem);
+      // A line can be added; one taken off must have nothing received, sent or closed against it (item 12b)
+      const keptIds = new Set(updatedPO.items.map((line) => line.id));
+      const matrix = poDeliveryMatrix(oldPO, this.challans, this.grns);
+      for (const line of oldPO.items.filter((l) => !keptIds.has(l.id))) {
+        const removalProblem = lineRemovalProblem(line, matrix.find((row) => row.lineId === line.id));
+        if (removalProblem) throw new Error(removalProblem);
+      }
+    }
+    if (updatedPO.grand_total !== undefined && !(updatedPO.grand_total > 0)) {
+      throw new Error(`A revision cannot take ${oldPO.po_number} to ₹0: enter each line's rate and quantity.`);
+    }
+
+    // A changed delivery date is not before the PO's date (client 11 Dec, item 9); an older one left as it is stays
+    if (updatedPO.delivery_date && updatedPO.delivery_date !== oldPO.delivery_date) {
+      const deliveryProblem = deliveryDateProblem(updatedPO.delivery_date, poDateOf(oldPO));
+      if (deliveryProblem) throw new Error(deliveryProblem);
+    }
+
     // Detect field changes for diff
     const changes: { field: string; old_value: unknown; new_value: unknown }[] = [];
     if (updatedPO.delivery_date && updatedPO.delivery_date !== oldPO.delivery_date) {
@@ -3103,6 +4460,12 @@ class DatabaseStore {
     }
     if (updatedPO.remarks && updatedPO.remarks !== oldPO.remarks) {
       changes.push({ field: 'Remarks', old_value: oldPO.remarks, new_value: updatedPO.remarks });
+    }
+    if (updatedPO.items) changes.push(...lineChanges(oldPO.items, updatedPO.items));
+    if (updatedPO.charges !== undefined) {
+      const before = chargesText(oldPO);
+      const after = chargesText({ items: updatedPO.items ?? oldPO.items, charges: updatedPO.charges });
+      if (before !== after) changes.push({ field: 'Freight & charges', old_value: before, new_value: after });
     }
     if (updatedPO.vehicle_number !== undefined) {
       const vehicleProblem = poVehicleNumberProblem({ items: updatedPO.items ?? oldPO.items, vehicle_number: updatedPO.vehicle_number });
@@ -3136,6 +4499,8 @@ class DatabaseStore {
       previous_total: previousTotal,
       new_total: newTotal,
       required_reapproval: requiresReapproval,
+      previous_items: oldPO.items,
+      ...(oldPO.charges ? { previous_charges: oldPO.charges } : {}),
     };
 
     this.poRevisions = [revision, ...this.poRevisions];
@@ -3153,6 +4518,8 @@ class DatabaseStore {
 
     this.pos[poIndex] = mergedPO;
     this.save(STORAGE_KEYS.POS, this.pos);
+    // A line added, or more ordered, on a PO already received reopens it for the rest (item 12b)
+    if (updatedPO.items) this.refreshPOReceiptStatus(mergedPO);
 
     this.logAudit({
       entity_type: 'po',
@@ -3161,7 +4528,10 @@ class DatabaseStore {
       actor_id: actorId,
       actor_name: actorName,
       actor_role: actorRole,
-      comment: `PO ${oldPO.po_number} Rev.${revNo} saved: ${reason}. Total changed from ₹${previousTotal.toLocaleString('en-IN')} to ₹${newTotal.toLocaleString('en-IN')}`,
+      comment: `PO ${oldPO.po_number} Rev.${revNo} saved: ${reason}. Total changed from ₹${previousTotal.toLocaleString('en-IN')} to ₹${newTotal.toLocaleString('en-IN')}${
+        // The total is said above; the lines and other fields changed follow
+        changes.some((c) => c.field !== 'Grand Total') ? `. ${changes.filter((c) => c.field !== 'Grand Total').map(changeText).join('; ')}` : ''
+      }`,
     });
 
     this.notify();
@@ -3427,6 +4797,903 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.USERS, this.users);
     this.notify();
     return user;
+  }
+
+  /**
+   * The Director sets a purchase person's item heads (Changes.pdf point 7): the materials the PO form offers for them,
+   * before their Miscellaneous. An empty list goes back to the client's sheet.
+   */
+  public setItemHeads(userId: string, heads: string[], actor: Pick<UserProfile, 'id' | 'name' | 'role'>): UserProfile {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director sets item heads.');
+    const user = this.users.find((u) => u.id === userId);
+    if (!user || user.role !== 'purchase_head') throw new Error('Item heads are set for a Purchase Head.');
+    const saved = headsToSave(heads);
+    const before = itemHeadsOf(user);
+    user.assigned_materials = saved;
+    user.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.logAudit({
+      entity_type: 'user',
+      entity_id: user.id,
+      action: 'ITEM_HEADS_SET',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Item heads of ${user.name}: ${itemHeadsOf(user).join(', ') || 'none'}${
+        saved.length === 0 ? " (the client's sheet)" : ''
+      } (were ${before.join(', ') || 'none'}).`,
+    });
+    this.notify();
+    return user;
+  }
+
+  /**
+   * The Director's Transport Department settings (decision B), for every account at once: who is in T.D, which T.D
+   * accounts may issue from Head Office stock (off by default, and only for T.D), who approves T.D's own
+   * requirements, and who may enter opening stock. Each change is in the audit log; old records keep their names.
+   */
+  public setTransportSettings(
+    changes: Array<{ userId: string } & TDFlags>,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): UserProfile[] {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director sets who is in the Transport Department.');
+    const now = new Date().toISOString();
+    const changed: UserProfile[] = [];
+    const describe = (f: TDFlags) =>
+      [
+        f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : '',
+        f.approves_td_requirements ? "approves T.D's requirements" : '',
+        f.may_enter_opening_stock ? 'enters opening stock' : '',
+      ].filter(Boolean).join(', ') || 'none';
+    for (const change of changes) {
+      const user = this.users.find((u) => u.id === change.userId);
+      if (!user || !takesTDSettings(user)) continue;
+      const inTD = Boolean(change.transport_department);
+      const next: TDFlags = {
+        transport_department: inTD,
+        // Issuing is offered only on T.D accounts
+        may_issue_from_stock: inTD && Boolean(change.may_issue_from_stock),
+        approves_td_requirements: Boolean(change.approves_td_requirements),
+        may_enter_opening_stock: Boolean(change.may_enter_opening_stock),
+      };
+      const before: TDFlags = {
+        transport_department: Boolean(user.transport_department),
+        may_issue_from_stock: Boolean(user.may_issue_from_stock),
+        approves_td_requirements: Boolean(user.approves_td_requirements),
+        may_enter_opening_stock: Boolean(user.may_enter_opening_stock),
+      };
+      if ((Object.keys(next) as (keyof TDFlags)[]).every((k) => next[k] === before[k])) continue;
+      Object.assign(user, next, { updated_at: now });
+      changed.push(user);
+      this.logAudit({
+        entity_type: 'user',
+        entity_id: user.id,
+        action: 'TRANSPORT_SETTINGS_SET',
+        actor_id: actor.id,
+        actor_name: actor.name,
+        actor_role: actor.role,
+        comment: `Transport Department settings of ${user.name}: ${describe(next)} (were ${describe(before)}).`,
+      });
+    }
+    if (changed.length > 0) {
+      this.save(STORAGE_KEYS.USERS, this.users);
+      this.notify();
+    }
+    return changed;
+  }
+
+  /**
+   * The purchase person a requirement's PO is for: the person the site picked, else the Purchase Head account that
+   * heads its material on the client's sheet. Undefined when neither has an active account.
+   */
+  // --- Head Office stock (Changes.pdf point 9) ---
+
+  /** What Head Office holds, from its receipts, the in-house store and the challans sent out of it, A to Z. */
+  public getHeadOfficeStock(): HeadOfficeItem[] {
+    this.init();
+    return headOfficeStock({
+      sites: this.sites,
+      grns: this.grns,
+      pos: this.pos,
+      challans: this.challans,
+      stock: this.stockLedger,
+      aliases: this.stockAliases(),
+    });
+  }
+
+  /** The Director's merges of Head Office stock items (alias key → the item's key). */
+  public stockAliases(): Record<string, string> {
+    return this.getAppSettings().stock_item_aliases ?? {};
+  }
+
+  /**
+   * The Director merges two Head Office stock items that are one (T.D note): what was recorded under `fromName` counts
+   * as `intoName` from now on, its movements included. Nothing is rewritten; "Separate" undoes it.
+   */
+  public mergeStockItems(fromName: string, intoName: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): AppSettings {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director merges stock items.');
+    const aliases = this.stockAliases();
+    const fromKey = mergedItemKey(fromName, aliases);
+    const intoKey = mergedItemKey(intoName, aliases);
+    if (!fromKey || !intoKey) throw new Error('Choose the two items to merge.');
+    if (fromKey === intoKey) throw new Error(`${fromName} and ${intoName} are already one item.`);
+    // Whatever pointed at the merged item now points at the item it joins, so no chain is left behind
+    const next = Object.fromEntries(Object.entries(aliases).map(([k, v]) => [k, v === fromKey ? intoKey : v]));
+    next[fromKey] = intoKey;
+    const updated = this.changeAppSettings({ stock_item_aliases: next }, actor);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: HEAD_OFFICE_SITE_ID,
+      action: 'STOCK_ITEMS_MERGED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Head Office stock: ${fromName.trim()} merged into ${intoName.trim()}.`,
+    });
+    return updated;
+  }
+
+  /** Undoes a merge: the name merged in counts as its own item again. The Director's. */
+  public separateStockItem(aliasKey: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): AppSettings {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director separates stock items.');
+    const aliases = this.stockAliases();
+    const into = aliases[aliasKey];
+    if (!into) throw new Error(`${aliasKey} is not merged into another item.`);
+    const next = { ...aliases };
+    delete next[aliasKey];
+    const updated = this.changeAppSettings({ stock_item_aliases: next }, actor);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: HEAD_OFFICE_SITE_ID,
+      action: 'STOCK_ITEMS_SEPARATED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Head Office stock: ${aliasKey} separated from ${into} again.`,
+    });
+    return updated;
+  }
+
+  /** A PO for T.D: for a requirement T.D serves, or sent to the Transport Department. */
+  public isTDPO(po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'>): boolean {
+    this.init();
+    if (po.purchase_person_id === TD_PERSON.id) return true;
+    const req = this.requirements.find((r) => r.id === po.requirement_id);
+    return Boolean(req && this.isForTD(req));
+  }
+
+  /**
+   * T.D case 2: a challan on a T.D PO received more from the vendor than it sent on to the site. The difference goes
+   * into Head Office stock as a receipt against the PO, so the vendor is paid for everything supplied, while the
+   * site's own GRN stays at the challan quantity.
+   */
+  private keepChallanBalance(challan: Challan, po: PurchaseOrder, actorName: string, actorRole: UserRole): GoodsReceiptNote[] {
+    const hoIds = headOfficeSiteIds(this.sites);
+    const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
+    const kept: GoodsReceiptNote[] = [];
+    // Kept only once the challan is saved: until then nobody may count, issue or pay for it (13 Dec)
+    const waitsFor: WaitsFor = { collection: STORAGE_KEYS.CHALLANS, id: challan.id };
+    for (const line of challan.lines) {
+      const balance = subtractQty(line.qty_received_shop, line.qty_sent_site);
+      if (!(balance > 0)) continue;
+      const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
+      const matrix = poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id);
+      const ordered = poLine?.quantity ?? line.qty_required_po;
+      const receivedBefore = matrix?.received ?? 0;
+      kept.push(
+        this.createGRN(
+          {
+            po_id: po.id,
+            po_number: po.po_number,
+            requirement_id: po.requirement_id,
+            site_id: store?.id ?? HEAD_OFFICE_SITE_ID,
+            site_name: store?.name ?? 'Head Office',
+            item_name: line.item_name,
+            unit: poLine?.unit ?? 'Nos',
+            lot_number: this.grns.filter((g) => g.po_id === po.id && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1,
+            kept_from_challan_id: challan.id,
+            waits_for: waitsFor,
+            ...(poLine ? { po_line_id: poLine.id } : {}),
+            vehicle_number: challan.vehicle_number,
+            qty_ordered: ordered,
+            qty_received: balance,
+            cumulative_received_so_far: sumQty([receivedBefore, balance]),
+            balance_remaining: subtractQty(ordered, sumQty([receivedBefore, balance])),
+            discrepancy_flag: 'exact',
+            discrepancy_notes: `Kept in Head Office stock from challan ${challan.challan_number}: ${formatQty(line.qty_received_shop)} came from the vendor, ${formatQty(
+              line.qty_sent_site
+            )} went on to ${challan.site_to_name}.`,
+            attachments: {},
+            attachment_timestamps: {},
+            receipt_proof: 'none',
+            no_photo_reason: `Balance of challan ${challan.challan_number}, kept at Head Office`,
+            received_by_name: actorName,
+            received_by_id: challan.created_by_id,
+            site_validation_status: 'Validated',
+            validated_by_name: actorName,
+            validated_at: new Date().toISOString(),
+          },
+          actorName,
+          actorRole
+        )
+      );
+    }
+    if (kept.length > 0) {
+      this.logAudit({
+        entity_type: 'grn',
+        entity_id: challan.id,
+        action: 'KEPT_IN_STOCK',
+        actor_id: challan.created_by_id,
+        actor_name: actorName,
+        actor_role: actorRole,
+        comment: `Challan ${challan.challan_number} on ${po.po_number}: ${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock.`,
+        waits_for: waitsFor,
+      });
+      this.notifyInvoiceDue(
+        po,
+        `${kept.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} kept in Head Office stock from challan ${challan.challan_number}.`,
+        this.purchaseHeadForPO(po),
+        waitsFor
+      );
+    }
+    return kept;
+  }
+
+  /**
+   * T.D receives into Head Office stock what is left on a T.D PO (case 2, still open with the client: the vendor
+   * delivered to the site and the excess came to stock). Up to what is still to arrive on each line; the vendor is
+   * paid for it like any receipt.
+   */
+  public receiveIntoStock(
+    poId: string,
+    input: { lines: { line_id: string; qty_received: number }[]; remarks?: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): GoodsReceiptNote[] {
+    this.init();
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('Purchase order not found.');
+    if (!this.isTDPO(po)) throw new Error('Only a PO for the Transport Department is received into Head Office stock.');
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    if (actor.role !== 'director' && !isTransportAccount(account)) throw new Error('The Transport Department, or the Director, receives into Head Office stock.');
+    if (po.status !== 'Issued' && po.status !== 'Partially Received') {
+      throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
+    }
+    const lines = this.getDirectReceiptLines(po.id);
+    const wanted = input.lines.filter((l) => l.qty_received > 0);
+    if (wanted.length === 0) throw new Error('Enter the quantity that came into stock.');
+    const hoIds = headOfficeSiteIds(this.sites);
+    const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
+    const grns: GoodsReceiptNote[] = [];
+    for (const want of wanted) {
+      const line = lines.find((l) => l.lineId === want.line_id);
+      if (!line) throw new Error('That line is not on this PO.');
+      if (roundQty(want.qty_received) !== want.qty_received) throw new Error(`${line.itemName}: the quantity can have up to 3 decimals.`);
+      if (want.qty_received > line.toReceive + 1e-9) {
+        throw new Error(`${line.itemName}: only ${formatQty(line.toReceive)} ${line.unit} is still to arrive on ${po.po_number}.`);
+      }
+      grns.push(
+        this.createGRN(
+          {
+            po_id: po.id,
+            po_number: po.po_number,
+            requirement_id: po.requirement_id,
+            site_id: store?.id ?? HEAD_OFFICE_SITE_ID,
+            site_name: store?.name ?? 'Head Office',
+            item_name: line.itemName,
+            po_line_id: line.lineId,
+            unit: line.unit,
+            lot_number: this.grns.filter((g) => g.po_id === po.id && (g.po_line_id ? g.po_line_id === line.lineId : g.item_name === line.itemName)).length + 1,
+            vehicle_number: 'Not recorded',
+            qty_ordered: line.ordered,
+            qty_received: want.qty_received,
+            cumulative_received_so_far: sumQty([line.received, want.qty_received]),
+            balance_remaining: subtractQty(line.ordered, sumQty([line.received, want.qty_received])),
+            discrepancy_flag: 'exact',
+            discrepancy_notes: `Received into Head Office stock against ${po.po_number}.`,
+            attachments: {},
+            attachment_timestamps: {},
+            receipt_proof: 'none',
+            no_photo_reason: 'Received into Head Office stock by the Transport Department',
+            remarks: input.remarks,
+            received_by_name: actor.name,
+            received_by_id: actor.id,
+            site_validation_status: 'Validated',
+            validated_by_name: actor.name,
+            validated_at: new Date().toISOString(),
+          },
+          actor.name,
+          actor.role
+        )
+      );
+    }
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: po.id,
+      action: 'RECEIVED_INTO_STOCK',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} of ${po.po_number} received into Head Office stock.`,
+    });
+    this.notifyInvoiceDue(po, `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into Head Office stock by ${actor.name}.`, this.purchaseHeadForPO(po));
+    this.notify();
+    return grns;
+  }
+
+  /** Whether T.D serves this requirement: sent to the Transport Department or a T.D account, or T.D's own. */
+  public isForTD(req: Pick<SiteRequirement, 'site_id' | 'purchase_person_id'>): boolean {
+    this.init();
+    return isTDRequirement(req, this.users, this.sites);
+  }
+
+  /** How far a requirement has been served, from stock and on POs (T.D case 3). */
+  public getServing(req: SiteRequirement): Serving {
+    this.init();
+    return requirementServing(req, { challans: this.challans, pos: this.pos }, this.stockAliases());
+  }
+
+  /** Whether an approved requirement is still waiting for a PO: for T.D, until it is served (cases 1–3). */
+  public awaitsOrder(req: SiteRequirement): boolean {
+    this.init();
+    return awaitsOrder(req, this.isForTD(req), { challans: this.challans, pos: this.pos }, this.stockAliases());
+  }
+
+  /**
+   * T.D issues a requirement from Head Office stock (case 1): a challan from Head Office (H.O.) with no PO, recording
+   * that the Transport Department issued it. Stock falls as it is saved; the site receives it with a GRN, and nothing
+   * goes to Payments, Creditors or the invoice list. It moves quantities only: no rate, nothing on any site's spend
+   * (client 11 Dec, item 2.1, which took back "Charge to site").
+   */
+  public issueFromStock(
+    input: {
+      requirementId: string;
+      lines: { itemName: string; unit: string; qty: number }[];
+      /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
+      sendsAll?: boolean;
+      vehicleNumber: string;
+      date: string;
+      remarks?: string;
+    },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Challan {
+    this.init();
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    if (!mayIssueFromStock(account)) {
+      throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+    }
+    const req = this.requirements.find((r) => r.id === input.requirementId);
+    if (!req) throw new Error('Requirement not found.');
+    if (!this.isForTD(req)) throw new Error('Only a requirement sent to the Transport Department is issued from stock.');
+    if (req.status !== 'Approved') throw new Error('Approve the requirement before issuing it from stock.');
+    if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
+    const lines = input.lines.filter((l) => l.itemName.trim());
+    if (lines.length === 0) throw new Error('Pick at least one item from Head Office stock.');
+    for (const line of lines) {
+      if (!(line.qty > 0)) throw new Error(`${line.itemName}: enter the quantity to send.`);
+      if (roundQty(line.qty) !== line.qty) throw new Error(`${line.itemName}: the quantity can have up to 3 decimals.`);
+    }
+    const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
+    if (vehicleProblem) throw new Error(vehicleProblem);
+
+    const hoIds = headOfficeSiteIds(this.sites);
+    const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
+    const site = this.sites.find((s) => s.id === req.site_id);
+    const earlier = this.challans.filter((c) => c.stock_issue && c.requirement_id === req.id).length;
+    const challanNumber = `CHAL/HO/${req.id.replace(/^REQ-/, '')}/${earlier + 1}`;
+    const stamp = Date.now();
+    const challanLines: ChallanLine[] = lines.map((line, i) => ({
+      id: `cl-stock-${stamp}-${i}`,
+      challan_id: '',
+      po_line_id: `stock-${mergedItemKey(line.itemName, this.stockAliases())}`,
+      item_name: line.itemName.trim(),
+      unit: line.unit,
+      qty_received_shop: line.qty,
+      qty_required_po: line.qty,
+      qty_sent_site: line.qty,
+      outstanding_qty: 0,
+      stock_qty: 0,
+    }));
+    const covered =
+      (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)
+        ? undefined // counted from the typed lines
+        : input.sendsAll;
+    const challan = this.addChallan(
+      {
+        challan_number: challanNumber,
+        po_id: '',
+        po_number: 'From stock',
+        requirement_id: req.id,
+        vendor_id: HEAD_OFFICE_STOCK_VENDOR_ID,
+        vendor_name: HEAD_OFFICE_FROM,
+        site_from_id: fromId,
+        site_from_name: HEAD_OFFICE_FROM,
+        site_to_id: req.site_id,
+        site_to_name: site?.name ?? req.site_name,
+        date: input.date || todayDateKey(),
+        challan_date: input.date || todayDateKey(),
+        vehicle_number: formatVehicleNumber(input.vehicleNumber),
+        actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
+        lines: challanLines,
+        attachments: {},
+        remarks: input.remarks?.trim() || `Issued from Head Office stock for ${req.id}`,
+        stock_issue: true,
+        issued_by_department: TD_PERSON_NAME,
+        ...(covered ? { completes_requirement: true } : {}),
+        created_by_id: actor.id,
+        created_by_name: actor.name,
+      },
+      actor.name,
+      actor.role
+    );
+    this.logAudit({
+      entity_type: 'requirement',
+      entity_id: req.id,
+      action: 'ISSUED_FROM_STOCK',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Issued from Head Office stock on ${challan.challan_number} by the Transport Department (${actor.name}): ${challanLines
+        .map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' '))
+        .join(', ')}. Quantity only.`,
+      waits_for: { collection: STORAGE_KEYS.CHALLANS, id: challan.id },
+    });
+    return challan;
+  }
+
+  /**
+   * Marks a requirement served (case 3): nothing more will be sent or ordered for it, whatever is left. Whoever can
+   * serve it may; the note says why.
+   */
+  public markRequirementComplete(requirementId: string, note: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): SiteRequirement {
+    this.init();
+    const req = this.requirements.find((r) => r.id === requirementId);
+    if (!req) throw new Error('Requirement not found.');
+    if (actor.role === 'site_engineer') throw new Error('The purchase team marks a requirement complete.');
+    if (req.status !== 'Approved') throw new Error('Only an approved requirement can be marked complete.');
+    if (!note.trim()) throw new Error('Say why nothing more is needed.');
+    const now = new Date().toISOString();
+    req.served_complete_at = now;
+    req.served_complete_by = actor.name;
+    req.served_complete_note = note.trim();
+    req.updated_at = now;
+    this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
+    this.logAudit({
+      entity_type: 'requirement',
+      entity_id: req.id,
+      action: 'MARKED_COMPLETE',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Marked complete by ${actor.name}: ${req.served_complete_note}`,
+    });
+    if (req.requested_by_id && req.requested_by_id !== actor.id) {
+      this.broadcastNotification({
+        type: 'REQUIREMENT_APPROVED',
+        title: `Requirement complete: ${req.id}`,
+        message: `${actor.name} marked ${requirementSubject(req)} complete: ${req.served_complete_note}. Nothing more will be sent on it.`,
+        data: req,
+        targetUserIds: [req.requested_by_id],
+      });
+    }
+    this.notify();
+    return req;
+  }
+
+  /**
+   * The opening stock at Head Office: what it held before anything was recorded in the app (T.D note, decision G).
+   * Entered by the Director and the accounts the Director allows, once per item: a second entry is refused with the
+   * figure already entered. The Director corrects it (correctOpeningStock). Each records who and when.
+   */
+  public addOpeningStock(
+    entry: { itemName: string; unit: string; qty: number; date: string; rate?: number },
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+  ): StockLedgerEntry {
+    this.init();
+    const account = (actor.id && this.users.find((u) => u.id === actor.id)) || actor;
+    if (!mayEnterOpeningStock({ id: actor.id ?? '', ...account })) {
+      throw new Error('Only the Director, or whom the Director allows, enters the opening stock.');
+    }
+    const itemName = entry.itemName.replace(/\s+/g, ' ').trim();
+    const unit = entry.unit.replace(/\s+/g, ' ').trim();
+    this.checkOpeningFigures({ itemName, unit, qty: entry.qty, date: entry.date, rate: entry.rate });
+    const hoIds = headOfficeSiteIds(this.sites);
+    const earlier = openingStockOf(this.stockLedger, itemName, hoIds, this.stockAliases());
+    if (earlier) throw new Error(openingTakenMessage(earlier, formatQty));
+    const site = this.sites.find((s) => hoIds.has(s.id));
+    const now = new Date().toISOString();
+    const qty = roundQty(entry.qty);
+    const row: StockLedgerEntry = {
+      id: `HO-OPEN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
+      site_name: site?.name ?? 'Head Office',
+      item_category: OPENING_STOCK_CATEGORY,
+      item_name: itemName,
+      unit,
+      opening_stock: qty,
+      received_qty: 0,
+      issued_qty: 0,
+      closing_stock: qty,
+      minimum_threshold: 0,
+      opening_date: entry.date ? `${entry.date}T00:00:00.000Z` : now,
+      opening_entered_by: actor.name,
+      ...(entry.rate ? { opening_rate: roundMoney(entry.rate) } : {}),
+      updated_at: now,
+    };
+    this.stockLedger = [row, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'OPENING_STOCK_SET',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Opening stock at Head Office: ${itemName} ${formatQty(qty)} ${unit}${row.opening_rate ? ` at Rs. ${row.opening_rate}` : ''}, as of ${entry.date || todayDateKey()}.`,
+    });
+    this.notify();
+    return row;
+  }
+
+  /** What a file of opening stock would add (decision G): nothing is written until importOpeningStock. */
+  public previewOpeningImport(text: string, asOf: string): OpeningImportPreview {
+    this.init();
+    const hoIds = headOfficeSiteIds(this.sites);
+    const aliases = this.stockAliases();
+    return previewOpeningImport(text, { existing: (name) => openingStockOf(this.stockLedger, name, hoIds, aliases), asOf, today: todayDateKey(), aliases });
+  }
+
+  /** Saves the rows of a preview the user confirmed, each as a hand entry would be; any refused is listed. */
+  public importOpeningStock(
+    rows: OpeningImportRow[],
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+  ): { saved: StockLedgerEntry[]; refused: { row: OpeningImportRow; reason: string }[] } {
+    const saved: StockLedgerEntry[] = [];
+    const refused: { row: OpeningImportRow; reason: string }[] = [];
+    for (const row of rows) {
+      try {
+        saved.push(this.addOpeningStock({ itemName: row.itemName, unit: row.unit, qty: row.qty, date: row.date, rate: row.rate }, actor));
+      } catch (err) {
+        refused.push({ row, reason: err instanceof Error ? err.message : 'Could not save.' });
+      }
+    }
+    return { saved, refused };
+  }
+
+  /** The Director corrects an opening stock figure (decision G): a reason is compulsory, and kept in the audit log. */
+  public correctOpeningStock(
+    id: string,
+    change: { qty: number; unit: string; date: string; rate?: number; reason: string },
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+  ): StockLedgerEntry {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director corrects the opening stock.');
+    const row = this.stockLedger.find((r) => r.id === id && r.item_category === OPENING_STOCK_CATEGORY);
+    if (!row) throw new Error('That opening stock entry was not found.');
+    const reason = change.reason.replace(/\s+/g, ' ').trim();
+    if (!reason) throw new Error('Say why the opening stock is corrected.');
+    const unit = change.unit.replace(/\s+/g, ' ').trim();
+    this.checkOpeningFigures({ itemName: row.item_name, unit, qty: change.qty, date: change.date, rate: change.rate });
+    const now = new Date().toISOString();
+    const qty = roundQty(change.qty);
+    const updated: StockLedgerEntry = {
+      ...row,
+      unit,
+      opening_stock: qty,
+      closing_stock: qty,
+      opening_date: change.date ? `${change.date}T00:00:00.000Z` : row.opening_date,
+      opening_rate: change.rate ? roundMoney(change.rate) : undefined,
+      opening_corrected_by: actor.name,
+      opening_corrected_at: now,
+      opening_correction_reason: reason,
+      updated_at: now,
+    };
+    if (!updated.opening_rate) delete updated.opening_rate;
+    this.stockLedger = this.stockLedger.map((r) => (r.id === id ? updated : r));
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    const was = `${formatQty(row.opening_stock)} ${row.unit}${row.opening_rate ? ` at Rs. ${row.opening_rate}` : ''}`;
+    const after = `${formatQty(qty)} ${unit}${updated.opening_rate ? ` at Rs. ${updated.opening_rate}` : ''}`;
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'OPENING_STOCK_CORRECTED',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Opening stock of ${row.item_name} corrected from ${was} to ${after}. Reason: ${reason}`,
+    });
+    this.notify();
+    return updated;
+  }
+
+  /** The opening stock rows at Head Office, A to Z: for the Director's corrections. */
+  public getOpeningStock(): StockLedgerEntry[] {
+    this.init();
+    const hoIds = headOfficeSiteIds(this.sites);
+    return this.stockLedger
+      .filter((r) => hoIds.has(r.site_id) && r.item_category === OPENING_STOCK_CATEGORY)
+      .sort((a, b) => a.item_name.localeCompare(b.item_name, 'en', { sensitivity: 'base' }));
+  }
+
+  /** The figures of an opening stock entry: an item, a unit, a quantity above 0, a day not after today, a rate if any. */
+  private checkOpeningFigures(entry: { itemName: string; unit: string; qty: number; date: string; rate?: number }): void {
+    if (!entry.itemName) throw new Error('Enter the item name.');
+    if (!entry.unit) throw new Error('Enter the unit.');
+    if (!(entry.qty > 0)) throw new Error('Enter the quantity in hand.');
+    if (entry.date && entry.date > todayDateKey()) throw new Error('The opening stock cannot be dated after today.');
+    if (entry.rate !== undefined && entry.rate !== 0 && !(entry.rate > 0)) throw new Error('The rate cannot be below 0.');
+  }
+
+  // --- Deleting a wrong entry (Changes.pdf 3.1) ---
+
+  /** Whether the Director's switch for deleting is on. */
+  public isDeletingOn(): boolean {
+    return Boolean(this.getAppSettings().allow_deleting_entries);
+  }
+
+  /** What deleting this entry takes with it and gives back, for the dialog to list before anything is deleted. */
+  public planDeletion(kind: DeletableKind, id: string): DeletePlan {
+    this.init();
+    const made: string[] = [];
+    return planEntryDeletion(
+      kind,
+      id,
+      {
+        requirements: this.requirements,
+        pos: this.pos,
+        challans: this.challans,
+        grns: this.grns,
+        invoices: this.invoices,
+        payments: this.payments,
+        advances: this.advancePayments,
+        returns: this.purchaseReturns,
+        vendors: this.vendors,
+        sites: this.sites,
+        stock: this.stockLedger,
+        aliases: this.stockAliases(),
+      },
+      {
+        newPaymentId: () => {
+          const next = this.nextNumber('PAY-2026-', [...this.payments.map((p) => p.id), ...made], 4, this.payments.length + 89);
+          made.push(next);
+          return next;
+        },
+        now: new Date().toISOString(),
+      }
+    );
+  }
+
+  /** Why this person may not delete this entry now, or null when they may. */
+  public deleteRefusal(plan: DeletePlan, user: Pick<UserProfile, 'id' | 'role'>): string | null {
+    return deleteRefusal(plan, user, this.isDeletingOn());
+  }
+
+  /**
+   * Deletes an entry with everything after it and undoes what it did: received quantities and stock, PO and
+   * challan status, what is owed, the site's spend, and a requirement left with no PO goes back to awaiting one.
+   * Nothing is erased: every entry is marked deleted with the remark, and the audit log keeps the full list.
+   */
+  public deleteEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
+    this.init();
+    const note = remark.replace(/\s+/g, ' ').trim();
+    if (!note) throw new Error('Write a remark: why is this entry being deleted?');
+    const plan = this.planDeletion(kind, id);
+    const refusal = this.deleteRefusal(plan, actor);
+    if (refusal) throw new Error(refusal);
+    const now = new Date().toISOString();
+    const mark = {
+      deleted_at: now,
+      updated_at: now,
+      deleted_by_id: actor.id,
+      deleted_by_name: actor.name,
+      delete_remark: note,
+      delete_root: { kind, id },
+    };
+    const lessSpend = (siteId: string, amount: number) => {
+      const site = this.sites.find((s) => s.id === siteId);
+      if (!site || !(amount > 0)) return;
+      site.spent_amount = Math.max(0, subtractMoney(site.spent_amount, amount));
+      this.save(STORAGE_KEYS.SITES, this.sites);
+    };
+
+    if (kind === 'payment') {
+      // Only the payment goes: the bill stays approved and is owed again
+      const p = this.payments.find((r) => r.id === id)!;
+      lessSpend(p.site_id, plan.paid);
+      const reset: PaymentRecord = {
+        ...p,
+        status: p.status === 'Paid' || p.status === 'Partially Paid' ? 'Approved' : p.status,
+        amount_paid: 0,
+        paid_amount: 0,
+        tds_amount: 0,
+        tds_rate: 0,
+        retention_amount: 0,
+        balance_outstanding: p.amount_to_pay,
+        is_partial: false,
+        updated_at: now,
+      };
+      for (const field of ['payment_mode', 'utr_number', 'reference_number', 'payment_proof_url', 'paid_by', 'payment_date', 'payment_parts'] as const) {
+        delete reset[field];
+      }
+      this.payments = this.payments.map((r) => (r.id === id ? reset : r));
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+      this.syncInvoiceSettlement(p.po_id);
+    } else {
+      const { ids } = plan;
+      const goingGrns = this.grns.filter((g) => ids.grns.has(g.id));
+      const goingChallans = this.challans.filter((c) => ids.challans.has(c.id));
+      const goingPayments = this.payments.filter((p) => ids.payments.has(p.id));
+      const drop = <T extends { id: string }>(key: string, list: T[], set: Set<string>): T[] => {
+        const going = list.filter((r) => set.has(r.id));
+        if (going.length === 0) return list;
+        this.removeRecords(key, going.map((r) => ({ ...r, ...mark })));
+        return list.filter((r) => !set.has(r.id));
+      };
+
+      // Stock received with a GRN that goes comes off again
+      let stockChanged = false;
+      for (const grn of goingGrns) {
+        const stock = this.stockLedger.find(
+          (s) => countsReceipts(s) && s.site_id === grn.site_id && (s.item_name.includes(grn.item_name) || grn.item_name.includes(s.item_name))
+        );
+        if (stock) {
+          stock.received_qty = Math.max(0, subtractQty(stock.received_qty, grn.qty_received));
+          this.recomputeClosingStock(stock);
+          stockChanged = true;
+        }
+      }
+      if (stockChanged) this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+
+      // Money paid on rows that go comes off the site's spend
+      for (const p of goingPayments) lessSpend(p.site_id, sumMoney([p.amount_paid, p.tds_amount, p.retention_amount]));
+
+      this.requirements = drop(STORAGE_KEYS.REQUIREMENTS, this.requirements, ids.requirements);
+      this.pos = drop(STORAGE_KEYS.POS, this.pos, ids.pos);
+      this.challans = drop(STORAGE_KEYS.CHALLANS, this.challans, ids.challans);
+      this.grns = drop(STORAGE_KEYS.GRNS, this.grns, ids.grns);
+      this.invoices = drop(STORAGE_KEYS.INVOICES, this.invoices, ids.invoices);
+      this.payments = [...drop(STORAGE_KEYS.PAYMENTS, this.payments, ids.payments), ...plan.rebuilt];
+      // Money actually paid stays in Payments, paid, as what the vendor owes back (QA 1112, J5)
+      const keptIds = new Set(plan.keptAsCredit.map((k) => k.id));
+      const keptFromPOs = this.payments.filter((p) => keptIds.has(p.id)).map((p) => p.po_id);
+      this.payments = this.payments.map((p) =>
+        keptIds.has(p.id) ? keptCreditRow(p, { rootLabel: plan.root.label, remark: note, at: now, byName: actor.name }) : p
+      );
+      this.advancePayments = drop(STORAGE_KEYS.ADVANCE, this.advancePayments, ids.advances);
+      this.purchaseReturns = drop(STORAGE_KEYS.RETURNS, this.purchaseReturns, ids.returns);
+
+      // A requirement's advance stays with it, no longer linked to the PO that went
+      for (const adv of this.advancePayments.filter((a) => plan.unlinkAdvanceIds.includes(a.id))) {
+        delete adv.po_id;
+        delete adv.po_number;
+        adv.updated_at = now;
+      }
+      // A requirement that loses its POs goes back to awaiting a PO
+      for (const req of this.requirements.filter((r) => plan.requirementsLosingPO.includes(r.id))) {
+        const kept = (req.po_ids ?? (req.po_id ? [req.po_id] : [])).filter((poId) => !ids.pos.has(poId));
+        const stillLinked = this.pos.filter((p) => p.requirement_id === req.id).map((p) => p.id);
+        const left = [...new Set([...kept, ...stillLinked])];
+        if (left.length > 0) {
+          req.po_ids = left;
+          req.po_id = left[0];
+        } else {
+          delete req.po_ids;
+          delete req.po_id;
+        }
+        req.updated_at = now;
+      }
+      // A challan whose receipt goes is waiting to be received again
+      const reopenedChallans = new Set<string>();
+      for (const challan of this.challans) {
+        const lost = goingGrns.some((g) => g.challan_id === challan.id);
+        const left = this.grns.some((g) => g.challan_id === challan.id);
+        if (lost && !left && (challan.status === 'Received' || challan.status === 'Discrepancy')) {
+          challan.status = 'Dispatched';
+          delete challan.received_at;
+          delete challan.received_by_name;
+          challan.lines = challan.lines.map((l) => {
+            const line = { ...l };
+            delete line.qty_received_site;
+            delete line.short_choice;
+            return line;
+          });
+          reopenedChallans.add(challan.id);
+        }
+      }
+      // A shortfall closed by a receipt that goes is open again (client 11 Dec, item 10b)
+      const reopenedShort: string[] = [];
+      for (const po of this.pos.filter((p) => (p.short_closures ?? []).length > 0)) {
+        const kept = po.short_closures!.filter(
+          (c) => !(c.grn_id && ids.grns.has(c.grn_id)) && !(c.challan_id && (ids.challans.has(c.challan_id) || reopenedChallans.has(c.challan_id)))
+        );
+        if (kept.length === po.short_closures!.length) continue;
+        po.short_closures = kept;
+        po.updated_at = now;
+        reopenedShort.push(po.id);
+      }
+      // A PO that keeps going takes its status from what is still received against it
+      const touchedPOs = new Set([...goingGrns.map((g) => g.po_id), ...goingChallans.map((c) => c.po_id), ...reopenedShort]);
+      for (const po of this.pos.filter((p) => touchedPOs.has(p.id))) {
+        if (po.status !== 'Issued' && po.status !== 'Partially Received' && po.status !== 'Received') continue;
+        const status = poReceiptStatus(poDeliveryMatrix(po, this.challans, this.grns)) ?? 'Issued';
+        if (status !== po.status) {
+          po.status = status;
+          po.updated_at = now;
+        }
+      }
+
+      this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
+      this.save(STORAGE_KEYS.POS, this.pos);
+      this.save(STORAGE_KEYS.CHALLANS, this.challans);
+      this.save(STORAGE_KEYS.GRNS, this.grns);
+      this.save(STORAGE_KEYS.INVOICES, this.invoices);
+      this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+      this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
+      this.save(STORAGE_KEYS.RETURNS, this.purchaseReturns);
+      const settle = new Set([...plan.rebuilt.map((p) => p.po_id), ...goingPayments.map((p) => p.po_id), ...keptFromPOs]);
+      settle.forEach((poId) => this.pos.some((p) => p.id === poId) && this.syncInvoiceSettlement(poId));
+
+      // Numbers are never used again, though the records holding them leave this device
+      this.rememberHighestNumbers(
+        highestRecordNumbers([
+          ...ids.requirements,
+          ...ids.grns,
+          ...ids.payments,
+          ...goingPayments.map((p) => p.po_number),
+          ...plan.entries.filter((e) => e.kind === 'po').map((e) => e.label),
+          ...(kind === 'po' ? [plan.root.label] : []),
+        ])
+      );
+    }
+
+    this.logAudit({
+      entity_type: kind === 'challan' || kind === 'grn' ? 'grn' : kind === 'invoice' || kind === 'payment' ? 'payment' : kind,
+      entity_id: id,
+      action: 'ENTRY_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${plan.root.label} deleted${plan.entries.length > 0 ? ` with ${plan.entries.length} more` : ''}: ${note}`,
+      metadata: {
+        kind,
+        root: plan.root,
+        entries: plan.entries,
+        remark: note,
+        paid: plan.paid,
+        kept_as_credit: plan.keptAsCredit,
+        creditors_fall: plan.creditorsFall,
+        back_to_awaiting_po: plan.backToAwaitingPO,
+        rebuilt_payment_ids: plan.rebuilt.map((p) => p.id),
+      },
+    });
+    this.notify();
+    return plan;
+  }
+
+  /** The deletes made, newest first, from the audit log: the Director's "Deleted entries" list. */
+  public getDeletedEntries(): AuditLog[] {
+    this.init();
+    return this.auditLogs.filter((log) => log.action === 'ENTRY_DELETED');
+  }
+
+  public getPurchasePersonForRequirement(req: Pick<SiteRequirement, 'item_category' | 'purchase_person_id' | 'purchase_person_name'>): UserProfile | undefined {
+    this.init();
+    const persons = purchasePersons(this.users);
+    if (req.purchase_person_id) {
+      const picked = persons.find((u) => u.id === req.purchase_person_id);
+      if (picked) return picked;
+    }
+    const name = this.purchaseHeadForRequirement(req);
+    const key = name ? normaliseName(name) : '';
+    if (!key) return undefined;
+    const named = persons.filter((u) => {
+      const n = normaliseName(u.name);
+      return Boolean(n && (n.includes(key) || key.includes(n)));
+    });
+    return named.length === 1 ? named[0] : undefined;
   }
 
   public updateUserScope(

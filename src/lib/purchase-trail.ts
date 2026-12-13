@@ -1,8 +1,18 @@
-import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement } from '@/types';
-import { deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory } from './finance';
+import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteRequirement, VendorCreditNote } from '@/types';
+import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
+import { billCreditNotes, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory, vendorOwesBackOnPO } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
-import { formatDate } from './utils';
+import { formatDate, formatINR, toLocalDateKey } from './utils';
+import { subtractMoney, sumMoney } from './amounts';
+import { poChargesWithGst } from './po-charges';
+import { billInPaymentsLedger } from './payment-ledger';
+import { CLOSING_REASONS, differenceText } from './invoice-difference';
+import { requirementSubject } from './purchase-person';
+import { requirementServing } from './stock-issue';
+import { servedStage } from './lifecycle';
+import { changeText } from './po-revision';
+
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
 export interface PurchaseRow {
@@ -21,10 +31,21 @@ export interface PurchaseRow {
   open: boolean;
   vendorNames: string[];
   ordered: number;
+  /** Of what was ordered, the freight and other charges with their GST (Changes.pdf 2.6). */
+  charges: number;
   received: number;
   invoiced: number;
   paid: number;
   outstanding: number;
+  /** Invoices that differ from the PO amount, with the reason: "INV-7: ₹3,000 less than the PO amount (…): Discount". */
+  invoiceDifferences: string[];
+  /** What the vendors owe back: goods returned after the bills were paid (Changes.pdf 3.2). */
+  owedBack: number;
+  /**
+   * Sent from Head Office stock for it (T.D note, cases 1 and 3): quantities only, nothing is owed or charged on these
+   * (client 11 Dec, item 2.1).
+   */
+  stockChallans: Challan[];
 }
 
 export interface PurchaseTotals {
@@ -45,6 +66,8 @@ export interface PurchaseData {
   payments: PaymentRecord[];
   /** Goods sent back to vendors: what was received is shown net of them. */
   returns?: PurchaseReturn[];
+  /** The vendors' credit notes against their bills (client 11 Dec, item 11). */
+  creditNotes?: VendorCreditNote[];
 }
 
 function requirementMaterials(req: SiteRequirement): string[] {
@@ -69,11 +92,26 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   const ids = new Set(pos.map((po) => po.id));
   const payments = data.payments.filter((p) => ids.has(p.po_id));
   return {
-    ordered: pos.filter(isCommittedPO).reduce((sum, po) => sum + po.grand_total, 0),
-    received: pos.reduce((sum, po) => sum + deliveredValueOfPO(po, data.grns, data.returns), 0),
-    invoiced: data.invoices.filter((inv) => ids.has(inv.po_id)).reduce((sum, inv) => sum + inv.amount, 0),
-    paid: payments.reduce((sum, p) => sum + paidAmountOf(p), 0),
-    outstanding: payments.reduce((sum, p) => sum + outstandingAmountOf(p), 0),
+    ordered: sumMoney(pos.filter(isCommittedPO).map((po) => po.grand_total)),
+    charges: sumMoney(pos.filter(isCommittedPO).map(poChargesWithGst)),
+    received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns))),
+    // Net of goods sent back and the vendors' credit notes that came off the bills, as received is: invoiced less paid
+    // is what is still to pay
+    invoiced: subtractMoney(
+      sumMoney(data.invoices.filter((inv) => ids.has(inv.po_id)).map((inv) => inv.amount)),
+      sumMoney(payments.filter((p) => p.bill_amount > 0).map(billCreditNotes))
+    ),
+    paid: sumMoney(payments.map(paidAmountOf)),
+    // What is owed comes from the vendor's invoices (Changes.pdf 5.3): a delivery still waiting for its invoice owes
+    // nothing yet, as on Payments and Creditors
+    outstanding: sumMoney(payments.filter(billInPaymentsLedger).map(outstandingAmountOf)),
+    owedBack: sumMoney([
+      ...pos.map((po) => vendorOwesBackOnPO(po.id, data.returns ?? [], data.payments).amount),
+      ...(data.creditNotes ?? []).filter((n) => ids.has(n.po_id) && isCreditNoteActive(n)).map((n) => n.owes_back),
+    ]),
+    invoiceDifferences: data.invoices
+      .filter((inv) => ids.has(inv.po_id) && differenceText(inv))
+      .map((inv) => `${inv.invoice_number}: ${differenceText(inv)}`),
   };
 }
 
@@ -118,6 +156,10 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
     const mainPO = pos.find((po) => po.id === req.po_id) ?? [...pos].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
     const materials = requirementMaterials(req);
     const money = moneyFor(pos, data);
+    // Served from Head Office stock, with no PO or before one: "from stock", nothing owed (T.D note)
+    const serving = req.status === 'Approved' ? requirementServing(req, data) : null;
+    const stockChallans = serving?.stockChallans ?? [];
+    const fromStock = servedStage(serving);
     return {
       id: req.id,
       requirement: req,
@@ -127,10 +169,11 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
       material: materials[0],
       materials,
       raisedAt: requirementDateOf(req), // the day it is for, which may be earlier than when it was entered
-      stage: requirementStage(req, mainPO, records),
+      stage: fromStock ?? requirementStage(req, mainPO, records),
       vendorNames: Array.from(new Set(pos.map((po) => po.vendor_name))),
       ...money,
-      open: isPurchaseOpen(req, pos, records, money.outstanding),
+      open: pos.length === 0 && serving?.complete ? money.outstanding > 0 : isPurchaseOpen(req, pos, records, money.outstanding),
+      stockChallans,
     };
   });
 
@@ -152,6 +195,7 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
         vendorNames: [po.vendor_name],
         ...money,
         open: isPurchaseOpen(undefined, [po], records, money.outstanding),
+        stockChallans: [],
       };
     });
 
@@ -162,11 +206,11 @@ export function totalsOf(rows: PurchaseRow[]): PurchaseTotals {
   return rows.reduce<PurchaseTotals>(
     (t, r) => ({
       count: t.count + 1,
-      ordered: t.ordered + r.ordered,
-      received: t.received + r.received,
-      invoiced: t.invoiced + r.invoiced,
-      paid: t.paid + r.paid,
-      outstanding: t.outstanding + r.outstanding,
+      ordered: sumMoney([t.ordered, r.ordered]),
+      received: sumMoney([t.received, r.received]),
+      invoiced: sumMoney([t.invoiced, r.invoiced]),
+      paid: sumMoney([t.paid, r.paid]),
+      outstanding: sumMoney([t.outstanding, r.outstanding]),
     }),
     { count: 0, ordered: 0, received: 0, invoiced: 0, paid: 0, outstanding: 0 }
   );
@@ -241,7 +285,7 @@ export interface TrailEvent {
   failed?: boolean;
 }
 
-const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const rupees = (n: number) => formatINR(n);
 
 /**
  * Everything that happened to one purchase, oldest first, each with who did it and when: the requirement and its
@@ -260,7 +304,7 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
       title: 'Requirement raised',
       at: dated,
       by: req.requested_by_name,
-      detail: `${req.item_category || 'Material'} for ${req.site_name}, needed by ${formatDate(req.required_by_date)}${
+      detail: `${requirementSubject(req)} for ${req.site_name}, needed by ${formatDate(req.required_by_date)}${
         entered && entered !== dated ? `. Entered on ${formatDate(entered)}` : ''
       }`,
       ref: req.id,
@@ -278,6 +322,44 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     }
   }
 
+  // Sent from Head Office stock (T.D note, case 1): the challan, the site's receipt, a refusal back into stock
+  for (const challan of req ? data.challans.filter((c) => c.stock_issue && c.requirement_id === req.id) : []) {
+    events.push({
+      step: 'challan',
+      title: 'Sent from Head Office stock',
+      at: challan.created_at,
+      by: challan.created_by_name,
+      detail: `${challan.lines.map((l) => `${l.qty_sent_site} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ')).join(', ')} on vehicle ${
+        challan.vehicle_number
+      }, issued by the ${challan.issued_by_department ?? 'Transport Department'}. Quantity only; nothing to pay`,
+      ref: challan.challan_number,
+    });
+    if (challan.status === 'Rejected' && challan.rejected_at) {
+      events.push({
+        step: 'challan',
+        title: 'Refused at site, back in stock',
+        at: challan.rejected_at,
+        by: challan.received_by_name,
+        detail: challan.rejection_reason || '',
+        ref: challan.challan_number,
+        failed: true,
+      });
+    }
+    for (const grn of data.grns.filter((g) => g.challan_id === challan.id)) {
+      events.push({
+        step: 'grn',
+        title: 'Received at site from stock',
+        at: grn.created_at,
+        by: grn.received_by_name,
+        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, against challan ${challan.challan_number}`,
+        ref: grn.id,
+      });
+    }
+  }
+  if (req?.served_complete_at) {
+    events.push({ step: 'approval', title: 'Marked complete', at: req.served_complete_at, by: req.served_complete_by, detail: req.served_complete_note ?? '' });
+  }
+
   for (const po of row.pos) {
     events.push({
       step: 'po',
@@ -291,6 +373,18 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     });
     if (po.approved_at && po.approved_by_name) {
       events.push({ step: 'po', title: 'PO approved', at: po.approved_at, by: po.approved_by_name, detail: po.po_number, ref: po.po_number });
+    }
+    // Each revision of the PO, with why and what changed (client 11 Dec, item 12b)
+    for (const rev of po.revisions ?? []) {
+      const changes = rev.changes_json.filter((change) => change.field !== 'Grand Total').map(changeText);
+      events.push({
+        step: 'po',
+        title: `PO revised (Rev. ${rev.revision_number})`,
+        at: rev.revised_at,
+        by: rev.revised_by_name,
+        detail: `${rev.reason}. ${rupees(rev.previous_total)} to ${rupees(rev.new_total)}${changes.length ? `. ${changes.join('; ')}` : ''}`,
+        ref: po.po_number,
+      });
     }
     for (const challan of data.challans.filter((c) => c.po_id === po.id)) {
       const qty = challan.lines.map((l) => `${l.qty_sent_site} ${l.item_name}`).join(', ');
@@ -314,14 +408,41 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         });
       }
     }
-    for (const grn of data.grns.filter((g) => g.po_id === po.id)) {
-      const challan = grn.challan_id ? data.challans.find((c) => c.id === grn.challan_id) : undefined;
+    // A delivery without a challan the site refused (client 11 Dec, item 8): nothing was received
+    for (const refused of po.delivery_rejections ?? []) {
       events.push({
         step: 'grn',
-        title: 'Received at site',
+        title: 'Delivery refused at site',
+        at: refused.rejected_at,
+        by: refused.rejected_by_name,
+        detail: `${refused.reason}${refused.vehicle_number ? ` (vehicle ${refused.vehicle_number})` : ''}. Nothing was received`,
+        ref: po.po_number,
+        failed: true,
+      });
+    }
+    for (const grn of data.grns.filter((g) => g.po_id === po.id)) {
+      const challan = grn.challan_id ? data.challans.find((c) => c.id === grn.challan_id) : undefined;
+      const kept = grn.kept_from_challan_id ? data.challans.find((c) => c.id === grn.kept_from_challan_id) : undefined;
+      if (kept) {
+        events.push({
+          step: 'grn',
+          title: 'Balance kept in Head Office stock',
+          at: grn.created_at,
+          by: grn.received_by_name,
+          detail: `${grn.qty_received} ${grn.unit} ${grn.item_name} from challan ${kept.challan_number}: came from the vendor, not sent on to the site`,
+          ref: grn.id,
+        });
+        continue;
+      }
+      events.push({
+        step: 'grn',
+        title: (grn.short_qty ?? 0) > 0 ? 'Received at site, short' : 'Received at site',
         at: grn.created_at,
         by: grn.received_by_name,
-        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, ${challan ? `against challan ${challan.challan_number}` : 'without a challan'}`,
+        // A short receipt tells the purchase person and the Director (item 10c); the vendor's credit note may follow
+        detail: `${grn.qty_received} ${grn.unit} ${grn.item_name}, ${challan ? `against challan ${challan.challan_number}` : 'without a challan'}${
+          (grn.short_qty ?? 0) > 0 ? `. ${grn.short_qty} ${grn.unit} short: the purchase person and the Director were told` : ''
+        }`,
         ref: grn.id,
       });
     }
@@ -331,7 +452,13 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         title: 'Goods sent back to the vendor',
         at: ret.created_at,
         by: ret.created_by_name,
-        detail: `Debit note ${ret.debit_note_number ?? ''} for ${rupees(ret.debit_note_amount)}${ret.reason ? `: ${ret.reason}` : ''}`.replace('  ', ' '),
+        detail: `Debit note ${ret.debit_note_number ?? ''} for ${rupees(ret.debit_note_amount)}${ret.reason ? `: ${ret.reason}` : ''}${
+          (ret.credit_unapplied ?? 0) > 0
+            ? `. ${(ret.credit_applied ?? 0) > 0 ? `${rupees(ret.credit_applied ?? 0)} came off the bills; ` : ''}the vendor owes back ${rupees(ret.credit_unapplied ?? 0)}`
+            : (ret.credit_applied ?? 0) > 0
+              ? `. Taken off the bills`
+              : ''
+        }`.replace('  ', ' '),
         ref: ret.return_number,
       });
     }
@@ -341,8 +468,46 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         title: 'Vendor invoice uploaded',
         at: inv.created_at,
         by: inv.uploaded_by_name,
-        detail: `Invoice ${inv.invoice_number} dated ${formatDate(inv.date)}, ${rupees(inv.amount)}`,
+        detail: `Invoice ${inv.invoice_number} dated ${formatDate(inv.date)}, ${rupees(inv.amount)}${
+          differenceText(inv) ? `. ${differenceText(inv)}` : ''
+        }`,
         ref: inv.invoice_number,
+      });
+    }
+    // The vendor's credit notes: what each took off the payable, and the short receipt or return it covers (item 11)
+    for (const note of (data.creditNotes ?? []).filter((n) => n.po_id === po.id)) {
+      const covers = note.short_grn_id ? ` for short receipt ${note.short_grn_id}` : note.return_id ? ' for the goods sent back' : '';
+      events.push({
+        step: 'invoice',
+        title: "Vendor's credit note",
+        at: note.created_at,
+        by: note.created_by_name,
+        detail: `Credit note ${note.credit_note_number} dated ${formatDate(note.credit_note_date)}, ${rupees(note.amount)}, ${creditNoteReasonLabel(note.reason)}${covers}${
+          note.bill_number ? ` on bill ${note.bill_number}` : ''
+        }. Payable reduced by ${rupees(note.applied)}${note.owes_back > 0 ? `; the vendor owes back ${rupees(note.owes_back)}` : ''}`,
+        ref: note.credit_note_number,
+      });
+      if (!isCreditNoteActive(note) && note.removed_at) {
+        events.push({
+          step: 'invoice',
+          title: 'Credit note deleted',
+          at: note.removed_at,
+          by: note.removed_by_name,
+          detail: `${note.credit_note_number}: ${note.removed_reason ?? ''}. The bill is owed as before it`,
+          ref: note.credit_note_number,
+          failed: true,
+        });
+      }
+    }
+    for (const closure of po.invoicing_closures ?? []) {
+      const reason = [CLOSING_REASONS.find((r) => r.value === closure.reason)?.label, closure.note].filter(Boolean).join(', ');
+      events.push({
+        step: 'invoice',
+        title: 'Closed for invoicing',
+        at: closure.closed_at,
+        by: closure.closed_by_name,
+        detail: `${rupees(closure.amount)} the part bills left will not be billed${reason ? `: ${reason}` : ''}`,
+        ref: po.po_number,
       });
     }
     for (const pay of data.payments.filter((p) => p.po_id === po.id)) {
@@ -354,8 +519,9 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
         events.push({
           step: 'payment',
           title: pay.status === 'Paid' ? 'Paid in full' : 'Part paid',
-          // The payment date is a day; the task's last change on that day gives its time, to order it after the approval
-          at: pay.updated_at?.startsWith(pay.payment_date ?? '') ? pay.updated_at : pay.payment_date || pay.updated_at,
+          // The payment date is a (local) day; the task's last change on that day gives its time, to order it after the
+          // approval. The change is stored in UTC, so it is compared as a local day.
+          at: pay.updated_at && toLocalDateKey(pay.updated_at) === pay.payment_date ? pay.updated_at : pay.payment_date || pay.updated_at,
           by: pay.paid_by,
           detail: `${rupees(paid)} paid${pay.utr_number ? `, UTR ${pay.utr_number}` : ''}${
             pay.status === 'Paid' ? '' : `; ${rupees(outstandingAmountOf(pay))} still to pay`
@@ -366,5 +532,14 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     }
   }
   // Oldest first; a date-only event sorts before the times on its day
-  return events.sort((a, b) => a.at.localeCompare(b.at));
+  return events.sort(trailOrder);
+}
+
+/**
+ * The trail's order, oldest first. The requirement carries only its day; every other step an exact time (UTC). A day
+ * counts from its local midnight, so a requirement raised after midnight is not put after its own approval.
+ */
+export function trailOrder(a: Pick<TrailEvent, 'at'>, b: Pick<TrailEvent, 'at'>): number {
+  const instant = (at: string) => (at.length <= 10 ? new Date(`${at}T00:00:00`).toISOString() : at);
+  return instant(a.at).localeCompare(instant(b.at));
 }

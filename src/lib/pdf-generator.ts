@@ -3,20 +3,246 @@ import {
   PurchaseOrder,
   SiteRequirement,
   Challan,
+  ChallanLine,
   PaymentRecord,
   PurchaseReturn,
   CompanySettings,
 } from '@/types';
 import { formatDate, formatDateTime } from './utils';
+import { typedSpecification } from './po-lines';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
+import { formatQty, poTotals, roundMoney } from './amounts';
+import { chargeRowsOf } from './po-charges';
+import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
+import { requirementSubject } from './purchase-person';
+import { poDateOf } from './step-dates';
+
+/** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
+const pdfMoney = (amount: number | undefined | null): string =>
+  roundMoney(Number(amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function formatPdfINR(amount: number | undefined | null): string {
-  const num = Number(amount || 0);
-  return `Rs. ${num.toLocaleString('en-IN')}`;
+  return `Rs. ${pdfMoney(amount)}`;
 }
 
-export function generatePOPDF(po: PurchaseOrder): jsPDF {
+type RGB = [number, number, number];
+
+/**
+ * The letterhead every PDF shares: the Amar Infrastructure Ltd. logo on a white panel in the navy band, and the
+ * document's title, number and date on the right. It prints no address, GSTIN or tagline: those are to come from
+ * the client's own letterhead (Changes.pdf 3.4), and the ones printed before were not his.
+ */
+function drawLetterhead(
+  doc: jsPDF,
+  { title, number, dateLine, accent = [15, 118, 110], titleColour = [45, 212, 191], height = 28 }: {
+    title: string;
+    number: string;
+    dateLine: string;
+    accent?: RGB;
+    titleColour?: RGB;
+    height?: number;
+  }
+): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  doc.setFillColor(11, 27, 51);
+  doc.rect(0, 0, pageWidth, height, 'F');
+  doc.setFillColor(...accent);
+  doc.rect(0, height - 1, pageWidth, 2, 'F');
+
+  const logoHeight = height - 12;
+  const logoWidth = logoHeight * AMAR_LOGO_ASPECT;
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(12, 4, logoWidth + 6, logoHeight + 4, 2, 2, 'F');
+  doc.addImage(AMAR_LOGO_PNG, 'PNG', 15, 6, logoWidth, logoHeight);
+
+  doc.setTextColor(...titleColour);
+  doc.setFontSize(13);
+  doc.setFont('helvetica', 'bold');
+  doc.text(title, pageWidth - 14, 11, { align: 'right' });
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(9.5);
+  doc.text(number, pageWidth - 14, 17, { align: 'right' });
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(148, 163, 184);
+  doc.text(dateLine, pageWidth - 14, 23, { align: 'right' });
+}
+
+/** A column of a printed list. Widths are shares of the table's width. */
+export interface ListPDFColumn {
+  header: string;
+  width: number;
+  align?: 'left' | 'right';
+}
+
+/** A row of a printed list: plain cells, a group heading across the table, or a group's subtotal. */
+export type ListPDFRow = string[] | { kind: 'group'; label: string } | { kind: 'subtotal'; cells: string[] };
+
+/**
+ * A list printed as it is filtered on screen (Changes.pdf 6.2): the letterhead, the filters it was taken with, the
+ * rows, and a Total row. Landscape A4. Each page repeats the letterhead, the filters and the column headings.
+ */
+export function generateListPDF({
+  title,
+  subtitle,
+  filters,
+  columns,
+  rows,
+  totals,
+  notes = [],
+  printedAt = new Date(),
+}: {
+  title: string;
+  /** Under the title: what the list holds, such as "12 rows". */
+  subtitle: string;
+  /** The filters, one "Label: value" each. None means the whole list. */
+  filters: string[];
+  columns: ListPDFColumn[];
+  rows: ListPDFRow[];
+  /** The Total row, one cell per column. */
+  totals?: string[];
+  /** Lines printed under the table. */
+  notes?: string[];
+  printedAt?: Date;
+}): jsPDF {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const left = 12;
+  const tableWidth = pageWidth - 2 * left;
+  const share = columns.reduce((sum, c) => sum + c.width, 0);
+  const widths = columns.map((c) => (c.width / share) * tableWidth);
+  const xs = widths.map((_, i) => left + widths.slice(0, i).reduce((a, b) => a + b, 0));
+  const lineHeight = 3.4;
+  const bottom = pageHeight - 12;
+  const filterText = `Filters: ${filters.length ? filters.join('; ') : 'none, the whole list'}`;
+
+  const cellLines = (text: string, i: number): string[] => (doc.splitTextToSize(text || '', widths[i] - 3) as string[]).slice(0, 3);
+  const drawCells = (cells: string[], y: number) => {
+    cells.forEach((text, i) => {
+      const lines = cellLines(text, i);
+      const right = columns[i].align === 'right';
+      doc.text(lines, right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4, { align: right ? 'right' : 'left' });
+    });
+  };
+  const heightOf = (cells: string[]) => Math.max(1, ...cells.map((text, i) => cellLines(text, i).length)) * lineHeight + 2.6;
+
+  let y = 0;
+  const startPage = () => {
+    drawLetterhead(doc, { title, number: subtitle, dateLine: `Printed ${formatDateTime(printedAt.toISOString())}` });
+    y = 34;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    const filterLines = doc.splitTextToSize(filterText, tableWidth) as string[];
+    doc.text(filterLines, left, y);
+    y += filterLines.length * 4 + 1;
+    doc.setFillColor(30, 41, 59);
+    doc.rect(left, y, tableWidth, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    columns.forEach((c, i) => {
+      const right = c.align === 'right';
+      doc.text(c.header, right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4.8, { align: right ? 'right' : 'left' });
+    });
+    y += 7;
+  };
+  const room = (height: number) => {
+    if (y + height > bottom) {
+      doc.addPage();
+      startPage();
+    }
+  };
+
+  startPage();
+  let shaded = false;
+  rows.forEach((row) => {
+    if (Array.isArray(row)) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      const height = heightOf(row);
+      room(height);
+      if (shaded) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(left, y, tableWidth, height, 'F');
+      }
+      shaded = !shaded;
+      doc.setTextColor(15, 23, 42);
+      drawCells(row, y);
+      doc.setDrawColor(226, 232, 240);
+      doc.line(left, y + height, left + tableWidth, y + height);
+      y += height;
+    } else if (row.kind === 'group') {
+      room(7 + heightOf(columns.map(() => '')));
+      doc.setFillColor(226, 232, 240);
+      doc.rect(left, y, tableWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(row.label, left + 1.5, y + 4.5);
+      y += 6.5;
+      shaded = false;
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      const height = heightOf(row.cells);
+      room(height);
+      doc.setFillColor(240, 253, 250);
+      doc.rect(left, y, tableWidth, height, 'F');
+      doc.setTextColor(15, 23, 42);
+      drawCells(row.cells, y);
+      y += height + 2;
+    }
+  });
+
+  if (totals) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    const height = heightOf(totals) + 1;
+    room(height);
+    doc.setFillColor(254, 243, 199);
+    doc.rect(left, y, tableWidth, height, 'F');
+    doc.setDrawColor(180, 83, 9);
+    doc.line(left, y, left + tableWidth, y);
+    doc.setTextColor(15, 23, 42);
+    drawCells(totals, y + 0.5);
+    y += height;
+  }
+
+  if (notes.length) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    notes.forEach((note) => {
+      const lines = doc.splitTextToSize(note, tableWidth) as string[];
+      room(lines.length * 3.6 + 2);
+      y += 2;
+      doc.text(lines, left, y + 2.5);
+      y += lines.length * 3.6;
+    });
+  }
+
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Page ${page} of ${pages}`, pageWidth - left, pageHeight - 6, { align: 'right' });
+  }
+  return doc;
+}
+
+/** An amount in a printed list's money column: to the paisa, without "Rs." (the heading says it). */
+export const listPdfMoney = (amount: number | undefined | null): string => pdfMoney(amount);
+
+/**
+ * The PO as a PDF. The Director who approved its requirement is printed under the signatory line: the PO's own
+ * record of it, else `directorName` (for a PO raised before POs kept it).
+ */
+export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorName?: string } = {}): jsPDF {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -26,46 +252,8 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   const pageWidth = doc.internal.pageSize.getWidth();
   let y = 14;
 
-  // Header Banner (Navy Theme)
-  doc.setFillColor(11, 27, 51); // #0B1B33 Navy
-  doc.rect(0, 0, pageWidth, 28, 'F');
-
-  // Accent Line (Teal Theme)
-  doc.setFillColor(15, 118, 110); // #0F766E Teal
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  // Amar Logo Badge / Emblem
-  doc.setFillColor(45, 212, 191); // Teal emblem
-  doc.roundedRect(14, 6, 8, 8, 2, 2, 'F');
-  doc.setTextColor(11, 27, 51);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.text('A', 17, 12);
-
-  // App / Company Title
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 26, 12);
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225); // slate-300
-  doc.text('Civil Engineering, Heavy Highways & Logistics Infrastructure', 26, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 26, 23);
-
-  // PO Badge right side
-  doc.setTextColor(45, 212, 191);
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PURCHASE ORDER', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
   const revText = po.revision_number ? ` (Rev. ${po.revision_number})` : '';
-  doc.text(`${po.po_number}${revText}`, pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Date: ${formatDate(po.created_at)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, { title: 'PURCHASE ORDER', number: `${po.po_number}${revText}`, dateLine: `Date: ${formatDate(poDateOf(po))}` });
 
   y = 36;
 
@@ -121,8 +309,10 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
   }
-  const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address}`, colWidth - 8);
-  doc.text(siteAddressLines, 14 + colWidth + 10, destinationY);
+  if (po.site_address?.trim()) {
+    const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address.trim()}`, colWidth - 8);
+    doc.text(siteAddressLines, 14 + colWidth + 10, destinationY);
+  }
 
   y += 44;
 
@@ -137,9 +327,8 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.text('Item Description & Specs', 24, y + 5);
   doc.text('Qty', 96, y + 5, { align: 'right' });
   doc.text('Unit', 102, y + 5);
-  doc.text('Rate (Rs.)', 134, y + 5, { align: 'right' });
-  doc.text('GST %', 150, y + 5, { align: 'right' });
-  doc.text('Freight', 168, y + 5, { align: 'right' });
+  doc.text('Rate (Rs.)', 140, y + 5, { align: 'right' });
+  doc.text('GST %', 160, y + 5, { align: 'right' });
   doc.text('Total (Rs.)', pageWidth - 16, y + 5, { align: 'right' });
 
   y += 7;
@@ -161,16 +350,16 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
     doc.text(String(index + 1), 16, y + 6);
 
     // Item name + specs truncated to fit cleanly before Qty column
-    const nameStr = item.specifications ? `${item.item_name} (${item.specifications})` : item.item_name;
+    const spec = typedSpecification(item);
+    const nameStr = spec ? `${item.item_name} (${spec})` : item.item_name;
     const truncated = doc.splitTextToSize(nameStr, 62)[0];
     doc.text(truncated, 24, y + 6);
 
-    doc.text(String(item.quantity), 96, y + 6, { align: 'right' });
+    doc.text(formatQty(item.quantity), 96, y + 6, { align: 'right' });
     doc.text(item.unit, 102, y + 6);
-    doc.text(item.rate.toLocaleString('en-IN'), 134, y + 6, { align: 'right' });
-    doc.text(`${item.gst_percent}%`, 150, y + 6, { align: 'right' });
-    doc.text(item.freight_amount.toLocaleString('en-IN'), 168, y + 6, { align: 'right' });
-    doc.text(item.amount.toLocaleString('en-IN'), pageWidth - 16, y + 6, { align: 'right' });
+    doc.text(pdfMoney(item.rate), 140, y + 6, { align: 'right' });
+    doc.text(`${item.gst_percent}%`, 160, y + 6, { align: 'right' });
+    doc.text(pdfMoney(item.amount), pageWidth - 16, y + 6, { align: 'right' });
 
     y += 9;
   });
@@ -183,17 +372,26 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
 
-  doc.text('Subtotal (Base Value):', totalsX, y);
-  doc.text(formatPdfINR(po.total_base_amount), totalsRightX, y, { align: 'right' });
-  y += 5;
-
-  doc.text('Total GST Tax:', totalsX, y);
-  doc.text(formatPdfINR(po.total_tax_amount), totalsRightX, y, { align: 'right' });
-  y += 5;
-
-  doc.text('Total Freight Charges:', totalsX, y);
-  doc.text(formatPdfINR(po.total_freight), totalsRightX, y, { align: 'right' });
-  y += 6;
+  // Changes.pdf 2.6: items value, GST on items, freight, other charges, GST on charges, the grand total last. An old
+  // PO's line freights print as its freight.
+  const computed = poTotals(po.items, po.charges ?? []);
+  const freightRowOfPO = chargeRowsOf(po)[0];
+  const otherCharges = (po.charges ?? []).filter((c) => c.kind === 'other' && c.amount > 0);
+  const totalsRows: [string, number][] = [
+    ['Items value:', po.total_base_amount],
+    ['GST on items:', po.total_tax_amount],
+    [freightRowOfPO.gst_percent > 0 ? `Freight (GST ${freightRowOfPO.gst_percent}%):` : 'Freight:', po.total_freight],
+    ...(otherCharges.length > 0
+      ? otherCharges.map((c): [string, number] => [`${c.name}${c.gst_percent > 0 ? ` (GST ${c.gst_percent}%)` : ''}:`, c.amount])
+      : [['Other charges:', 0] as [string, number]]),
+    ['GST on charges:', po.total_charges_tax ?? computed.chargesTax],
+  ];
+  for (const [label, amount] of totalsRows) {
+    doc.text(doc.splitTextToSize(label, 44)[0], totalsX, y);
+    doc.text(formatPdfINR(amount), totalsRightX, y, { align: 'right' });
+    y += 5;
+  }
+  y += 1;
 
   // Grand Total Highlight (spans cleanly to right table margin)
   doc.setFillColor(254, 243, 199); // amber-100
@@ -264,7 +462,9 @@ export function generatePOPDF(po: PurchaseOrder): jsPDF {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Amar Singhania (Director)', pageWidth - 75, y + 8);
+  // T.D's own requirement was approved by its T.D approver, not a Director (client's note, case 4)
+  const approvingDirector = po.td_approver_name ? `${po.td_approver_name} (Transport Dept)` : po.approving_director_name || directorName;
+  if (approvingDirector) doc.text(`Approved by ${approvingDirector}`, pageWidth - 75, y + 8);
 
   return doc;
 }
@@ -277,42 +477,11 @@ export function generatePaymentAdvicePDF(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Header Banner Navy
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(15, 118, 110);
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  // Amar Emblem
-  doc.setFillColor(45, 212, 191);
-  doc.roundedRect(14, 6, 8, 8, 2, 2, 'F');
-  doc.setTextColor(11, 27, 51);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.text('A', 17, 12);
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 26, 12);
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Commercial Accounts & Banking Disbursal Section', 26, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 26, 23);
-
-  // Badge right
-  doc.setTextColor(45, 212, 191);
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PAYMENT ADVICE', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
-  doc.text(`VOUCHER: ${payment.id}`, pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Disbursal Date: ${formatDate(payment.payment_date || payment.updated_at)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, {
+    title: 'PAYMENT ADVICE',
+    number: `VOUCHER: ${payment.id}`,
+    dateLine: `Disbursal Date: ${formatDate(payment.payment_date || payment.updated_at)}`,
+  });
 
   let y = 38;
   doc.setFillColor(248, 250, 252);
@@ -370,31 +539,13 @@ export function generateDebitNotePDF(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(244, 63, 94); // Rose accent for debit note
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Commercial Dispute & Purchase Return Division', 14, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 23);
-
-  doc.setTextColor(244, 63, 94);
-  doc.setFontSize(13);
-  doc.setFont('helvetica', 'bold');
-  doc.text('DEBIT NOTE', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
-  doc.text(ret.debit_note_number || 'DN-2026-0001', pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Date: ${formatDate(ret.date)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, {
+    title: 'DEBIT NOTE',
+    number: ret.debit_note_number || 'DN-2026-0001',
+    dateLine: `Date: ${formatDate(ret.date)}`,
+    accent: [244, 63, 94],
+    titleColour: [244, 63, 94],
+  });
 
   let y = 38;
   doc.setFillColor(248, 250, 252);
@@ -431,7 +582,7 @@ export function generateDebitNotePDF(
     for (const line of lines) {
       y += 7;
       doc.text(String(line.item_name).slice(0, 60), 14, y);
-      doc.text(`${line.qty_returned} ${line.unit}`, pageWidth - 80, y, { align: 'right' });
+      doc.text(`${formatQty(line.qty_returned)} ${line.unit}`, pageWidth - 80, y, { align: 'right' });
       doc.text(formatPdfINR(line.unit_rate), pageWidth - 50, y, { align: 'right' });
       doc.text(formatPdfINR(line.total_deduction), pageWidth - 14, y, { align: 'right' });
     }
@@ -456,32 +607,14 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Header Banner (Navy + Emerald Accent)
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 30, 'F');
-  doc.setFillColor(16, 185, 129);
-  doc.rect(0, 29, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Corporate Directorate of Project Operations & Capital Procurement', 14, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 24);
-
-  doc.setTextColor(52, 211, 153);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('SANCTION CERTIFICATE', pageWidth - 14, 12, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9);
-  doc.text(`SANCTION-${req.id.replace('REQ-', '')}`, pageWidth - 14, 18, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Issued: ${formatDateTime(req.reviewed_at || req.updated_at)}`, pageWidth - 14, 24, { align: 'right' });
+  drawLetterhead(doc, {
+    title: 'SANCTION CERTIFICATE',
+    number: `SANCTION-${req.id.replace('REQ-', '')}`,
+    dateLine: `Issued: ${formatDateTime(req.reviewed_at || req.updated_at)}`,
+    accent: [16, 185, 129],
+    titleColour: [52, 211, 153],
+    height: 30,
+  });
 
   let y = 40;
   doc.setFillColor(248, 250, 252);
@@ -520,7 +653,7 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
       doc.text(`${idx + 1}`, 18, y + 4);
       doc.text(`${it.item_name}${it.specs_or_description ? ` (${it.specs_or_description})` : ''}`, 28, y + 4);
       doc.setFont('helvetica', 'bold');
-      doc.text(`${it.quantity} ${it.unit}`, pageWidth - 18, y + 4, { align: 'right' });
+      doc.text(`${formatQty(it.quantity)} ${it.unit}`, pageWidth - 18, y + 4, { align: 'right' });
       doc.setFont('helvetica', 'normal');
       y += 7;
     });
@@ -534,12 +667,12 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
     grades.forEach(([label, qty], idx) => {
       doc.text(`${idx + 1}`, 18, y + 4);
       doc.text(label, 28, y + 4);
-      doc.text(`${qty} MT`, pageWidth - 18, y + 4, { align: 'right' });
+      doc.text(`${formatQty(qty)} MT`, pageWidth - 18, y + 4, { align: 'right' });
       y += 7;
     });
   } else {
     doc.text('1', 18, y + 4);
-    doc.text(req.item_details?.item_name || req.item_category, 28, y + 4);
+    doc.text(req.item_details?.item_name || requirementSubject(req), 28, y + 4);
     doc.text(`${req.item_details?.quantity || 1} ${req.item_details?.unit || 'Units'}`, pageWidth - 18, y + 4, { align: 'right' });
     y += 7;
   }
@@ -562,35 +695,189 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   return doc;
 }
 
+/**
+ * The delivery challan, printed in the PO's Amar format (Changes.pdf 4.2): the letterhead, a From and a Deliver To
+ * box, the lines with their units, and signatures for whoever dispatched and whoever receives at site.
+ */
+export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  drawLetterhead(doc, {
+    title: 'DELIVERY CHALLAN',
+    number: challan.challan_number,
+    dateLine: `Date: ${formatDate(challan.challan_date || challan.date)}`,
+  });
+
+  let y = 36;
+  const colWidth = (pageWidth - 34) / 2;
+  const rightX = 14 + colWidth + 10;
+
+  const box = (x: number, heading: string, title: string, lines: string[]) => {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x - 4, y, colWidth, 38, 2, 2, 'FD');
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(heading, x, y + 6);
+    doc.setFontSize(10);
+    doc.text(doc.splitTextToSize(title, colWidth - 8)[0], x, y + 12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    let lineY = y + 17;
+    for (const line of lines) {
+      for (const part of doc.splitTextToSize(line, colWidth - 8)) {
+        if (lineY > y + 36) return;
+        doc.text(part, x, lineY);
+        lineY += 5;
+      }
+    }
+  };
+
+  // A stock challan is the Transport Department's own (client 11 Dec, item 2.4): issued from Head Office stock for a
+  // requirement, with no PO behind it
+  const fromStock = Boolean(challan.stock_issue);
+  const fromLines = fromStock
+    ? [
+        challan.requirement_id ? `For requirement: ${challan.requirement_id}` : '',
+        challan.issued_by_department ? `Issued by: ${challan.issued_by_department}` : '',
+      ].filter(Boolean)
+    : [
+        challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
+        challan.po_number && challan.po_id ? `Against PO: ${challan.po_number}` : '',
+        challan.requirement_id ? `Requirement: ${challan.requirement_id}` : '',
+      ].filter(Boolean);
+  box(18, 'FROM (DISPATCHED BY):', fromStock ? 'Issued from Head Office stock' : challan.site_from_name || challan.vendor_name, fromLines);
+
+  const toLines = [
+    po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
+    `Vehicle No.: ${challan.vehicle_number}`,
+    challan.eway_bill_number ? `E-Way Bill: ${challan.eway_bill_number}` : '',
+    po?.site_address?.trim() ? `Address: ${po.site_address.trim()}` : '',
+  ].filter(Boolean);
+  box(rightX, 'DELIVER TO (SITE):', challan.site_to_name, toLines);
+
+  y += 44;
+  const received = challan.lines.some((l) => l.qty_received_site != null);
+  // A stock challan's lines carry their unit; a PO challan's come from its PO line
+  const unitOf = (line: ChallanLine) => line.unit || po?.items.find((it) => it.id === line.po_line_id)?.unit || '';
+
+  if (fromStock) {
+    // Columns: # | Item | Unit | Quantity sent. No PO quantity or outstanding: there is no PO
+    doc.setFillColor(30, 41, 59);
+    doc.rect(14, y, pageWidth - 28, 7, 'F');
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(255, 255, 255);
+    doc.text('#', 16, y + 5);
+    doc.text('Item Description', 24, y + 5);
+    doc.text('Unit', 128, y + 5);
+    doc.text('Quantity sent', pageWidth - 16, y + 5, { align: 'right' });
+    y += 7;
+    doc.setFontSize(8);
+    challan.lines.forEach((line, index) => {
+      if (index % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(14, y, pageWidth - 28, 9, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(14, y + 9, pageWidth - 14, y + 9);
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(index + 1), 16, y + 6);
+      doc.text(doc.splitTextToSize(line.item_name, 100)[0], 24, y + 6);
+      doc.text(unitOf(line), 128, y + 6);
+      doc.setFont('helvetica', 'bold');
+      doc.text(formatQty(line.qty_sent_site), pageWidth - 16, y + 6, { align: 'right' });
+      y += 9;
+    });
+  } else {
+    // Columns: # | Item | Unit | PO Qty | Sent | (Received) | Outstanding
+    doc.setFillColor(30, 41, 59);
+    doc.rect(14, y, pageWidth - 28, 7, 'F');
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(255, 255, 255);
+    doc.text('#', 16, y + 5);
+    doc.text('Item Description', 24, y + 5);
+    doc.text('Unit', 96, y + 5);
+    doc.text('PO Qty', 128, y + 5, { align: 'right' });
+    doc.text('Sent', 150, y + 5, { align: 'right' });
+    if (received) doc.text('Received', 172, y + 5, { align: 'right' });
+    doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
+    y += 7;
+
+    doc.setFontSize(8);
+    challan.lines.forEach((line, index) => {
+      if (index % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(14, y, pageWidth - 28, 9, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(14, y + 9, pageWidth - 14, y + 9);
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(index + 1), 16, y + 6);
+      doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
+      doc.text(unitOf(line), 96, y + 6);
+      doc.text(formatQty(line.qty_required_po), 128, y + 6, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
+      doc.setFont('helvetica', 'normal');
+      if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
+      doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
+      y += 9;
+    });
+  }
+
+  if (challan.remarks?.trim()) {
+    y += 6;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    const remark = doc.splitTextToSize(challan.remarks.trim(), pageWidth - 36);
+    doc.roundedRect(14, y, pageWidth - 28, 10 + remark.length * 4, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('REMARKS:', 18, y + 6);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(remark, 18, y + 11);
+    y += 10 + remark.length * 4;
+  }
+
+  // Signatures
+  y = Math.max(y + 24, 200);
+  doc.setDrawColor(148, 163, 184);
+  doc.line(18, y, 75, y);
+  doc.line(pageWidth - 75, y, pageWidth - 18, y);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Dispatched by', 18, y + 4);
+  doc.text('Received at site by', pageWidth - 75, y + 4);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(challan.created_by_name, 18, y + 8);
+  if (challan.received_by_name) {
+    doc.text(`${challan.received_by_name}${challan.received_at ? `, ${formatDate(challan.received_at)}` : ''}`, pageWidth - 75, y + 8);
+  }
+  return doc;
+}
+
+/** Downloads the delivery challan as a PDF named after its number, from the screen it was saved on or the list. */
+export function downloadDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder): void {
+  generateDeliveryChallanPDF(challan, po).save(`Delivery-Challan-${challan.challan_number.replace(/[^\w.-]+/g, '-')}.pdf`);
+}
+
 export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  doc.setFillColor(11, 27, 51);
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(15, 118, 110);
-  doc.rect(0, 27, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text('AMAR INFRASTRUCTURE & LOGISTICS', 14, 12);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('Gate Inward Delivery & Weighbridge Receipt (GRN / Challan)', 14, 18);
-  doc.text('Regd. Office: Ring Road No. 1, Raipur (C.G.) | GSTIN: 22AAACI9988D1ZP', 14, 23);
-
-  doc.setTextColor(45, 212, 191);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('GATE RECEIPT / GRN', pageWidth - 14, 11, { align: 'right' });
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(9.5);
-  doc.text(challan.challan_number, pageWidth - 14, 17, { align: 'right' });
-  doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
-  doc.text(`Date: ${formatDate(challan.date)}`, pageWidth - 14, 23, { align: 'right' });
+  drawLetterhead(doc, { title: 'GATE RECEIPT / GRN', number: challan.challan_number, dateLine: `Date: ${formatDate(challan.date)}` });
 
   let y = 38;
   doc.setFillColor(248, 250, 252);
@@ -608,7 +895,7 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
   doc.text(`Dispatch Origin: ${challan.site_from_name}`, 18, y + 20);
   doc.text(`Destination Site: ${challan.site_to_name}`, 18, y + 26);
   doc.text(`Vehicle No: ${challan.vehicle_number}${challan.eway_bill_number ? `  |  E-Way Bill: ${challan.eway_bill_number}` : ''}`, 18, y + 32);
-  doc.text(`Received By: ${challan.created_by_name}  |  Net Weighbridge Qty: ${challan.actual_qty}`, 18, y + 38);
+  doc.text(`Received By: ${challan.created_by_name}  |  Net Weighbridge Qty: ${formatQty(challan.actual_qty)}`, 18, y + 38);
 
   y += 50;
   doc.setFillColor(30, 41, 59);
@@ -627,12 +914,12 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
   doc.setFont('helvetica', 'normal');
   challan.lines.forEach((line) => {
     doc.text(line.item_name, 18, y + 4);
-    doc.text(`${line.qty_required_po}`, 98, y + 4, { align: 'right' });
-    doc.text(`${line.qty_received_shop}`, 124, y + 4, { align: 'right' });
+    doc.text(formatQty(line.qty_required_po), 98, y + 4, { align: 'right' });
+    doc.text(formatQty(line.qty_received_shop), 124, y + 4, { align: 'right' });
     doc.setFont('helvetica', 'bold');
-    doc.text(`${line.qty_sent_site}`, 154, y + 4, { align: 'right' });
+    doc.text(formatQty(line.qty_sent_site), 154, y + 4, { align: 'right' });
     doc.setFont('helvetica', 'normal');
-    doc.text(`${line.outstanding_qty}`, pageWidth - 18, y + 4, { align: 'right' });
+    doc.text(formatQty(line.outstanding_qty), pageWidth - 18, y + 4, { align: 'right' });
     y += 7;
   });
 
@@ -645,7 +932,7 @@ export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsP
 
   doc.setFontSize(7);
   doc.setTextColor(148, 163, 184);
-  doc.text('Official Gate Weighbridge & Delivery Receipt • Amar Infrastructure & Logistics.', pageWidth / 2, 290, { align: 'center' });
+  doc.text('Official gate, weighbridge and delivery receipt.', pageWidth / 2, 290, { align: 'center' });
   return doc;
 }
 

@@ -1,16 +1,19 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { PurchaseOrder, SiteRequirement } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
-import { poBalancePayable } from '@/lib/finance';
+import { poBalancePayable, poReturnState, vendorOwesBackOnPO } from '@/lib/finance';
+import { poChargesWithGst } from '@/lib/po-charges';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
 import { useAuth } from '@/context/AuthContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, validateIndianGSTIN, playChime } from '@/lib/utils';
+import { typedSpecification } from '@/lib/po-lines';
 import { generatePOPDF } from '@/lib/pdf-generator';
 import { POEditModal } from './POEditModal';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
@@ -28,17 +31,23 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { POAdvanceSection } from './POAdvanceSection';
+import { PORevisionHistory } from './PORevisionHistory';
 import { requirementDateOf } from '@/lib/requirement-date';
-import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { requirementSubject } from '@/lib/purchase-person';
+import { ReceiveIntoStockButton } from './ReceiveIntoStockButton';
+import { poDateOf } from '@/lib/step-dates';
+import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 
 /** How the approved requirements awaiting a PO can be sorted: by the requirement's date, newest first. */
 const AWAITING_PO_SORT_COLUMNS: SortColumn<SiteRequirement>[] = [
   // The requirement's own date, then the moment it was entered, so the same day keeps the latest on top
   dateColumn('date', 'Date', (req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
   textColumn('id', 'ID', (req) => req.id),
-  textColumn('material', 'Material / Category', (req) => req.item_category),
+  textColumn('material', 'Material / Category', (req) => requirementSubject(req)),
   textColumn('site', 'Site', (req) => req.site_name),
+  waitingColumn((req) => `${requirementDateOf(req)} ${req.created_at ?? ''}`),
 ];
 
 interface POListProps {
@@ -111,7 +120,7 @@ export function POList({
 
   /** How the PO list can be sorted: by the PO's date (newest first) unless a header or the phone menu says otherwise. */
   const poSortColumns: SortColumn<PurchaseOrder>[] = [
-    dateColumn('date', 'Date', (po) => po.created_at),
+    dateColumn('date', 'Date', (po) => `${poDateOf(po)} ${po.created_at}`),
     textColumn('poNumber', 'PO Number', (po) => po.po_number),
     textColumn('vendor', 'Vendor', (po) => po.vendor_name),
     textColumn('site', 'Site', (po) => po.site_name),
@@ -124,15 +133,16 @@ export function POList({
   const awaitingSort = useListSort(AWAITING_PO_SORT_COLUMNS, 'date');
 
   const pendingApprovalPOs = allPOs.filter(
-    (po) => po.status === 'Pending Approval' && isDateInRange(po.created_at)
+    (po) => po.status === 'Pending Approval' && isDateInRange(poDateOf(po))
   );
   // Requirements the Purchase Head approved that still need a PO: they wait here for the Purchase Associate
+  // (A requirement for T.D waits until it is served, from stock, on POs or both: T.D note, cases 1–3)
   const requirementsAwaitingPO = awaitingSort.apply(dbStore.getRequirements())
-    .filter((req) => req.status === 'Approved' && !req.po_id)
-    .filter((req) => !allPOs.some((po) => po.requirement_id === req.id && po.status !== 'Cancelled'))
+    .filter((req) => (dbStore.isForTD(req) ? dbStore.awaitsOrder(req) : req.status === 'Approved' && !req.po_id))
+    .filter((req) => dbStore.isForTD(req) || !allPOs.some((po) => po.requirement_id === req.id && po.status !== 'Cancelled'))
     .filter((req) => isRequirementVisibleToUser(req, currentUser, dbStore.getUsers()));
   const approvedPOs = allPOs.filter(
-    (po) => po.status !== 'Pending Approval' && isDateInRange(po.created_at)
+    (po) => po.status !== 'Pending Approval' && isDateInRange(poDateOf(po))
   );
   const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
   /** Editing, invoicing and returning a PO is the purchase team's work; a Site Engineer only receives against it. */
@@ -164,17 +174,11 @@ export function POList({
 
   const getLineLotTracking = (poId: string, itemName: string, orderedQty: number) => {
     const poChallans = allChallans.filter((c) => c.po_id === poId);
-    let sentSoFar = 0;
-    let stock = 0;
-    poChallans.forEach((c) => {
-      c.lines.forEach((l) => {
-        if (l.item_name.toLowerCase().includes(itemName.toLowerCase())) {
-          sentSoFar += l.qty_sent_site;
-          stock += l.qty_received_shop - l.qty_sent_site;
-        }
-      });
-    });
-    const outstanding = Math.max(0, orderedQty - sentSoFar);
+    const lines = poChallans.flatMap((c) => c.lines).filter((l) => l.item_name.toLowerCase().includes(itemName.toLowerCase()));
+    // Summed in thousandths, so 111.72 − 111.7 shows 0.02 and never 0.0199999 (client 11 Dec, item 10a)
+    const sentSoFar = sumQty(lines.map((l) => l.qty_sent_site));
+    const stock = subtractQty(sumQty(lines.map((l) => l.qty_received_shop)), sentSoFar);
+    const outstanding = Math.max(0, subtractQty(orderedQty, sentSoFar));
     return {
       ordered: orderedQty,
       sentSoFar,
@@ -185,7 +189,7 @@ export function POList({
 
   const handleDownloadPDF = (po: PurchaseOrder) => {
     try {
-      const doc = generatePOPDF(po);
+      const doc = generatePOPDF(po, { directorName: dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name });
       doc.save(`${po.po_number}.pdf`);
     } catch (err) {
       console.error('PDF download error:', err);
@@ -271,10 +275,14 @@ export function POList({
               >
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{req.id}</span>
-                  <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {req.item_category}</span>
+                  <span className="text-slate-700 dark:text-slate-200 font-semibold"> • {requirementSubject(req)}</span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {req.site_name} • Approved by {req.reviewed_by ?? 'Purchase Head'}
-                    {req.confirmed_with_director_name ? ` (confirmed with ${req.confirmed_with_director_name})` : ''}
+                    {req.site_name} •{' '}
+                    {req.confirmed_with_director_name
+                      ? `Approved by Director ${req.confirmed_with_director_name}${
+                          req.reviewed_by && req.reviewed_by !== req.confirmed_with_director_name ? `, recorded by ${req.reviewed_by}` : ''
+                        }`
+                      : `Approved by ${req.reviewed_by ?? 'Purchase Head'}`}
                   </span>
                 </div>
                 {canCreatePO && onCreatePO && (
@@ -370,6 +378,8 @@ export function POList({
                   const isExpanded = expandedPOIds.has(po.id);
                   const isGstinValid = validateIndianGSTIN(po.vendor_gstin);
                   const net = isExpanded ? dbStore.getPONetPosition(po.id) : null;
+                  // Goods returned after the bills were paid: the vendor owes that back (Changes.pdf 3.2)
+                  const owedBack = isExpanded ? vendorOwesBackOnPO(po.id, dbStore.getPurchaseReturns(), allPayments) : null;
 
                   return (
                     <React.Fragment key={po.id}>
@@ -383,7 +393,7 @@ export function POList({
                         <td className="p-3 max-md:p-0 max-md:[grid-area:date] max-md:justify-self-end text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             {isExpanded ? <ChevronDown className="w-3.5 h-3.5 text-teal-500 shrink-0 max-md:hidden" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 max-md:hidden" />}
-                            <span>{formatDate(po.created_at)}</span>
+                            <span>{formatDate(poDateOf(po))}</span>
                           </div>
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:po] max-md:min-w-0 max-md:truncate">
@@ -423,6 +433,34 @@ export function POList({
                         <tr className="max-md:block">
                           <td colSpan={8} className="p-4 max-md:p-3 max-md:block bg-slate-50/60 dark:bg-elevated/70 border-b border-line">
                             <div>
+                            {(() => {
+                              // The Director who approved its requirement (Changes.pdf 2.0)
+                              const director = po.approving_director_name || (po.requirement_id ? dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name : undefined);
+                              if (po.td_approver_name) {
+                                return (
+                                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2" data-testid="po-td-approver">
+                                    Requirement approved by {po.td_approver_name} (T.D approver)
+                                  </p>
+                                );
+                              }
+                              return director ? (
+                                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2" data-testid="po-approving-director">
+                                  Requirement approved by Director {director}
+                                </p>
+                              ) : null;
+                            })()}
+                            {/* Deliveries the site refused on a PO with no challan (client 11 Dec, item 8) */}
+                            {(po.delivery_rejections?.length ?? 0) > 0 && (
+                              <div className="mb-3 p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs space-y-1" data-testid={`po-delivery-rejections-${po.id}`}>
+                                <span className="font-bold text-rose-700 dark:text-rose-300 block">Delivery refused at site: nothing received</span>
+                                {po.delivery_rejections!.map((r) => (
+                                  <p key={r.id} className="text-slate-700 dark:text-slate-300">
+                                    {formatDate(r.rejected_at)}, {r.rejected_by_name}
+                                    {r.vehicle_number ? `, vehicle ${r.vehicle_number}` : ''}: {r.reason}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
                               {/* Items lot tracking */}
                               <div className="space-y-1.5">
@@ -436,12 +474,12 @@ export function POList({
                                         <span>{it.item_name}</span>
                                         <span>{formatINR(it.amount)}</span>
                                       </div>
-                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit} • {it.specifications}</span>
+                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
                                       <div className="grid grid-cols-4 gap-1 text-xs text-center">
                                         {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], ['Sent', lot.sentSoFar, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                             <span className="text-slate-400 block">{label}</span>
-                                            <span className={`font-bold ${cls}`}>{val} {it.unit}</span>
+                                            <span className={`font-bold ${cls}`}>{formatQty(Number(val))} {it.unit}</span>
                                           </div>
                                         ))}
                                       </div>
@@ -450,7 +488,7 @@ export function POList({
                                           {[['Delivered', netLine.delivered, 'text-emerald-600 dark:text-emerald-400'], ['Returned', netLine.returned, netLine.returned > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'], ['Net kept', netLine.net, 'text-slate-900 dark:text-slate-100']].map(([label, val, cls]) => (
                                             <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                               <span className="text-slate-400 block">{label}</span>
-                                              <span className={`font-bold ${cls}`}>{val} {it.unit}</span>
+                                              <span className={`font-bold ${cls}`}>{formatQty(Number(val))} {it.unit}</span>
                                             </div>
                                           ))}
                                         </div>
@@ -466,8 +504,15 @@ export function POList({
                                   <span className="text-slate-400 block text-xs font-bold mb-1">Financials</span>
                                   <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
                                     <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Grand Total:</span><span className="font-bold text-amber-500">{formatINR(po.grand_total)}</span></div>
+                                    {poChargesWithGst(po) > 0 && <div className="flex justify-between text-slate-500 dark:text-slate-400"><span>of which freight &amp; charges:</span><span>{formatINR(poChargesWithGst(po))}</span></div>}
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
                                     <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-800 pt-1"><span>Balance Payable:</span><span>{formatINR(poBalancePayable(po, allPayments))}</span></div>
+                                    {owedBack && owedBack.amount > 0 && (
+                                      <div className="flex justify-between font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`po-owed-back-${po.id}`}>
+                                        <span>Vendor owes back{owedBack.debitNotes.length ? ` (${owedBack.debitNotes.join(', ')})` : ''}:</span>
+                                        <span>{formatINR(owedBack.amount)}</span>
+                                      </div>
+                                    )}
                                     {net && (net.deliveredValue > 0 || net.returnCount > 0) && (
                                       <div className="border-t border-slate-200 dark:border-slate-800 pt-1 mt-1 space-y-1">
                                         <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Delivered value:</span><span>{formatINR(net.deliveredValue)}</span></div>
@@ -482,6 +527,8 @@ export function POList({
                                 </div>
 
                                 <POAdvanceSection po={po} />
+
+                                <PORevisionHistory po={po} />
 
                                 {net && net.returns.length > 0 && (
                                   <div>
@@ -509,6 +556,7 @@ export function POList({
                                     <button onClick={() => onOpenAudit('po', po.id)} className="text-xs text-slate-500 hover:text-amber-500 flex items-center gap-1 font-medium transition-colors active:scale-95">
                                       <History className="w-3.5 h-3.5" /><span>Audit</span>
                                     </button>
+                                    <DeleteEntryButton kind="po" record={po as unknown as { id: string } & Record<string, unknown>} />
                                     {po.status === 'Pending Approval' ? (
                                       <>
                                         {canApprovePO ? (
@@ -535,7 +583,7 @@ export function POList({
                                             <FileUp className="w-3.5 h-3.5" /><span>Invoice</span>
                                           </button>
                                         )}
-                                        {canManagePO && onOpenPurchaseReturn && (
+                                        {canManagePO && onOpenPurchaseReturn && poReturnState(po, { grns: dbStore.getGRNs(), challans: allChallans, priorReturns: dbStore.getPurchaseReturns() }) === 'returnable' && (
                                           <button onClick={() => onOpenPurchaseReturn!(po.id)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center gap-1 active:scale-95">
                                             <RotateCcw className="w-3.5 h-3.5" /><span>Return to vendor</span>
                                           </button>
@@ -555,6 +603,7 @@ export function POList({
                                             <span>Receive (GRN)</span>
                                           </button>
                                         )}
+                                        <ReceiveIntoStockButton po={po} />
                                       </>
                                     )}
                                   </div>

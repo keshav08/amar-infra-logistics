@@ -5,13 +5,15 @@ import { dbStore } from '@/lib/db-store';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { compressAndWatermarkImage, dateKeyDaysFromToday, formatDate, playChime, todayDateKey } from '@/lib/utils';
-import { addDaysToDateKey, requiredByProblem, requirementDateProblem, requirementDateWindow } from '@/lib/requirement-date';
+import { useLightbox } from '@/context/LightboxContext';
+import { compressAndWatermarkImage, formatDate, playChime, todayDateKey } from '@/lib/utils';
+import { REQUIRED_BY_DAYS, addDaysToDateKey, requirementDateProblem, requirementDateWindow } from '@/lib/requirement-date';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { PriorityLevel, InputMode, SteelQuantities } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { MATERIAL_TYPES, materialTypeFor } from '@/lib/material-types';
+import { sortAZ } from '@/lib/sort-az';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 
 function findMatchingPMForSite(
@@ -54,7 +56,6 @@ import {
   Camera,
   Mic,
   AlertCircle,
-  Calendar,
   CheckCircle2,
   Upload,
   Square,
@@ -68,8 +69,12 @@ import {
   ShieldCheck,
   Table as TableIcon,
   Boxes,
+  Maximize2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
+import { TD_PERSON_ID, isTransportSite } from '@/lib/transport-dept';
 
 interface RequirementFormProps {
   onSuccess?: () => void;
@@ -89,6 +94,9 @@ export interface FormLineItem {
 export const STANDARD_STEEL_SIZES = ['10mm', '12mm', '16mm', '20mm'];
 
 export const clean10DigitPhone = (p?: string) => (p ? p.replace(/\D/g, '').slice(-10) : '');
+
+/** The material dropdowns list the materials A to Z by the name shown (Changes.pdf point 6). */
+const MATERIAL_TYPES_AZ = sortAZ(MATERIAL_TYPES, (type) => type.label);
 
 export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFormProps) {
   const { currentUser } = useAuth();
@@ -161,11 +169,17 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Most sites send a photo of the handwritten slip, so that is where the form opens.
   const [inputMode, setInputMode] = useState<InputMode>('photo');
-  // Site Engineers raise a requirement with the material type and a photo of the slip, nothing typed: typing
+  // Site Engineers raise a requirement with the purchase person and a photo of the slip, nothing typed: typing
   // mistakes on site sent requirements to the wrong Purchase Head. Other roles keep the Indent Sheet.
   const photoOnly = currentUser.role === 'site_engineer';
-  // Decides which Purchase Head the requirement goes to, including slip-photo and voice requirements that have no typed lines.
-  const [materialType, setMaterialType] = useState<string>('');
+  // The purchase person the requirement goes to (Changes.pdf 1.1): the site names a person, not a material. The
+  // material is picked on the PO.
+  const persons = dbStore.getPurchasePersons();
+  const [pickedPersonId, setPurchasePersonId] = useState<string>('');
+  // T.D's own requirement, at Transport Dept (case 4), always goes to the Transport Department
+  const forTransportDept = isTransportSite(siteId, sites);
+  const purchasePersonId = forTransportDept ? TD_PERSON_ID : pickedPersonId;
+  const purchasePerson = persons.find((p) => p.id === purchasePersonId);
 
   // Multi-Category & Multi-Item Requisition State:
   // Starts with 1 clean item ready for the user's requirement (no dummy preloaded data)
@@ -337,16 +351,6 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     );
   };
 
-  const handleMaterialTypeChange = (category: string) => {
-    setMaterialType(category);
-    if (!category) return;
-    setErrorMsg('');
-    // Rows the user has not filled in yet follow the chosen material type
-    lineItems
-      .filter((it) => it.quantity === 0 && !it.specs_or_description)
-      .forEach((it) => handleUpdateLineItem(it.id, { category }));
-  };
-
   // Quick Package Templates (Culvert Pour, Fuel, Concrete Deck)
   const handleLoadPackageTemplate = (type: 'culvert' | 'fuel' | 'concrete') => {
     if (type === 'culvert') {
@@ -492,6 +496,9 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Media & Voice
   const [mediaUrl, setMediaUrl] = useState<string>('');
+  // The photo opens full screen, with zoom, to check it came out right before sending (client 11 Dec, item 4)
+  const { openLightbox } = useLightbox();
+  const previewPhoto = () => mediaUrl && openLightbox({ url: mediaUrl, title: 'Requirement photo', subtitle: 'Check it reads clearly before you send the requirement.' });
   const [isCompressing, setIsCompressing] = useState<boolean>(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
   const [voiceSeconds, setVoiceSeconds] = useState<number>(0);
@@ -499,17 +506,13 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Priority & Date
   const [priority, setPriority] = useState<PriorityLevel>('urgent');
-  // A week ahead by default: a fixed date would go stale, and the site can bring it forward for urgent material
-  const [requiredByDate, setRequiredByDate] = useState<string>(() => dateKeyDaysFromToday(7));
   // The day the requirement is for: today, or an earlier day within what the Director allows
   const [requirementDate, setRequirementDate] = useState<string>(() => todayDateKey());
   const allowPastDates = dbStore.getAppSettings().allow_past_requirement_dates;
   const dateWindow = requirementDateWindow(allowPastDates);
-  const changeRequirementDate = (value: string) => {
-    setRequirementDate(value);
-    // Required-by never falls before the requirement's own date
-    if (value && requiredByDate < value) setRequiredByDate(addDaysToDateKey(value, 7));
-  };
+  // "Required By" is off the form (Changes.pdf 1.2): it is saved as a week after the requirement date, so the screens
+  // and records that read it keep working. REQUIRED_BY_DAYS is where to change that.
+  const requiredByDate = requirementDate ? addDaysToDateKey(requirementDate, REQUIRED_BY_DAYS) : '';
 
   // State
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -582,8 +585,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       : lineItems.filter((it) => it.item_name.trim().length > 0 && it.quantity > 0);
     const effectiveItems = hasPhoto ? populatedItems : lineItems;
 
-    if (!materialType) {
-      setErrorMsg('Please select the material type.');
+    if (!purchasePerson) {
+      setErrorMsg(persons.length === 0 ? 'No purchase person has an account yet: ask the Director to add the Purchase Heads.' : 'Please select the purchase person.');
       return;
     }
 
@@ -592,7 +595,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       return;
     }
 
-    const dateIssue = requirementDateProblem(requirementDate, allowPastDates) ?? requiredByProblem(requiredByDate, requirementDate);
+    const dateIssue = requirementDateProblem(requirementDate, allowPastDates);
     if (dateIssue) {
       setErrorMsg(dateIssue);
       return;
@@ -681,9 +684,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
     setIsSubmitting(true);
 
-    // A slip photo with no typed lines takes its category from the material type
-    const uniqueCategories =
-      effectiveItems.length > 0 ? Array.from(new Set(effectiveItems.map((i) => i.category))) : [materialType];
+    // A slip photo with no typed lines has no material: it is picked on the PO
+    const uniqueCategories = Array.from(new Set(effectiveItems.map((i) => i.category)));
     const summaryCategory = uniqueCategories.join(', ');
     const steelItems = effectiveItems.filter((i) => i.category === 'Steel');
     const primaryNonSteel = effectiveItems.find((i) => i.category !== 'Steel');
@@ -708,6 +710,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
       project_manager_name: selectedPM?.name || 'Assigned Project Manager',
       item_category: summaryCategory,
       categories: uniqueCategories,
+      purchase_person_id: purchasePerson.id,
+      purchase_person_name: purchasePerson.name,
       items: effectiveItems.map((it) => ({
         id: it.id,
         category: it.category,
@@ -771,40 +775,43 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
     }
   };
 
-  const materialTypeField = (
+  const purchasePersonField = (
     <div>
       <label
-        htmlFor="requirement-material-type"
+        htmlFor="requirement-purchase-person"
         className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 mb-1"
       >
         <Boxes className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-        <span>Material Type *</span>
+        <span>Purchase person *</span>
       </label>
       <select
-        id="requirement-material-type"
-        value={materialType}
-        onChange={(e) => handleMaterialTypeChange(e.target.value)}
+        id="requirement-purchase-person"
+        value={purchasePersonId}
+        disabled={forTransportDept}
+        title={forTransportDept ? 'A requirement at Transport Dept goes to the Transport Department' : undefined}
+        onChange={(e) => {
+          setPurchasePersonId(e.target.value);
+          setErrorMsg('');
+        }}
         className={`w-full h-9 rounded-xl bg-white dark:bg-slate-900 border px-2.5 text-xs font-semibold focus:outline-none focus:border-teal-500 ${
-          materialType
+          purchasePersonId
             ? 'border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100'
             : 'border-amber-400 dark:border-amber-500/60 text-slate-500 dark:text-slate-400'
         }`}
         required
       >
         <option value="" disabled>
-          Select material…
+          Select person
         </option>
-        {MATERIAL_TYPES.map((type) => (
-          <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100">
-            {type.label}
+        {persons.map((person) => (
+          <option key={person.id} value={person.id} className="text-slate-900 dark:text-slate-100">
+            {person.name}
           </option>
         ))}
       </select>
-      {materialType && dbStore.getResponsiblePurchaseHead(materialType) && (
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
-          Goes to {dbStore.getResponsiblePurchaseHead(materialType)}
-        </p>
-      )}
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        {persons.length === 0 ? 'No purchase person has an account yet.' : 'Who buys it. The material is picked on the PO.'}
+      </p>
     </div>
   );
 
@@ -954,17 +961,17 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 font-semibold"
                   >
                     <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Odisha">Odisha</option>
                     <option value="Jharkhand">Jharkhand</option>
                     <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Maharashtra">Maharashtra</option>
+                    <option value="Odisha">Odisha</option>
                   </select>
                 </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {materialTypeField}
+            {purchasePersonField}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
                 Location / Landmark
@@ -1017,19 +1024,28 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 }}
                 className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500"
                 required={!isNewSiteMode}
+                data-testid="requirement-site-select"
               >
-                {sites.map((s) => (
+                {!siteId && (
+                  <option value="" disabled>
+                    Select site…
+                  </option>
+                )}
+                {/* "+ Add" comes first (Changes.pdf point 6). Only the Director creates a site: dbStore.addSite refuses anyone else */}
+                {currentUser.role === 'director' && (
+                  <option value="__NEW_SITE__" className="text-amber-600 font-bold">
+                    + Add a new site...
+                  </option>
+                )}
+                {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.code} - {s.name} ({s.state})
                   </option>
                 ))}
-                <option value="__NEW_SITE__" className="text-amber-600 font-bold">
-                  + Add a new site...
-                </option>
               </select>
             </div>
 
-            {materialTypeField}
+            {purchasePersonField}
 
             {/* Project Manager Selector */}
             <div>
@@ -1048,7 +1064,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                 className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
                 required
               >
-                {projectManagers.map((pm) => (
+                {sortAZ(projectManagers, (pm) => pm.name).map((pm) => (
                   <option key={pm.id} value={pm.id}>
                     {pm.name} {pm.phone ? `(${clean10DigitPhone(pm.phone)})` : ''}
                   </option>
@@ -1075,41 +1091,20 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <label htmlFor="requirement-date" className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                 {t('requirement_date')} *
               </label>
-              <div className="relative">
-                <input
-                  id="requirement-date"
-                  type="date"
-                  value={requirementDate}
-                  min={dateWindow.min}
-                  max={dateWindow.max}
-                  onChange={(e) => changeRequirementDate(e.target.value)}
-                  className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
-                  required
-                />
-                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
-              </div>
+              <DateField
+                id="requirement-date"
+                value={requirementDate}
+                min={dateWindow.min}
+                max={dateWindow.max}
+                onChange={setRequirementDate}
+                className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
+                required
+              />
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {dateWindow.min ? `${formatDate(dateWindow.min)} to today` : 'Any day up to today'}
               </p>
             </div>
 
-            {/* Required By Date */}
-            <div>
-              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                {t('required_by')} *
-              </label>
-              <div className="relative">
-                <input
-                  type="date"
-                  value={requiredByDate}
-                  min={requirementDate || todayDateKey()}
-                  onChange={(e) => setRequiredByDate(e.target.value)}
-                  className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 font-semibold"
-                  required
-                />
-                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
-              </div>
-            </div>
           </div>
         )}
 
@@ -1245,7 +1240,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                                 {item.category}
                               </option>
                             )}
-                            {MATERIAL_TYPES.map((type) => (
+                            {MATERIAL_TYPES_AZ.map((type) => (
                               <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100 font-medium">
                                 {type.label} ({type.unit})
                               </option>
@@ -1303,12 +1298,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
                         {/* Quantity */}
                         <td className="py-2.5 px-3 align-middle">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.01"
-                            value={item.quantity === 0 ? '' : item.quantity}
-                            onChange={(e) => handleUpdateLineItem(item.id, { quantity: parseFloat(e.target.value) || 0 })}
+                          <NumberField
+                            decimals={3}
+                            value={item.quantity}
+                            onValueChange={(v) => handleUpdateLineItem(item.id, { quantity: v ?? 0 })}
+                            aria-label={`${item.item_name || 'Item'} quantity`}
                             placeholder="0.00"
                             className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs font-bold text-slate-900 dark:text-slate-100 text-right focus:outline-none focus:border-teal-500 placeholder-slate-400 dark:placeholder-slate-600 transition-colors"
                             required
@@ -1369,7 +1363,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => handleAddLineItem(materialType || 'Cement')}
+                  onClick={() => handleAddLineItem()}
                   className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 transition-all active:scale-95 shadow-xs"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1470,13 +1464,27 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
             </label>
 
             {mediaUrl && (
-              <div className="relative mt-2 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 max-h-72 bg-black/40">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={mediaUrl}
-                  alt="Site Slip Preview"
-                  className="w-full h-full object-contain mx-auto"
-                />
+              <div className="mt-2 space-y-1.5">
+                {/* The whole photo, not cropped at the box's height; a tap or "Preview" opens it full screen with zoom
+                    before the requirement is sent (client 11 Dec, item 4) */}
+                <button
+                  type="button"
+                  onClick={previewPhoto}
+                  aria-label="Preview the photo full screen"
+                  className="block w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black/40"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={mediaUrl} alt="Site Slip Preview" className="w-full max-h-72 object-contain mx-auto" />
+                </button>
+                <button
+                  type="button"
+                  onClick={previewPhoto}
+                  data-testid="requirement-photo-preview"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-500/10 border border-teal-500/30 hover:bg-teal-500/20 flex items-center gap-1.5"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Preview full screen
+                </button>
               </div>
             )}
           </div>
@@ -1677,10 +1685,10 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                     className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
                   >
                     <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Odisha">Odisha</option>
                     <option value="Jharkhand">Jharkhand</option>
                     <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Maharashtra">Maharashtra</option>
+                    <option value="Odisha">Odisha</option>
                   </select>
                 </div>
               </div>
@@ -1715,10 +1723,11 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Estimated Budget (₹)
                   </label>
-                  <input
-                    type="number"
+                  <NumberField
+                    decimals={2}
                     value={propBudget}
-                    onChange={(e) => setPropBudget(Number(e.target.value))}
+                    onValueChange={(v) => setPropBudget(v ?? 0)}
+                    aria-label="Estimated budget in rupees"
                     className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
                   />
                 </div>

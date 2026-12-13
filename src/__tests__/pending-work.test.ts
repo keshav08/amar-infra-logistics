@@ -84,6 +84,7 @@ describe("the Director's pending-work checklist", () => {
     expect(mine(work('all', now), po)).toMatchObject({ invoice: undefined, payment: { amount: 5 * STEEL_MT } });
 
     const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     dbStore.markPaymentPaid(task.id, 100000, 'NEFT/RTGS', 'UTR-1', '', true, 'Purchaser');
     expect(mine(work('all', now), po).payment?.amount).toBe(5 * STEEL_MT - 100000);
     dbStore.markPaymentPaid(task.id, 5 * STEEL_MT - 100000, 'NEFT/RTGS', 'UTR-2', '', false, 'Purchaser');

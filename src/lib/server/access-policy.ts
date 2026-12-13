@@ -1,7 +1,11 @@
 import type { NotificationRecord, UserProfile } from '@/types';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
+import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
+import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
+import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import type { PublicUser } from './login';
 
 /** Every collection the app syncs. Anything else is refused. */
@@ -20,6 +24,8 @@ export const C = {
   DIESEL: 'siteprocure_diesel',
   AUDIT: 'siteprocure_audit',
   RETURNS: 'siteprocure_returns',
+  /** Vendors' credit notes against their bills (client 11 Dec, item 11). */
+  CREDIT_NOTES: 'siteprocure_credit_notes',
   REVISIONS: 'siteprocure_po_revisions',
   USERS: 'siteprocure_users',
   PERMISSIONS: 'siteprocure_permissions',
@@ -122,6 +128,9 @@ export function filterForRead(
 
     if (ENGINEER_OPEN_COLLECTIONS.has(collection)) {
       add(collection, payload);
+    } else if (collection === C.STOCK && isHeadOfficeStockRow(payload)) {
+      // Site Engineers do not see Head Office stock (T.D note, decision F), even if assigned there
+      continue;
     } else if (ENGINEER_SITE_COLLECTIONS.has(collection)) {
       if (recordSites(collection, payload).some((s) => sites.has(s))) add(collection, payload);
     } else if (collection === C.AUDIT) {
@@ -130,6 +139,11 @@ export function filterForRead(
     }
   }
   return out;
+}
+
+/** A stock row of Head Office (or Transport Dept): its opening stock, or any row kept at those sites. */
+function isHeadOfficeStockRow(record: Rec): boolean {
+  return record.item_category === OPENING_STOCK_CATEGORY || headOfficeSiteIds([]).has(str(record.site_id) ?? '');
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -144,6 +158,8 @@ export type WriteDecision =
   | { ok: true }
   /** The engineer's receipt payment: stored only as the server rebuilds it. */
   | { ok: true; rebuildPayment: true }
+  /** The engineer's receipt-driven change to a PO: stored only if it agrees with the receipts the server holds. */
+  | { ok: true; checkReceipt: true }
   | { ok: false; reason: string };
 
 const DENY = (reason: string): WriteDecision => ({ ok: false, reason });
@@ -153,6 +169,13 @@ const ALLOW: WriteDecision = { ok: true };
 export function changedFields(before: Rec, after: Rec): string[] {
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   return [...keys].filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+}
+
+/** A list that only grew: every entry before is still there, unchanged and in place. */
+function onlyAddedTo(before: unknown, after: unknown): boolean {
+  const was = Array.isArray(before) ? before : [];
+  const now = Array.isArray(after) ? after : [];
+  return now.length >= was.length && was.every((entry, i) => JSON.stringify(entry) === JSON.stringify(now[i]));
 }
 
 function onlyChanges(before: Rec, after: Rec, allowed: readonly string[]): boolean {
@@ -181,11 +204,55 @@ function insertOnly(existing: Rec | undefined): WriteDecision {
   return existing ? DENY('History cannot be edited.') : ALLOW;
 }
 
-function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+/**
+ * What the server knows about deleting when a write arrives (Changes.pdf 3.1): whether the Director's switch is on,
+ * and who made each entry a delete started from ("kind|id", from the record's delete_root).
+ */
+export interface DeleteContext {
+  deletingOn: boolean;
+  rootCreators: Map<string, string>;
+}
+export const NO_DELETING: DeleteContext = { deletingOn: false, rootCreators: new Map() };
+
+/**
+ * Deleting a record (setting deleted_at) needs the Director's switch on (Changes.pdf 3.1). While it is on, the
+ * Director may delete anything; anyone else only the chain of an entry they made themselves, with no money paid on
+ * the record. Bringing a deleted record back is the Director's alone. The one delete the app makes on its own: when
+ * a vendor's invoice covers several deliveries, their payment tasks are folded into one row and the rest removed.
+ * Those are tasks with no bill and no money paid on them. Accounts have their own rules (userWrite).
+ */
+function deleteWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext): WriteDecision | null {
+  const deleting = Boolean(item.record.deleted_at) && !existing?.deleted_at;
+  const restoring = Boolean(existing?.deleted_at) && !item.record.deleted_at;
+  if (restoring) return user.role === 'director' ? null : DENY('That record was deleted. Only the Director can bring it back.');
+  if (!deleting || !existing) return null;
+  // (Only the purchase team and the Director log invoices, so only they fold payment tasks)
+  if (item.collection === C.PAYMENTS && !item.record.delete_root && user.role !== 'site_engineer') {
+    const unbilled = !(Number(existing.bill_amount) > 0) && !(Number(existing.amount_paid) > 0);
+    const open = str(existing.status) !== 'Paid' && str(existing.status) !== 'Partially Paid';
+    if (unbilled && open) return ALLOW;
+  }
+  if (!ctx.deletingOn) return DENY('Deleting is off. The Director turns it on in Settings.');
+  if (user.role === 'director') return ALLOW;
+  const root = item.record.delete_root as { kind?: unknown; id?: unknown } | undefined;
+  const key = root && typeof root.kind === 'string' && typeof root.id === 'string' ? `${root.kind}|${root.id}` : '';
+  const creator = key ? ctx.rootCreators.get(key) : undefined;
+  if (!creator || creator !== user.id) return DENY('Only whoever made the entry, or the Director, can delete it.');
+  const paid = Number(existing.amount_paid) > 0 || (item.collection === C.ADVANCE && str(existing.status) === 'Paid');
+  if (paid) return DENY('Money has been paid on this entry: only the Director can delete it.');
+  return ALLOW;
+}
+
+function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext): WriteDecision {
   const sites = engineerSites(user);
   const inScope = (r: Rec | undefined) => !r || recordSites(item.collection, r).some((s) => sites.has(s));
   const bothInScope = () => recordSites(item.collection, item.record).some((s) => sites.has(s)) && inScope(existing);
   const outside = DENY('That record belongs to a site you are not assigned to.');
+  // (An engineer changes no payment task once raised: only a delete of their own entry's chain reaches one)
+  if (item.collection !== C.USERS && (item.collection !== C.PAYMENTS || item.record.deleted_at)) {
+    const deletion = deleteWrite(user, item, existing, ctx);
+    if (deletion) return deletion;
+  }
 
   switch (item.collection) {
     case C.REQUIREMENTS:
@@ -198,10 +265,18 @@ function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefi
       if (!sites.has(str(existing.site_to_id) ?? '') || existing.site_to_id !== item.record.site_to_id) return outside;
       return ALLOW;
     case C.POS:
-      // Receiving goods moves the PO's status; nothing else on a PO is the engineer's to change
+      // Receiving goods moves the PO's status, a delivery refused on a PO with no challan is added to it (client 11 Dec,
+      // item 8), and a line the site says will not come is closed short (item 10b); nothing else on a PO is the
+      // engineer's to change. The status and the closures are checked against the receipts the server holds
       if (!existing) return DENY('Purchase orders are raised by the purchase team.');
       if (!bothInScope()) return outside;
-      return onlyChanges(existing, item.record, ['status', 'updated_at']) ? ALLOW : DENY('Only the purchase team edits a PO.');
+      if (!onlyChanges(existing, item.record, RECEIPT_PO_FIELDS)) return DENY('Only the purchase team edits a PO.');
+      if (!onlyAddedTo(existing.delivery_rejections, item.record.delivery_rejections)) return DENY('A refused delivery stays on the PO as it was recorded.');
+      if (!onlyAddedTo(existing.short_closures, item.record.short_closures)) return DENY('A line closed short stays on the PO as it was recorded.');
+      {
+        const closuresAdded = Array.isArray(item.record.short_closures) && item.record.short_closures.length > (Array.isArray(existing.short_closures) ? existing.short_closures.length : 0);
+        return item.record.status !== existing.status || closuresAdded ? { ok: true, checkReceipt: true } : ALLOW;
+      }
     case C.PAYMENTS:
       // A receipt raises a payment task; the server rebuilds it from records the engineer cannot see
       if (existing) return DENY('Payments are handled by the purchase team.');
@@ -217,10 +292,18 @@ function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefi
   }
 }
 
-function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext): WriteDecision {
+  if (item.collection !== C.USERS) {
+    const deletion = deleteWrite(user, item, existing, ctx);
+    if (deletion) return deletion;
+  }
   switch (item.collection) {
     case C.USERS:
       return userWrite(user, item.record, existing);
+    case C.CHALLANS:
+      return challanWrite(user, item.record, existing);
+    case C.STOCK:
+      return openingStockWrite(user, item.record, existing);
     case C.PERMISSIONS:
       return DENY('Only the Director changes permissions.');
     case C.SETTINGS:
@@ -234,41 +317,209 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return insertOnly(existing);
     case C.ADVANCE:
       return advanceWrite(item.record, existing);
+    case C.PAYMENTS:
+      return paymentWrite(item.record, existing);
+    case C.CREDIT_NOTES:
+      return creditNoteWrite(item.record, existing, false);
     default:
       return ALLOW;
   }
 }
 
+/** What is fixed on a vendor's credit note once saved: what it is and what it did to the bill. */
+const CREDIT_NOTE_FIXED_FIELDS = ['credit_note_number', 'credit_note_date', 'amount', 'payment_id', 'po_id', 'vendor_id', 'applied', 'owes_back', 'replaces_debit_note'];
+
 /**
- * The Director approves every advance. The purchase team asks for one and pays it once approved; they can neither
- * approve or reject one, nor record one as paid that the Director has not approved.
+ * A vendor's credit note (client 11 Dec, item 11): saved by the purchase team or the Director with its number, date,
+ * amount, reason and file, and active at once (A4). Its figures never change afterwards. Only the Director deletes one,
+ * with a reason, and a deleted one stays deleted.
  */
-function advanceWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+export function creditNoteWrite(record: Rec, existing: Rec | undefined, isDirector: boolean): WriteDecision {
+  if (!existing) {
+    if (str(record.status) !== 'Active') return DENY('A credit note is saved active.');
+    if (!str(record.credit_note_number)?.trim()) return DENY('Enter the credit note number.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(str(record.credit_note_date) ?? '')) return DENY('Enter the date on the credit note.');
+    if (!(Number(record.amount) > 0)) return DENY('Enter the amount of the credit note.');
+    if (!str(record.payment_id) || !str(record.po_id)) return DENY('A credit note is saved against a bill.');
+    if (!str(record.file_url)) return DENY('Attach the credit note.');
+    if (str(record.reason) === 'damaged' && !str(record.return_id)) return DENY('A credit note for returned goods names the return it covers.');
+    return ALLOW;
+  }
+  const changed = changedFields(existing, record);
+  if (changed.some((k) => CREDIT_NOTE_FIXED_FIELDS.includes(k))) return DENY('A credit note cannot be changed once saved. The Director can delete it.');
+  const before = str(existing.status);
+  const after = str(record.status);
+  if (before === 'Deleted' && after !== 'Deleted') return DENY('A deleted credit note stays deleted.');
+  if (before !== after) {
+    if (!isDirector) return DENY('Only the Director deletes a credit note.');
+    if (!str(record.removed_reason)?.trim()) return DENY('Give the reason for deleting the credit note.');
+  }
+  return ALLOW;
+}
+
+/**
+ * A new challan out of Head Office stock (4.1, and T.D's issues from stock): only a T.D account the Director allowed
+ * to issue (decision C). The Director's own are allowed before this is reached; the quantity in hand is checked by
+ * the sync route against the stored records.
+ */
+function challanWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (existing) return ALLOW;
+  const fromStock = takesFromHeadOfficeStock(
+    { site_from_id: str(record.site_from_id) ?? '', site_from_name: str(record.site_from_name) ?? '', vendor_id: str(record.vendor_id) ?? '' },
+    headOfficeSiteIds([])
+  );
+  if (fromStock && !mayIssueFromStock(user)) return DENY('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+  return ALLOW;
+}
+
+/**
+ * Opening stock at Head Office (T.D note, decision G): entered by whom the Director allows, and corrected by the
+ * Director only. Other stock rows are as before. The sync route refuses a second entry for an item.
+ */
+function openingStockWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  const opening = (r: Rec | undefined) => r?.item_category === OPENING_STOCK_CATEGORY;
+  if (!opening(record) && !opening(existing)) return ALLOW;
+  if (existing) return DENY('Only the Director corrects the opening stock.');
+  if (!mayEnterOpeningStock(user)) return DENY('Only the Director, or whom the Director allows, enters the opening stock.');
+  return ALLOW;
+}
+
+/**
+ * The Director approves every bill before it is paid. The purchase team raise and bill payment tasks and release the
+ * money, but cannot approve one themselves or record money paid on one the Director has not approved.
+ */
+function paymentWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+  // Keeping paid money as a vendor credit happens only in the Director's delete of its chain (QA 1112, J5)
+  if (record.chain_deleted && !existing?.chain_deleted) return DENY('Money has been paid in this chain. Only the Director can delete it.');
   const before = str(existing?.status);
   const after = str(record.status);
-  if (!existing) return after === 'Requested' ? ALLOW : DENY('An advance is asked for first, and paid once the Director approves it.');
-  if (Number(record.amount) !== Number(existing.amount)) return DENY('The amount of an advance cannot be changed once asked for.');
+  const released = (s: string | undefined) => s === 'Paid' || s === 'Partially Paid';
+  // An invoice above the PO amount beyond the tolerance goes back to the Director, even on approved deliveries
+  // (Changes.pdf 5.2): the purchase team cannot bill one onto a row and keep it approved
+  const billChanged = !existing || changedFields(existing, record).some((k) => k === 'bill_amount' || k === 'bill_difference');
+  if (after === 'Approved' && billChanged && overPOAmount(record)) {
+    return DENY('An invoice above the PO amount by more than 2% needs the Director to approve its payment.');
+  }
   if (after === before) return ALLOW;
+  if (after === 'Approved') return DENY('Only the Director approves a payment.');
+  if (released(after) && before !== 'Approved' && !released(before)) return DENY('A payment is released only once the Director has approved it.');
+  return ALLOW;
+}
+
+/** The row's invoice is above the PO amount it was compared with, beyond the 3-way-match tolerance. */
+function overPOAmount(record: Rec): boolean {
+  const poAmount = Number(record.bill_po_amount);
+  if (record.bill_po_amount === undefined || !Number.isFinite(poAmount)) return false;
+  return paymentNeedsDirectorForDifference({ bill_po_amount: poAmount, bill_difference: Number(record.bill_difference) || 0 });
+}
+
+/**
+ * An advance is recorded once (client 11 Dec, item 1): it names the Director who approved it, and is paid already
+ * (mode, bank reference and the day it went, never after today) or to be paid. One asked for the old way still waits
+ * for the Director, and the purchase team can neither approve nor reject it. They pay one to be paid, and one still
+ * unpaid when the vendor's bill arrives closes (A2). An advance's amount never changes.
+ */
+function advanceWrite(record: Rec, existing: Rec | undefined, now: Date = new Date()): WriteDecision {
+  const before = str(existing?.status);
+  const after = str(record.status);
+  if (!existing) {
+    if (after === 'Requested') return ALLOW;
+    const recorded = advanceRecordProblem(record, undefined, now);
+    if (recorded) return recorded;
+    return after === 'Approved' || after === 'Paid' ? ALLOW : DENY('An advance is recorded as paid already or to be paid.');
+  }
+  if (Number(record.amount) !== Number(existing.amount)) return DENY('The amount of an advance cannot be changed once recorded.');
+  if (after === before) return ALLOW;
+  // Still unpaid when the bill arrived: the bill is owed in full (A2)
+  if (after === 'Closed') return before === 'Requested' || before === 'Approved' ? ALLOW : DENY('Only an unpaid advance closes.');
   if (after === 'Approved' || after === 'Rejected') return DENY('Only the Director approves or rejects an advance.');
   if (after === 'Paid' && before !== 'Approved') return DENY('An advance is paid only once the Director has approved it.');
-  return after === 'Paid' ? ALLOW : DENY('That change to an advance is not allowed.');
+  if (after !== 'Paid') return DENY('That change to an advance is not allowed.');
+  return advanceRecordProblem(record, existing, now) ?? ALLOW;
+}
+
+/**
+ * What the server checks on any advance recorded with its Director (item 1), whoever saves it: the Director named,
+ * and for a paid one the mode, the bank reference and a day paid that is not after today in India. Paying one recorded
+ * as to be paid needs the reference, and a day paid if the phone sends one (a phone on the older app sends none).
+ */
+export function advanceRecordProblem(record: Rec, existing: Rec | undefined, now: Date = new Date()): WriteDecision | null {
+  const creating = !existing;
+  if (creating && record.recorded_at_po !== true) {
+    return str(record.status) === 'Requested' ? null : DENY('An advance is recorded with the Director who approved it.');
+  }
+  if (creating && !str(record.approved_by_name)?.trim()) return DENY('Name the Director who approved the advance.');
+  if (str(record.status) !== 'Paid' || str(existing?.status) === 'Paid') return null;
+  if (creating && !str(record.payment_mode)) return DENY('Say how the advance was paid.');
+  if (!str(record.utr_reference)?.trim()) return DENY('Enter the bank UTR / reference of the advance.');
+  const paidOn = str(record.paid_on);
+  if (!paidOn) return creating ? DENY('Enter the date the advance was paid.') : null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return DENY('That date is not a day.');
+  if (paidOn > indiaDateKey(now)) return DENY('The date paid cannot be after today.');
+  return null;
+}
+
+/** The field each step is dated by (QA 1112, K1). */
+const STEP_DATE_FIELDS: Record<string, string> = {
+  [C.REQUIREMENTS]: 'approval_date',
+  [C.POS]: 'po_date',
+  [C.GRNS]: 'received_date',
+  [C.PAYMENTS]: 'payment_date',
+};
+/** A phone that was offline still saves a step it dated on the day, this many days later. */
+export const OFFLINE_GRACE_DAYS = 3;
+
+/** Today in India, where every phone is, as YYYY-MM-DD: the server's clock is UTC. */
+export function indiaDateKey(now: Date = new Date()): string {
+  return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/**
+ * A step's date (approval, PO, receipt, payment) is never after today, and only the Director dates one before today:
+ * anyone else's is today's, or a day or two earlier from a phone that was offline (QA 1112, K1). Checked only when it
+ * changes, so records saved before are untouched.
+ */
+export function stepDateWrite(user: Pick<PublicUser, 'role'>, item: WriteItem, existing: Rec | undefined, now: Date = new Date()): WriteDecision | null {
+  const field = STEP_DATE_FIELDS[item.collection];
+  const date = field ? item.record[field] : undefined;
+  if (typeof date !== 'string' || !date || date === existing?.[field]) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return DENY('That date is not a day.');
+  const today = indiaDateKey(now);
+  if (date > today) return DENY('A date cannot be after today.');
+  const earliest = indiaDateKey(new Date(now.getTime() - OFFLINE_GRACE_DAYS * 86_400_000));
+  if (user.role !== 'director' && date < earliest) return DENY('Only the Director dates a step before today.');
+  return null;
 }
 
 /**
  * Whether one record may be saved by this user.
  * @param existing The stored copy, if any: a record's current site and fields are checked, not only the new ones.
  */
-export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined): WriteDecision {
+export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext = NO_DELETING): WriteDecision {
   if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
   if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
+  const dated = stepDateWrite(user, item, existing);
+  if (dated) return dated;
   if (user.role === 'director') {
     if (item.collection === C.AUDIT) return insertOnly(existing);
+    if (item.collection === C.ADVANCE) {
+      const advance = advanceRecordProblem(item.record, existing);
+      if (advance) return advance;
+    }
+    if (item.collection === C.CREDIT_NOTES) {
+      const note = creditNoteWrite(item.record, existing, true);
+      if (!note.ok) return note;
+    }
     // A Director who deleted their own account would lock themselves out
     if (item.collection === C.USERS && item.record.id === user.id && item.record.deleted_at) return DENY('You cannot delete your own account.');
+    if (item.collection !== C.USERS) {
+      const deletion = deleteWrite(user, item, existing, ctx);
+      if (deletion) return deletion;
+    }
     return ALLOW;
   }
-  if (user.role === 'site_engineer') return engineerWrite(user, item, existing);
-  return purchaseTeamWrite(user, item, existing);
+  if (user.role === 'site_engineer') return engineerWrite(user, item, existing, ctx);
+  return purchaseTeamWrite(user, item, existing, ctx);
 }
 
 /** A record as it may be stored: user records never keep a PIN. */
@@ -281,7 +532,18 @@ export function storable(collection: string, record: Rec, existing?: Rec): Rec {
 }
 
 /** What a vendor's invoice writes onto the payment task it bills (see dbStore.billDeliveriesWithInvoice). */
-const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_date', 'three_way_match', 'debit_note_in_bill'] as const;
+const BILLING_FIELDS = [
+  'bill_number',
+  'invoice_number',
+  'bill_amount',
+  'bill_date',
+  'three_way_match',
+  'debit_note_in_bill',
+  'bill_po_amount',
+  'bill_difference',
+  'bill_difference_reason',
+  'bill_difference_note',
+] as const;
 
 /**
  * A billed payment task never goes back to unbilled. A device that has not yet pulled the invoice still holds the
@@ -290,6 +552,8 @@ const BILLING_FIELDS = ['bill_number', 'invoice_number', 'bill_amount', 'bill_da
  */
 function keepBilling(record: Rec, existing: Rec | undefined): Rec {
   const billed = (r: Rec | undefined) => Number(r?.bill_amount) > 0;
+  // A paid row kept from a chain the Director deleted (QA 1112, J5): its bill went with the chain, on purpose
+  if (record.chain_deleted) return record;
   if (!existing || !billed(existing) || billed(record)) return record;
   const kept: Rec = { ...record };
   for (const field of BILLING_FIELDS) {

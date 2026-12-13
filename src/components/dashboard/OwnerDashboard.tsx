@@ -1,5 +1,6 @@
 'use client';
 
+import { HeadOfficeStockCard } from './HeadOfficeStockCard';
 import React, { useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
@@ -11,6 +12,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
+import { sortAZ } from '@/lib/sort-az';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
 import { PurchaseOverviewHero } from './PurchaseOverviewHero';
@@ -31,6 +33,7 @@ import {
 import { creditorsForOwner } from '@/lib/creditors-view';
 import { posAwaitingInvoice } from '@/lib/invoice-queue';
 import { isDieselLine } from '@/lib/diesel-po';
+import { siteSpendLines, spendBySite } from '@/lib/site-spend';
 import { dateColumn, numberColumn, textColumn, useListSort } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import {
@@ -62,6 +65,7 @@ const OwnerPurchasesTab = dynamic(
 );
 import { PendingWorkChecklist } from './PendingWorkChecklist';
 import { pendingWork } from '@/lib/pending-work';
+import { challanDateOf, poDateOf } from '@/lib/step-dates';
 
 const PendingApprovalsWidget = dynamic(
   () => import('./PendingApprovalsWidget').then((m) => m.PendingApprovalsWidget),
@@ -154,10 +158,14 @@ export function OwnerDashboard({
   const allItems = dbStore.getItems();
 
   // 2. Period Filtered Collections
-  const posInPeriod = allPOs.filter((p) => isCommittedPO(p) && isDateInRange(p.created_at));
-  const challansInPeriod = allChallans.filter((c) => isDateInRange(c.created_at || c.challan_date));
+  const posInPeriod = allPOs.filter((p) => isCommittedPO(p) && isDateInRange(poDateOf(p)));
+  // Each step by its own date as entered, not the day it was logged (QA 1112, K2)
+  const challansInPeriod = allChallans.filter((c) => isDateInRange(challanDateOf(c)));
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
   const dieselInPeriod = allDieselLogs.filter((d) => isDateInRange(d.date));
+  // What each site spent: its POs less what Head Office kept off them. Stock issues move quantities only (client 11 Dec, item 2.1)
+  const spendLines = siteSpendLines({ pos: posInPeriod, grns: allGrns, sites: allSites });
+  const siteSpend = spendBySite(spendLines);
 
   // 3. Pending Approvals Calculations (payments, POs, users & sites)
   // Waiting for the Director: payments whose invoice is in and still to approve (approved ones wait on the purchase team)
@@ -174,7 +182,14 @@ export function OwnerDashboard({
   const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
   // Owed to creditors: invoiced less settled. The same function, over the same records, as the Payments screen and
   // the Creditors tab, so the three always agree.
-  const creditors = creditorsForOwner({ pos: allPOs, invoices: dbStore.getInvoices(), payments: allPayments });
+  const creditors = creditorsForOwner({
+    pos: allPOs,
+    invoices: dbStore.getInvoices(),
+    payments: allPayments,
+    returns: dbStore.getPurchaseReturns(),
+    advances: dbStore.getAdvancePayments(),
+    creditNotes: dbStore.getCreditNotes(),
+  });
   const totalOutstandingPayables = creditors.total;
   // Received at site, not yet invoiced: not owed to creditors until the invoice is in, shown so the Director sees it
   const awaitingInvoice = posAwaitingInvoice(dbStore.getPOs(), {
@@ -232,7 +247,7 @@ export function OwnerDashboard({
     standardSites.forEach((site) => {
       const sitePOs = posInPeriod.filter((p) => p.site_id === site.id);
       const siteChallans = challansInPeriod.filter((c) => c.site_to_id === site.id);
-      const spend = sitePOs.reduce((sum, p) => sum + p.grand_total, 0);
+      const spend = siteSpend.get(site.id)?.spend ?? 0;
       // A site with no budget (Head Office, the mess, household) has no budget to use up
       const budget = site.allocated_budget || 0;
       const budgetPct = budget > 0 ? Math.round((spend / budget) * 100) : 0;
@@ -246,7 +261,7 @@ export function OwnerDashboard({
     });
 
     return map;
-  }, [standardSites, posInPeriod, challansInPeriod]);
+  }, [standardSites, posInPeriod, challansInPeriod, siteSpend]);
 
   const nearOrOverBudgetCount = useMemo(
     () => standardSites.filter((s) => (siteMetricsMap[s.id]?.budgetPct || 0) >= 85).length,
@@ -301,7 +316,8 @@ export function OwnerDashboard({
 
   const siteItemBreakdown = useMemo(() => {
     if (!selectedSiteDrilldown) return [];
-    const sitePOs = posInPeriod.filter((p) => p.site_id === selectedSiteDrilldown);
+    // Its PO lines less what Head Office kept, and what it kept off others' POs
+    const siteLines = spendLines.filter((l) => l.siteId === selectedSiteDrilldown && l.source !== 'rest' && l.qty > 0);
     const siteChallans = challansInPeriod.filter((c) => c.site_to_id === selectedSiteDrilldown);
 
     // Group items by category and name
@@ -320,32 +336,29 @@ export function OwnerDashboard({
       }
     > = {};
 
-    sitePOs.forEach((po) => {
-      po.items.forEach((item) => {
-        const cat = item.category || 'Miscellaneous';
-        const key = `${cat}___${item.item_name}`;
-        if (!itemMap[key]) {
-          itemMap[key] = {
-            name: item.item_name,
-            category: cat,
-            unit: item.unit || 'MT',
-            quantity: 0,
-            amount: 0,
-            rateAvg: item.rate,
-            pos: [],
-            challans: [],
-            lastDate: po.created_at,
-          };
-        }
-        itemMap[key].quantity += item.quantity;
-        itemMap[key].amount += item.amount;
-        if (!itemMap[key].pos.includes(po.po_number)) {
-          itemMap[key].pos.push(po.po_number);
-        }
-        if (new Date(po.created_at) > new Date(itemMap[key].lastDate)) {
-          itemMap[key].lastDate = po.created_at;
-        }
-      });
+    siteLines.forEach((line) => {
+      const cat = line.line?.category || 'Miscellaneous';
+      const name = line.source === 'kept' ? `${line.itemName} (kept in H.O. stock)` : line.itemName;
+      const key = `${cat}___${name}`;
+      if (!itemMap[key]) {
+        itemMap[key] = {
+          name,
+          category: cat,
+          unit: line.unit || 'MT',
+          quantity: 0,
+          amount: 0,
+          rateAvg: line.rate,
+          pos: [],
+          challans: [],
+          lastDate: line.date,
+        };
+      }
+      itemMap[key].quantity += line.qty;
+      itemMap[key].amount += line.base;
+      if (!itemMap[key].pos.includes(line.ref)) itemMap[key].pos.push(line.ref);
+      if (new Date(line.date) > new Date(itemMap[key].lastDate)) {
+        itemMap[key].lastDate = line.date;
+      }
     });
 
     siteChallans.forEach((c) => {
@@ -360,7 +373,7 @@ export function OwnerDashboard({
     });
 
     return Object.values(itemMap);
-  }, [selectedSiteDrilldown, posInPeriod, challansInPeriod]);
+  }, [selectedSiteDrilldown, spendLines, challansInPeriod]);
   type SiteItemRow = (typeof siteItemBreakdown)[number];
 
   const filteredSiteItems = useMemo(() => {
@@ -420,30 +433,27 @@ export function OwnerDashboard({
       let totalSpend = 0;
       const siteSplit: Record<string, { siteName: string; siteCode: string; qty: number; spend: number; vehicles?: string[] }> = {};
 
-      posInPeriod.forEach((po) => {
-        po.items.forEach((item) => {
-          // Each PO line belongs to exactly one category so totals never double count.
-          const isMatch = resolveMaterialCategory(item).toLowerCase() === cat.toLowerCase();
+      // Each line belongs to exactly one category so totals never double count; a site's share is what it kept (see
+      // siteSpendLines)
+      spendLines.forEach((line) => {
+        if (line.source === 'rest' || !(line.qty > 0)) return;
+        const lineCategory = line.line ? resolveMaterialCategory(line.line) : line.category;
+        if (lineCategory.toLowerCase() !== cat.toLowerCase()) return;
+        totalQty += line.qty;
+        totalSpend += line.base;
 
-          if (isMatch) {
-            totalQty += item.quantity;
-            totalSpend += item.amount;
-
-            const sId = po.site_id;
-
-            if (!siteSplit[sId]) {
-              const { siteName, siteCode } = labelSite(sId, allSites, po.site_name);
-              siteSplit[sId] = { siteName, siteCode, qty: 0, spend: 0 };
-            }
-            siteSplit[sId].qty += item.quantity;
-            siteSplit[sId].spend += item.amount;
-            // Diesel POs name the vehicle they fuel
-            if (po.vehicle_number && isDieselLine(item)) {
-              const vehicles = (siteSplit[sId].vehicles ??= []);
-              if (!vehicles.includes(po.vehicle_number)) vehicles.push(po.vehicle_number);
-            }
-          }
-        });
+        const sId = line.siteId;
+        if (!siteSplit[sId]) {
+          const { siteName, siteCode } = labelSite(sId, allSites, line.po?.site_id === sId ? line.po.site_name : undefined);
+          siteSplit[sId] = { siteName, siteCode, qty: 0, spend: 0 };
+        }
+        siteSplit[sId].qty += line.qty;
+        siteSplit[sId].spend += line.base;
+        // Diesel POs name the vehicle they fuel
+        if (line.po?.vehicle_number && line.line && isDieselLine(line.line)) {
+          const vehicles = (siteSplit[sId].vehicles ??= []);
+          if (!vehicles.includes(line.po.vehicle_number)) vehicles.push(line.po.vehicle_number);
+        }
       });
 
       // Also incorporate direct diesel consumption logs if category is Diesel
@@ -476,7 +486,7 @@ export function OwnerDashboard({
         })),
       };
     });
-  }, [allItems, posInPeriod, dieselInPeriod, allSites]);
+  }, [allItems, spendLines, dieselInPeriod, allSites]);
 
   const filteredMaterialAggregates = useMemo(() => {
     if (!materialSearchQuery.trim()) return materialAggregates;
@@ -579,6 +589,9 @@ export function OwnerDashboard({
         onOpenPayments={() => onNavigateTab('payments')}
         onOpenPayment={(id) => (onOpenPaymentRow ? onOpenPaymentRow(id) : onNavigateTab('payments'))}
       />
+
+      {/* What Head Office holds (Changes.pdf point 9) */}
+      <HeadOfficeStockCard />
 
       {/* Inline Pending Approvals Drawer */}
       {showApprovalsDrawer && (
@@ -982,7 +995,7 @@ export function OwnerDashboard({
                   };
                   const sitePOsCount = m.poCount;
                   const siteChallansCount = m.challanCount;
-                  const siteSpend = m.spend;
+                  const siteSpendValue = m.spend;
                   const budget = m.budget;
                   const pct = Math.min(100, m.budgetPct);
 
@@ -1035,7 +1048,7 @@ export function OwnerDashboard({
                           <div className="flex items-center justify-between text-xs">
                             <span className="text-slate-500 dark:text-slate-400">In-Period Spend</span>
                             <span className="font-bold text-slate-900 dark:text-slate-100">
-                              {formatINR(siteSpend, true)}
+                              {formatINR(siteSpendValue, true)}
                             </span>
                           </div>
                           <div className="w-full bg-slate-100 dark:bg-elevated h-2 rounded-full overflow-hidden">
@@ -1136,7 +1149,7 @@ export function OwnerDashboard({
                     onChange={(e) => setSelectedSiteDrilldown(e.target.value)}
                     className="w-full sm:w-auto max-w-full px-3 py-2 rounded-xl bg-surface-muted border border-line text-xs font-bold text-slate-800 dark:text-slate-200"
                   >
-                    {standardSites.map((s) => (
+                    {sortAZ(standardSites, (s) => `${s.code} - ${s.name}`).map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.code} - {s.name}
                       </option>
@@ -1168,13 +1181,13 @@ export function OwnerDashboard({
                     className="w-full sm:w-auto px-3 py-2 rounded-xl bg-surface border border-line text-xs font-bold text-slate-900 dark:text-slate-100"
                   >
                     <option value="all">All Material Categories</option>
-                    <option value="Steel">Steel (TMT)</option>
+                    <option value="Bitumen">Bitumen (VG-30)</option>
                     <option value="Cement">Cement (OPC/PPC)</option>
                     <option value="Diesel">Diesel (Fuel)</option>
                     <option value="Gitti">Gitti / Aggregate</option>
-                    <option value="Bitumen">Bitumen (VG-30)</option>
-                    <option value="Sand">Sand</option>
                     <option value="Miscellaneous">Miscellaneous</option>
+                    <option value="Sand">Sand</option>
+                    <option value="Steel">Steel (TMT)</option>
                   </select>
 
                   <button
@@ -1768,6 +1781,7 @@ export function OwnerDashboard({
         isDark={isDark}
         standardSites={standardSites}
         posInPeriod={posInPeriod}
+        siteSpend={Object.fromEntries([...siteSpend].map(([id, v]) => [id, v.spend]))}
         paymentsInPeriod={paymentsInPeriod}
         materialAggregates={materialAggregates}
         chartColors={chartColors}

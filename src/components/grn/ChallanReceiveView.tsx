@@ -5,15 +5,22 @@ import { dbStore } from '@/lib/db-store';
 import { isChallanVisibleToUser, isPOVisibleToUser } from '@/lib/access-scope';
 import { grnPhotosRequired, receiptProofProblem } from '@/lib/grn-rules';
 import { MAX_RECEIPT_PAGES, imageSize, isTooBigToUpload, photosToPdf, type ReceiptPage } from '@/lib/receipt-pdf';
-import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { dateColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforeReceipt } from '@/lib/step-dates';
 import { offlineSyncManager } from '@/lib/offline-sync';
-import { compressAndWatermarkImage, formatDate, playChime, validateIndianVehicleNumber } from '@/lib/utils';
+import { compressAndWatermarkImage, formatDate, playChime, vehicleNumberProblem } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Challan, PurchaseOrder, ReceiptProof } from '@/types';
-import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, PackageCheck, Truck, X } from 'lucide-react';
+import { useLightbox } from '@/context/LightboxContext';
+import type { Challan, PurchaseOrder, ReceiptProof, ShortReceiptChoice, UserProfile } from '@/types';
+import { receivesAtSite } from '@/lib/transport-dept';
+import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, Maximize2, PackageCheck, Truck, X } from 'lucide-react';
+import { NumberField } from '@/components/common/NumberField';
+import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
+import { SHORT_CHOICE_HINT, SHORT_CHOICE_LABEL, STOCK_SHORT_CHOICE_HINT, shortBy, shortReceiptProblem, shortStatusText } from '@/lib/short-receipt';
 
 /** Only the Site Engineer (and the Director) receive goods at site. */
 /** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
@@ -27,8 +34,9 @@ function DieselVehicleNote({ poId }: { poId?: string }) {
   );
 }
 
-function canReceiveAtSite(role: string): boolean {
-  return role === 'site_engineer' || role === 'director';
+/** The Site Engineer and the Director receive; at Transport Dept a T.D account too (T.D case 4). */
+function canReceiveAtSite(user: UserProfile, siteId: string): boolean {
+  return receivesAtSite(user, siteId, dbStore.getSites());
 }
 
 interface ReceivePanelProps {
@@ -161,6 +169,10 @@ const PROOF_OPTIONS: { value: ReceiptProof; label: string }[] = [
 /** How the paperwork is recorded: one PDF of the documents, or none with the reason. */
 function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<typeof useReceiptDocuments>; showErrors: boolean; idPrefix: string }) {
   const missing = showErrors && docs.documentsRequired && !docs.hasDocuments;
+  // Each photo opens full screen, with zoom, before the receipt is saved (client 11 Dec, item 4)
+  const { openLightbox } = useLightbox();
+  const preview = (i: number) =>
+    openLightbox({ url: docs.pages[i].dataUrl, title: `Receipt photo ${i + 1} of ${docs.pages.length}`, subtitle: 'Check it reads clearly before you receive.' });
   return (
     <div className="space-y-2">
       <fieldset>
@@ -173,7 +185,8 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
           )}
         </legend>
         <div className="flex flex-wrap gap-2" role="radiogroup">
-          {PROOF_OPTIONS.map((option) => (
+          {/* "No document available" only once the Director makes the document optional (QA 1112, C5) */}
+          {PROOF_OPTIONS.filter((option) => option.value !== 'none' || !docs.documentsRequired).map((option) => (
             <label
               key={option.value}
               className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer min-h-[40px] flex items-center gap-2 ${
@@ -194,6 +207,11 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
             </label>
           ))}
         </div>
+        {docs.documentsRequired && (
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400" data-testid="receipt-document-required-note">
+            The Director requires the receipt document, so goods cannot be received without one.
+          </p>
+        )}
       </fieldset>
 
       {docs.proof === 'one_file' && (
@@ -228,10 +246,17 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
               {docs.pages.length > 0 && (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {docs.pages.map((page, i) => (
-                    <div key={i} className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-20 bg-black">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={page.dataUrl} alt={`Page ${i + 1}`} className="w-full h-full object-cover" />
-                      <span className="absolute bottom-0 left-0 px-1 text-xs font-bold bg-black/70 text-white">{i + 1}</span>
+                    <div key={i} className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 h-24 bg-black">
+                      {/* The whole photo, not cropped; a tap opens it full screen */}
+                      <button type="button" onClick={() => preview(i)} aria-label={`Preview photo ${i + 1} full screen`} className="block w-full h-full" data-testid="receipt-photo-preview">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={page.dataUrl} alt={`Page ${i + 1}`} className="w-full h-full object-contain" />
+                      </button>
+                      <span className="absolute bottom-0 left-0 px-1 text-xs font-bold bg-black/70 text-white pointer-events-none">{i + 1}</span>
+                      <span className="absolute bottom-0 right-0 px-1 text-xs font-bold bg-black/70 text-white flex items-center gap-0.5 pointer-events-none">
+                        <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                        Preview
+                      </span>
                       <button
                         type="button"
                         aria-label={`Remove page ${i + 1}`}
@@ -264,7 +289,7 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
               </div>
               {docs.pages.length > 0 && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {docs.pages.length} {docs.pages.length === 1 ? 'photo' : 'photos'}, joined into one PDF when you receive.
+                  {docs.pages.length} {docs.pages.length === 1 ? 'photo' : 'photos'}, joined into one PDF when you receive. Tap a photo to see it full screen.
                 </p>
               )}
             </>
@@ -296,24 +321,107 @@ function ReceiptProofSection({ docs, showErrors, idPrefix }: { docs: ReturnType<
   );
 }
 
+/**
+ * A line that arrived short asks whether the rest is still coming or will not come (client 11 Dec, item 10b). The
+ * choice decides whether the line stays open, so it is never assumed.
+ */
+function ShortChoice({
+  name,
+  itemName,
+  value,
+  onChange,
+  fromStock,
+}: {
+  name: string;
+  itemName: string;
+  value: ShortReceiptChoice | undefined;
+  onChange: (choice: ShortReceiptChoice) => void;
+  fromStock?: boolean;
+}) {
+  const hints = fromStock ? STOCK_SHORT_CHOICE_HINT : SHORT_CHOICE_HINT;
+  return (
+    <fieldset data-testid="short-choice" className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 pb-2 pt-1 space-y-1">
+      <legend className="px-1 text-xs font-bold text-amber-700 dark:text-amber-300">Will the rest of {itemName} come?</legend>
+      {(['more_to_come', 'will_not_come'] as const).map((choice) => (
+        <label key={choice} className="flex items-start gap-2 py-1 text-xs cursor-pointer">
+          <input
+            type="radio"
+            name={name}
+            value={choice}
+            checked={value === choice}
+            onChange={() => onChange(choice)}
+            className="mt-0.5 w-4 h-4 shrink-0 accent-teal-600"
+          />
+          <span>
+            <span className="block font-bold text-slate-900 dark:text-slate-100">{SHORT_CHOICE_LABEL[choice]}</span>
+            <span className="block text-slate-500 dark:text-slate-400">{hints[choice]}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** The receiving remark: optional on a full receipt, compulsory once a line arrived short (client 11 Dec, item 10b). */
+function ReceivingRemarks({ id, value, onChange, required }: { id: string; value: string; onChange: (value: string) => void; required: boolean }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+        {required ? 'Receiving remarks *' : 'Receiving remarks'}
+      </label>
+      <input
+        id={id}
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-required={required}
+        placeholder={required ? 'What arrived short, and why' : 'Condition of material, gate notes'}
+        className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+      />
+    </div>
+  );
+}
+
 function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
 
   const matrix = dbStore.getPODeliveryMatrix(challan.po_id);
-  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() =>
-    Object.fromEntries(challan.lines.map((line) => [line.id, String(line.qty_sent_site)]))
-  );
+  // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived, 0 if none of a line came
+  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(challan.lines.map((line) => [line.id, ''])));
+  const [choiceByLine, setChoiceByLine] = useState<Record<string, ShortReceiptChoice>>({});
   const docs = useReceiptDocuments(challan.site_to_name);
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
+  const unitOf = (line: Challan['lines'][number]) =>
+    line.unit ?? matrix.find((row) => row.lineId === line.po_line_id || row.itemName === line.item_name)?.unit;
+  // A line short of what the challan sent, and the choice made for it
+  const shortChecks = challan.lines.map((line) => {
+    const typed = parseNumberInput(qtyByLine[line.id]);
+    const arrived = typed ?? 0;
+    const short = typed === undefined || !Number.isFinite(arrived) || arrived < 0 ? 0 : shortBy(line.qty_sent_site, arrived);
+    return { lineId: line.id, itemName: line.item_name, unit: unitOf(line), due: line.qty_sent_site, arrived, short, choice: short > 0 ? choiceByLine[line.id] : undefined };
+  });
+  const anyShort = shortChecks.some((check) => check.short > 0);
   const [rejectReason, setRejectReason] = useState('');
+  // The Director entering an old purchase dates the receipt (QA 1112, K1)
+  const receivedDate = useStepDate();
 
   const handleReceive = async () => {
     setErrorMsg('');
+    const untyped = challan.lines.find((line) => parseNumberInput(qtyByLine[line.id]) === undefined);
+    if (untyped) {
+      setErrorMsg(`${untyped.item_name}: enter what arrived (0 if none of it came).`);
+      return;
+    }
+    const shortProblem = shortReceiptProblem(shortChecks, remarks);
+    if (shortProblem) {
+      setErrorMsg(shortProblem);
+      return;
+    }
     const proofProblem = docs.problem();
     if (proofProblem) {
       setShowPhotoErrors(true);
@@ -325,13 +433,14 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
     try {
       const proofFields = await docs.proofInput();
       dbStore.receiveChallan(challan.id, {
-        lines: challan.lines.map((line) => ({ line_id: line.id, qty_received: Number(qtyByLine[line.id]) })),
+        lines: shortChecks.map((check) => ({ line_id: check.lineId, qty_received: check.arrived, ...(check.choice ? { short_choice: check.choice } : {}) })),
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
         receivedById: currentUser.id,
         receivedByName: currentUser.name,
         actorRole: currentUser.role,
+        receivedDate: receivedDate.dateFor(),
       });
       if (!offlineSyncManager.isOnline()) {
         offlineSyncManager.enqueue('CREATE_GRN', { challan_id: challan.id });
@@ -392,9 +501,12 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
         {challan.lines.map((line) => {
           const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
-          const entered = Number(qtyByLine[line.id]);
-          const difference = entered - line.qty_sent_site;
+          const typed = parseNumberInput(qtyByLine[line.id]);
+          const entered = typed ?? 0;
+          // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
+          const { short, excess } = typed === undefined ? { short: 0, excess: 0 } : receiptDifference(line.qty_sent_site, entered);
           const isInvalid = !Number.isFinite(entered) || entered < 0;
+          const choice = choiceByLine[line.id];
           return (
             <li
               key={line.id}
@@ -404,15 +516,15 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
-                  <dd className="font-mono text-xs font-semibold">{matrixLine ? `${matrixLine.ordered} ${matrixLine.unit}` : '—'}</dd>
+                  <dd className="font-mono text-xs font-semibold">{matrixLine ? `${formatQty(matrixLine.ordered)} ${matrixLine.unit}` : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Received so far</dt>
-                  <dd className="font-mono text-xs font-semibold">{matrixLine ? matrixLine.received : '—'}</dd>
+                  <dd className="font-mono text-xs font-semibold">{matrixLine ? formatQty(matrixLine.received) : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">On this challan</dt>
-                  <dd className="font-mono text-xs font-bold">{line.qty_sent_site}</dd>
+                  <dd className="font-mono text-xs font-bold">{formatQty(line.qty_sent_site)}</dd>
                 </div>
               </dl>
               <div className="flex items-center justify-between gap-3">
@@ -420,43 +532,51 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
                   Received now
                 </label>
                 <div className="text-right">
-                  <input
+                  <NumberField
                     id={`received-${line.id}`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
+                    decimals={3}
                     aria-label={`Received quantity for ${line.item_name}`}
-                    value={qtyByLine[line.id]}
-                    onChange={(e) => setQtyByLine((prev) => ({ ...prev, [line.id]: e.target.value }))}
+                    placeholder="Enter qty"
+                    value={parseNumberInput(qtyByLine[line.id])}
+                    onValueChange={(v) => setQtyByLine((prev) => ({ ...prev, [line.id]: v === undefined ? '' : String(v) }))}
                     className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
                       isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
                     }`}
                   />
-                  {!isInvalid && Math.abs(difference) >= 0.001 && (
-                    <span className={`block text-xs font-bold mt-0.5 ${difference < 0 ? 'text-amber-600' : 'text-rose-600'}`}>
-                      {difference < 0 ? `Short by ${Math.abs(difference)}` : `Excess by ${difference}`}
+                  {!isInvalid && (short > 0 || excess > 0) && (
+                    <span className={`block text-xs font-bold mt-0.5 ${short > 0 ? 'text-amber-600' : 'text-rose-600'}`}>
+                      {short > 0 ? shortStatusText(short, choice) : `Excess by ${formatQty(excess)}`}
                     </span>
                   )}
                 </div>
               </div>
+              {!isInvalid && short > 0 && (
+                <ShortChoice
+                  name={`short-${line.id}`}
+                  itemName={line.item_name}
+                  value={choice}
+                  onChange={(next) => setChoiceByLine((prev) => ({ ...prev, [line.id]: next }))}
+                  fromStock={challan.stock_issue}
+                />
+              )}
             </li>
           );
         })}
       </ul>
 
+      {receivedDate.show && (
+        <StepDateField
+          id={`received-date-challan-${challan.id}`}
+          label="Received date"
+          value={receivedDate.date}
+          onChange={receivedDate.setDate}
+          before={stepBeforeReceipt(dbStore.getPOs().find((p) => p.id === challan.po_id), challan)}
+          className="sm:w-64"
+        />
+      )}
       <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`challan-${challan.id}`} />
 
-      <div>
-        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Receiving remarks (optional)</label>
-        <input
-          type="text"
-          value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
-          placeholder="Condition of material, shortage reason, gate notes"
-          className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-        />
-      </div>
+      <ReceivingRemarks id={`challan-remarks-${challan.id}`} value={remarks} onChange={setRemarks} required={anyShort} />
 
       {isRejecting && (
         <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/5 space-y-2">
@@ -516,20 +636,60 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
   const { currentUser } = useAuth();
   const { showToast } = useToast();
   const lines = dbStore.getDirectReceiptLines(po.id).filter((line) => line.toReceive > 0);
-  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() =>
-    Object.fromEntries(lines.map((line) => [line.lineId, String(line.toReceive)]))
-  );
+  // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived; a line left empty did not come
+  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(lines.map((line) => [line.lineId, ''])));
   const [vehicle, setVehicle] = useState('');
+  // The Director entering an old purchase dates the receipt (QA 1112, K1)
+  const receivedDate = useStepDate();
   const docs = useReceiptDocuments(po.site_name);
+  const [choiceByLine, setChoiceByLine] = useState<Record<string, ShortReceiptChoice>>({});
   const [remarks, setRemarks] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // A line with something on this delivery, short of what is still to come; a line left at 0 stays open as before
+  const shortChecks = lines.map((line) => {
+    const arrived = parseNumberInput(qtyByLine[line.lineId]) ?? 0;
+    const short = Number.isFinite(arrived) && arrived > 0 ? shortBy(line.toReceive, arrived) : 0;
+    return { lineId: line.lineId, itemName: line.itemName, unit: line.unit, due: line.toReceive, arrived, short, choice: short > 0 ? choiceByLine[line.lineId] : undefined };
+  });
+  const anyShort = shortChecks.some((check) => check.short > 0);
+  // Refusing the delivery, as on a challan (client 11 Dec, item 8)
+  const [isRejecting, setIsRejecting] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+
+  const handleReject = () => {
+    setErrorMsg('');
+    try {
+      dbStore.rejectDirectDelivery(po.id, {
+        reason: rejectReason,
+        vehicleNumber: vehicle,
+        rejectedById: currentUser.id,
+        rejectedByName: currentUser.name,
+        actorRole: currentUser.role,
+      });
+      playChime('reject');
+      showToast(`Delivery for ${po.po_number} rejected. Nothing was received; the quantity is still open.`, 'warning');
+      onDone();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not reject the delivery.');
+    }
+  };
 
   const handleReceive = async () => {
     setErrorMsg('');
-    if (vehicle.trim() && !validateIndianVehicleNumber(vehicle)) {
-      setErrorMsg('Enter a valid vehicle number (like CG-04-JB-8821), or leave it empty.');
+    if (!lines.some((line) => (parseNumberInput(qtyByLine[line.lineId]) ?? 0) > 0)) {
+      setErrorMsg('Enter the quantity that arrived.');
+      return;
+    }
+    const shortProblem = shortReceiptProblem(shortChecks, remarks);
+    if (shortProblem) {
+      setErrorMsg(shortProblem);
+      return;
+    }
+    const vehicleProblem = vehicleNumberProblem(vehicle);
+    if (vehicleProblem) {
+      setErrorMsg(vehicleProblem);
       return;
     }
     const proofProblem = docs.problem();
@@ -542,14 +702,15 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
     try {
       const proofFields = await docs.proofInput();
       dbStore.receivePODirect(po.id, {
-        lines: lines.map((line) => ({ line_id: line.lineId, qty_received: Number(qtyByLine[line.lineId]) })),
+        lines: shortChecks.map((check) => ({ line_id: check.lineId, qty_received: check.arrived, ...(check.choice ? { short_choice: check.choice } : {}) })),
         attachments: {},
         ...proofFields,
         remarks: remarks.trim() || undefined,
-        vehicleNumber: vehicle.trim() || undefined,
+        vehicleNumber: vehicle,
         receivedById: currentUser.id,
         receivedByName: currentUser.name,
         actorRole: currentUser.role,
+        receivedDate: receivedDate.dateFor(),
       });
       if (!offlineSyncManager.isOnline()) offlineSyncManager.enqueue('CREATE_GRN', { po_id: po.id });
       playChime('success');
@@ -568,7 +729,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         <div>
           <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-            Receive {po.po_number}
+            Verify &amp; receive {po.po_number}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {po.vendor_name} • {po.site_name} • No challan for this PO
@@ -589,24 +750,27 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
         {lines.map((line) => {
-          const entered = Number(qtyByLine[line.lineId]);
+          const typed = parseNumberInput(qtyByLine[line.lineId]);
+          const entered = typed ?? 0;
           const isInvalid = !Number.isFinite(entered) || entered < 0;
-          const stillToCome = line.toReceive - entered;
+          // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
+          const { short, excess } = typed === undefined ? { short: 0, excess: 0 } : receiptDifference(line.toReceive, entered);
+          const choice = choiceByLine[line.lineId];
           return (
             <li key={line.lineId} className="rounded-xl border border-line bg-slate-50/70 dark:bg-elevated/40 p-3 space-y-2.5">
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.itemName}</p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
-                  <dd className="font-mono text-xs font-semibold">{line.ordered} {line.unit}</dd>
+                  <dd className="font-mono text-xs font-semibold">{formatQty(line.ordered)} {line.unit}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Received so far</dt>
-                  <dd className="font-mono text-xs font-semibold">{line.received}</dd>
+                  <dd className="font-mono text-xs font-semibold">{formatQty(line.received)}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Still to come</dt>
-                  <dd className="font-mono text-xs font-bold">{line.toReceive}</dd>
+                  <dd className="font-mono text-xs font-bold">{formatQty(line.toReceive)}</dd>
                 </div>
               </dl>
               <div className="flex items-center justify-between gap-3">
@@ -614,27 +778,35 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
                   Arrived now
                 </label>
                 <div className="text-right">
-                  <input
+                  <NumberField
                     id={`direct-received-${line.lineId}`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
+                    decimals={3}
                     aria-label={`Received quantity for ${line.itemName}`}
-                    value={qtyByLine[line.lineId]}
-                    onChange={(e) => setQtyByLine((prev) => ({ ...prev, [line.lineId]: e.target.value }))}
+                    placeholder="Enter qty"
+                    value={parseNumberInput(qtyByLine[line.lineId])}
+                    onValueChange={(v) => setQtyByLine((prev) => ({ ...prev, [line.lineId]: v === undefined ? '' : String(v) }))}
                     className={`w-28 h-10 px-2 rounded-lg border text-right font-mono font-bold bg-white dark:bg-slate-900 ${
                       isInvalid ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
                     }`}
                   />
-                  {!isInvalid && stillToCome >= 0.001 && (
-                    <span className="block text-xs font-bold mt-0.5 text-amber-600">{stillToCome} still to come later</span>
+                  {!isInvalid && short > 0 && (
+                    <span className="block text-xs font-bold mt-0.5 text-amber-600">
+                      {entered > 0 ? shortStatusText(short, choice) : `${formatQty(short)} still to come later`}
+                    </span>
                   )}
-                  {!isInvalid && stillToCome <= -0.001 && (
-                    <span className="block text-xs font-bold mt-0.5 text-rose-600">Excess by {-stillToCome}</span>
+                  {!isInvalid && excess > 0 && (
+                    <span className="block text-xs font-bold mt-0.5 text-rose-600">Excess by {formatQty(excess)}</span>
                   )}
                 </div>
               </div>
+              {!isInvalid && entered > 0 && short > 0 && (
+                <ShortChoice
+                  name={`direct-short-${line.lineId}`}
+                  itemName={line.itemName}
+                  value={choice}
+                  onChange={(next) => setChoiceByLine((prev) => ({ ...prev, [line.lineId]: next }))}
+                />
+              )}
             </li>
           );
         })}
@@ -642,37 +814,67 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
 
       <div>
         <label htmlFor={`direct-vehicle-${po.id}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-          Vehicle number (optional)
+          Vehicle number *
         </label>
         <input
           id={`direct-vehicle-${po.id}`}
           type="text"
           value={vehicle}
           onChange={(e) => setVehicle(e.target.value.toUpperCase())}
-          placeholder="CG-04-JB-8821"
+          placeholder="e.g. CG07LY4441"
           className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
         />
       </div>
 
+      {receivedDate.show && (
+        <StepDateField
+          id={`received-date-direct-${po.id}`}
+          label="Received date"
+          value={receivedDate.date}
+          onChange={receivedDate.setDate}
+          before={stepBeforeReceipt(po)}
+          className="sm:w-64"
+        />
+      )}
       <ReceiptProofSection docs={docs} showErrors={showPhotoErrors} idPrefix={`direct-${po.id}`} />
 
-      <div>
-        <label htmlFor={`direct-remarks-${po.id}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-          Receiving remarks (optional)
-        </label>
-        <input
-          id={`direct-remarks-${po.id}`}
-          type="text"
-          value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
-          placeholder="Condition of material, shortage reason, gate notes"
-          className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-        />
-      </div>
+      <ReceivingRemarks id={`direct-remarks-${po.id}`} value={remarks} onChange={setRemarks} required={anyShort} />
+
+      {isRejecting && (
+        <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/5 space-y-2">
+          <label htmlFor={`reject-direct-${po.id}`} className="block text-xs font-bold text-rose-700 dark:text-rose-300">
+            Why is this delivery being rejected? *
+          </label>
+          <input
+            id={`reject-direct-${po.id}`}
+            type="text"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="Wrong material, damaged lot, wrong site..."
+            className="w-full h-10 px-3 rounded-xl border border-rose-500/40 bg-white dark:bg-slate-900 text-xs"
+          />
+          <p className="text-xs text-slate-500 dark:text-slate-400">Nothing is received: the whole quantity stays open on the PO, and the purchase person is told.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setIsRejecting(false)} className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300">
+              Back
+            </button>
+            <button type="button" onClick={handleReject} className="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 active:scale-95">
+              Confirm rejection
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
           Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsRejecting(true)}
+          className="px-4 py-2 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 border border-rose-500/40 hover:bg-rose-500/10"
+        >
+          Reject delivery
         </button>
         <button
           type="button"
@@ -717,6 +919,7 @@ const DIRECT_PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
   textColumn('po', 'PO number', (po) => po.po_number),
   textColumn('vendor', 'Vendor', (po) => po.vendor_name),
   textColumn('site', 'Site', (po) => po.site_name),
+  waitingColumn((po) => po.created_at),
 ];
 
 /** Challans on their way to site: newest first by the challan's date. */
@@ -726,6 +929,7 @@ const CHALLAN_SORT_COLUMNS: SortColumn<Challan>[] = [
   textColumn('po', 'PO number', (c) => c.po_number),
   textColumn('vendor', 'Vendor', (c) => c.vendor_name),
   textColumn('site', 'Site', (c) => c.site_to_name),
+  waitingColumn((c) => `${c.date || c.challan_date || ''} ${c.created_at ?? ''}`),
 ];
 
 export function ChallanReceiveView({
@@ -749,7 +953,7 @@ export function ChallanReceiveView({
     dbStore.getChallans().filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser))
   );
   const activeChallan = awaiting.find((challan) => challan.id === activeChallanId);
-  const canReceive = canReceiveAtSite(currentUser.role);
+  const canReceiveAt = (siteId: string) => canReceiveAtSite(currentUser, siteId);
   // POs with no challan: the material comes straight to site and is received against the PO
   const users = dbStore.getUsers();
   const awaitingDirect = directSort.apply(dbStore.getPOsAwaitingDirectReceipt().filter((po) => isPOVisibleToUser(po, currentUser, users)));
@@ -795,6 +999,15 @@ export function ChallanReceiveView({
                       <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{po.vendor_name}</span>
                       <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">{po.site_name}</span>
                       <DieselVehicleNote poId={po.id} />
+                      {(() => {
+                        // The last delivery the site refused (client 11 Dec, item 8)
+                        const last = po.delivery_rejections?.[po.delivery_rejections.length - 1];
+                        return last ? (
+                          <span className="text-xs text-rose-600 dark:text-rose-400 block" data-testid={`delivery-rejected-${po.id}`}>
+                            Delivery rejected {formatDate(last.rejected_at)}: {last.reason}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 shrink-0">
                       {po.status === 'Partially Received' ? 'Part received' : 'Ordered'}
@@ -810,13 +1023,13 @@ export function ChallanReceiveView({
                       </li>
                     ))}
                   </ul>
-                  {canReceive ? (
+                  {canReceiveAt(po.site_id) ? (
                     <button
                       type="button"
                       onClick={() => setActiveDirectPOId(po.id)}
                       className="w-full py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold active:scale-95"
                     >
-                      Receive material
+                      Verify &amp; receive
                     </button>
                   ) : (
                     <p className="text-xs italic text-slate-400">Waiting for the Site Engineer to receive it.</p>
@@ -881,11 +1094,11 @@ export function ChallanReceiveView({
                 {challan.lines.map((line) => (
                   <li key={line.id} className="flex justify-between gap-2">
                     <span className="truncate">{line.item_name}</span>
-                    <span className="font-mono font-bold shrink-0">{line.qty_sent_site}</span>
+                    <span className="font-mono font-bold shrink-0">{formatQty(line.qty_sent_site)}</span>
                   </li>
                 ))}
               </ul>
-              {canReceive ? (
+              {canReceiveAt(challan.site_to_id) ? (
                 <button
                   type="button"
                   onClick={() => setActiveChallanId(challan.id)}

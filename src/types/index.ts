@@ -19,6 +19,18 @@ export interface UserProfile {
   reports_to_head_id?: string; // Purchase Head ID this Purchase Associate works under
   reports_to_head_name?: string; // Purchase Head display name
   avatar?: string;
+  /**
+   * The Transport Department (client's note "Transport department.pdf", decision B). The Director sets these on the
+   * Users screen; nothing names a person in the code. With nobody set, the Director does every step.
+   *  transport_department: the account belongs to T.D, and sees and orders the requirements sent to T.D.
+   *  may_issue_from_stock: a T.D account that may issue from Head Office stock (off by default).
+   *  approves_td_requirements: approves T.D's own requirements (at Transport Dept), in place of the Director.
+   *  may_enter_opening_stock: may enter the opening stock at Head Office, as the Director does.
+   */
+  transport_department?: boolean;
+  may_issue_from_stock?: boolean;
+  approves_td_requirements?: boolean;
+  may_enter_opening_stock?: boolean;
   updated_at?: string;
   deleted_at?: string; // Set when the Director deletes the account
 }
@@ -77,10 +89,41 @@ export interface SiteRequirement {
   approval_comment?: string;
   reviewed_by?: string;
   reviewed_at?: string;
-  /** Director the Purchase Head consulted before approving (recorded, not a second approval step). */
+  /**
+   * The day it was approved (YYYY-MM-DD), as the approver dated it: today, or an earlier day the Director picks with
+   * past dates on (QA 1112, K1). Older records have none: their day is reviewed_at's.
+   */
+  approval_date?: string;
+  /**
+   * The Director who approved it, picked at Approve by the Purchase Head or the Director (Changes.pdf 2.0): recorded,
+   * not a second approval step. The id is set when that Director has an account.
+   */
   confirmed_with_director_id?: string;
   confirmed_with_director_name?: string;
+  /**
+   * T.D's own requirement (raised at Transport Dept, case 4) is approved by the account the Director named, with no
+   * Director step: who approved it. Unset on every other requirement.
+   */
+  td_approver_id?: string;
+  td_approver_name?: string;
+  /**
+   * A requirement T.D serves from stock, by PO or both (cases 1–3) is done when everything asked for has been sent or
+   * ordered, or when someone marks it complete: who, when and why. Unset while it is open.
+   */
+  served_complete_at?: string;
+  served_complete_by?: string;
+  served_complete_note?: string;
+  /**
+   * The purchase person the site sent it to (Changes.pdf 1.1): a Purchase Head account, picked on the form instead of
+   * a material. It decides who sees the requirement, who is told, whose badge rises and whose parties show on the PO.
+   * Older requirements have none and go to the Purchase Head their material maps to.
+   */
+  purchase_person_id?: string;
+  purchase_person_name?: string;
+  /** The first PO issued against it. Kept for older screens and records: po_ids lists every one. */
   po_id?: string;
+  /** Every PO issued against it, in the order issued (Changes.pdf 2.1: one PO per party). */
+  po_ids?: string[];
   advance_required?: boolean;
   advance_payment_id?: string;
   created_at: string;
@@ -95,19 +138,48 @@ export interface POLineItem {
   id: string;
   item_name: string;
   specifications: string;
+  /** Text the old PO form wrote here by itself, kept when scripts/clear-made-up-specs.mjs blanked it. */
+  specifications_auto?: string;
   quantity: number;
   unit: string;
   rate: number;
   gst_percent: number;
   amount: number;
+  /**
+   * Freight typed on the line by the old PO form. New lines keep 0: freight and other charges are entered once under
+   * the lines (PurchaseOrder.charges). An old PO shows the sum of its line freights as PO freight at 0% GST.
+   */
   freight_amount: number;
   steel_breakdown?: SteelQuantities;
   category?: string;
 }
 
+/**
+ * A charge under a PO's lines (Changes.pdf 2.6): the freight, or another charge whose name is typed (packing,
+ * loading). Each carries its own GST. A PO has at most one freight row and any number of other charges.
+ */
+export interface POCharge {
+  id: string;
+  kind: 'freight' | 'other';
+  /** "Freight" for the freight row; what was typed for another charge. */
+  name: string;
+  /** Before GST. */
+  amount: number;
+  gst_percent: number;
+}
+
 export interface PurchaseOrder {
   id: string;
   requirement_id: string;
+  /** The requirement's purchase person (Changes.pdf 1.1), copied when the PO is issued: routes the PO like its requirement. */
+  purchase_person_id?: string;
+  purchase_person_name?: string;
+  /** The material picked first on the PO form (Changes.pdf 2.2): one of the person's item heads, or their Miscellaneous. */
+  material?: string;
+  /** POs issued together in one submit (Changes.pdf 2.1, Multiple PO): the set's id, this PO's place in it and its size. */
+  po_set_id?: string;
+  po_set_index?: number;
+  po_set_size?: number;
   po_number: string;
   site_id: string;
   site_name: string;
@@ -122,9 +194,18 @@ export interface PurchaseOrder {
   vendor_phone: string;
   vendor_address: string;
   items: POLineItem[];
+  /** Freight and other charges under the lines. Unset on POs raised before they existed. */
+  charges?: POCharge[];
+  /** Items value: quantity × rate over the lines. */
   total_base_amount: number;
+  /** GST on the items. */
   total_tax_amount: number;
+  /** Freight before GST: the freight row, or on an old PO the sum of its line freights. */
   total_freight: number;
+  /** Other charges before GST. */
+  total_other_charges?: number;
+  /** GST on the freight and other charges. */
+  total_charges_tax?: number;
   grand_total: number;
   advance_amount_paid: number;
   balance_payable: number;
@@ -136,6 +217,15 @@ export interface PurchaseOrder {
   is_inhouse_store?: boolean;
   approved_by_name?: string;
   approved_at?: string;
+  /**
+   * The PO's date (YYYY-MM-DD): the day it was issued, or an earlier day the Director picks with past dates on
+   * (QA 1112, K1). Older POs have none: their date is the day they were created.
+   */
+  po_date?: string;
+  /** The Director who approved its requirement, printed on the PO above the signatory line (Changes.pdf 2.0). */
+  approving_director_name?: string;
+  /** For T.D's own requirement (case 4): the T.D approver who approved it, printed in place of the Director. */
+  td_approver_name?: string;
   created_by_name: string;
   created_by_id: string;
   created_at: string;
@@ -146,6 +236,62 @@ export interface PurchaseOrder {
   requires_director_reapproval?: boolean;
   /** Last Director-approved grand total; revision increases are measured against this, not the previous revision. */
   approved_grand_total?: number;
+  /** The rest of part bills that someone closed for invoicing, with the reason (Changes.pdf 5.4). */
+  invoicing_closures?: InvoicingClosure[];
+  /** Shortfalls the site said will not come (client 11 Dec, item 10b): each line is complete at what arrived. */
+  short_closures?: POShortClosure[];
+  /**
+   * Deliveries the site refused on a PO with no challan (client 11 Dec, item 8): nothing was received, and the whole
+   * quantity stays open on the PO. Only ever added to.
+   */
+  delivery_rejections?: PODeliveryRejection[];
+}
+
+/** A delivery refused at site on a PO with no challan: why, on which vehicle, by whom (client 11 Dec, item 8). */
+export interface PODeliveryRejection {
+  id: string;
+  reason: string;
+  vehicle_number?: string;
+  rejected_by_id: string;
+  rejected_by_name: string;
+  rejected_at: string;
+}
+
+/**
+ * What the site said of a shortfall at receipt (client 11 Dec, item 10b): the rest will still come and stays open,
+ * or it will not come and the line closes at what arrived.
+ */
+export type ShortReceiptChoice = 'more_to_come' | 'will_not_come';
+
+/** A PO line closed short at receipt: that quantity will not come, and is not owed. */
+export interface POShortClosure {
+  po_line_id: string;
+  item_name: string;
+  unit: string;
+  /** The quantity that will not come. */
+  qty: number;
+  /** What it is worth at the PO line's rate with GST: taken off what is owed and what is still to invoice. */
+  value: number;
+  /** The receipt that closed it: its GRN, or the challan whose line arrived short (an empty line makes no GRN). */
+  grn_id?: string;
+  challan_id?: string;
+  remark: string;
+  closed_by_name: string;
+  closed_at: string;
+}
+
+/** A part-billed PO closed for invoicing: the vendor will not bill the rest. */
+export interface InvoicingClosure {
+  id: string;
+  /** The balance to invoice written off. */
+  amount: number;
+  /** Of that, the value of the rest-of-part-bill rows that were taken off the Invoice tab. */
+  rows_value: number;
+  reason: Exclude<InvoiceDifferenceReason, 'part_bill'>;
+  note?: string;
+  closed_by_id: string;
+  closed_by_name: string;
+  closed_at: string;
 }
 
 export interface PORevision {
@@ -165,6 +311,12 @@ export interface PORevision {
   previous_total: number;
   new_total: number;
   required_reapproval: boolean;
+  /**
+   * The PO's lines and charges as they were before this revision, so the earlier revision stays readable in the PO's
+   * history (client 11 Dec, item 12b). Revisions saved before this was kept have none.
+   */
+  previous_items?: POLineItem[];
+  previous_charges?: POCharge[];
 }
 
 export type GRNDiscrepancy = 'exact' | 'short' | 'excess';
@@ -206,6 +358,13 @@ export interface GoodsReceiptNote {
   /** Challan this receipt was recorded against; unset for GRNs raised without a challan. */
   challan_id?: string;
   /**
+   * T.D case 2: the part of a PO challan that came from the vendor but was not sent on to the site, received into
+   * Head Office stock when the challan was saved. The vendor is paid for it like any receipt.
+   */
+  kept_from_challan_id?: string;
+  /** A T.D challan's balance kept at Head Office waits for that challan to be saved first (13 Dec). */
+  waits_for?: WaitsFor;
+  /**
    * The PO line received. A PO can list the same material on two lines (two rates, two sizes), so the item name
    * alone does not say which; unset on older receipts, which are matched by name.
    */
@@ -217,6 +376,9 @@ export interface GoodsReceiptNote {
   balance_remaining: number;
   discrepancy_flag: GRNDiscrepancy;
   discrepancy_notes?: string;
+  /** On a short receipt: what the site said of the shortfall (client 11 Dec, item 10b), and how much was short. */
+  short_choice?: ShortReceiptChoice;
+  short_qty?: number;
   kata_weight_gross?: number;
   kata_weight_tare?: number;
   kata_weight_net?: number;
@@ -235,12 +397,33 @@ export interface GoodsReceiptNote {
   validated_by_name?: string;
   validated_at?: string;
   validation_notes?: string;
+  /**
+   * The day the goods were received (YYYY-MM-DD): the day it was recorded, or an earlier day the Director picks with
+   * past dates on (QA 1112, K1). Older receipts have none: their day is created_at's.
+   */
+  received_date?: string;
   created_at: string;
   is_offline_pending?: boolean;
 }
 
 export type PaymentStatus = 'Not Due' | 'Pending' | 'Approved' | 'Partially Paid' | 'Paid';
 export type PaymentMode = 'NEFT/RTGS' | 'UPI' | 'Cheque' | 'Cash';
+
+/** One disbursal against a payment row (see PaymentRecord.payment_parts). */
+export interface PaymentPart {
+  /** Cash paid to the vendor in this part. */
+  amount: number;
+  tds_amount?: number;
+  retention_amount?: number;
+  mode?: PaymentMode;
+  utr?: string;
+  proof_url?: string;
+  paid_by?: string;
+  /** The day it was paid, YYYY-MM-DD. */
+  date?: string;
+  /** When it was recorded. */
+  at?: string;
+}
 
 export interface ThreeWayMatchResult {
   po_amount: number;
@@ -258,7 +441,61 @@ export interface ThreeWayMatchResult {
  * (or rejects) it, and the purchase team pays it. Once paid it comes off the PO's bills. Older records, made before
  * advances were approved, are 'Paid' from the start ('Pending' was never used).
  */
-export type AdvanceStatus = 'Requested' | 'Approved' | 'Rejected' | 'Pending' | 'Paid';
+/**
+ * Closed: still unpaid when the vendor's bill arrived, so it folded into the bill, which is owed in full (client 11 Dec,
+ * item 1, A2).
+ */
+export type AdvanceStatus = 'Requested' | 'Approved' | 'Rejected' | 'Pending' | 'Paid' | 'Closed';
+
+/** Why the vendor sent a credit note (client 11 Dec, item 11). */
+export type CreditNoteReason = 'short_supply' | 'rate_difference' | 'damaged' | 'other';
+
+/**
+ * A vendor's credit note against one of its bills (client 11 Dec, item 11): the vendor agreeing to lower the bill.
+ * Our own debit note is what we raise when goods go back (PurchaseReturn). It takes effect when saved; the Director is
+ * told and can delete it, with a reason (A4).
+ */
+export interface VendorCreditNote {
+  id: string;
+  /** As printed on the vendor's credit note: once per vendor in a financial year, like invoice numbers. */
+  credit_note_number: string;
+  /** The credit note's date (a day, YYYY-MM-DD). */
+  credit_note_date: string;
+  amount: number;
+  reason: CreditNoteReason;
+  /** What it is for, in the uploader's words: needed for "Other". */
+  reason_note?: string;
+  /** The vendor's credit note: a photo or PDF. */
+  file_url: string;
+  /** The bill it lowers: its payment row, and that row's PO. */
+  payment_id: string;
+  bill_number?: string;
+  po_id: string;
+  po_number: string;
+  vendor_id?: string;
+  vendor_name: string;
+  site_id: string;
+  site_name: string;
+  /** Short supply: the short receipt (its GRN) it covers. One short receipt takes one credit note. */
+  short_grn_id?: string;
+  /** Damaged / returned: the return it covers, whose debit note it replaces on the bill. */
+  return_id?: string;
+  /** That return's debit note, already counted before this credit note: only the difference changes the bill. */
+  replaces_debit_note?: number;
+  /** What it took off the bill's balance when saved (negative when it replaced a larger debit note). */
+  applied: number;
+  /** More than was left on the bill: the vendor owes this back. */
+  owes_back: number;
+  status: 'Active' | 'Deleted';
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at?: string;
+  /** The Director's delete (A4): not deleted_at, which is the "Deleting" switch's delete of a record. */
+  removed_by_name?: string;
+  removed_at?: string;
+  removed_reason?: string;
+}
 
 export interface AdvancePaymentRecord {
   id: string;
@@ -281,12 +518,21 @@ export interface AdvancePaymentRecord {
   requested_by_name?: string;
   requested_at?: string;
   approved_by_name?: string;
+  /** The Director's account, when the Director named as approving it has one (client 11 Dec, item 1). */
+  approved_by_id?: string;
   approved_at?: string;
   rejected_by_name?: string;
   rejected_at?: string;
   rejected_reason?: string;
+  /** When it was recorded as paid. */
   paid_at?: string;
+  /** The day the money went (YYYY-MM-DD): today or an earlier day, never a later one (item 1, A3). */
+  paid_on?: string;
   paid_by?: string;
+  /** Recorded in one go, with the Director who approved it, at the PO or with "Record advance" (item 1). */
+  recorded_at_po?: boolean;
+  closed_at?: string;
+  closed_reason?: string;
   notes?: string;
   created_at: string;
   updated_at?: string;
@@ -297,6 +543,8 @@ export interface PaymentRecord {
   po_id: string;
   po_number: string;
   grn_ids: string[];
+  /** The payment task for a T.D challan's kept balance waits for that challan to be saved first (13 Dec). */
+  waits_for?: WaitsFor;
   site_id: string;
   site_name: string;
   vendor_id: string;
@@ -325,6 +573,12 @@ export interface PaymentRecord {
   is_partial: boolean;
   payment_date?: string;
   paid_by?: string;
+  /**
+   * Each disbursal, oldest first, when the bill is paid (QA 1112, E6): a bill paid in parts keeps every part's own
+   * amount, date, mode, UTR, proof and payer. payment_mode, utr_number, payment_proof_url, payment_date and paid_by
+   * above hold the latest part. Rows paid before this have none (see paymentPartsOf).
+   */
+  payment_parts?: PaymentPart[];
   remarks?: string;
   paid_amount?: number;
   balance_outstanding?: number;
@@ -339,6 +593,40 @@ export interface PaymentRecord {
    */
   debit_note_in_bill?: number;
   debit_note_numbers?: string[];
+  /**
+   * The vendor's credit notes on this bill (client 11 Dec, item 11): what they took off the balance in all. A credit
+   * note for returned goods replaces that return's debit note, so a vendor figure below ours adds back (can be < 0).
+   */
+  credit_note_adjusted?: number;
+  /** The credit notes behind credit_note_adjusted, by id. */
+  credit_note_ids?: string[];
+  /** The part of those credit notes beyond what was left on the bill: the vendor owes it back. */
+  credit_note_owes_back?: number;
+  /** The PO amount the bill was compared with, its difference and the reason, from the invoice (Changes.pdf 5.2). */
+  bill_po_amount?: number;
+  bill_difference?: number;
+  bill_difference_reason?: InvoiceDifferenceReason;
+  bill_difference_note?: string;
+  /**
+   * Set on the rest of deliveries a part bill covered only in part (Changes.pdf 5.4): the part bill's invoice number.
+   * The row waits for the vendor's next invoice, worth what the part bill left.
+   */
+  rest_of_bill?: string;
+  /**
+   * Set when the Director deleted this row's chain after money was paid on it (QA 1112, J5; user's choice of 11 Dec):
+   * the row stays in Payments, paid, and is no longer tied to the PO (po_id becomes CHAIN_DELETED_PO_ID). What was
+   * paid stays in Paid and the vendor owes it back. The bill and the PO it had are kept here.
+   */
+  chain_deleted?: {
+    po_id: string;
+    bill_amount: number;
+    bill_number?: string;
+    owed_back: number;
+    root_label: string;
+    remark: string;
+    at: string;
+    by_name: string;
+  };
   invoice_number?: string;
   bill_date?: string;
   ageing_days?: number;
@@ -346,6 +634,12 @@ export interface PaymentRecord {
   item_name?: string;
   created_at: string;
   updated_at: string;
+}
+
+/** The record a notice or history line waits for: it is not sent, nor kept by the server, until that one is saved. */
+export interface WaitsFor {
+  collection: string;
+  id: string;
 }
 
 export interface AuditLog {
@@ -361,6 +655,8 @@ export interface AuditLog {
   comment?: string;
   created_at: string;
   metadata?: Record<string, unknown>;
+  /** Written beside a record the server may refuse (a new challan): waits for it to be saved (12 Dec). */
+  waits_for?: WaitsFor;
 }
 
 export interface SiteMaster {
@@ -433,6 +729,15 @@ export interface StockLedgerEntry {
   issued_qty: number;
   closing_stock: number;
   minimum_threshold: number;
+  /** Opening stock the Director entered at Head Office (Changes.pdf point 9): when, and by whom. */
+  opening_date?: string;
+  opening_entered_by?: string;
+  /** The rate typed with the opening stock (optional), for the record: stock issues carry no rate (client 11 Dec, item 2.1). */
+  opening_rate?: number;
+  /** A Director's correction of the opening figure: who, when and why (also in the audit log). */
+  opening_corrected_by?: string;
+  opening_corrected_at?: string;
+  opening_correction_reason?: string;
   updated_at: string;
 }
 
@@ -475,8 +780,22 @@ export interface ChallanLine {
   qty_sent_site: number;
   /** Quantity the Site Engineer confirmed on receipt; unset until the challan is received. */
   qty_received_site?: number;
+  /**
+   * Received short: whether the rest will still come (it is to send again) or will not (the line closes at what
+   * arrived; on a stock challan it is back in stock either way). Client 11 Dec, item 10b.
+   */
+  short_choice?: ShortReceiptChoice;
   outstanding_qty: number;
   stock_qty: number;
+  /** On a challan issued from Head Office stock (case 1): the item's unit. */
+  unit?: string;
+  /**
+   * The rate a stock challan was charged at before client 11 Dec, item 2.1 took "Charge to site" back. Kept on old
+   * records so nothing is lost; read by nothing. New challans never set it.
+   */
+  rate?: number;
+  /** Where that old rate came from. Read by nothing. */
+  rate_source?: string;
 }
 
 /** A challan is Dispatched until the Site Engineer receives it; legacy challans without a status count as Received. */
@@ -509,6 +828,20 @@ export interface Challan {
   attachments: GRNAttachments;
   attachment_timestamps?: AttachmentTimestamps;
   remarks?: string;
+  /**
+   * Issued from Head Office stock against a requirement (T.D case 1): no PO, no invoice, nothing in Payments or
+   * Creditors. It moves quantities only (client 11 Dec, item 2.1).
+   */
+  stock_issue?: boolean;
+  /** Set on stock challans issued before item 2.1 (two on demo, none on live). Kept, read by nothing. */
+  charge_to_site?: boolean;
+  /** "Transport Department": who issued it from stock. */
+  issued_by_department?: string;
+  /**
+   * The issuer said this sends everything the requirement asked for (asked when the requirement has no typed lines
+   * to count against): the requirement is then done, with no PO.
+   */
+  completes_requirement?: boolean;
   created_by_id: string;
   created_by_name: string;
   created_at: string;
@@ -522,6 +855,9 @@ export interface InvoiceFile {
   file_size?: number;
   uploaded_at: string;
 }
+
+/** Why a vendor's invoice differs from the PO amount (Changes.pdf 5.2). */
+export type InvoiceDifferenceReason = 'discount' | 'rate_difference' | 'part_bill' | 'extra_charges' | 'other';
 
 export interface Invoice {
   id: string;
@@ -542,6 +878,19 @@ export interface Invoice {
    * for it. Unset on older invoices, and where no delivery was waiting: then it covers every delivery still waiting.
    */
   grn_ids?: string[];
+  /**
+   * The PO amount the invoice was compared with when it was logged (Changes.pdf 5.2): what had been received and kept,
+   * after returns, for the deliveries it covers. Unset on invoices logged before this existed.
+   */
+  po_amount?: number;
+  /** Debit notes for returned goods that the invoice still bills: they come off it. */
+  returned_in_invoice?: number;
+  /** The invoice less returned_in_invoice, less po_amount: negative when the invoice is lower. */
+  difference?: number;
+  /** Why the invoice differs from the PO amount; compulsory when it does by a rupee or more. */
+  difference_reason?: InvoiceDifferenceReason;
+  /** A note on the reason; compulsory for "Other". */
+  difference_note?: string;
   files: InvoiceFile[];
   uploaded_by_id: string;
   uploaded_by_name: string;
@@ -613,6 +962,23 @@ export interface AppSettings {
    * having none. Off: the PDF is optional. (Named for the separate photos it first controlled.)
    */
   grn_photos_required?: boolean;
+  /**
+   * Directors without a login, offered with the Director accounts when an approval names which Director approved
+   * (Changes.pdf 2.0). The Director keeps the list in Settings.
+   */
+  director_names?: string[];
+  /**
+   * On: whoever made an entry, and the Director, can delete it with everything after it (Changes.pdf 3.1). Off by
+   * default; every screen shows a banner while it is on, naming who turned it on and when.
+   */
+  allow_deleting_entries?: boolean;
+  deleting_turned_on_by?: string;
+  deleting_turned_on_at?: string;
+  /**
+   * Head Office stock items the Director merged (T.D note): an item's key, pointing at the key of the item it is the
+   * same as, so "Tyre 10.00x20" and "Tyre 10.00-20" are counted as one.
+   */
+  stock_item_aliases?: Record<string, string>;
   updated_by?: string;
   updated_at: string;
 }
@@ -651,7 +1017,11 @@ export type NotificationType =
   | 'PO_ISSUED'
   /** A PO with no challan was issued: the site receives the material straight against the PO. */
   | 'RECEIVE_AT_SITE'
+  /** A PO that takes a challan was issued: the purchase team enters the challan when the vendor dispatches. */
+  | 'CHALLAN_DUE'
   | 'GRN_CREATED'
+  /** Goods arrived at site short of what was due: the purchase person and the Director are told (client 11 Dec, 10c). */
+  | 'SHORT_RECEIPT'
   /** Goods were received at site: the purchase team uploads the vendor's invoice for that PO. */
   | 'INVOICE_DUE'
   /** The vendor's invoice was logged: the Director approves the payment it belongs to, if not approved yet. */
@@ -667,6 +1037,10 @@ export type NotificationType =
   | 'ADVANCE_APPROVED'
   | 'ADVANCE_REJECTED'
   | 'ADVANCE_PAID'
+  /** A vendor's credit note lowered a bill: the Director is told, and can delete it (client 11 Dec, item 11, A4). */
+  | 'CREDIT_NOTE_RECORDED'
+  /** The Director deleted a credit note: whoever uploaded it is told, with the reason. */
+  | 'CREDIT_NOTE_DELETED'
   | 'NEW_SITE_PROPOSAL';
 
 /**
@@ -690,4 +1064,6 @@ export interface NotificationRecord {
   targetNames?: string[];
   created_at: string;
   updated_at: string;
+  /** Told beside a record the server may refuse (a new challan): waits for it to be saved (12 Dec). */
+  waits_for?: WaitsFor;
 }

@@ -1,10 +1,15 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { posOfRequirement } from '@/lib/requirement-pos';
 import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
-import { DirectorSelect, getApprovedDirectors } from './DirectorSelect';
+import { DirectorSelect } from './DirectorSelect';
+import { StepDateField, useStepDate } from '@/components/common/StepDateField';
+import { stepBeforeApproval } from '@/lib/step-dates';
+import { defaultDirectorKey } from '@/lib/directors';
 import { dbStore } from '@/lib/db-store';
 import { formatDate, formatDateTime, formatINR, playChime, toLocalDateKey } from '@/lib/utils';
+import { typedSpecification } from '@/lib/po-lines';
 import { paidAmountOf, poBalancePayable } from '@/lib/finance';
 import {
   generatePOPDF,
@@ -48,6 +53,9 @@ import {
   Award,
 } from 'lucide-react';
 import { requirementDateOf } from '@/lib/requirement-date';
+import { formatQty } from '@/lib/amounts';
+import { poChargesWithGst } from '@/lib/po-charges';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface RequirementLifecycleModalProps {
   isOpen: boolean;
@@ -85,14 +93,15 @@ export function RequirementLifecycleModal({
   const [activeStageTab, setActiveStageTab] = useState<number | null>(null);
   const [highlightedStage, setHighlightedStage] = useState<number | null>(null);
   const [showDirectorModal, setShowDirectorModal] = useState<boolean>(false);
-  const directors = getApprovedDirectors();
-  const [selectedDirectorId, setSelectedDirectorId] = useState<string>(
-    () => (directors.find((d) => d.id === currentUser.id) ?? directors[0])?.id ?? ''
-  );
+  // Which Director approved: every Director account and the Settings list, the one signed in picked first (Changes.pdf 2.0)
+  const directors = dbStore.getDirectorChoices();
+  const [selectedDirectorId, setSelectedDirectorId] = useState<string>(() => defaultDirectorKey(directors, currentUser));
   const [directorRemarks, setDirectorRemarks] = useState<string>(
     'Sanctioned & approved for field procurement under Amar Infra site budget.'
   );
   const [rejectionReason, setRejectionReason] = useState<string>('');
+  // The Director entering an old purchase dates the approval (QA 1112, K1)
+  const approvalDate = useStepDate();
   const [showRejectForm, setShowRejectForm] = useState<boolean>(false);
 
   const [expandedStages, setExpandedStages] = useState<Record<number, boolean>>({
@@ -104,6 +113,8 @@ export function RequirementLifecycleModal({
     6: true,
   });
   const [copiedSummary, setCopiedSummary] = useState(false);
+  // A requirement with a PO per party (Changes.pdf 2.1): which PO's trail is shown
+  const [chosenPOId, setChosenPOId] = useState<string | null>(null);
 
   // Dismiss on Escape and Browser Back
   useModalDismiss({
@@ -158,9 +169,8 @@ export function RequirementLifecycleModal({
   const allInvoices = dbStore.getInvoices();
   const allPayments = dbStore.getPayments();
 
-  const linkedPO = allPOs.find(
-    (p) => p.requirement_id === activeReq.id || (activeReq.po_id && p.id === activeReq.po_id)
-  );
+  const requirementPOs = posOfRequirement(activeReq, allPOs);
+  const linkedPO = requirementPOs.find((p) => p.id === chosenPOId) ?? requirementPOs[0];
 
   const linkedChallans: Challan[] = linkedPO
     ? allChallans.filter((c) => c.po_id === linkedPO.id)
@@ -191,7 +201,7 @@ export function RequirementLifecycleModal({
   // The PO's own unit (MT, Bags, kg, litres...); "units" when its lines differ
   const poUnits = Array.from(new Set((linkedPO?.items ?? []).map((it) => it.unit).filter(Boolean)));
   const unitLabel = poUnits.length === 1 ? poUnits[0] : 'units';
-  const qty = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} ${unitLabel}`;
+  const qty = (n: number) => `${formatQty(n)} ${unitLabel}`;
   // The bill against the receipt, as the payment tasks' 3-way match found it
   const billedPayments = linkedPayments.filter((p) => (p.bill_amount || 0) > 0);
   const matchLabel =
@@ -314,7 +324,7 @@ export function RequirementLifecycleModal({
 
   const handleDownloadPO = (po: PurchaseOrder) => {
     try {
-      const doc = generatePOPDF(po);
+      const doc = generatePOPDF(po, { directorName: dbStore.getRequirementById(po.requirement_id)?.confirmed_with_director_name });
       doc.save(`${po.po_number}.pdf`);
     } catch (e) {
       console.error(e);
@@ -349,7 +359,7 @@ export function RequirementLifecycleModal({
     const text =
       `AMAR INFRA REQUISITION ${activeReq.id}\n` +
       `Site: ${activeReq.site_name}\n` +
-      `Category: ${activeReq.item_category}\n` +
+      `Category: ${requirementSubject(activeReq)}\n` +
       `Incharge: ${activeReq.requested_by_name} (${activeReq.requested_by_phone})\n` +
       `Required By: ${formatDate(activeReq.required_by_date)}\n` +
       `Status: ${activeReq.status} (Stage ${currentStep}/6)`;
@@ -359,9 +369,9 @@ export function RequirementLifecycleModal({
   };
 
   const handleExecuteApproval = (directorId: string, remarks: string) => {
-    const director = directors.find((d) => d.id === directorId);
+    const director = directors.find((d) => d.key === directorId);
     if (!director) {
-      showToast('Select the director who confirmed this approval first.', 'warning');
+      showToast('Select the director who approved this requirement first.', 'warning');
       return;
     }
     playChime('approve');
@@ -383,7 +393,9 @@ export function RequirementLifecycleModal({
         approvalNote,
         currentUser.name,
         currentUser.role,
-        { id: director.id, name: director.name }
+        { id: director.userId, name: director.name },
+        undefined,
+        { date: approvalDate.dateFor() }
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not approve the requirement.', 'warning');
@@ -396,9 +408,10 @@ export function RequirementLifecycleModal({
             ...prev,
             status: 'Approved',
             reviewed_by: currentUser.name,
-            confirmed_with_director_id: director.id,
+            confirmed_with_director_id: director.userId,
             confirmed_with_director_name: director.name,
             reviewed_at: new Date().toISOString(),
+            approval_date: approvalDate.dateFor() ?? toLocalDateKey(new Date().toISOString()),
             approval_comment: approvalNote,
           }
         : null
@@ -501,6 +514,28 @@ export function RequirementLifecycleModal({
             </button>
           </div>
         </div>
+
+        {requirementPOs.length > 1 && (
+          <div className="px-3 sm:px-4 py-2 border-b border-line flex flex-wrap items-center gap-2 text-xs" role="tablist" aria-label="POs of this requirement">
+            <span className="font-bold text-slate-500 dark:text-slate-400">{requirementPOs.length} POs:</span>
+            {requirementPOs.map((po) => (
+              <button
+                key={po.id}
+                type="button"
+                role="tab"
+                aria-selected={po.id === linkedPO?.id}
+                onClick={() => setChosenPOId(po.id)}
+                className={`px-2.5 py-1 rounded-lg border font-bold ${
+                  po.id === linkedPO?.id
+                    ? 'border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {po.po_number} <span className="font-semibold">{po.vendor_name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Horizontal Visual Stepper */}
         <div className="p-3 sm:p-4 bg-slate-100 dark:bg-slate-950 border-b border-line shrink-0 overflow-x-auto scrollbar-none">
@@ -634,7 +669,7 @@ export function RequirementLifecycleModal({
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <span className="text-xs text-slate-400 font-semibold block">Category & Mode</span>
-                <span className="font-bold text-slate-900 dark:text-slate-100">{activeReq.item_category}</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">{requirementSubject(activeReq)}</span>
                 <span className="text-xs text-teal-600 dark:text-teal-400 block font-semibold capitalize">
                   Input: {activeReq.input_mode}
                 </span>
@@ -686,7 +721,7 @@ export function RequirementLifecycleModal({
                     </div>
                   ) : (
                     <div className="flex justify-between text-xs">
-                      <span>{activeReq.item_details?.item_name || activeReq.item_category}</span>
+                      <span>{activeReq.item_details?.item_name || requirementSubject(activeReq)}</span>
                       <span className="font-bold text-teal-600">
                         {requirementQuantityText(activeReq)}
                       </span>
@@ -919,7 +954,7 @@ export function RequirementLifecycleModal({
                     <div className="pt-2 border-t border-amber-500/20 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="text-xs font-bold text-slate-500 block mb-1">
-                          Director who confirmed *
+                          Director who approved *
                         </label>
                         <DirectorSelect
                           directors={directors}
@@ -939,6 +974,15 @@ export function RequirementLifecycleModal({
                           className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
                         />
                       </div>
+                      {approvalDate.show && (
+                        <StepDateField
+                          id={`approval-date-inline-${activeReq.id}`}
+                          label="Approval date"
+                          value={approvalDate.date}
+                          onChange={approvalDate.setDate}
+                          before={stepBeforeApproval(activeReq)}
+                        />
+                      )}
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
@@ -1108,8 +1152,8 @@ export function RequirementLifecycleModal({
                               <tr key={it.id || idx}>
                                 <td className="p-2 font-medium">
                                   <span className="text-slate-900 dark:text-slate-100 font-semibold">{it.item_name}</span>
-                                  {it.specifications && (
-                                    <span className="text-xs text-slate-500 block">{it.specifications}</span>
+                                  {typedSpecification(it) && (
+                                    <span className="text-xs text-slate-500 block">{typedSpecification(it)}</span>
                                   )}
                                 </td>
                                 <td className="p-2 text-right font-mono font-bold">
@@ -1142,8 +1186,10 @@ export function RequirementLifecycleModal({
                         <span className="font-mono font-bold text-teal-600 dark:text-teal-400">{formatINR(linkedPO.total_tax_amount)}</span>
                       </div>
                       <div>
-                        <span className="text-xs text-slate-400 block font-semibold">Freight (FOR Site)</span>
-                        <span className="font-mono font-bold">{formatINR(linkedPO.total_freight)}</span>
+                        <span className="text-xs text-slate-400 block font-semibold">Freight &amp; charges (with GST)</span>
+                        <span className="font-mono font-bold">
+                          {formatINR(poChargesWithGst(linkedPO))}
+                        </span>
                       </div>
                       <div>
                         <span className="text-xs text-slate-400 block font-semibold">Balance Payable</span>
@@ -1385,7 +1431,7 @@ export function RequirementLifecycleModal({
                       >
                         <span>
                           <strong className="font-mono text-teal-600 dark:text-teal-400">
-                            {grn.qty_received} {grn.unit} {grn.item_name}
+                            {formatQty(grn.qty_received)} {grn.unit} {grn.item_name}
                           </strong>{' '}
                           received without a challan
                         </span>
@@ -1938,7 +1984,7 @@ export function RequirementLifecycleModal({
                               </>
                             ) : (
                               <tr>
-                                <td className="p-2">{activeReq.item_details?.item_name || activeReq.item_category}</td>
+                                <td className="p-2">{activeReq.item_details?.item_name || requirementSubject(activeReq)}</td>
                                 <td className="p-2 text-right font-mono font-bold text-teal-600">
                                   {requirementQuantityText(activeReq)}
                                 </td>
@@ -2089,7 +2135,7 @@ export function RequirementLifecycleModal({
                       <div>
                         <span className="text-xs text-slate-400 block">Category</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
-                          {activeReq.item_category}
+                          {requirementSubject(activeReq)}
                         </span>
                       </div>
                     </div>
@@ -2147,7 +2193,7 @@ export function RequirementLifecycleModal({
                     <div className="space-y-2">
                       <div>
                         <label className="text-xs font-bold text-slate-500 block mb-1">
-                          Director who confirmed *
+                          Director who approved *
                         </label>
                         <DirectorSelect
                           directors={directors}
@@ -2169,6 +2215,15 @@ export function RequirementLifecycleModal({
                           className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-amber-500/50"
                         />
                       </div>
+                      {approvalDate.show && (
+                        <StepDateField
+                          id={`approval-date-modal-${activeReq.id}`}
+                          label="Approval date"
+                          value={approvalDate.date}
+                          onChange={approvalDate.setDate}
+                          before={stepBeforeApproval(activeReq)}
+                        />
+                      )}
 
                       {/* Quick Remarks Chips */}
                       <div className="flex flex-wrap gap-1.5 pt-1">

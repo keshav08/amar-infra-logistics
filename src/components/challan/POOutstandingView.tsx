@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { useToast } from '@/context/ToastContext';
@@ -12,6 +13,8 @@ import {
 } from 'lucide-react';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { poDateOf } from '@/lib/step-dates';
+import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 
 interface OutstandingRow {
   poId: string;
@@ -66,7 +69,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
 
   allPOs.forEach((po) => {
     if (po.status === 'Cancelled' || po.status === 'Pending Approval' || po.challan_required === false) return;
-    if (!isDateInRange(po.created_at)) return;
+    if (!isDateInRange(poDateOf(po))) return;
 
     const poChallans = allChallans.filter((c) => c.po_id === po.id && c.status !== 'Rejected');
     const matrix = dbStore.getPODeliveryMatrix(po.id);
@@ -74,12 +77,14 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
     po.items.forEach((item) => {
       const matrixLine = matrix.find((row) => row.lineId === item.id);
       const sent = matrixLine?.sent ?? 0;
-      const outstanding = matrixLine?.outstandingToSend ?? Math.max(0, item.quantity - sent);
-      const rec = poChallans
-        .flatMap((c) => c.lines)
-        .filter((l) => l.po_line_id === item.id || l.item_name === item.item_name)
-        .reduce((sum, l) => sum + l.qty_received_shop, 0);
-      const stock = Math.max(0, rec - sent);
+      const outstanding = matrixLine?.outstandingToSend ?? Math.max(0, subtractQty(item.quantity, sent));
+      const rec = sumQty(
+        poChallans
+          .flatMap((c) => c.lines)
+          .filter((l) => l.po_line_id === item.id || l.item_name === item.item_name)
+          .map((l) => l.qty_received_shop)
+      );
+      const stock = Math.max(0, subtractQty(rec, sent));
 
       // Only lines that still have quantity left to send belong on the dispatch desk
       if (outstanding > 0) {
@@ -96,7 +101,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           cumulativeSentQty: sent,
           outstandingQty: outstanding,
           stockQty: stock,
-          poDate: po.created_at,
+          poDate: poDateOf(po),
         });
       }
     });
@@ -119,14 +124,14 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   const handleSendReminder = (row: OutstandingRow) => {
     setReminderSentMap((prev) => ({ ...prev, [row.poId]: true }));
     showToast(
-      `Dispatch reminder sent for ${row.poNumber} (${row.vendorName}): ${row.outstandingQty} ${row.unit} pending for ${row.siteName}.`,
+      `Dispatch reminder sent for ${row.poNumber} (${row.vendorName}): ${formatQty(row.outstandingQty)} ${row.unit} pending for ${row.siteName}.`,
       'info'
     );
   };
 
   // Distinct parties and items for filter dropdowns
-  const parties = Array.from(new Set(allPOs.map((p) => p.vendor_name)));
-  const items = Array.from(new Set(outstandingRows.map((r) => r.itemName)));
+  const parties = sortNamesAZ(Array.from(new Set(allPOs.map((p) => p.vendor_name))));
+  const items = sortNamesAZ(Array.from(new Set(outstandingRows.map((r) => r.itemName))));
 
   return (
     <div className="space-y-4 text-slate-800 dark:text-slate-100">
@@ -159,7 +164,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
               className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
             >
               <option value="all">All sites</option>
-              {sites.map((s) => (
+              {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.code} - {s.name}
                 </option>
@@ -274,11 +279,11 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                         {r.cumulativeSentQty} {r.unit}
                       </td>
                       <td className="p-3 max-md:p-0 max-md:[grid-area:pending] text-right font-mono font-black text-amber-500 whitespace-nowrap">
-                        {r.outstandingQty} {r.unit}
+                        {formatQty(r.outstandingQty)} {r.unit}
                         <span className="md:hidden font-sans font-semibold text-xs text-slate-500 dark:text-slate-400"> pending</span>
                       </td>
                       <td className="p-3 max-md:hidden text-right font-mono text-teal-500">
-                        {r.stockQty} {r.unit}
+                        {formatQty(r.stockQty)} {r.unit}
                       </td>
                       <td
                         className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center"

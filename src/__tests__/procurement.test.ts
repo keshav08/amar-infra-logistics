@@ -138,7 +138,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       grand_total: 3422000,
       advance_amount_paid: 0,
       balance_payable: 3422000,
-      delivery_date: '2026-12-05',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '30 days net',
       status: 'Issued',
       created_by_id: 'user-pur-1',
@@ -345,7 +345,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       grand_total: 94400,
       advance_amount_paid: 0,
       balance_payable: 94400,
-      delivery_date: '2026-12-01',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: '30 days net',
       status: 'Issued',
       created_by_id: 'user-pur-1',
@@ -387,6 +387,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     );
     expect(dbStore.getPOById(po.id)?.requires_director_reapproval).toBe(true);
 
+    dbStore.approvePayment(pay!.id, 'Karan', 'director');
     expect(() =>
       dbStore.markPaymentPaid(
         pay!.id,
@@ -429,6 +430,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     const existingPay = dbStore.getPayments().find((p) => p.status !== 'Paid');
     expect(existingPay).toBeDefined();
     const netTransfer = 50000;
+    dbStore.approvePayment(existingPay!.id, 'Karan', 'director');
     const settled = dbStore.markPaymentPaid(
       existingPay!.id,
       netTransfer,
@@ -541,7 +543,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       grand_total: 48640,
       advance_amount_paid: 0,
       balance_payable: 48640,
-      delivery_date: '2026-12-15',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: 'Net 30',
       status: 'Issued' as const,
       created_by_id: 'user-purchaser',
@@ -590,6 +592,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'pos',
       'challan',
       'grn',
+      'stock',
       'invoice',
       'payments',
       'users',
@@ -604,6 +607,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'pos',
       'challan',
       'grn',
+      'stock',
       'invoice',
       'payments',
       'users',
@@ -618,6 +622,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       'pos',
       'challan',
       'grn',
+      'stock',
       'invoice',
       'payments',
     ]);
@@ -677,7 +682,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
       grand_total: 29500,
       advance_amount_paid: 0,
       balance_payable: 29500,
-      delivery_date: '2026-12-12',
+      delivery_date: dateKeyDaysFromToday(10),
       terms_and_conditions: 'Net 15',
       status: 'Issued' as const,
       created_by_id: 'user-purchaser',
@@ -831,7 +836,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
         grand_total: 97280,
         advance_amount_paid: 0,
         balance_payable: 97280,
-        delivery_date: '2026-12-18',
+        delivery_date: dateKeyDaysFromToday(10),
         terms_and_conditions: 'Net 30',
         status: 'Pending Approval',
         challan_required: true,
@@ -947,7 +952,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
         grand_total: 70800,
         advance_amount_paid: 0,
         balance_payable: 70800,
-        delivery_date: '2026-12-20',
+        delivery_date: dateKeyDaysFromToday(10),
         terms_and_conditions: 'In-House Store Delivery',
         status: 'Issued',
         is_inhouse_store: true,

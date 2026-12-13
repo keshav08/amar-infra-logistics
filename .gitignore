@@ -49,3 +49,29 @@ skills-lock.json
 # local test reports (screenshots contain demo names and phone numbers)
 /E2E_TEST_REPORT.md
 /docs/requirement-to-payment-test/
+
+# firebase CLI logs
+firebase-debug.log*
+firebase-debug.*.log
+ui-debug.log
+
+# Claude Code local settings and worktrees
+/.claude/settings.local.json
+/.claude/worktrees/
+
+# browser-test output: exported ledgers, payment proofs, console logs (real-looking names and amounts)
+/.playwright-mcp/
+
+# QA runs: local account lists (phone numbers and PINs), exports, screenshots and sample files
+/docs/qa/**/*.local.*
+/docs/qa/**/exports/
+/docs/qa/**/shots/
+/docs/qa/**/files/
+
+# keys and credential files
+*.key
+*.p12
+*.pfx
+service-account*.json
+*-adminsdk-*.json
+.vercel

@@ -9,14 +9,21 @@ import {
   filterForRead,
   recordSites,
   storable,
+  type DeleteContext,
   type ReadRow,
   type WriteItem,
 } from '@/lib/server/access-policy';
+import { DELETABLE_COLLECTION, entryCreatorId, type DeletableKind } from '@/lib/entry-delete';
+import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
+import { recordKey, waitingOn } from '@/lib/waits-for';
+import { receiptPOCheck } from '@/lib/server/receipt-po-check';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
+import { deleteStockRefusals, isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type DeletingRecord, type StockRecords } from '@/lib/server/stock-check';
+import type { AppSettings, Challan, StockLedgerEntry } from '@/types';
 
 type Rec = Record<string, unknown> & { id?: unknown };
 
@@ -96,17 +103,14 @@ export async function GET(request: Request) {
 
     const collections = withFileRouteLinks(filterForRead(user, rows as ReadRow[], visibleEntityIds));
 
-    // A Site Engineer's phone sees only its own sites' records; the highest numbers used anywhere keep the numbers it
-    // gives new records (a receipt's payment, say) from repeating ones already used at other sites
-    let numbering: Record<string, number> | undefined;
-    if (user.role === 'site_engineer') {
-      const numbered = (await sql`
-        SELECT collection, record_id, payload->>'po_number' AS po_number
-        FROM public.siteprocure_entities
-        WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
-      `) as Array<{ record_id: string; po_number?: string | null }>;
-      numbering = highestRecordNumbers(numbered.flatMap((r) => [r.record_id, r.po_number]));
-    }
+    // The highest numbers used anywhere, deleted records included: a Site Engineer's phone holds only its own sites'
+    // records, and a deleted record leaves every device, but no number is used twice (a receipt's payment, say)
+    const numbered = (await sql`
+      SELECT collection, record_id, payload->>'po_number' AS po_number
+      FROM public.siteprocure_entities
+      WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
+    `) as Array<{ record_id: string; po_number?: string | null }>;
+    const numbering = highestRecordNumbers(numbered.flatMap((r) => [r.record_id, r.po_number]));
     const latestUpdatedAt = rows.reduce((latest, r) => {
       const iso = new Date(r.updated_at).toISOString();
       return iso > latest ? iso : latest;
@@ -117,7 +121,7 @@ export async function GET(request: Request) {
       count: Object.values(collections).reduce((n, list) => n + list.length, 0),
       collections,
       latestUpdatedAt,
-      ...(numbering ? { numbering } : {}),
+      numbering,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
@@ -153,7 +157,8 @@ async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: 
   const [po] = (await storedRecords(sql, C.POS, [poId])).values() as unknown as PurchaseOrder[];
   const [grn] = (await storedRecords(sql, C.GRNS, [grnId])).values() as unknown as GoodsReceiptNote[];
   if (!po || !grn || grn.po_id !== po.id) return null;
-  const [payments, invoices, returns, vendors] = await Promise.all([
+  const [grns, payments, invoices, returns, vendors] = await Promise.all([
+    payloadsWhere(sql, C.GRNS, 'po_id', po.id),
     payloadsWhere(sql, C.PAYMENTS, 'po_id', po.id),
     payloadsWhere(sql, C.INVOICES, 'po_id', po.id),
     payloadsWhere(sql, C.RETURNS, 'po_id', po.id),
@@ -164,6 +169,7 @@ async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: 
     id: String(sent.id),
     po,
     grn,
+    grnsOfPO: grns as unknown as GoodsReceiptNote[],
     paymentsOfPO: (payments as unknown as PaymentRecord[]).filter((p) => p.id !== sent.id),
     invoicesOfPO: (invoices as unknown as Invoice[]).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))),
     returnsOfPO: returns as unknown as PurchaseReturn[],
@@ -173,9 +179,51 @@ async function rebuildReceiptPayment(sql: Awaited<ReturnType<typeof db>>, sent: 
 }
 
 /**
+ * For a write that deletes records (Changes.pdf 3.1): whether the Director's switch is on, and who made each entry a
+ * delete started from, read from the stored records, not from what the device sent.
+ */
+async function deleteContext(sql: Awaited<ReturnType<typeof db>>, items: WriteItem[]): Promise<DeleteContext> {
+  const rootCreators = new Map<string, string>();
+  if (!items.some((i) => i.record.deleted_at)) return { deletingOn: false, rootCreators };
+  const settings = (await storedRecords(sql, C.SETTINGS, [APP_SETTINGS_ID])).get(APP_SETTINGS_ID);
+  const roots = new Map<string, { kind: DeletableKind; id: string }>();
+  for (const { record } of items) {
+    const root = record.delete_root as { kind?: unknown; id?: unknown } | undefined;
+    if (root && typeof root.kind === 'string' && root.kind in DELETABLE_COLLECTION && typeof root.id === 'string') {
+      roots.set(`${root.kind}|${root.id}`, { kind: root.kind as DeletableKind, id: root.id });
+    }
+  }
+  for (const [key, { kind, id }] of roots) {
+    const stored = (await storedRecords(sql, DELETABLE_COLLECTION[kind], [id])).get(id);
+    rootCreators.set(key, stored ? entryCreatorId(kind, stored) : '');
+  }
+  return { deletingOn: Boolean(settings?.allow_deleting_entries), rootCreators };
+}
+
+/** Every stored record Head Office stock is worked out from (deleted ones left out), for the stock check. */
+async function stockRecords(sql: Awaited<ReturnType<typeof db>>): Promise<StockRecords> {
+  const rows = (await sql`
+    SELECT collection, payload FROM public.siteprocure_entities
+    WHERE collection = ANY(${[C.SITES, C.GRNS, C.POS, C.CHALLANS, C.STOCK, C.SETTINGS]})
+      AND (payload->>'deleted_at') IS NULL
+  `) as Array<{ collection: string; payload: Rec }>;
+  const of = <T,>(collection: string) => rows.filter((r) => r.collection === collection).map((r) => r.payload as unknown as T);
+  const settings = of<AppSettings>(C.SETTINGS).find((s) => s.id === APP_SETTINGS_ID);
+  return {
+    sites: of(C.SITES),
+    grns: of(C.GRNS),
+    pos: of(C.POS),
+    challans: of(C.CHALLANS),
+    stock: of(C.STOCK),
+    aliases: settings?.stock_item_aliases ?? {},
+  };
+}
+
+/**
  * Saves the records this user may write and reports the rest:
  *  rejected: never accepted for this user (the device stops sending them);
- *  retry:    waiting on another record (a receipt's payment before its GRN arrives).
+ *  retry:    waiting on another record (a receipt's payment before its GRN arrives, a challan's notice before the
+ *            challan is saved).
  */
 export async function POST(request: Request) {
   try {
@@ -206,6 +254,39 @@ export async function POST(request: Request) {
       stored.forEach((payload, id) => existing.set(`${collection}|${id}`, payload));
     }
 
+    // A notice or history line written beside a record waits until that record is saved (12 Dec): a challan refused
+    // for sending stock already sent must not reach the site engineers, by app or phone alert, as "Challan dispatched"
+    const awaited = new Map<string, Set<string>>();
+    for (const { record } of items) {
+      const w = waitingOn(record);
+      if (w) awaited.set(w.collection, (awaited.get(w.collection) ?? new Set()).add(w.id));
+    }
+    const held = new Set<string>();
+    for (const [collection, ids] of awaited) {
+      (await storedRecords(sql, collection, [...ids])).forEach((_, id) => held.add(`${collection}|${id}`));
+    }
+
+    const deleting = await deleteContext(sql, items);
+    // A new challan out of Head Office stock cannot send more than is in hand (T.D note), checked on the stored records
+    const stockChallans = items
+      .filter((i) => isNewStockChallan(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.CHALLANS))
+      .map((i) => i.record as unknown as Challan);
+    // and opening stock is entered once per item (decision G)
+    const openingRows = items
+      .filter((i) => isNewOpeningStock(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.STOCK))
+      .map((i) => i.record as unknown as StockLedgerEntry);
+    // and a delete cannot leave Head Office having sent out stock it never held (QA 1112, T17)
+    const deletingRecords: DeletingRecord[] = items.flatMap((i) => {
+      const before = existing.get(`${i.collection}|${String(i.record.id)}`);
+      const root = i.record.delete_root as { kind?: unknown; id?: unknown } | undefined;
+      if (!i.record.deleted_at || !before || before.deleted_at || !root || typeof root.kind !== 'string' || typeof root.id !== 'string') return [];
+      return [{ collection: i.collection, id: String(i.record.id), root: `${root.kind}|${root.id}` }];
+    });
+    const deletesStock = deletingRecords.some((d) => d.collection === C.GRNS || d.collection === C.CHALLANS);
+    const stored = stockChallans.length > 0 || openingRows.length > 0 || deletesStock ? await stockRecords(sql) : undefined;
+    const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans) : new Map<string, string>();
+    const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
+    const deleteStock = stored && deletesStock ? deleteStockRefusals(stored, deletingRecords, { grns: C.GRNS, challans: C.CHALLANS }) : new Map<string, string>();
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -213,10 +294,40 @@ export async function POST(request: Request) {
 
     for (const item of items) {
       const id = String(item.record.id);
-      const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`));
+      const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`), deleting);
       if (!decision.ok) {
         rejected.push({ collection: item.collection, id, reason: decision.reason });
         continue;
+      }
+      const awaitedRecord = waitingOn(item.record);
+      if (awaitedRecord && !existing.has(`${item.collection}|${id}`) && !held.has(recordKey(awaitedRecord))) {
+        retry.push({ collection: item.collection, id });
+        continue;
+      }
+      if (item.collection === C.CHALLANS && overStock.has(id)) {
+        rejected.push({ collection: item.collection, id, reason: overStock.get(id)! });
+        continue;
+      }
+      if (item.collection === C.STOCK && openingTaken.has(id)) {
+        rejected.push({ collection: item.collection, id, reason: openingTaken.get(id)! });
+        continue;
+      }
+      if (deleteStock.has(`${item.collection}|${id}`)) {
+        rejected.push({ collection: item.collection, id, reason: deleteStock.get(`${item.collection}|${id}`)! });
+        continue;
+      }
+
+      // A Site Engineer's receipt moves the PO only as far as the receipts the server holds (QA 1312, defect 1)
+      if ('checkReceipt' in decision) {
+        const check = receiptPOCheck(existing.get(`${item.collection}|${id}`)!, item.record, {
+          grns: await payloadsWhere(sql, C.GRNS, 'po_id', id),
+          challans: await payloadsWhere(sql, C.CHALLANS, 'po_id', id),
+        });
+        if (!check.ok) {
+          if ('retry' in check) retry.push({ collection: item.collection, id });
+          else rejected.push({ collection: item.collection, id, reason: check.reason });
+          continue;
+        }
       }
 
       let record = storable(item.collection, item.record, existing.get(`${item.collection}|${id}`));
@@ -251,6 +362,7 @@ export async function POST(request: Request) {
            OR COALESCE(EXCLUDED.payload->>'updated_at', '') = '';
       `;
       saved++;
+      held.add(`${item.collection}|${id}`);
       if (item.collection === C.NOTIFICATIONS && !existing.has(`${item.collection}|${id}`)) {
         newNotifications.push(record as unknown as NotificationRecord);
       }

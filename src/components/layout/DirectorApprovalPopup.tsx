@@ -10,6 +10,8 @@ import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDateTime } from '@/lib/utils';
 import { billRefOf } from '@/lib/finance';
+import { paymentAgainstPO } from '@/lib/invoice-difference';
+import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
 import {
   Check,
   X,
@@ -25,6 +27,7 @@ import {
 import confetti from 'canvas-confetti';
 import { requirementQuantityText } from '@/lib/requirement-quantity';
 import { NoPhotoTag } from '@/components/grn/ReceiptProofTag';
+import { requirementSubject } from '@/lib/purchase-person';
 
 interface DirectorApprovalPopupProps {
   item: SiteRequirement | PaymentRecord | null;
@@ -233,7 +236,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
               {/* Title / Category */}
               <h3 className="text-lg font-bold text-slate-100 mt-2">
-                {isRequirement ? req?.item_category : `Vendor Payment: ${pay?.vendor_name}`}
+                {isRequirement ? (req ? requirementSubject(req) : '') : `Vendor Payment: ${pay?.vendor_name}`}
               </h3>
 
               {/* Site & Incharge Details */}
@@ -268,7 +271,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-1.5">
                       <span>Multi-Item Requisition Package ({req.items.length} Materials)</span>
                       <span className="text-amber-400 font-bold">
-                        {req.categories ? req.categories.join(' • ') : req.item_category}
+                        {req.categories?.length ? req.categories.join(' • ') : requirementSubject(req)}
                       </span>
                     </div>
                     <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
@@ -359,7 +362,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                         if (req.media_url) {
                           openLightbox({
                             url: req.media_url,
-                            title: `${req.id} • ${req.item_category} Requisition Slip`,
+                            title: `${req.id} • ${requirementSubject(req)} Requisition Slip`,
                             subtitle: `${req.site_name} • Requested by ${req.requested_by_name}`,
                             timestamp: req.created_at ? formatDateTime(req.created_at) : undefined,
                           });
@@ -409,9 +412,30 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     <span className="font-semibold">{billRefOf(pay) ?? 'No invoice yet'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-xs">3-Way Match:</span>
-                    <span className="font-semibold text-emerald-400">0% Variance (Exact)</span>
+                    <span className="text-slate-500 block text-xs">Invoice amount:</span>
+                    <span className="font-semibold">{pay.bill_amount > 0 ? formatINR(pay.bill_amount) : '—'}</span>
                   </div>
+                  {(() => {
+                    // What the invoice says against the PO amount, with its reason (QA 1112, D5)
+                    const against = paymentAgainstPO(pay);
+                    return (
+                      <div className="col-span-2" data-testid="approval-invoice-against-po">
+                        <span className="text-slate-500 block text-xs">Invoice against the PO amount:</span>
+                        {against ? (
+                          <span className={`font-semibold ${against.overTolerance ? 'text-amber-400' : against.differs ? 'text-slate-200' : 'text-emerald-400'}`}>
+                            {against.text}
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-slate-400">Not compared: the invoice was logged before the PO amount was shown</span>
+                        )}
+                        {against?.overTolerance && (
+                          <span className="block text-amber-300 mt-0.5">
+                            More than {THREE_WAY_MATCH_TOLERANCE_PCT}% above the PO amount: it waits for your approval.
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 {pay.receipt_without_photo && <NoPhotoTag reason={pay.receipt_without_photo} />}
               </div>

@@ -20,6 +20,19 @@ fs.mkdirSync(OUT, { recursive: true });
 const APP_PORT = 3477, CDP_PORT = 9338, DB_PORT = 9411;
 const BASE = `http://localhost:${APP_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A delivery date typed as DDMMYYYY, some days from today: never before the PO date (client 11 Dec, item 9). */
+const typedDateAhead = (days) => {
+  const d = new Date(Date.now() + days * 86400000);
+  return `${String(d.getDate()).padStart(2, '0')}${String(d.getMonth() + 1).padStart(2, '0')}${d.getFullYear()}`;
+};
+/**
+ * The Payments tab opens on the Party Wise Ledger, one row per party, with each party's bills shut away until it is
+ * tapped (client 11 Dec, item 3). Open every party so its bill and advance rows can be read.
+ */
+const openParties = async (who) => {
+  await who.ev(`[...document.querySelectorAll('[data-testid^="party-toggle-"][aria-expanded="false"]')].forEach((b) => b.click()); true`);
+  await sleep(400);
+};
 
 if (!fs.existsSync(path.join(ROOT, '.next', 'BUILD_ID'))) {
   console.error('No production build found. Run `pnpm build` first.');
@@ -128,6 +141,19 @@ async function phone(label) {
       await d.click('Sign In with PIN', 'button[type="submit"]');
       await sleep(2500);
     },
+    // Sets a React-controlled select or field: `expr` is a page expression for the element
+    set: (expr, value) => ev(`(() => { const el = ${expr}; if (!el) return false;
+      const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(value))});
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+      return true; })()`),
+    upload: async (selector, file) => {
+      await s('DOM.enable');
+      const { root } = await s('DOM.getDocument', { depth: -1 });
+      const { nodeId } = await s('DOM.querySelector', { nodeId: root.nodeId, selector });
+      if (nodeId) await s('DOM.setFileInputFiles', { nodeId, files: [file] });
+      return Boolean(nodeId);
+    },
     alert: () => ev(`[...document.querySelectorAll('[role="alert"],[role="status"]')].map(e => e.textContent.trim()).filter(Boolean).join(' | ')`),
     cookies: async () => (await s('Network.getCookies', { urls: [BASE] })).cookies,
     api: (p, init = {}) => ev(`fetch(${JSON.stringify(p)}, ${JSON.stringify(init)}).then(async r => ({ status: r.status, body: await r.text() }))`),
@@ -186,9 +212,30 @@ try {
   // The requirement date: from the 1st of this month to today, until the Director allows earlier dates
   const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   await eng.click('New request'); await sleep(1200);
-  const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.value, min: el.min, max: el.max }; })()`);
-  check('a new requirement is dated today, and can go back only to the 1st of this month',
-    dateField?.value === todayKey() && dateField?.max === todayKey() && dateField?.min === todayKey().slice(0, 8) + '01', JSON.stringify(dateField));
+  // Changes.pdf point 6: the site list is A to Z, and a site engineer is offered no "+ Add"
+  const engSites = await eng.ev(`[...(document.querySelector('[data-testid="requirement-site-select"]')?.options ?? [])].map((o) => o.value)`);
+  check('a site engineer is offered no "+ Add" in the site list', engSites.length > 0 && !engSites.includes('__NEW_SITE__'), engSites.join(', '));
+  // Changes.pdf 1.1 and 1.2: the site picks the purchase person (the Purchase Head accounts, A to Z, then the
+  // Transport Department, T.D note), not a material, and Required By is off the form
+  const personBox = await eng.ev(`(() => { const el = document.getElementById('requirement-purchase-person'); return el && { options: [...el.options].filter((o) => !o.disabled).map((o) => o.textContent.trim()), label: document.querySelector('label[for="requirement-purchase-person"]')?.textContent.trim(), materialBox: Boolean(document.getElementById('requirement-material-type')), requiredBy: Boolean(document.getElementById('required-by-date')) }; })()`);
+  check('1.1, 1.2: the requirement form asks for the purchase person (or the Transport Department), not a material, and has no Required By',
+    personBox?.label === 'Purchase person *' && JSON.stringify(personBox.options) === JSON.stringify(['Yogesh Sir', 'Transport Department']) && !personBox.materialBox && !personBox.requiredBy, JSON.stringify(personBox));
+  const dateField = await eng.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { value: el.dataset.dateValue, shown: el.value, min: el.dataset.min, max: el.dataset.max }; })()`);
+  const shownKey = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+  check('a new requirement is dated today, shown as DD/MM/YYYY, and can go back only to the 1st of this month',
+    dateField?.value === todayKey() && dateField?.shown === shownKey(todayKey()) && dateField?.max === todayKey() && dateField?.min === todayKey().slice(0, 8) + '01', JSON.stringify(dateField));
+  // Changes.pdf 1.3: the date is typed as digits, the slashes come by themselves; an impossible date is refused, a good one kept
+  await eng.type('#requirement-date', '31022026'); await sleep(300);
+  const impossible = await eng.ev(`({ shown: document.getElementById('requirement-date').value, problem: document.getElementById('requirement-date-problem')?.textContent ?? '', valid: document.getElementById('requirement-date').validity.valid })`);
+  const firstOfMonth = todayKey().slice(0, 8) + '01';
+  await eng.type('#requirement-date', shownKey(firstOfMonth).replaceAll('/', '')); await sleep(300);
+  const typedDate = await eng.ev(`({ shown: document.getElementById('requirement-date').value, value: document.getElementById('requirement-date').dataset.dateValue, valid: document.getElementById('requirement-date').validity.valid })`);
+  const calendarButton = await eng.ev(`!!document.getElementById('requirement-date')?.parentElement?.querySelector('button[aria-label="Open the calendar"]')`);
+  await eng.shot('2b-requirement-date-typed');
+  check('a date is typed as DD/MM/YYYY with a calendar button in the box; 31/02 is refused, the 1st of the month is kept',
+    impossible.shown === '31/02/2026' && /no day 31/.test(impossible.problem) && !impossible.valid &&
+      typedDate.shown === shownKey(firstOfMonth) && typedDate.value === firstOfMonth && typedDate.valid && calendarButton,
+    JSON.stringify({ impossible, typedDate, calendarButton }));
   await eng.go('/');
 
   // Change own PIN from the profile menu
@@ -262,6 +309,13 @@ try {
   await owner.tab('Users'); await sleep(1000);
   await owner.shot('6-users');
   check('the Director sees the pending sign-up', (await owner.text()).includes('Test Engineer Two'));
+  // T.D note, decision B: the Director names the Transport Department's people on Users; nobody is named at first
+  const tdOpened = await owner.clickSel('[data-testid="transport-settings-open"]'); await sleep(600);
+  const tdDialog = await owner.ev(`(() => { const d = document.querySelector('[data-testid="transport-settings-dialog"]'); return d && { text: d.innerText.slice(0, 400), boxes: d.querySelectorAll('input[type="checkbox"]').length, ticked: d.querySelectorAll('input[type="checkbox"]:checked').length }; })()`);
+  await owner.shot('6b-transport-settings');
+  check('T.D decision B: Users has the Director\'s Transport Department settings, with nobody named yet',
+    tdOpened && Boolean(tdDialog) && tdDialog.boxes > 0 && tdDialog.ticked === 0 && /Yogesh Sir/.test(tdDialog.text), JSON.stringify(tdDialog));
+  await owner.clickSel('[data-testid="transport-settings-dialog"] button[aria-label="Close"]'); await sleep(400);
   // The Director deletes the sign-up: the server keeps it as deleted, so it cannot sign in, and it leaves the list
   const deleteOpened = await owner.clickSel('button[aria-label="Delete Test Engineer Two"]'); await sleep(500);
   const ownDeleteOffered = await owner.ev(`!!document.querySelector('button[aria-label="Delete Karan"]')`);
@@ -305,6 +359,8 @@ try {
   await head.tab('POs');
   const formOpened = await head.click('New PO'); // the phone's add button
   await sleep(1500);
+  // The Steel requirement raised before the purchase person came in: it goes to Yogesh Sir by its material
+  await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-003'); await sleep(800);
   await head.shot('8-head-create-po');
   // The requirement's photo can stay beside the form: pinned above it on a phone, zoomable, while the PO is typed
   const besideOpened = await head.click('Keep photo beside the form'); await sleep(600);
@@ -334,6 +390,56 @@ try {
     reqOptions.some((o) => o.includes('REQ-2026-003')) && !reqOptions.some((o) => o.includes('REQ-2026-004')), reqOptions.join(' / '));
   const inHouseOff = await head.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('In-House Store'))?.disabled === true`);
   check('in-house store categories outside their materials are not offered', inHouseOff);
+  // Changes.pdf point 6: the party dropdown starts with "+ Add", then the parties A to Z. A party added there keeps only
+  // what was typed and links to its creditor owner, the Purchase Head adding it; a repeat of a name is refused.
+  const vendorSel = `document.querySelector('[data-testid="po-vendor-select"]')`;
+  const vendorOptions = () => head.ev(`[...(${vendorSel}?.options ?? [])].filter((o) => !o.disabled).map((o) => o.textContent.trim())`);
+  const partiesBefore = await vendorOptions();
+  await head.set(vendorSel, '__add__'); await sleep(500);
+  const ownerBox = await head.ev(`(() => { const el = document.getElementById('new-vendor-owner'); return el && { value: el.value, readOnly: el.readOnly }; })()`);
+  await head.type('#new-vendor-name', 'test  VENDOR');
+  await head.type('#new-vendor-gstin', '22AAAAA0000A1Z5');
+  await head.click('Add Vendor', '[data-testid="add-party-form"] button[type="submit"]'); await sleep(400);
+  await head.shot('8d-head-add-party-repeat-refused');
+  const repeatRefused = await head.ev(`document.querySelector('[data-testid="add-party-form"] [role="alert"]')?.textContent ?? ''`);
+  await head.type('#new-vendor-name', 'Aarav Party Traders');
+  await head.click('Add Vendor', '[data-testid="add-party-form"] button[type="submit"]'); await sleep(2500);
+  const addedParty = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_vendors' && r.payload.name === 'Aarav Party Traders')?.payload;
+  const partiesAfter = await vendorOptions();
+  const pickedParty = await head.ev(`${vendorSel}?.selectedOptions[0]?.textContent.trim()`);
+  check('the party dropdown starts with "+ Add", then A to Z; a new party keeps only what was typed, with its creditor owner',
+    partiesBefore[0] === '+ Add New Vendor' && ownerBox?.value === 'Yogesh Sir' && ownerBox.readOnly && /already in the party list/.test(repeatRefused) &&
+      addedParty?.assigned_owner === 'Yogesh Sir' && addedParty.phone === '' && addedParty.bank_name === '' && addedParty.ifsc === '' && addedParty.email === '' &&
+      JSON.stringify(partiesAfter) === JSON.stringify(['+ Add New Vendor', 'Aarav Party Traders', 'Second Steel Traders', 'Test Vendor']) && pickedParty === 'Aarav Party Traders',
+    JSON.stringify({ partiesBefore, ownerBox, repeatRefused, addedParty: addedParty && { owner: addedParty.assigned_owner, phone: addedParty.phone, bank: addedParty.bank_name, ifsc: addedParty.ifsc }, partiesAfter, pickedParty }));
+  // Changes.pdf 2.2, 2.3: the material comes first, from Yogesh Sir's item heads and his Miscellaneous; the parties are
+  // his own only (not Raghav Sir's), A to Z
+  const materialBox = await head.ev(`(() => { const el = document.querySelector('[data-testid="po-material-select"]'); return el && { value: el.value, options: [...el.options].filter((o) => !o.disabled).map((o) => o.value), person: document.querySelector('[data-testid="po-purchase-person"]')?.textContent.trim() }; })()`);
+  check('2.2, 2.3: material first (Yogesh Sir\'s heads, then his Miscellaneous), and only his parties',
+    materialBox?.value === 'Steel' && materialBox.options.includes('Cement') && materialBox.options.at(-1) === 'Miscellaneous (Yogesh Sir)' && !materialBox.options.includes('Diesel') &&
+      /Yogesh Sir/.test(materialBox.person) && !partiesBefore.some((p) => p.includes('Raghav')),
+    JSON.stringify({ materialBox, partiesBefore }));
+  // The rest of the run issues this PO to its usual party
+  await head.set(vendorSel, 'vendor-1'); await sleep(300);
+  // The line comes from the requirement with its name, quantity and unit only: no rate is made up. The line ends at
+  // GST: freight is one row under the lines, with its own GST, left empty (Changes.pdf 2.6)
+  const lineStart = await head.ev(`(() => { const v = (l) => document.querySelector('[aria-label="Line 1 ' + l + '"]'); const charges = document.querySelector('[data-testid="po-charges"]'); return { qty: v('quantity')?.value, unit: v('unit')?.value, rate: v('rate')?.value, lineFreight: Boolean(v('freight')), freightRow: charges?.textContent.includes('(+) Freight'), freightAmount: charges?.querySelector('input[id^="charge-amount-"]')?.value, totals: [...document.querySelectorAll('[data-testid="po-totals"] dt')].map((d) => d.textContent) }; })()`);
+  check('a PO line from the requirement keeps its quantity and unit, with the rate left empty and no freight on the line',
+    lineStart?.qty === '10' && lineStart?.unit === 'MT' && lineStart?.rate === '' && lineStart?.lineFreight === false, JSON.stringify(lineStart));
+  check('2.6: freight is a row under the lines, and the totals end with the grand total',
+    lineStart?.freightRow === true && lineStart?.freightAmount === '' &&
+      JSON.stringify(lineStart?.totals?.slice(0, 5)) === JSON.stringify(['Items value', 'GST on items', 'Freight', 'Other charges', 'GST on charges']) &&
+      lineStart?.totals?.length === 6 && lineStart.totals[5].startsWith('Grand Total'),
+    JSON.stringify(lineStart));
+  await head.type('input[aria-label="Line 1 rate"]', '57800.50');
+  // Nothing is filled in for the delivery date either (2.4): typed as DD/MM/YYYY
+  // Client 11 Dec, item 9: a day before the PO date (today) is refused in the box
+  await head.type('#po-delivery-date', typedDateAhead(-1)); await sleep(200);
+  await head.ev(`document.querySelector('#po-delivery-date')?.blur()`); await sleep(200);
+  const pastDelivery = await head.ev(`({ min: document.querySelector('#po-delivery-date')?.dataset.min ?? '', problem: document.getElementById('po-delivery-date-problem')?.textContent ?? '', invalid: !document.querySelector('#po-delivery-date')?.validity.valid })`);
+  check('item 9: an expected delivery date before the PO date is refused', /^Pick a date from \d{2}\/\d{2}\/\d{4}/.test(pastDelivery.problem) && pastDelivery.invalid && /^\d{4}-\d{2}-\d{2}$/.test(pastDelivery.min),
+    JSON.stringify(pastDelivery));
+  await head.type('#po-delivery-date', typedDateAhead(9)); await sleep(200);
   // The test site has no incharge on record, so fill them in as the head would
   for (const value of ['Site Incharge', '9826100099']) {
     await head.ev(`document.querySelector('form :invalid')?.focus()`);
@@ -342,9 +448,24 @@ try {
   const blocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.name || e.id || e.placeholder || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
   // Material that comes straight to site: no challan, so the site receives it against the PO (step 6)
   await head.click('No, Not Required');
-  // The vendor wants 10% of the PO value in advance: asked for with the PO, approved by the Director
+  // The vendor wants 10% of the PO value in advance: recorded once with the PO, naming the Director who approved it,
+  // to be paid later (client 11 Dec, item 1). Nothing is picked for the Purchase Head.
   await head.click('This PO needs an advance', 'label'); await sleep(300);
-  await head.type('[data-testid="po-advance-ask"] input[type="number"]', '10');
+  await head.type('[data-testid="po-advance-ask"] input[data-number-field]', '10');
+  const advanceStart = await head.ev(`({ director: document.querySelector('[data-testid="po-advance-ask"] [data-testid="director-select"]')?.value ?? null, paid: [...document.querySelectorAll('[data-testid="po-advance-ask"] [role="radio"]')].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent.trim()) })`);
+  check('item 1: the advance on the PO form asks who approved it and whether it is paid, with nothing picked',
+    advanceStart.director === '' && advanceStart.paid.length === 1 && /% of PO value/.test(advanceStart.paid[0]), JSON.stringify(advanceStart));
+  await head.set(`document.querySelector('[data-testid="po-advance-ask"] [data-testid="director-select"]')`, 'user-karan'); await sleep(200);
+  await head.click('To be paid'); await sleep(200);
+  // Item 6 (QA 1112, B4): GST starts as "Select GST"; issuing without it is refused by the form, naming the line
+  const gstStart = await head.ev(`document.querySelector('[aria-label="Line 1 GST"]')?.value ?? null`);
+  await head.click('Linked to REQ-2026-003', 'button[type="submit"]'); await sleep(800);
+  const gstRefused = await head.alert();
+  const notIssuedYet = ![...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-003');
+  await head.shot('8e-head-po-gst-to-pick');
+  check('item 6: GST on a PO line starts as "Select GST", and the PO is refused naming the line until it is picked',
+    gstStart === '' && /Line 1\b[^:]*: select the GST\./.test(gstRefused) && notIssuedYet, JSON.stringify({ gstStart, gstRefused, notIssuedYet }));
+  await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
   await sleep(3000);
   await head.shot('9-head-po-issued');
@@ -352,14 +473,64 @@ try {
   check('the Purchase Head issues the PO and it reaches the database as Issued',
     headPO?.payload.status === 'Issued' && headPO?.payload.created_by_id === 'user-yogesh', JSON.stringify(headPO?.payload ?? null).slice(0, 160) + ' | ' + (await head.alert()) + ' | blocking: ' + blocking);
   check('it is marked as having no challan', headPO?.payload.challan_required === false);
+  check('a rate with paise is kept: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, not rounded to the rupee',
+    headPO?.payload.items?.[0]?.rate === 57800.5 && headPO?.payload.grand_total === 682045.9, JSON.stringify({ rate: headPO?.payload.items?.[0]?.rate, total: headPO?.payload.grand_total }));
 
-  // ---- 5b. The advance: asked for with the PO, approved by the Director on the PO, paid by the purchase team from Payments ----
+  // ---- 5a. Changes.pdf 2.1: the site sent REQ-2026-005 to Yogesh Sir by name; he buys it from two parties in one submit ----
+  await head.go('/'); await sleep(2000);
+  await head.tab('POs');
+  await head.click('New PO'); await sleep(1500);
+  await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-005'); await sleep(800);
+  await head.click('Multiple POs'); await sleep(400);
+  const partyCount = await head.ev(`document.querySelector('[data-testid="po-party-count"]')?.textContent.trim()`);
+  const fillPO = async (party, name, qty, rate) => {
+    await head.set(`document.querySelector('[data-testid="po-material-select"]')`, 'Steel'); await sleep(200);
+    await head.set(vendorSel, party); await sleep(200);
+    await head.type('input[aria-label="Line 1 item name"]', name);
+    await head.type('input[aria-label="Line 1 quantity"]', qty);
+    await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(200);
+    await head.type('input[aria-label="Line 1 rate"]', rate);
+    await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+    await head.type('#po-delivery-date', typedDateAhead(11)); await sleep(200);
+  };
+  await fillPO('vendor-1', 'TMT Steel 16mm', '2', '50000');
+  // Item 6: the item suggestions open as a list under the name box, above the Quantity box rather than over it
+  await head.type('input[aria-label="Line 1 item name"]', 'T'); await sleep(300);
+  const suggest = await head.ev(`(() => { const list = document.querySelector('[data-testid="po-item-suggestions"]'); const qty = document.querySelector('input[aria-label="Line 1 quantity"]'); if (!list || !qty) return { list: Boolean(list), datalist: Boolean(document.querySelector('datalist')) }; const l = list.getBoundingClientRect(), q = qty.getBoundingClientRect(); return { list: true, options: list.querySelectorAll('[role=option]').length, clear: l.bottom <= q.top + 1, datalist: Boolean(document.querySelector('datalist')) }; })()`);
+  await head.shot('9c-head-po-item-suggestions');
+  check('item 6: the item suggestions open under the name box and do not cover the Quantity box',
+    suggest.list && suggest.options > 0 && suggest.clear && !suggest.datalist, JSON.stringify(suggest));
+  await head.type('input[aria-label="Line 1 item name"]', 'TMT Steel 16mm'); await sleep(200);
+  await head.clickSel('[data-testid="po-party-tab-2"]'); await sleep(400);
+  const po2Start = await head.ev(`({ party: document.querySelector('[data-testid="po-vendor-select"]')?.value, name: document.querySelector('input[aria-label="Line 1 item name"]')?.value, material: document.querySelector('[data-testid="po-material-select"]')?.value })`);
+  await fillPO('vendor-2', 'TMT Steel 20mm', '3', '51000');
+  await head.clickSel('[data-testid="po-party-tab-1"]'); await sleep(400);
+  const po1Kept = await head.ev(`document.querySelector('input[aria-label="Line 1 item name"]')?.value`);
+  for (const value of ['Site Incharge', '9826100099']) {
+    await head.ev(`document.querySelector('form :invalid')?.focus()`);
+    await head.s('Input.insertText', { text: value });
+  }
+  await head.shot('9d-head-multiple-po');
+  const issuedTwo = await head.click('Issue 2 POs', 'button[type="submit"]'); await sleep(3000);
+  const setPOs = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-005').map((r) => r.payload);
+  const setReq = fake.db.payload('siteprocure_requirements', 'REQ-2026-005');
+  check('2.1: Multiple POs for two parties: PO 2 starts empty, PO 1 keeps what was typed, one submit gives two POs',
+    partyCount === '2' && po2Start?.party === '' && po2Start?.name === '' && po1Kept === 'TMT Steel 16mm' && issuedTwo &&
+      setPOs.length === 2 && new Set(setPOs.map((p) => p.po_number)).size === 2 && JSON.stringify(setPOs.map((p) => p.vendor_id).sort()) === JSON.stringify(['vendor-1', 'vendor-2']) &&
+      setPOs.every((p) => p.po_set_size === 2 && p.purchase_person_id === 'user-yogesh' && p.material === 'Steel') && setReq?.po_ids?.length === 2,
+    JSON.stringify({ partyCount, po2Start, po1Kept, issuedTwo, pos: setPOs.map((p) => ({ n: p.po_number, v: p.vendor_id, set: `${p.po_set_index}/${p.po_set_size}`, total: p.grand_total })), poIds: setReq?.po_ids, alert: await head.alert() }));
+
+  // ---- 5b. The advance: recorded with the PO as approved by Karan, to be paid (item 1); paid by the purchase team from Payments ----
   const advanceOf = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_advance' && r.payload.po_id === headPO?.payload.id)?.payload;
   const asked = advanceOf();
-  const tenPercent = Math.round((headPO?.payload.grand_total ?? 0) / 10);
-  const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_REQUESTED' && r.payload.entity_id === asked?.id);
-  check('the advance asked for with the PO waits for the Director, who is told',
-    asked?.status === 'Requested' && asked?.amount === tenPercent && askNote?.payload.targetRoles?.includes('director'), JSON.stringify({ status: asked?.status, amount: asked?.amount, tenPercent, notice: askNote?.payload.title }));
+  // 10% to the paisa: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, so ₹68,204.59
+  const paise = (n) => Math.round(n * 100) / 100;
+  const tenPercent = paise((headPO?.payload.grand_total ?? 0) / 10);
+  const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_APPROVED' && r.payload.entity_id === asked?.id);
+  check('item 1: the advance recorded with the PO is approved by the Director named, with no approval step, and Karan is told at once',
+    asked?.status === 'Approved' && asked?.recorded_at_po === true && asked?.approved_by_name === 'Karan' && asked?.amount === tenPercent &&
+      askNote?.payload.targetUserIds?.includes('user-karan') && /approved by you, to be paid, entered by/.test(askNote?.payload.message ?? ''),
+    JSON.stringify({ status: asked?.status, by: asked?.approved_by_name, amount: asked?.amount, tenPercent, notice: askNote?.payload.message }));
   const openPO = async (who) => {
     await who.go('/'); await sleep(2000);
     await who.tab('POs');
@@ -367,26 +538,38 @@ try {
   };
   await openPO(owner);
   const ownerPOBadge = await owner.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].find(b => b.textContent.includes('Orders') || b.textContent.includes('POs'))?.textContent.trim()`);
-  await owner.shot('9a-director-advance-to-approve');
-  await owner.click('Approve advance'); await sleep(2500);
-  check('the Director approves the advance on the PO', advanceOf()?.status === 'Approved' && advanceOf()?.approved_by_name === 'Karan', `${advanceOf()?.status} | badge ${ownerPOBadge}`);
+  await owner.shot('9a-director-advance-recorded');
+  const ownerAdvance = await owner.ev(`({ text: document.querySelector('[data-testid="advance-${asked?.id}"]')?.innerText ?? '', approve: [...document.querySelectorAll('button')].some((b) => b.offsetParent && b.textContent.includes('Approve advance')) })`);
+  check('item 1: the Director sees it on the PO as approved by Karan, to pay, with nothing to approve',
+    /Approved by Karan: to pay/.test(ownerAdvance.text) && !ownerAdvance.approve, `${JSON.stringify(ownerAdvance)} | badge ${ownerPOBadge}`);
   // The approved advance waits on the purchase team's Payments tab, with a Pay button
   const advanceRow = async () =>
-    head.ev(`(() => { const r = document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]'); return r ? { status: r.dataset.status, text: r.innerText } : null; })()`);
+    head.ev(`(() => { const r = document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]'); return r ? { status: r.dataset.status, stage: r.dataset.stage, text: r.innerText } : null; })()`);
   await head.go('/'); await sleep(2000);
   await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
   const toPay = await advanceRow();
   await head.shot('9b-head-payments-advance-to-pay');
   check('the approved advance shows on the Payments tab, to pay there', toPay?.status === 'Approved' && /Pay advance/.test(toPay.text), JSON.stringify(toPay));
   await head.ev(`[...document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]').querySelectorAll('button')].find((b) => b.textContent.includes('Pay advance'))?.click(); true`); await sleep(500);
   await head.type('[data-testid="advance-pay-form"] input[aria-label="Bank UTR or reference"]', 'UTRADV0001');
+  // Item 1, A3: the day it went may be earlier than today, never later
+  await head.type('[data-testid="advance-pay-form"] input[aria-label="Date paid"]', typedDateAhead(1)); await sleep(200);
+  await head.ev(`document.querySelector('[data-testid="advance-pay-form"] input[aria-label="Date paid"]')?.blur()`); await sleep(200);
+  const futurePaid = await head.ev(`!document.querySelector('[data-testid="advance-pay-form"] input[aria-label="Date paid"]')?.validity.valid`);
+  await head.type('[data-testid="advance-pay-form"] input[aria-label="Date paid"]', typedDateAhead(-1)); await sleep(200);
   await head.click('Record payment'); await sleep(2500);
   const paidRow = await advanceRow();
   await head.shot('9c-head-advance-paid');
   const paidPO = fake.db.payload('siteprocure_pos', headPO?.payload.id);
-  check('the purchase team pays it with its UTR from Payments; it stays there as paid, and the PO has it as advance paid',
-    advanceOf()?.status === 'Paid' && advanceOf()?.utr_reference === 'UTRADV0001' && paidPO?.advance_amount_paid === tenPercent && paidRow?.status === 'Paid' && /Advance paid/.test(paidRow.text),
+  // Client 11 Dec, item 1: paid before the goods came, it waits as "Advance, not yet billed", owing nothing
+  check('the purchase team pays it with its UTR from Payments; it stays there as an advance not yet billed, and the PO has it as advance paid',
+    advanceOf()?.status === 'Paid' && advanceOf()?.utr_reference === 'UTRADV0001' && paidPO?.advance_amount_paid === tenPercent && paidRow?.status === 'Paid' &&
+      paidRow?.stage === 'unbilled' && /Advance, not yet billed/.test(paidRow.text) && /Comes off the bill/.test(paidRow.text),
     `${advanceOf()?.status} ${advanceOf()?.utr_reference} | PO advance ${paidPO?.advance_amount_paid} | row ${JSON.stringify(paidRow)} | ${await head.alert()}`);
+  const yesterdayKey = (() => { const d = new Date(Date.now() - 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  check('item 1, A3: the date paid refuses tomorrow and keeps an earlier day', futurePaid && advanceOf()?.paid_on === yesterdayKey,
+    JSON.stringify({ futurePaid, paidOn: advanceOf()?.paid_on, yesterdayKey }));
 
   // ---- 6. No challan: the site receives it against the PO, and the purchase team is asked for the invoice ----
   const poId = headPO?.payload.id;
@@ -397,7 +580,7 @@ try {
   await sleep(3000);
   await site.tab('Requests');
   await site.click('New request'); await sleep(1200);
-  const widerField = await site.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { min: el.min, max: el.max, hint: el.parentElement?.parentElement?.innerText }; })()`);
+  const widerField = await site.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { min: el.dataset.min ?? '', max: el.dataset.max, hint: el.closest('div:has(> label)')?.innerText }; })()`);
   await site.shot('9b-site-requirement-date');
   check("with the Director's switch on, the engineer's phone allows any past requirement date, never a future one",
     widerField && widerField.min === '' && widerField.max === todayKey() && /Any day up to today/.test(widerField.hint ?? ''), JSON.stringify(widerField));
@@ -417,8 +600,37 @@ try {
   await site.tab('GRN');
   const listed = await site.ev(`document.querySelector('section[aria-label="POs to receive at site"]')?.innerText.includes(${JSON.stringify(poNumber)}) ?? false`);
   check('the GRN tab lists the PO under "POs to receive at site"', listed);
-  await site.click('Receive material');
+  // Client 11 Dec, item 8: a PO without a challan is "Verify & receive", and the site can refuse the delivery with a
+  // reason, as it can a challan: nothing is received, and the purchase person is told
+  await site.click('Verify & receive');
   await sleep(1000);
+  const verifyHeading = await site.ev(`[...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.trim() === ${JSON.stringify('Verify & receive ' + poNumber)})`);
+  await site.type('input[id^="direct-vehicle-"]', 'CG07LY4441');
+  await site.click('Reject delivery'); await sleep(500);
+  await site.click('Confirm rejection'); await sleep(500);
+  const rejectNeedsReason = /Enter the reason for rejecting this delivery/.test(await site.ev('document.body.innerText'));
+  await site.type('input[id^="reject-direct-"]', 'Wet bags, cement set hard');
+  await site.shot('9b2-site-reject-delivery');
+  await site.click('Confirm rejection');
+  await sleep(2500);
+  const poRefused = fake.db.payload('siteprocure_pos', poId);
+  const refusedNotice = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.title === `Delivery rejected: ${poNumber}`);
+  const refusedLine = await site.ev(`document.querySelector('[data-testid="delivery-rejected-${poId}"]')?.innerText ?? ''`);
+  await site.shot('9b3-site-delivery-rejected');
+  check('item 8: "Verify & receive" can reject the delivery with a reason; nothing is received, the PO stays open and the purchase team is told',
+    verifyHeading && rejectNeedsReason && poRefused?.status === 'Issued' && poRefused?.delivery_rejections?.length === 1 &&
+      poRefused.delivery_rejections[0].reason === 'Wet bags, cement set hard' && poRefused.delivery_rejections[0].vehicle_number === 'CG-07-LY-4441' &&
+      ![...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === poId) &&
+      Boolean(refusedNotice) && /Wet bags, cement set hard/.test(refusedLine),
+    JSON.stringify({ verifyHeading, rejectNeedsReason, status: poRefused?.status, refusals: poRefused?.delivery_rejections, notice: refusedNotice?.payload.title, refusedLine, alert: await site.alert() }));
+  await site.click('Verify & receive');
+  await sleep(1000);
+  // Client 11 Dec, item 5: the quantity and vehicle boxes start empty, and the engineer types them
+  const directStart = await site.ev(`[...document.querySelectorAll('input[id^="direct-received-"], input[id^="direct-vehicle-"]')].filter((e) => e.offsetParent).map((e) => e.value)`);
+  for (const it of fake.db.payload('siteprocure_pos', poId)?.items ?? []) {
+    await site.type(`input[aria-label=${JSON.stringify('Received quantity for ' + it.item_name)}]`, String(it.quantity));
+  }
+  await site.type('input[id^="direct-vehicle-"]', 'CG07LY4441');
   const photo = path.join(OUT, 'site-photo.png');
   fs.writeFileSync(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAQklEQVR42u3PMQ0AAAgDoPWPpB0ZQ3wIFBLqOgqICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAh8XwUrAAEEFTZ+AAAAAElFTkSuQmCC', 'base64'));
   await site.s('DOM.enable');
@@ -428,6 +640,14 @@ try {
     if (nodeId) await site.s('DOM.setFileInputFiles', { nodeId, files: [photo] });
     for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.ev('document.body.innerText'))) break; }
   }
+  // Item 4: each receipt photo shows whole, and a tap opens it full screen before the receipt is saved
+  await site.clickSel('[data-testid="receipt-photo-preview"]'); await sleep(600);
+  const photoPreview = await site.ev(`({ open: document.body.innerText.includes('Receipt photo 1 of 3'), fit: getComputedStyle(document.querySelector('[data-testid="receipt-photo-preview"] img')).objectFit })`);
+  await site.shot('9e-site-receipt-photo-full-screen');
+  await site.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await sleep(600);
+  const previewClosed = await site.ev(`!document.body.innerText.includes('Receipt photo 1 of 3')`);
+  check('item 4: a receipt photo shows whole, and opens full screen before receiving', photoPreview.open && photoPreview.fit === 'contain' && previewClosed,
+    JSON.stringify({ ...photoPreview, previewClosed }));
   await site.ev(`document.querySelector('[data-testid="receipt-documents"]')?.scrollIntoView({ block: 'center' })`);
   await site.shot('9d-site-receipt-pdf');
   await site.click('Mark as received');
@@ -439,6 +659,9 @@ try {
   check('the receipt reaches the database: GRN without a challan, PO Received, payment task raised',
     grns.length === 1 && !grns[0].payload.challan_id && poAfter?.status === 'Received' && pay?.payload.status === 'Pending',
     `${grns.map((g) => g.payload.id)} | PO ${poAfter?.status} | ${pay?.payload.id} ${pay?.payload.status} | ${await site.alert()}`);
+  check('item 5: the receipt\'s quantity and vehicle start empty, and the vehicle typed CG07LY4441 is kept as CG-07-LY-4441',
+    directStart.length >= 2 && directStart.every((v) => v === '') && grns[0]?.payload.vehicle_number === 'CG-07-LY-4441',
+    JSON.stringify({ directStart, vehicle: grns[0]?.payload.vehicle_number }));
   // The three photos go up as one PDF of three pages (kept inline when the test has no storage bucket)
   const docFile = grns[0]?.payload.documents_file ?? '';
   const pdfText = docFile.startsWith('data:application/pdf;base64,') ? Buffer.from(docFile.split(',')[1], 'base64').toString('latin1') : '';
@@ -485,6 +708,15 @@ try {
   await head.shot('11b-head-invoice-tab-desktop');
   const deskRow = await head.ev(`(() => { const tr = [...document.querySelectorAll('tr[data-invoice-po=${JSON.stringify(poId)}]')].find((e) => e.offsetParent); return tr ? { cells: tr.cells.length, picked: tr.querySelector('button[aria-pressed="true"]') !== null } : null; })()`);
   check('on a desktop screen the list is a table with every column, the chosen PO highlighted', deskRow?.cells === 9 && deskRow?.picked, JSON.stringify(deskRow));
+  // Changes.pdf 7.1: a creditor-owner filter on the list, with CSV and PDF exports; picking the vendor's owner keeps the PO
+  const ownerFilter = await head.ev(`(() => { const sel = document.querySelector('[data-testid="invoice-queue-owner"]'); return sel ? { options: [...sel.options].map((o) => o.value), pdf: Boolean(document.querySelector('[data-testid="invoice-queue-pdf"]')) } : null; })()`);
+  const ownerPick = ownerFilter?.options.find((v) => v !== 'all');
+  if (ownerPick) await head.set(`document.querySelector('[data-testid="invoice-queue-owner"]')`, ownerPick);
+  await sleep(400);
+  const keptByOwner = await head.ev(`[...document.querySelectorAll('tr[data-invoice-po=${JSON.stringify(poId)}]')].some((e) => e.offsetParent)`);
+  await head.set(`document.querySelector('[data-testid="invoice-queue-owner"]')`, 'all');
+  check('the invoice list has a creditor-owner filter and a PDF export; the PO stays under its vendor\'s owner',
+    Boolean(ownerFilter?.pdf) && Boolean(ownerPick) && keptByOwner, JSON.stringify({ ownerFilter, ownerPick, keptByOwner }));
   await head.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(800);
 
@@ -498,12 +730,13 @@ try {
     lastAwaitingInvoice = Number(await owner.ev(`document.querySelector('[data-testid="awaiting-invoice"]')?.dataset.count ?? 0`));
     await owner.tab('Payments');
     await sleep(1000);
+    await openParties(owner);
     const payments = Number(await owner.ev(`[...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN`));
     return { dashboard, payments };
   };
   const payId = pay?.payload.id;
   const lotValue = pay?.payload.amount_to_pay ?? 0; // what is left to pay on the lot once the advance is off
-  const lotBilled = lotValue + (pay?.payload.advance_adjusted ?? 0); // the vendor bills the whole lot
+  const lotBilled = paise(lotValue + (pay?.payload.advance_adjusted ?? 0)); // the vendor bills the whole lot
   check('the advance comes off the payment task the receipt raised', (pay?.payload.advance_adjusted ?? 0) === tenPercent, `${pay?.payload.advance_adjusted} vs ${tenPercent}`);
   const afterGrn = await creditors();
   // No vendor invoice yet: the lot waits on the Invoice tab, and is not on Payments
@@ -515,7 +748,30 @@ try {
   check('the receipt asks nobody to approve or pay yet; the owner dashboard shows it as received, awaiting invoice',
     dueAtReceipt.length === 0 && awaitingAfterGrn > 0, JSON.stringify({ notices: dueAtReceipt.map((r) => r.payload.type), awaitingAfterGrn }));
 
-  const amountField = await head.ev(`Number(document.querySelector('#invoice-form input[type="number"]')?.value)`);
+  // Item 5: the invoice amount starts empty; the vendor's figure is typed
+  const amountField = await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-amount"]')?.value ?? null`);
+  // Changes.pdf 5.2: PO amount | Invoice amount | Difference. A lower amount asks for the reason; back to the PO
+  // amount, it is not asked
+  const diffBox = () => head.ev(`({ po: Number(document.querySelector('#invoice-form [data-testid="invoice-po-amount"]')?.dataset.value), diff: Number(document.querySelector('#invoice-form [data-testid="invoice-difference-value"]')?.dataset.value), text: document.querySelector('#invoice-form [data-testid="invoice-difference-value"]')?.textContent.trim(), reason: Boolean(document.querySelector('#invoice-form [data-testid="invoice-difference-reason"]')) })`);
+  const atPOAmount = await diffBox();
+  await head.type('#invoice-form [data-testid="invoice-amount"]', String(paise(lotBilled - 3000)));
+  await sleep(300);
+  const lower = await diffBox();
+  await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-difference"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await head.shot('11b-head-invoice-difference-reason');
+  await head.type('#invoice-form [data-testid="invoice-amount"]', String(lotBilled));
+  await sleep(300);
+  const back = await diffBox();
+  // Client 11 Dec, item 1: the advance on this bill comes off with its number, and the net payable shows
+  const advanceOnBill = await head.ev(`(() => { const box = document.querySelector('#invoice-form [data-testid="invoice-advance"]'); return box && { text: box.innerText, advance: Number(box.querySelector('[data-testid="invoice-advance-amount"]')?.dataset.value), net: Number(box.querySelector('[data-testid="invoice-net-payable"]')?.dataset.value) }; })()`);
+  await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-advance"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await head.shot('11b2-head-invoice-advance-net');
+  check('item 1: the invoice screen shows the advance paid on this PO with its number, and the net payable',
+    advanceOnBill?.advance === tenPercent && advanceOnBill?.text.includes(advanceOf()?.id ?? '?') && advanceOnBill?.net === lotValue,
+    JSON.stringify({ advanceOnBill, tenPercent, lotValue, id: advanceOf()?.id }));
+  check('5.2 and item 5: the invoice form shows the PO amount, no difference until an amount is typed, and asks the reason only when they differ',
+    atPOAmount.po === lotBilled && atPOAmount.text === '—' && !atPOAmount.reason && lower.diff === -3000 && lower.reason && back.diff === 0 && !back.reason,
+    JSON.stringify({ atPOAmount, lower, back, lotBilled }));
   await head.type('#invoice-form input[placeholder^="e.g."]', 'TV/2026/0042');
   // The deliveries waiting for an invoice are listed, ticked: the invoice covers them as one payment
   await head.ev(`document.querySelector('#invoice-form [data-testid="invoice-deliveries"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400);
@@ -536,8 +792,8 @@ try {
   const billed = fake.db.payload('siteprocure_payments', payId);
   check('the invoice form lists the delivery waiting for it, ticked, and the invoice records it',
     JSON.stringify(deliveries) === '[true]' && JSON.stringify(inv?.payload.grn_ids ?? []) === JSON.stringify(billed?.grn_ids ?? ['?']), JSON.stringify({ deliveries, invoiceGrns: inv?.payload.grn_ids, taskGrns: billed?.grn_ids }));
-  check('the invoice is filled in with what is left to invoice, and bills the payment task',
-    Boolean(inv) && amountField === lotBilled && billed?.bill_amount === lotBilled, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotBilled} | bill ${billed?.bill_amount} | ${await head.alert()}`);
+  check('the invoice amount starts empty, and the amount typed is recorded and bills the payment task',
+    Boolean(inv) && amountField === '' && inv?.payload.amount === lotBilled && billed?.bill_amount === lotBilled, `${inv?.payload.invoice_number} | field ${amountField} vs ${lotBilled} | bill ${billed?.bill_amount} | ${await head.alert()}`);
   const notesFor = (type) => [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === type && r.payload.entity_id === payId).map((r) => r.payload);
   const ready = notesFor('PAYMENT_READY');
   const approve = notesFor('INVOICE_LOGGED');
@@ -546,7 +802,11 @@ try {
     JSON.stringify({ ready: ready.map((n) => n.targetRoles), approve: approve.map((n) => n.targetRoles) }));
   const afterInvoice = await creditors();
   check('the invoice makes the vendor a creditor: what is owed rises by the bill less the advance, the same on both screens',
-    afterInvoice.dashboard === afterInvoice.payments && afterInvoice.dashboard - afterGrn.dashboard === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
+    afterInvoice.dashboard === afterInvoice.payments && paise(afterInvoice.dashboard - afterGrn.dashboard) === lotValue, JSON.stringify({ before: afterGrn, after: afterInvoice, lotValue }));
+  // Client 11 Dec, item 1: one row per bill. The advance sits in the bill's Advance column, and has no row of its own.
+  const billColumns = await owner.ev(`(() => { const n = (id) => Number(document.querySelector('[data-testid="' + id + '"]')?.dataset.value); return { bill: Boolean(document.getElementById(${JSON.stringify('payment-row-' + payId)})), advance: n('row-advance-${payId}'), credit: n('row-credit-${payId}'), paid: n('row-paid-${payId}'), advanceRow: Boolean(document.querySelector('[data-testid="advance-row-${advanceOf()?.id}"]')) }; })()`);
+  check("item 1: once billed, the advance shows in the bill row's Advance column and has no row of its own",
+    billColumns.bill && billColumns.advance === tenPercent && billColumns.credit === 0 && billColumns.paid === 0 && !billColumns.advanceRow, JSON.stringify({ billColumns, tenPercent }));
   check('once invoiced, the PO leaves the owner\'s "awaiting invoice" figure',
     lastAwaitingInvoice === awaitingAfterGrn - 1, JSON.stringify({ before: awaitingAfterGrn, after: lastAwaitingInvoice }));
 
@@ -554,10 +814,58 @@ try {
   await owner.go('/?from=2020-01-01&to=2020-01-31');
   await owner.tab('Payments');
   await sleep(1000);
+  // Client 11 Dec, item 3: the list is one row per party; with more than one, their bills stay shut until tapped
+  const partyView = await owner.ev(`(() => {
+    const parties = [...document.querySelectorAll('[data-testid^="party-row-"]')];
+    const balances = parties.map((r) => Number(r.querySelector('[data-testid^="party-balance-"]')?.dataset.value ?? NaN));
+    return { parties: parties.length, open: parties.filter((r) => r.querySelector('[aria-expanded="true"]')).length, billRows: document.querySelectorAll('[id^="payment-row-"]').length,
+      sum: Math.round(balances.reduce((a, b) => a + b, 0) * 100) / 100, total: Number(document.querySelector('[data-testid="ledger-total-balance"]')?.dataset.value ?? NaN),
+      label: document.querySelector('[data-testid="ledger-total"] td')?.textContent ?? '', partyPdf: Boolean(document.querySelector('[data-testid="party-pdf-bills"]')) };
+  })()`);
+  await owner.shot('12a-owner-payments-by-party');
+  await openParties(owner);
+  const partyOpened = await owner.ev(`document.querySelectorAll('[id^="payment-row-"]').length`);
+  // The same on a desktop screen: the party row's columns line up with its bills' (Purchase | Advance | Credit note | Paid | Balance O/S)
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(800);
+  await owner.ev(`document.querySelector('[data-testid^="party-row-"]')?.scrollIntoView({ block: 'center' }); true`);
+  await sleep(400);
+  await owner.shot('12a2-owner-payments-by-party-desktop');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(600);
+  check('item 3: Payments lists one row per party, adding up to the Total row; a tap opens its bills',
+    partyView.parties > 0 && partyView.sum === partyView.total && /Total, \d+ part(y|ies)/.test(partyView.label) &&
+      (partyView.parties === 1 ? partyView.billRows > 0 : partyView.billRows === 0 && partyView.open === 0) && partyOpened > 0,
+    JSON.stringify({ ...partyView, partyOpened }));
   const oldPeriodRow = await owner.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { age: r.querySelector('[data-testid="payment-age"]')?.textContent ?? '', total: Number([...document.querySelectorAll('[data-testid="creditors-total"]')].find((e) => e.offsetParent)?.dataset.value ?? NaN) } : null; })()`);
   await owner.shot('12b-owner-payments-old-period');
   check('an unpaid bill stays on the Payments list in any period, with its age, and the total does not change',
     Boolean(oldPeriodRow) && /^(Today|\d+ days?)$/.test(oldPeriodRow.age) && oldPeriodRow.total === afterInvoice.payments, JSON.stringify(oldPeriodRow));
+  // Changes.pdf 6.3: a Total row under the list, its balance the same as the tile (no advance is left to pay here)
+  const totalRow = await owner.ev(`(() => { const t = document.querySelector('[data-testid="ledger-total"]'); return t ? { balance: Number(t.querySelector('[data-testid="ledger-total-balance"]')?.dataset.value), bill: Number(t.querySelector('[data-testid="ledger-total-bill"]')?.dataset.value), text: t.innerText } : null; })()`);
+  check('the Payments list ends with a Total row whose balance is the amount owed on the tile',
+    totalRow?.balance === afterInvoice.payments && totalRow.bill >= lotBilled && /Total/.test(totalRow.text), JSON.stringify({ totalRow, tile: afterInvoice.payments }));
+
+  // Changes.pdf 7.2: the Creditors tab has the Payments filters and a Total row equal to what is owed; the bill is
+  // awaiting the Director's approval, so it shows under "Pending approval" and not under "Approved"
+  await owner.go('/');
+  await sleep(2500);
+  await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim() === 'Creditors')?.click(); true`);
+  await sleep(1200);
+  const creditorTotal = () => owner.ev(`Number(document.querySelector('[data-testid="creditors-total-balance"]')?.dataset.value ?? 0)`);
+  const statusSelect = `[...document.querySelectorAll('[data-testid="creditor-filters"] select')][2]`;
+  const creditorsTab = await owner.ev(`({ filters: document.querySelectorAll('[data-testid="creditor-filters"] select').length, pdf: Boolean(document.querySelector('[data-testid="creditors-pdf"]')) })`);
+  const creditorsAll = await creditorTotal();
+  await owner.shot('12d-owner-creditors-filters');
+  await owner.set(statusSelect, 'Pending'); await sleep(500);
+  const creditorsPending = await creditorTotal();
+  const pendingNote = await owner.ev(`document.querySelector('[data-testid="creditors-filter-note"]')?.textContent ?? ''`);
+  await owner.set(statusSelect, 'Approved'); await sleep(500);
+  const creditorsApproved = await creditorTotal();
+  await owner.set(statusSelect, 'all'); await sleep(300);
+  check('the Creditors tab has vendor, creditor-owner and status filters, a PDF export, and a Total row equal to what is owed',
+    creditorsTab.filters === 3 && creditorsTab.pdf && creditorsAll === afterInvoice.dashboard && creditorsPending === creditorsAll && creditorsApproved === 0 && /matches your filters/.test(pendingNote),
+    JSON.stringify({ ...creditorsTab, creditorsAll, creditorsPending, creditorsApproved, pendingNote, owed: afterInvoice.dashboard }));
 
   // The same long-ago period on the dashboard: "All purchases" still lists this purchase, because it is still open
   await owner.go('/?from=2020-01-01&to=2020-01-31');
@@ -576,7 +884,30 @@ try {
   await sleep(2000);
   const focused = await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.getAttribute('aria-current') === 'true'`);
   await head.shot('13-head-payment-focused');
+  const adviceButton = await head.ev(`[...document.querySelectorAll('button')].some((b) => b.offsetParent && /Payment Advice PDF/.test(b.textContent))`);
+  check('the opened payment row has no "Payment Advice PDF" button (Changes.pdf 6.4)', adviceButton === false, String(adviceButton));
   check('"Ready to pay" opens the Payments tab on that payment', readyTapped && focused, `${readyTapped} ${focused}`);
+  // Until the Director approves the bill, the purchase team sees it waiting, with no Release Pay
+  const rowAction = (who) => who.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { waiting: !!r.querySelector('[data-testid="awaiting-approval"]'), approve: !!r.querySelector('[data-testid="approve-payment"]'), release: [...r.querySelectorAll('button')].some((b) => b.textContent.includes('Release Pay')) } : null; })()`);
+  const beforeApproval = await rowAction(head);
+  check('before the Director approves the bill, the purchase team sees "Awaiting approval" and no Release Pay',
+    beforeApproval?.waiting && !beforeApproval.release && !beforeApproval.approve, JSON.stringify(beforeApproval));
+  // The Director approves it from the same row on their Payments tab
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Payments'); await sleep(1000);
+  await openParties(owner);
+  const ownerRow = await rowAction(owner);
+  await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.querySelector('[data-testid="approve-payment"]')?.click(); true`);
+  await sleep(2500);
+  await owner.shot('13a-director-approves-bill');
+  const approvedPay = fake.db.payload('siteprocure_payments', payId);
+  check('the Director approves the bill on the Payments tab', ownerRow?.approve && !ownerRow.release && approvedPay?.status === 'Approved' && approvedPay?.approved_by === 'Karan',
+    JSON.stringify({ ownerRow, status: approvedPay?.status, by: approvedPay?.approved_by }));
+  await head.go('/'); await sleep(2500);
+  await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
+  const afterApproval = await rowAction(head);
+  check('once approved, the purchase team gets Release Pay', afterApproval?.release && !afterApproval.waiting, JSON.stringify(afterApproval));
   await head.ev(`[...document.getElementById(${JSON.stringify('payment-row-' + payId)}).querySelectorAll('button')].find((b) => b.textContent.includes('Release Pay'))?.click(); true`);
   await sleep(1200);
   const gate = await head.ev(`(() => { const shown = (t) => [...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes(t)); return { checklist: shown('Final Pre-Payment Checklist'), form: shown('Release Vendor Disbursal') }; })()`);
@@ -594,8 +925,61 @@ try {
   const paidPay = fake.db.payload('siteprocure_payments', payId);
   check('the payment is recorded as paid', paidPay?.status === 'Paid' && paidPay?.amount_paid === lotValue, `${paidPay?.status} ${paidPay?.amount_paid} | ${await head.alert()}`);
   const afterPayment = await creditors();
-  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && afterInvoice.dashboard - afterPayment.dashboard === lotValue,
+  check('after the payment, both screens drop by exactly what was paid', afterPayment.dashboard === afterPayment.payments && paise(afterInvoice.dashboard - afterPayment.dashboard) === lotValue,
     JSON.stringify({ before: afterInvoice.dashboard, after: afterPayment, lotValue }));
+
+  // Client 11 Dec, item 11: the vendor's credit note on the bill. The bill is paid in full, so nothing is left to take
+  // off it: all of it is owed back, on the row and on the Creditors tab. The Director is told, and deletes it.
+  await head.go('/'); await sleep(2500);
+  await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
+  await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.click(); true`); await sleep(500);
+  const cnButton = await head.clickSel(`[data-testid="upload-credit-note-${payId}"]`); await sleep(600);
+  const cnForm = '[data-testid="credit-note-form"]';
+  await head.type(`${cnForm} input[aria-label="Credit note number"]`, 'CN/E2E/1');
+  await head.type(`${cnForm} input[aria-label="Credit note date"]`, typedDateAhead(-1));
+  await head.ev(`document.querySelector('${cnForm} input[aria-label="Credit note date"]')?.blur(); true`);
+  await head.type(`${cnForm} input[aria-label="Credit note amount"]`, '1180');
+  await head.set(`document.querySelector('${cnForm} select[aria-label="Reason for the credit note"]')`, 'rate_difference');
+  await head.upload(`${cnForm} input[type=file]`, photo);
+  for (let t = 0; t < 25; t++) { await sleep(400); if (await head.ev(`document.querySelector('${cnForm}')?.innerText.includes('Credit note attached') ?? false`)) break; }
+  const cnAfterText = await head.ev(`document.querySelector('[data-testid="credit-note-after"]')?.textContent ?? ''`);
+  await head.shot('14b-head-credit-note-form');
+  await head.click('Save credit note'); await sleep(2500);
+  const cnRecord = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_credit_notes' && r.payload.payment_id === payId)?.payload;
+  const cn = cnRecord();
+  const cnRow = await head.ev(`(() => {
+    const n = (id) => Number(document.querySelector('[data-testid="' + id + '"]')?.dataset.value);
+    return { credit: n('row-credit-${payId}'), line: document.querySelector('[data-testid="credit-note-line-${payId}"]')?.textContent ?? '',
+      owedBack: document.querySelector('[data-testid="advance-owed-back-${payId}"]')?.textContent ?? '', listed: document.querySelector('[data-testid="bill-credit-notes-${payId}"]')?.innerText ?? '' };
+  })()`);
+  await head.shot('14c-head-credit-note-on-bill');
+  const cnTold = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CREDIT_NOTE_RECORDED' && r.payload.entity_id === payId);
+  const cnBill = fake.db.payload('siteprocure_payments', payId);
+  check("item 11: the purchase team uploads the vendor's credit note on the bill; paid in full already, all of it is owed back, and the Director is told",
+    cnButton && cn?.status === 'Active' && cn.amount === 1180 && cn.applied === 0 && cn.owes_back === 1180 && Boolean(cn.file_url) &&
+      cnBill?.credit_note_owes_back === 1180 && /CN\/E2E\/1/.test(cnRow.line) && /Vendor owes back ₹1,180/.test(cnRow.owedBack) && /Rate difference/.test(cnRow.listed) &&
+      /owes back ₹1,180/.test(cnAfterText) && cnTold.some((n) => n.payload.targetRoles?.includes('director')),
+    JSON.stringify({ cnButton, cn: cn && { status: cn.status, applied: cn.applied, owes_back: cn.owes_back, file: Boolean(cn.file_url) }, owesBackOnBill: cnBill?.credit_note_owes_back, cnRow, cnAfterText, told: cnTold.length, alert: await head.alert() }));
+  // The Director sees it owed back on the Creditors tab, then deletes it with a reason; the uploader is told
+  await owner.go('/'); await sleep(2500);
+  await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim() === 'Creditors')?.click(); true`);
+  await sleep(1200);
+  const creditorsText = await owner.ev(`[...document.querySelectorAll('[data-testid="vendor-credit"]')].filter((e) => e.offsetParent).map((e) => e.textContent + ' | ' + (e.title ?? '')).join(' || ')`);
+  await owner.tab('Payments'); await sleep(1000);
+  await openParties(owner);
+  await owner.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.click(); true`); await sleep(500);
+  await owner.clickSel(`[data-testid="delete-credit-note-${cn?.id}"]`); await sleep(300);
+  await owner.type('input[aria-label="Why the credit note is deleted"]', 'Uploaded on the wrong bill');
+  await owner.click('Delete credit note'); await sleep(2500);
+  await owner.shot('14d-director-credit-note-deleted');
+  const cnGone = cnRecord();
+  const cnGoneBill = fake.db.payload('siteprocure_payments', payId);
+  const cnBackTold = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CREDIT_NOTE_DELETED');
+  check('item 11: the Director deletes the credit note with a reason; nothing is owed back any more, and whoever uploaded it is told',
+    /Vendor owes ₹1,180.*CN\/E2E\/1 \(credit note more than the bill\)/.test(creditorsText) && cnGone?.status === 'Deleted' && cnGone.removed_reason === 'Uploaded on the wrong bill' &&
+      (cnGoneBill?.credit_note_owes_back ?? 0) === 0 && cnGoneBill?.status === 'Paid' && cnBackTold.some((n) => n.payload.targetUserIds?.includes('user-yogesh')),
+    JSON.stringify({ creditorsText, status: cnGone?.status, reason: cnGone?.removed_reason, owesBack: cnGoneBill?.credit_note_owes_back, billStatus: cnGoneBill?.status, told: cnBackTold.map((n) => n.payload.targetUserIds), alert: await owner.alert() }));
 
   // A phone that signs in now gets the app's built-in vendors from the server first (the Director's phone sent them
   // on a reload), ahead of the test vendor. The Payments tab must still show when a payment has no vendor name (PAY-1).
@@ -605,6 +989,7 @@ try {
   await head2.signIn('9826110001', 'Purchase Head', fake.PINS['user-yogesh']);
   await sleep(3000);
   await head2.tab('Payments'); await sleep(1500);
+  await openParties(head2);
   await head2.shot('15-second-phone-payments');
   const shownRows = await head2.ev(`document.querySelectorAll('[id^="payment-row-"]').length`);
   const holdsNameless = (await head2.store('siteprocure_payments')).some((p) => !p.vendor_name);
@@ -657,6 +1042,523 @@ try {
       flipped?.dateSort === 'ascending' && ordered(flipped.dates, 'asc') &&
       bySite?.sites.every((v, i, a) => i === 0 || collate.compare(a[i - 1], v) <= 0),
     JSON.stringify({ phoneMenu, first: atFirst?.dateSort, n: atFirst?.dates.length, flipped: flipped?.dateSort, sites: bySite?.sites.slice(0, 4) }));
+
+  // On a tablet (820 px) the Director's header fits: the bell, account menu and Logout on screen, the notices inside it
+  // (QA 1112, defect 10: the header was 1127 px wide there)
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 2, mobile: false });
+  await owner.go('/'); await sleep(2500);
+  const inView = `((el) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= window.innerWidth; })`;
+  const tabletHeader = await owner.ev(`(() => {
+    const row = document.querySelector('header > div');
+    const on = ${inView};
+    return { scroll: row.scrollWidth, width: window.innerWidth, bell: on(document.querySelector('header button[title="Notifications"]')),
+      account: on(document.querySelector('header button[aria-label^="Account"]')), logout: on(document.querySelector('header button[aria-label="Logout"]')),
+      page: document.documentElement.scrollWidth };
+  })()`);
+  await owner.ev(`document.querySelector('header button[title="Notifications"]')?.click(); true`); await sleep(600);
+  const tabletNotices = await owner.ev(`(${inView})([...document.querySelectorAll('header div')].find((d) => d.className.includes('sm:w-96')))`);
+  await owner.shot('17b-director-header-tablet-820');
+  await owner.ev(`document.querySelector('header button[title="Notifications"]')?.click(); true`); await sleep(300);
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  check('on a tablet (820 px) the header fits: bell, account menu, Logout and the notices on screen (QA 1112, defect 10)',
+    tabletHeader.scroll <= tabletHeader.width && tabletHeader.page <= tabletHeader.width && tabletHeader.bell && tabletHeader.account && tabletHeader.logout && tabletNotices === true,
+    JSON.stringify({ ...tabletHeader, notices: tabletNotices }));
+
+  // ---- 8. With a challan: 111.72 MT ordered, the challan sends 111.72, the site receives 111.72 and the PO closes ----
+  // A requirement approved after the steps above, so it changes nothing they check
+  const nowIso = new Date().toISOString();
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-009', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Steel', categories: ['Steel'],
+    items: [{ id: 'REQ-2026-009-1', category: 'Steel', item_name: 'TMT Steel 12mm', quantity: 111.72, unit: 'MT' }], input_mode: 'typed',
+    priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty',
+    status: 'Approved', created_at: nowIso, updated_at: nowIso,
+  });
+  await head.go('/'); await sleep(2000);
+  await head.tab('POs');
+  await head.click('New PO'); await sleep(1500);
+  const reqPicked = await head.set(`[...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'REQ-2026-009'))`, 'REQ-2026-009'); await sleep(1200);
+  const challanLine = await head.ev(`(() => { const v = (l) => document.querySelector('[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate') }; })()`);
+  // The party and the delivery date start empty (Changes.pdf 2.4): picked and typed as the head would
+  await head.set(vendorSel, 'vendor-1'); await sleep(200);
+  await head.type('input[aria-label="Line 1 rate"]', '1250.50');
+  // Item 6: GST is picked, never pre-set
+  await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  await head.type('#po-delivery-date', typedDateAhead(11)); await sleep(200);
+  for (let i = 0; i < 2; i++) {
+    const empty = await head.ev(`(() => { const el = document.querySelector('form :invalid'); if (!el || /^Line /.test(el.getAttribute('aria-label') ?? '')) return null; el.focus(); return el.name || el.id || el.placeholder || el.tagName; })()`);
+    if (!empty) break;
+    await head.s('Input.insertText', { text: i === 0 ? 'Site Incharge' : '9826100099' });
+  }
+  await head.click('Yes, Required'); await sleep(300);
+  const challanBlocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.getAttribute('aria-label') || e.name || e.id || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
+  await head.click('Linked to REQ-2026-009', 'button[type="submit"]'); await sleep(3000);
+  await head.shot('18-head-po-with-challan');
+  const chPO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-009')?.payload;
+  check('a PO with a challan keeps the requirement\'s 111.72 MT and the typed rate ₹1,250.50',
+    reqPicked && challanLine?.qty === '111.72' && challanLine?.unit === 'MT' && challanLine?.rate === '' &&
+      chPO?.status === 'Issued' && chPO?.challan_required !== false && chPO?.items?.[0]?.quantity === 111.72 && chPO?.items?.[0]?.rate === 1250.5,
+    JSON.stringify({ reqPicked, challanLine, status: chPO?.status, challan: chPO?.challan_required, qty: chPO?.items?.[0]?.quantity, rate: chPO?.items?.[0]?.rate, blocking: challanBlocking, alert: await head.alert() }));
+  const challanDue = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CHALLAN_DUE' && r.payload.entity_id === chPO?.id).map((r) => r.payload);
+  check('the purchase team is told a challan is due, but not the head who issued the PO',
+    challanDue.some((n) => n.targetRoles?.includes('purchaser') && n.targetUserIds?.includes('user-purchaser')) && !challanDue.some((n) => n.targetUserIds?.includes('user-yogesh')),
+    JSON.stringify(challanDue.map((n) => ({ title: n.title, roles: n.targetRoles, ids: n.targetUserIds }))));
+
+  // The associate taps "Challan due": the Challan tab opens on that PO, and they enter the challan from its row
+  await pur.go('/'); await sleep(2500);
+  await pur.clickSel('button[aria-label^="Notifications"]'); await sleep(600);
+  const dueTapped = await pur.ev(`(() => { const el = [...document.querySelectorAll('div.cursor-pointer')].find(e => e.offsetParent && e.textContent.trim().startsWith('Challan due: ' + ${JSON.stringify(chPO?.po_number ?? '~')})); el?.click(); return !!el; })()`);
+  await sleep(1500);
+  const rowLit = await pur.ev(`document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)})?.className.includes('ring-2') ?? false`);
+  await pur.shot('19-associate-challan-due');
+  check('"Challan due" opens the Challan tab with that PO picked out', dueTapped && rowLit, `${dueTapped} ${rowLit}`);
+  await pur.ev(`[...document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)}).querySelectorAll('button')].find((b) => b.textContent.includes('New challan'))?.click(); true`);
+  await sleep(1500);
+  // 4.1 and T.D decision C: only T.D (as the Director allows) and the Director send from Head Office stock, so an
+  // associate outside T.D has no "Head Office (H.O.)" in From; the party of the PO stays picked
+  const fromScript = `(() => { const sel = [...document.querySelectorAll('select')].find((e) => e.offsetParent && [...e.options].some((o) => o.value === ${JSON.stringify(chPO?.vendor_name ?? '~')})); return sel ? { options: [...sel.options].map((o) => o.value), first: sel.options[0]?.value, picked: sel.value } : null; })()`;
+  const fromBox = await pur.ev(fromScript);
+  check('4.1, T.D decision C: an associate outside T.D has no "Head Office (H.O.)" in the challan\'s From, with the PO\'s party picked',
+    Boolean(fromBox) && !fromBox.options.includes('Head Office (H.O.)') && fromBox.picked === chPO?.vendor_name, JSON.stringify(fromBox));
+  // The Director has it first
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Challan'); await sleep(1500);
+  const ownerNew = await owner.ev(`(() => { const b = [...(document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)})?.querySelectorAll('button') ?? [])].find((e) => e.textContent.includes('New challan')); b?.click(); return !!b; })()`);
+  await sleep(1500);
+  const ownerFrom = await owner.ev(fromScript);
+  await owner.shot('19b-director-challan-from');
+  check('4.1: "Head Office (H.O.)" is first in the Director\'s challan From, with the PO\'s party picked',
+    ownerFrom?.first === 'Head Office (H.O.)' && ownerFrom?.picked === chPO?.vendor_name, JSON.stringify({ ownerNew, ownerFrom }));
+  await owner.go('/'); await sleep(1500);
+  // Item 5: no vehicle and no quantity is filled in for the person; "Fill Remaining Qty" puts in what is left
+  const challanStart = await pur.ev(`({ vehicle: document.querySelector('input[placeholder="e.g. CG07LY4441"]')?.value ?? null, qty: [...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => e.value) })`);
+  check('item 5: a new challan starts with the vehicle and the quantities empty',
+    challanStart.vehicle === '' && challanStart.qty.length === 2 && challanStart.qty.every((v) => v === ''), JSON.stringify(challanStart));
+  await pur.type('input[placeholder="e.g. CG07LY4441"]', 'CG-04-AB-1234');
+  await pur.click('Fill Remaining Qty'); await sleep(500);
+  const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
+  await pur.shot('20-associate-challan-111.72');
+  check('Fill Remaining Qty puts 111.72 in both boxes, and the boxes accept it',
+    challanBoxes.length === 2 && challanBoxes.every((b) => b.value === '111.72' && b.valid), JSON.stringify(challanBoxes));
+  await pur.click('Save Delivery Challan', 'button[type=submit]'); await sleep(3000);
+  const challan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.po_id === chPO?.id)?.payload;
+  check('the challan is saved with 111.72 sent, not 111.7', challan?.lines?.[0]?.qty_sent_site === 111.72 && challan?.lines?.[0]?.qty_received_shop === 111.72,
+    `${challan?.challan_number} ${JSON.stringify(challan?.lines?.map((l) => [l.qty_received_shop, l.qty_sent_site]))} | ${await pur.alert()}`);
+  // Changes.pdf 4.2: once saved, the challan screen offers the challan as a PDF, and so does the challan list
+  const savedPanel = await pur.ev(`(() => { const sec = document.querySelector('[data-testid="challan-saved"]'); return sec ? { text: sec.innerText, pdf: [...sec.querySelectorAll('button')].some((b) => b.textContent.includes('Download challan (PDF)')) } : null; })()`);
+  await pur.shot('20b-associate-challan-saved');
+  await pur.click('Download challan (PDF)'); await sleep(800);
+  await pur.click('Done'); await sleep(1500);
+  await pur.ev(`document.getElementById(${JSON.stringify('challan-po-' + chPO?.id)})?.querySelector('button[aria-expanded="false"]')?.click(); true`); await sleep(600);
+  const listPdf = await pur.ev(`!!document.getElementById(${JSON.stringify('challan-row-' + challan?.id)})?.querySelector('[data-testid="challan-pdf"]')`);
+  check('the saved challan is offered as a PDF on its screen and in the challan list',
+    Boolean(savedPanel?.pdf) && savedPanel.text.includes(challan?.challan_number ?? '~') && listPdf, JSON.stringify({ savedPanel, listPdf }));
+
+  // The site engineer verifies the challan on the GRN tab and receives all 111.72
+  await site.go('/'); await sleep(2500);
+  await site.tab('GRN'); await sleep(1000);
+  const verifyOpened = await site.ev(`(() => { const sec = document.querySelector('section[aria-label="Challans awaiting receipt"]'); const b = [...(sec?.querySelectorAll('button') ?? [])].find((e) => e.offsetParent && e.textContent.includes('Verify')); b?.click(); return !!b; })()`);
+  await sleep(1200);
+  // Item 5: the box starts empty; the engineer types what arrived
+  const receivedStart = await site.ev(`document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]')?.value ?? null`);
+  // Items 10b/10c: a line short of the challan asks whether the rest will come, and the remark becomes compulsory
+  await site.type('input[aria-label="Received quantity for TMT Steel 12mm"]', '100'); await sleep(500);
+  const shortAsk = await site.ev(`({ choice: !!document.querySelector('[data-testid="short-choice"]'), status: document.body.innerText.includes('Short by 11.72'), remark: document.body.innerText.includes('Receiving remarks *') })`);
+  await site.ev(`document.querySelector('[data-testid="short-choice"]')?.scrollIntoView({ block: 'center' })`);
+  await site.shot('20c-site-receipt-short-choice');
+  await site.click('Mark as received'); await sleep(600);
+  const shortRefused = await site.alert();
+  await site.type('input[aria-label="Received quantity for TMT Steel 12mm"]', '111.72'); await sleep(500);
+  const shortCleared = await site.ev(`!document.querySelector('[data-testid="short-choice"]') && !document.body.innerText.includes('Receiving remarks *')`);
+  check('items 10b/10c: a short line asks "More will come later" or "Short: will not come", and the remark becomes compulsory',
+    shortAsk.choice && shortAsk.status && shortAsk.remark && /TMT Steel 12mm: 11\.72( \S+)? short\. Choose/.test(shortRefused) && shortCleared,
+    JSON.stringify({ shortAsk, shortRefused, shortCleared }));
+  const receivedBox = await site.ev(`(() => { const el = document.querySelector('input[aria-label="Received quantity for TMT Steel 12mm"]'); return el && { value: el.value, valid: el.validity.valid }; })()`);
+  for (let i = 0; i < 3; i++) {
+    await site.upload('input[type=file][accept="image/*"]', photo);
+    for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.text())) break; }
+  }
+  await site.click('Mark as received'); await sleep(3500);
+  await site.shot('21-site-received-challan');
+  const chGrn = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === chPO?.id)?.payload;
+  const chPOAfter = fake.db.payload('siteprocure_pos', chPO?.id);
+  const chPay = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_payments' && r.payload.po_id === chPO?.id)?.payload;
+  check('the site receives the challan\'s 111.72: GRN against the challan, PO Received, nothing outstanding, payment task raised',
+    verifyOpened && receivedStart === '' && receivedBox?.value === '111.72' && receivedBox?.valid && chGrn?.challan_id === challan?.id && chGrn?.qty_received === 111.72 &&
+      chPOAfter?.status === 'Received' && chPay?.status === 'Pending' && chPay?.three_way_match?.grn_calculated_value === chPO?.grand_total,
+    JSON.stringify({ verifyOpened, receivedStart, receivedBox, grn: chGrn && { challan: chGrn.challan_id, qty: chGrn.qty_received }, po: chPOAfter?.status, pay: chPay && { status: chPay.status, value: chPay.three_way_match?.grn_calculated_value, total: chPO?.grand_total }, alert: await site.alert() }));
+
+  // ---- 8b. QA 1312, defect 1: the site receives 124.78 of 125 Bags on a PO with no challan, "Short: will not come".
+  // The server used to refuse the PO ("Only the purchase team edits a PO"), losing the closure and the status ----
+  const shortAt = new Date().toISOString();
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-1312', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Cement', categories: ['Cement'], items: [], input_mode: 'photo',
+    priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    status: 'Approved', created_at: shortAt, updated_at: shortAt,
+  });
+  fake.db.put('siteprocure_pos', {
+    id: 'PO-E2E-1312', po_number: 'PO-2026-1312-QA', requirement_id: 'REQ-2026-1312', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha',
+    vendor_id: 'vendor-e2e-1312', vendor_name: 'QA Party 1312', status: 'Issued', challan_required: false,
+    items: [{ id: 'cement-b', item_name: 'QA 1312 Cement B', category: 'Cement', specifications: '', unit: 'Bags', quantity: 125, rate: 354, gst_percent: 0, amount: 44250, freight_amount: 0 }],
+    total_base_amount: 44250, total_tax_amount: 0, total_freight: 0, grand_total: 44250, advance_amount_paid: 0, balance_payable: 44250,
+    delivery_date: '2026-12-20', created_by_id: 'user-yogesh', created_by_name: 'Yogesh Sir', created_at: shortAt, updated_at: shortAt,
+  });
+  await site.go('/'); await sleep(2500);
+  await site.tab('GRN'); await sleep(1000);
+  const shortOpened = await site.ev(`(() => { const b = [...(document.getElementById('receive-item-PO-E2E-1312')?.querySelectorAll('button') ?? [])].find((e) => e.textContent.trim() === 'Verify & receive'); b?.click(); return !!b; })()`);
+  await sleep(1000);
+  await site.type('input[aria-label="Received quantity for QA 1312 Cement B"]', '124.78'); await sleep(500);
+  await site.clickSel('[data-testid="short-choice"] input[value="will_not_come"]'); await sleep(200);
+  await site.type('input[id^="direct-remarks-"]', 'Bags torn at the gate');
+  await site.type('input[id^="direct-vehicle-"]', 'CG04AB1312');
+  for (let i = 0; i < 3; i++) {
+    await site.upload('input[type=file][accept="image/*"]', photo);
+    for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.text())) break; }
+  }
+  await site.shot('21b-site-short-will-not-come');
+  await site.click('Mark as received'); await sleep(4000);
+  const shortGrn = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === 'PO-E2E-1312')?.payload;
+  const shortPO = fake.db.payload('siteprocure_pos', 'PO-E2E-1312');
+  const shortNotSaved = await site.store('siteprocure_not_saved');
+  await site.shot('21c-site-short-received');
+  check('QA 1312 defect 1: 124.78 of 125 Bags, "Short: will not come", reaches the server whole: the PO Received with the line closed 0.22 Bags short (₹77.88), and no "Not saved"',
+    shortOpened && shortGrn?.qty_received === 124.78 && shortGrn?.short_choice === 'will_not_come' && shortPO?.status === 'Received' &&
+      shortPO?.short_closures?.length === 1 && shortPO.short_closures[0].qty === 0.22 && shortPO.short_closures[0].value === 77.88 &&
+      shortPO.short_closures[0].grn_id === shortGrn?.id && shortNotSaved.length === 0,
+    JSON.stringify({ shortOpened, grn: shortGrn && { qty: shortGrn.qty_received, choice: shortGrn.short_choice }, status: shortPO?.status, closures: shortPO?.short_closures, notSaved: shortNotSaved, alert: await site.alert() }));
+
+  // ---- 9. Approve asks which Director approved, from the Director's own login too, himself picked first (Changes.pdf 2.0) ----
+  const reqAt = new Date().toISOString();
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-010', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Steel', categories: ['Steel'],
+    items: [{ id: 'REQ-2026-010-1', category: 'Steel', item_name: 'TMT Steel 16mm', quantity: 5, unit: 'MT' }], input_mode: 'typed',
+    priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    status: 'Submitted', created_at: reqAt, updated_at: reqAt,
+  });
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  // The cards open on a tap; Approve is inside
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-010'))?.click(); true`);
+  await sleep(600);
+  const approvePressed = await owner.ev(`(() => {
+    const cardOf = (el) => { let n = el; while (n && !/REQ-\\d{4}-\\d{3}/.test(n.textContent)) n = n.parentElement; return n; };
+    const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.trim() === 'Approve' && cardOf(e)?.textContent.includes('REQ-2026-010'));
+    b?.click(); return !!b; })()`);
+  await sleep(600);
+  const picker = await owner.ev(`(() => { const sel = [...document.querySelectorAll('select[id$="-REQ-2026-010"]')].find((e) => e.offsetParent); return sel ? { picked: sel.selectedOptions[0]?.textContent, options: [...sel.options].map((o) => o.textContent) } : null; })()`);
+  await owner.shot('21-director-approve-asks-which-director');
+  await owner.ev(`[...document.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.trim() === 'Confirm approval')?.click(); true`);
+  await sleep(2500);
+  const approvedReq = fake.db.payload('siteprocure_requirements', 'REQ-2026-010');
+  check('the Director\'s Approve asks which Director approved, with himself picked, and the requirement keeps the name',
+    approvePressed && picker?.picked === 'Karan' && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
+    JSON.stringify({ approvePressed, picker, status: approvedReq?.status, director: approvedReq?.confirmed_with_director_name, alert: await owner.alert() }));
+
+  // ---- 10. Changes.pdf 3.1: with the Director's switch on, a wrong PO is deleted with a remark, and leaves every list ----
+  const setOf5 = () => [...fake.db.entities.values()]
+    .filter((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-005')
+    .map((r) => r.payload).sort((a, b) => (a.po_set_index ?? 0) - (b.po_set_index ?? 0));
+  const wrongPO = setOf5()[1];
+  await owner.go('/'); await sleep(2500);
+  // Point 9 and client 11 Dec, item 2.5: the Director's Home shows a short Head Office stock card (nothing recorded
+  // there in this test database); "View stock" opens the Stock page
+  const hoCard = await owner.ev(`(() => { const c = document.querySelector('[data-testid="head-office-stock"]'); return c && c.innerText.replace(/\\s+/g, ' ').trim(); })()`);
+  await owner.clickSel('[data-testid="view-stock"]'); await sleep(1500);
+  const onStockPage = await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`);
+  check('point 9 and item 2.5: the Director\'s Home shows a short Head Office stock card, and View stock opens the Stock page',
+    hoCard === 'Head Office stock nothing recorded yet View stock' && onStockPage, JSON.stringify({ hoCard, onStockPage }));
+  // T.D note 2 and decision G: opening stock and its import moved under Manage on the Stock page
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  const manageMenu = await owner.ev(`[...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim())`);
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(300);
+  check('T.D note 2 and decision G: the Stock page\'s Manage menu offers the Director Add opening stock and Import opening stock',
+    manageMenu.includes('Add opening stock') && manageMenu.includes('Import opening stock'), JSON.stringify(manageMenu));
+  await owner.go('/'); await sleep(2500);
+  const deleteBefore = await owner.ev(`Boolean(document.querySelector('[data-testid^="delete-"]'))`);
+  await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  await owner.clickSel('[data-testid="allow-deleting-switch"]'); await sleep(1500);
+  const deleteSetting = fake.db.payload('siteprocure_settings', 'app-settings');
+  const banner = await owner.ev(`document.querySelector('[data-testid="deleting-banner"]')?.textContent ?? null`);
+  await owner.shot('22-director-deleting-on');
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Back')?.click()`); await sleep(500);
+  await owner.tab('POs'); await sleep(1200);
+  await owner.clickSel(`#po-card-${wrongPO?.id}`); await sleep(600);
+  await owner.clickSel(`[data-testid="delete-po-${wrongPO?.id}"]`); await sleep(600);
+  const dialog = await owner.ev(`(() => { const d = document.querySelector('[data-testid="delete-entry-dialog"]'); return d && { title: d.getAttribute('aria-label'), effects: d.querySelector('[data-testid="delete-entry-effects"]')?.textContent ?? '', submit: [...d.querySelectorAll('button[type="submit"]')].map((b) => b.textContent.trim()) }; })()`);
+  // No remark: nothing is deleted
+  await owner.clickSel('[data-testid="delete-entry-dialog"] button[type="submit"]'); await sleep(400);
+  const keptWithoutRemark = !fake.db.payload('siteprocure_pos', wrongPO?.id)?.deleted_at;
+  await owner.type('#delete-remark', 'Second party was not needed');
+  await owner.shot('23-delete-po-dialog');
+  await owner.clickSel('[data-testid="delete-entry-dialog"] button[type="submit"]'); await sleep(3000);
+  const gone = fake.db.payload('siteprocure_pos', wrongPO?.id);
+  const reqAfter = fake.db.payload('siteprocure_requirements', 'REQ-2026-005');
+  const stillListed = await owner.ev(`Boolean(document.getElementById('po-card-${wrongPO?.id}'))`);
+  const deletedLog = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_audit' && r.payload.action === 'ENTRY_DELETED' && r.payload.entity_id === wrongPO?.id)?.payload;
+  check('3.1: the Director turns deleting on (banner shown), deletes a wrong PO with a remark, and it leaves every list; the requirement keeps its other PO',
+    deleteBefore === false && deleteSetting?.allow_deleting_entries === true && deleteSetting?.deleting_turned_on_by === 'Karan' && /Deleting is on \(turned on by Karan/.test(banner ?? '') &&
+      dialog?.title === `Delete ${wrongPO?.po_number}?` && keptWithoutRemark &&
+      Boolean(gone?.deleted_at) && gone?.delete_remark === 'Second party was not needed' && gone?.deleted_by_name === 'Karan' && !stillListed &&
+      JSON.stringify(reqAfter?.po_ids) === JSON.stringify([setOf5()[0]?.id]) && Boolean(deletedLog),
+    JSON.stringify({ deleteBefore, setting: deleteSetting && { on: deleteSetting.allow_deleting_entries, by: deleteSetting.deleting_turned_on_by }, banner, dialog, keptWithoutRemark, gone: gone && { at: gone.deleted_at, remark: gone.delete_remark, by: gone.deleted_by_name }, stillListed, poIds: reqAfter?.po_ids, log: Boolean(deletedLog), alert: await owner.alert() }));
+
+  // ---- 11. Client 11 Dec, item 12b: at the shop, "bring this too": Edit PO adds an item; saving makes the next revision ----
+  const keepPO = setOf5()[0];
+  await owner.clickSel(`#po-card-${keepPO?.id}`); await sleep(600);
+  const editOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.trim() === 'Edit'); b?.click(); return !!b; })()`);
+  await sleep(800);
+  const nextRev = await owner.ev(`document.querySelector('[data-testid="po-edit-next-rev"]')?.textContent ?? null`);
+  const added = (keepPO?.items?.length ?? 0) + 1;
+  await owner.click('Add material item'); await sleep(400);
+  const addedStart = await owner.ev(`(() => { const q = (l) => document.querySelector('[aria-label="Line ${added} ' + l + '"]'); return q('item name') && { name: q('item name').value, qty: q('quantity').value, unit: q('unit').value, rate: q('rate').value, gst: q('GST').value }; })()`);
+  await owner.type(`input[aria-label="Line ${added} item name"]`, 'River Sand');
+  await owner.type(`input[aria-label="Line ${added} quantity"]`, '10');
+  const unitPick = await owner.ev(`(() => { const o = [...document.querySelector('[aria-label="Line ${added} unit"]').options].map((x) => x.value).filter((v) => v && v !== '__add__'); return o.includes('CUM') ? 'CUM' : o[0]; })()`);
+  await owner.set(`document.querySelector('[aria-label="Line ${added} unit"]')`, unitPick); await sleep(200);
+  await owner.type(`input[aria-label="Line ${added} rate"]`, '1200');
+  await owner.type('input[placeholder^="e.g. Mill price"]', 'Site asked for sand at the shop');
+  // GST is picked, as on Issue PO: saving without it names the line
+  await owner.click('Save Revision'); await sleep(600);
+  const editGstRefused = await owner.alert();
+  await owner.set(`document.querySelector('[aria-label="Line ${added} GST"]')`, '5'); await sleep(200);
+  await owner.ev(`document.querySelector('[data-testid="po-edit-added-lines"]')?.scrollIntoView({ block: 'center' })`);
+  await owner.shot('24-edit-po-added-item');
+  await owner.click('Save Revision'); await sleep(2500);
+  const revisedPO = fake.db.payload('siteprocure_pos', keepPO?.id);
+  const rev = revisedPO?.revisions?.[0];
+  await owner.ev(`document.querySelector('[data-testid="po-revisions-${keepPO?.id}"]')?.scrollIntoView({ block: 'center' })`);
+  const historyText = await owner.ev(`document.querySelector('[data-testid="po-revisions-${keepPO?.id}"]')?.innerText ?? null`);
+  await owner.shot('25-po-revision-history');
+  check('item 12b: Edit PO adds an item with empty boxes and GST picked; saving makes Rev. 1 of the same PO, shown in its history',
+    editOpened && nextRev === 'Saves as Rev. 1' && addedStart?.name === '' && addedStart?.qty === '' && addedStart?.rate === '' && addedStart?.gst === '' &&
+      /select the GST/.test(editGstRefused ?? '') &&
+      revisedPO?.po_number === keepPO?.po_number && revisedPO?.revision_number === 1 && revisedPO?.items?.length === added &&
+      revisedPO?.items?.[added - 1]?.item_name === 'River Sand' && revisedPO?.items?.[added - 1]?.gst_percent === 5 &&
+      rev?.reason === 'Site asked for sand at the shop' && rev?.previous_items?.length === added - 1 &&
+      rev?.changes_json?.some((c) => c.field === 'Line added') && /Revisions \(1\)/.test(historyText ?? '') && /Added River Sand: 10/.test(historyText ?? ''),
+    JSON.stringify({ editOpened, nextRev, addedStart, editGstRefused, po: revisedPO && { n: revisedPO.po_number, rev: revisedPO.revision_number, items: revisedPO.items?.map((l) => [l.item_name, l.quantity, l.unit, l.rate, l.gst_percent]) }, rev: rev && { reason: rev.reason, prev: rev.previous_items?.length, changes: rev.changes_json }, historyText }));
+
+  // ---- 12. Client 11 Dec, item 2: Head Office stock moves quantities only (2.1); Issue from stock is full screen on a
+  // phone, lists what is in hand A to Z and shows Stock after (2.2); the saved screen offers the PO for the rest (2.3) ----
+  const stockAt = new Date().toISOString();
+  const openingRow = (id, item, unit, qty) => ({
+    id, site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: item, unit, opening_stock: qty,
+    received_qty: 0, issued_qty: 0, closing_stock: qty, minimum_threshold: 0, opening_date: `${todayKey()}T00:00:00.000Z`, opening_entered_by: 'Karan', updated_at: stockAt,
+  });
+  fake.db.put('siteprocure_stock', openingRow('HO-OPEN-E2E-TYRE', 'QA Tyre 1112', 'Nos', 22));
+  fake.db.put('siteprocure_stock', openingRow('HO-OPEN-E2E-TUBE', 'QA Tube 1112', 'Nos', 0.75));
+  fake.db.put('siteprocure_stock', openingRow('HO-OPEN-E2E-BOLT', 'Bolt M16', 'PC', 120));
+  // His case 3: the site asked T.D for 50 tyres and 50 tubes
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-080', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+    items: [
+      { id: 'REQ-2026-080-1', category: 'Spare Parts', item_name: 'QA Tyre 1112', quantity: 50, unit: 'Nos' },
+      { id: 'REQ-2026-080-2', category: 'Spare Parts', item_name: 'QA Tube 1112', quantity: 50, unit: 'Nos' },
+    ],
+    input_mode: 'typed', priority: 'normal', required_by_date: '2026-12-20', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: stockAt, updated_at: stockAt,
+  });
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
+  await sleep(600);
+  const issueOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent); b?.click(); return !!b; })()`);
+  await sleep(800);
+  const dialogLook = await owner.ev(`(() => {
+    const d = document.querySelector('[data-testid="stock-issue-dialog"]');
+    if (!d) return null;
+    const text = d.innerText;
+    return {
+      width: Math.round(d.getBoundingClientRect().width), viewport: window.innerWidth,
+      pick: [...d.querySelectorAll('ul[aria-label="Items in hand"] button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
+      lines: [...d.querySelectorAll('[data-testid^="stock-line-"]')].map((l) => l.querySelector('input')?.value),
+      charge: /Charge to site|Rate \\(/.test(text),
+    };
+  })()`);
+  await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '5'); await sleep(300);
+  const tyreAfter = await owner.ev(`document.querySelector('[data-testid="stock-after-qa tyre 1112"]')?.innerText.replace(/\\s+/g, ' ').trim()`);
+  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8821');
+  await owner.shot('26-issue-from-stock-phone');
+  await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(2500);
+  // The challan reaches the database with the next sync: wait up to 10 seconds for it
+  let stockChallan;
+  for (let i = 0; i < 20 && !stockChallan; i++) {
+    stockChallan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload?.stock_issue && r.payload.requirement_id === 'REQ-2026-080')?.payload;
+    if (!stockChallan) await sleep(500);
+  }
+  // Its notice and history lines go once the challan is saved (12 Dec: they wait for it)
+  const toldOf = (id) => [...fake.db.entities.values()]
+    .filter((r) => (r.collection === 'siteprocure_app_notifications' || r.collection === 'siteprocure_audit') && id && (r.payload.entity_id === id || r.payload.waits_for?.id === id))
+    .map((r) => r.payload.title ?? r.payload.action);
+  for (let i = 0; i < 20 && stockChallan && toldOf(stockChallan.id).length < 3; i++) await sleep(500);
+  const stockTold = toldOf(stockChallan?.id).sort();
+  check('12 Dec: once the stock challan is saved, its "Challan dispatched" notice and both history lines reach the database',
+    JSON.stringify(stockTold) === JSON.stringify(['CHALLAN_DELIVERY_RECORDED', `Challan dispatched: ${stockChallan?.challan_number}`, 'ISSUED_FROM_STOCK'].sort()),
+    JSON.stringify(stockTold));
+  const restText = await owner.ev(`document.querySelector('[data-testid="stock-issue-rest"]')?.innerText.trim() ?? null`);
+  const savedButtons = await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-saved"] button')].map((b) => b.innerText.trim())`);
+  await owner.shot('27-stock-issue-saved');
+  check('item 2.1 and 2.2: Issue from stock is full screen on a phone, with no charge or rate; it lists what is in hand A to Z, starts each asked line at what is in hand, and shows Stock after',
+    issueOpened && dialogLook && dialogLook.width === dialogLook.viewport && !dialogLook.charge && JSON.stringify(dialogLook.pick) === JSON.stringify(['Bolt M16 120 PC']) &&
+      JSON.stringify(dialogLook.lines) === JSON.stringify(['22', '0.75']) && /17/.test(tyreAfter ?? '') &&
+      stockChallan && stockChallan.charge_to_site === undefined && stockChallan.lines.every((l) => l.rate === undefined) &&
+      JSON.stringify(stockChallan.lines.map((l) => [l.item_name, l.qty_sent_site])) === JSON.stringify([['QA Tyre 1112', 5], ['QA Tube 1112', 0.75]]),
+    JSON.stringify({ issueOpened, dialogLook, tyreAfter, challan: stockChallan && { n: stockChallan.challan_number, charge: stockChallan.charge_to_site, lines: stockChallan.lines.map((l) => [l.item_name, l.qty_sent_site, l.rate]) }, alert: await owner.alert() }));
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-raise-po"]')].find((b) => b.offsetParent)?.click(); true`);
+  await sleep(1800);
+  const restPO = await owner.ev(`(() => { const v = (n, l) => document.querySelector('[aria-label="Line ' + n + ' ' + l + '"]')?.value; return { linked: document.body.innerText.includes('Linked to REQ-2026-080'), lines: [[v(1, 'item name'), v(1, 'quantity')], [v(2, 'item name'), v(2, 'quantity')]] }; })()`);
+  await owner.shot('28-raise-po-for-the-rest');
+  check('item 2.3: after the stock challan, the saved screen says 45 tyres and 49.25 tubes are still to find, and "Raise PO for the rest" opens Issue PO on the requirement with those quantities',
+    restText === '45 Nos QA Tyre 1112 and 49.25 Nos QA Tube 1112 still to find.' && savedButtons.includes('Raise PO for the rest') && savedButtons.includes('Download challan PDF') &&
+      restPO.linked && JSON.stringify(restPO.lines) === JSON.stringify([['QA Tyre 1112', '45'], ['QA Tube 1112', '49.25']]),
+    JSON.stringify({ restText, savedButtons, restPO }));
+
+  // ---- 12c. Item 2.5: the Stock page. On a phone GRN and Stock share one button with a switch (B2); the list, an item's
+  // trail from the balance brought forward, real .xlsx exports (B3), and merging with a confirmation (QA defect 27) ----
+  const downloads = path.join(OUT, 'downloads');
+  fs.mkdirSync(downloads, { recursive: true });
+  try { await owner.s('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }); } catch { /* checked below */ }
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Stock'); await sleep(1200);
+  const stockSwitch = await owner.ev(`[...document.querySelectorAll('[data-section-tab]')].filter((b) => b.offsetParent).map((b) => b.dataset.sectionTab)`);
+  const line = `(e) => e ? e.innerText.replace(/\\s+/g, ' ').trim() : null`;
+  const stockList = await owner.ev(`(() => ({
+    count: document.querySelector('[data-testid="stock-count"]')?.innerText.trim(),
+    rows: [...document.querySelectorAll('[data-testid="stock-list"] tbody tr')].map(${line}).filter((t) => /^(Bolt M16|QA Tube 1112|QA Tyre 1112) /.test(t)),
+  }))()`);
+  await owner.clickSel('[data-testid="stock-xlsx"]'); await sleep(1500);
+  await owner.shot('29-stock-page-phone');
+  const fileText = (name) => { const f = path.join(downloads, name); return fs.existsSync(f) ? fs.readFileSync(f).toString('latin1') : null; };
+  const listXlsx = fileText(`AmarInfra_Head_Office_Stock_${todayKey()}.xlsx`);
+  check('item 2.5 and B2: on a phone GRN and Stock share one button with a switch; the Stock page lists each item A to Z with what is in hand and its last movement',
+    JSON.stringify(stockSwitch) === JSON.stringify(['grn', 'stock']) && /items? in hand/.test(stockList.count ?? '') && stockList.rows.length === 3 &&
+      /^Bolt M16 \d{2} \w{3}, opening stock 120 PC$/.test(stockList.rows[0]) && /^QA Tube 1112 \d{2} \w{3}, issued to \S+ 0 Nos$/.test(stockList.rows[1]) &&
+      /^QA Tyre 1112 \d{2} \w{3}, issued to \S+ 17 Nos$/.test(stockList.rows[2]),
+    JSON.stringify({ stockSwitch, stockList }));
+  check('item 2.5 and B3: the current stock downloads as a real .xlsx workbook (a zip of the Excel parts) with the items in it',
+    Boolean(listXlsx && listXlsx.startsWith('PK\x03\x04') && listXlsx.includes('xl/workbook.xml') && listXlsx.includes('QA Tyre 1112') && listXlsx.includes('Last movement')),
+    listXlsx ? `${listXlsx.length} bytes` : `no file in ${downloads}: ${JSON.stringify(fs.readdirSync(downloads))}`);
+
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-list"] tbody tr button')].find((b) => b.offsetParent && b.textContent.trim() === 'QA Tyre 1112')?.click(); true`);
+  await sleep(800);
+  const dmy = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+  const trailLook = await owner.ev(`(() => {
+    const t = document.querySelector('[data-testid="stock-trail"]');
+    if (!t) return null;
+    const line = ${line};
+    return {
+      from: t.querySelector('[data-testid="stock-trail-from"]')?.value, to: t.querySelector('[data-testid="stock-trail-to"]')?.value,
+      bf: line(t.querySelector('[data-testid="stock-trail-bf"]')),
+      rows: [...t.querySelectorAll('[data-testid="stock-trail-row"]')].map(line),
+      closing: line(t.querySelector('[data-testid="stock-trail-closing"]')),
+    };
+  })()`);
+  await owner.clickSel('[data-testid="stock-trail-xlsx"]'); await sleep(1500);
+  await owner.shot('30-stock-trail-phone');
+  const monthStartKey = `${todayKey().slice(0, 8)}01`;
+  const trailXlsx = fileText(`AmarInfra_Stock_Trail_QA_Tyre_1112_${monthStartKey}_${todayKey()}.xlsx`);
+  check('item 2.5: tapping an item opens its trail for this month, from the balance brought forward: the opening stock, the issue to the site, and 17 in hand at the end; it exports as .xlsx',
+    trailLook && trailLook.from === dmy(monthStartKey) && trailLook.to === dmy(todayKey()) && /Brought forward 0$/.test(trailLook.bf ?? '') && trailLook.rows.length === 2 &&
+      /Opening stock Karan \+22 22$/.test(trailLook.rows[0]) && /Issued to \S+ CHAL\S+ −5 17$/.test(trailLook.rows[1]) && /In hand at the end 17$/.test(trailLook.closing ?? '') &&
+      Boolean(trailXlsx && trailXlsx.startsWith('PK\x03\x04') && trailXlsx.includes('Brought forward')),
+    JSON.stringify({ trailLook, trailXlsx: Boolean(trailXlsx) }));
+
+  // QA defect 27: merging asks which name to keep, shows both quantities and the total, and changes nothing until confirmed
+  await owner.clickSel('[data-testid="stock-trail-back"]'); await sleep(500);
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Merge two items', '[role="menuitem"]'); await sleep(500);
+  await owner.set(`document.querySelector('[data-testid="stock-merge-first"]')`, 'qa tube 1112'); await sleep(300);
+  await owner.set(`document.querySelector('[data-testid="stock-merge-second"]')`, 'qa tyre 1112'); await sleep(300);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-merge"] input[type="radio"]')][1]?.click(); true`); await sleep(300);
+  const mergePreviewText = await owner.ev(`document.querySelector('[data-testid="stock-merge-preview"]')?.innerText.trim() ?? null`);
+  await owner.clickSel('[data-testid="stock-merge-next"]'); await sleep(400);
+  const beforeYes = await owner.ev(`({ confirm: document.querySelector('[data-testid="stock-merge-confirm"]')?.innerText.trim() ?? null, tubeRow: Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]')) })`);
+  await owner.shot('31-stock-merge-confirm');
+  await owner.clickSel('[data-testid="stock-merge-yes"]'); await sleep(1200);
+  const afterYes = await owner.ev(`({ tubeRow: Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]')), tyre: (${line})(document.querySelector('[data-testid="stock-row-qa tyre 1112"]')), status: document.querySelector('[data-testid="stock-page"] [role="status"]')?.innerText.trim() })`);
+  check('QA defect 27: Merge two items shows both quantities and the total under the name kept, asks to confirm, and only then counts QA Tube 1112 as QA Tyre 1112',
+    mergePreviewText === 'QA Tube 1112 (0 Nos) will count as QA Tyre 1112 (17 Nos): 17 Nos in hand together.' && /^Merge QA Tube 1112 into QA Tyre 1112\?/.test(beforeYes.confirm ?? '') && beforeYes.tubeRow &&
+      !afterYes.tubeRow && /17 Nos$/.test(afterYes.tyre ?? '') && /^QA Tube 1112 now counts as QA Tyre 1112: 17 Nos in hand/.test(afterYes.status ?? ''),
+    JSON.stringify({ mergePreviewText, beforeYes, afterYes }));
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Merged names', '[role="menuitem"]'); await sleep(500);
+  await owner.click('Separate', '[data-testid="stock-merged-names"] button'); await sleep(1200);
+  const separated = await owner.ev(`Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]'))`);
+  check('QA defect 27: Merged names separates the two items again', separated, JSON.stringify({ separated, alert: await owner.alert() }));
+
+  // B2: on a tablet or desktop the Stock page is its own tab
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await owner.go('/'); await sleep(2500);
+  const ownTab = await owner.ev(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Primary navigation"] button[aria-label="Head Office stock"]')].find((e) => e.offsetParent); b?.click(); return Boolean(b); })()`);
+  await sleep(1200);
+  const desktopStock = await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`);
+  check('item 2.5 and B2: on a desktop, Head Office stock is its own tab', ownTab && desktopStock, JSON.stringify({ ownTab, desktopStock }));
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+
+  // ---- 12d. 12 Dec: an entry the server refuses is "Not saved" on the device that made it, until dismissed or removed ----
+  // In all the work above no device shows the notice: the copies the server refuses by design (the built-in parties
+  // and item permissions a phone sends again, history, notices) are nothing a person entered
+  const notSavedOn = {};
+  for (const [name, d] of Object.entries({ eng, pur, newbie, owner, head, site, head2 })) {
+    notSavedOn[name] = (await d.store('siteprocure_not_saved')).map((e) => `${e.what}: ${e.reason}`);
+  }
+  check('12 Dec: in the whole run above no device shows "Not saved": nothing a person entered was refused',
+    Object.values(notSavedOn).every((list) => list.length === 0), JSON.stringify(notSavedOn));
+  // The Director issues 2 more tyres for REQ-2026-080 while the 17 left were just sent from another device
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
+  await sleep(600);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
+  await sleep(800);
+  await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '2'); await sleep(300);
+  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8822');
+  const raceAt = new Date().toISOString();
+  fake.db.put('siteprocure_challans', {
+    ...stockChallan, id: 'CHAL-E2E-RACE', challan_number: 'CHAL/HO/2026-079/1', requirement_id: 'REQ-2026-079', site_to_id: 'site-cg3', created_at: raceAt, updated_at: raceAt,
+    lines: [{ ...stockChallan.lines[0], id: 'CHAL-E2E-RACE-1', challan_id: 'CHAL-E2E-RACE', qty_received_shop: 17, qty_required_po: 17, qty_sent_site: 17 }],
+  });
+  await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(3000);
+  const savedHere = await owner.ev(`document.querySelector('[data-testid="stock-issue-saved"]')?.innerText.split('\\n')[0] ?? null`);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="stock-issue-saved"] button')].find((b) => b.textContent.trim() === 'Done')?.click(); true`);
+  await sleep(800);
+  const notSavedLook = await owner.ev(`(() => {
+    const b = document.querySelector('[data-testid="not-saved"]');
+    return b && { visible: Boolean(b.offsetParent), role: b.getAttribute('role'), text: b.innerText.replace(/\\s+/g, ' ').trim(), entries: b.querySelectorAll('[data-testid="not-saved-entry"]').length };
+  })()`);
+  const onServer = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
+  // Nobody is told of the refused challan: its notice and history lines wait for it on the phone
+  const raceId = await owner.ev(`JSON.parse(localStorage.getItem('siteprocure_challans') || '[]').find((c) => c.challan_number === 'CHAL/HO/2026-080/2')?.id ?? null`);
+  const waitingRace = `['siteprocure_app_notifications', 'siteprocure_audit'].flatMap((k) => JSON.parse(localStorage.getItem(k) || '[]')).filter((r) => r.waits_for?.id === ${JSON.stringify(raceId)}).length`;
+  await sleep(1500);
+  const raceTold = { server: toldOf(raceId), heldOnPhone: await owner.ev(waitingRace) };
+  check('12 Dec: the refused stock challan tells nobody: no "Challan dispatched" notice or history line reaches the database; they wait on the Director\'s phone',
+    raceId && raceTold.server.length === 0 && raceTold.heldOnPhone === 3, JSON.stringify({ raceId, raceTold }));
+  await owner.shot('32-not-saved-notice');
+  check('12 Dec: a challan the server refuses (the stock was just sent from another device) shows "Not saved" on every screen of the Director\'s phone, with the challan and the reason',
+    savedHere === 'CHAL/HO/2026-080/2 saved' && !onServer && notSavedLook?.visible && notSavedLook.role === 'alert' && notSavedLook.entries === 1 &&
+      notSavedLook.text.startsWith('Not saved. The server refused this entry, so it is only on this device and nobody else sees it.') &&
+      notSavedLook.text.includes('Challan CHAL/HO/2026-080/2: QA Tyre 1112 is not in hand at Head Office (0 Nos): this sends 2.') &&
+      notSavedLook.text.includes('Remove from this device') && notSavedLook.text.includes('Dismiss'),
+    JSON.stringify({ savedHere, onServer, notSavedLook }));
+  // Removing it from the phone asks first; Back leaves it as it was
+  const heldRace = `JSON.parse(localStorage.getItem('siteprocure_challans') || '[]').some((c) => c.challan_number === 'CHAL/HO/2026-080/2')`;
+  await owner.clickSel('[data-testid="not-saved-remove"]'); await sleep(400);
+  const confirmLook = await owner.ev(`document.querySelector('[data-testid="not-saved-confirm"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  await owner.shot('32b-not-saved-remove-confirm');
+  await owner.clickSel('[data-testid="not-saved-remove-back"]'); await sleep(400);
+  const afterBack = await owner.ev(`({ entries: document.querySelectorAll('[data-testid="not-saved-entry"]').length, confirm: Boolean(document.querySelector('[data-testid="not-saved-confirm"]')), held: ${heldRace} })`);
+  await owner.clickSel('[data-testid="not-saved-remove"]'); await sleep(400);
+  await owner.clickSel('[data-testid="not-saved-remove-yes"]'); await sleep(800);
+  const afterRemove = await owner.ev(`({ banner: Boolean(document.querySelector('[data-testid="not-saved"]')), kept: JSON.parse(localStorage.getItem('siteprocure_not_saved') || '[]').length, held: ${heldRace}, waiting: ${waitingRace} })`);
+  await sleep(1500);
+  const sentAfterRemove = [...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_challans' && r.payload.challan_number === 'CHAL/HO/2026-080/2');
+  check('12 Dec: "Remove from this device" asks first ("It was never saved: it goes from this device only."), Back keeps it, and Yes takes the challan, its held notice and history lines and the Not saved notice off the phone, sending nothing',
+    confirmLook === 'It was never saved: it goes from this device only. Yes, remove Back' &&
+      afterBack.entries === 1 && !afterBack.confirm && afterBack.held &&
+      !afterRemove.banner && afterRemove.kept === 0 && !afterRemove.held && afterRemove.waiting === 0 && !sentAfterRemove && toldOf(raceId).length === 0,
+    JSON.stringify({ confirmLook, afterBack, afterRemove, sentAfterRemove }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

@@ -24,9 +24,14 @@ import {
   X,
   KeyRound,
   Trash2,
+  Boxes,
+  Truck,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
 import { DeleteUserDialog } from '@/components/users/DeleteUserDialog';
+import { ItemHeadsDialog } from '@/components/users/ItemHeadsDialog';
+import { TransportSettingsDialog } from '@/components/users/TransportSettingsDialog';
+import { tdBadges } from '@/lib/transport-dept';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
@@ -81,6 +86,9 @@ export function UserApprovalsView() {
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [pinFor, setPinFor] = useState<UserProfile | null>(null);
   const [deleteFor, setDeleteFor] = useState<UserProfile | null>(null);
+  // The Director sets a Purchase Head's item heads (Changes.pdf point 7)
+  const [headsFor, setHeadsFor] = useState<UserProfile | null>(null);
+  const [transportOpen, setTransportOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
 
@@ -193,6 +201,17 @@ export function UserApprovalsView() {
           onDone={(message) => showToast(message, 'success')}
         />
       )}
+      {headsFor && (
+        <ItemHeadsDialog
+          person={headsFor}
+          actor={currentUser}
+          onClose={() => setHeadsFor(null)}
+          onDone={(message) => showToast(message, 'success')}
+        />
+      )}
+      {transportOpen && (
+        <TransportSettingsDialog actor={currentUser} onClose={() => setTransportOpen(false)} onDone={(message) => showToast(message, 'success')} />
+      )}
       {deleteFor && (
         <DeleteUserDialog
           user={deleteFor}
@@ -208,6 +227,17 @@ export function UserApprovalsView() {
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>{scopeNote}</span>
           </div>
+          {isDirector && (
+            <button
+              type="button"
+              onClick={() => setTransportOpen(true)}
+              data-testid="transport-settings-open"
+              className="px-3 py-1.5 rounded-xl border border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-bold flex items-center gap-1.5"
+            >
+              <Truck className="w-3.5 h-3.5" aria-hidden="true" />
+              Transport Department
+            </button>
+          )}
           {pendingUsers.length > 0 && (
             <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold">
               {pendingUsers.length} Pending Approval{pendingUsers.length > 1 ? 's' : ''}
@@ -336,6 +366,9 @@ export function UserApprovalsView() {
                             <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
                               {u.phone}
                             </div>
+                            {tdBadges(u).length > 0 && (
+                              <div className="text-xs font-semibold text-teal-700 dark:text-teal-300">{tdBadges(u).join(' · ')}</div>
+                            )}
                           </>
                         )}
                       </div>
@@ -409,6 +442,17 @@ export function UserApprovalsView() {
                               className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
                             >
                               <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isDirector && u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() => setHeadsFor(u)}
+                              aria-label={`Item heads of ${u.name}`}
+                              title="Item heads"
+                              className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                            >
+                              <Boxes className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {isDirector && (
@@ -511,6 +555,9 @@ export function UserApprovalsView() {
                                   </span>
                                 )}
                               </div>
+                            )}
+                            {!isEditingRow && tdBadges(u).length > 0 && (
+                              <div className="text-xs font-semibold text-teal-700 dark:text-teal-300">{tdBadges(u).join(' · ')}</div>
                             )}
                           </div>
                         </div>
@@ -620,6 +667,17 @@ export function UserApprovalsView() {
                                   className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isDirector && u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setHeadsFor(u)}
+                                  aria-label={`Item heads of ${u.name}`}
+                                  title="Item heads"
+                                  className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                                >
+                                  <Boxes className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {isDirector && (

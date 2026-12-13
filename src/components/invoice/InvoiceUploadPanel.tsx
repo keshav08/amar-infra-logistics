@@ -1,14 +1,17 @@
 'use client';
 
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
-import { Invoice, InvoiceFile } from '@/types';
+import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, PaymentRecord } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
-import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary } from '@/lib/finance';
+import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary, vendorOwesBackOnPO } from '@/lib/finance';
+import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
+import { creditorOwnerOf } from '@/lib/invoice-queue-export';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
@@ -30,6 +33,23 @@ import {
   Eye,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { subtractMoney, sumMoney } from '@/lib/amounts';
+import {
+  CLOSING_REASONS,
+  INVOICE_DIFFERENCE_REASONS,
+  differenceNeedsDirector,
+  differenceNeedsReason,
+  differenceText,
+  invoiceDifference,
+  invoiceDifferenceProblem,
+} from '@/lib/invoice-difference';
+import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
+import { billAdvance, billNetPayable } from '@/lib/invoice-advance';
+import { NumberField } from '@/components/common/NumberField';
+import { DateField } from '@/components/common/DateField';
+import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { CreditNoteModal } from '@/components/payment/CreditNoteModal';
 
 interface InvoiceUploadPanelProps {
   mode?: 'modal' | 'tab';
@@ -49,6 +69,7 @@ export function InvoiceUploadPanel({
   selectedSiteId,
 }: InvoiceUploadPanelProps) {
   const { currentUser } = useAuth();
+  const { isDateInRange, presetLabel } = usePeriodFilter();
   const { openLightbox } = useLightbox();
 
   const isModal = mode === 'modal';
@@ -75,6 +96,8 @@ export function InvoiceUploadPanel({
     invoices: dbStore.getInvoices(),
     returns: dbStore.getPurchaseReturns(),
   });
+  const allVendors = dbStore.getVendors();
+  const ownerOfQueueRow = (row: InvoiceQueueRow) => creditorOwnerOf(allVendors, row.po.vendor_id, row.po.vendor_name);
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
   const activePO = allPOs.find((p) => p.id === selectedPOId);
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
@@ -86,22 +109,69 @@ export function InvoiceUploadPanel({
   const grnsById = new Map(dbStore.getGRNs().map((g) => [g.id, g]));
   const [untickedDeliveries, setUntickedDeliveries] = useState<ReadonlySet<string>>(new Set());
   const tickedValue = (unticked: ReadonlySet<string>) =>
-    Math.round(waitingDeliveries.filter((d) => !unticked.has(d.id)).reduce((sum, d) => sum + deliveryValue(d), 0));
-  const setUnticked = (unticked: ReadonlySet<string>) => {
-    setUntickedDeliveries(unticked);
-    // The amount follows the deliveries ticked; the person corrects it to the vendor's figure
-    if (waitingDeliveries.length > 0) setInvoiceAmount(tickedValue(unticked));
-  };
+    sumMoney(waitingDeliveries.filter((d) => !unticked.has(d.id)).map(deliveryValue));
+  // The PO amount follows the deliveries ticked; the invoice amount is the vendor's figure, typed in
+  const setUnticked = (unticked: ReadonlySet<string>) => setUntickedDeliveries(unticked);
   const settlementSummary = activePO ? poSettlementSummary(activePO, dbStore.getInvoices(), allPayments) : null;
+
+  // The PO amount the invoice is checked against (Changes.pdf 5.2): what the deliveries ticked were worth as received
+  // and kept, after returns; with no delivery waiting, what is left to invoice on the PO
+  const tickedDeliveries = waitingDeliveries.filter((d) => !untickedDeliveries.has(d.id));
+  const poAmount = waitingDeliveries.length > 0 ? tickedValue(untickedDeliveries) : (queue.find((r) => r.po.id === activePO?.id)?.balanceToInvoice ?? 0);
+  // Goods sent back from those deliveries: the invoice may still bill them, and then their debit notes come off it
+  const returnedOnTicked = sumMoney(tickedDeliveries.map((d) => d.debit_note_adjusted));
+  const [billsReturnedGoods, setBillsReturnedGoods] = useState(false);
+  const returnedInInvoice = billsReturnedGoods ? returnedOnTicked : 0;
+  const [differenceReason, setDifferenceReason] = useState<InvoiceDifferenceReason | ''>('');
+  const [differenceNote, setDifferenceNote] = useState('');
 
   // Form Fields
   const [invoiceNumber, setInvoiceNumber] = useState('');
+  // A vendor's credit note uploaded against a logged bill (client 11 Dec, item 11)
+  const [creditNoteFor, setCreditNoteFor] = useState<PaymentRecord | null>(null);
+  const mayUploadCreditNote = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
+  const billRowOf = (inv: { po_id: string; invoice_number: string }) =>
+    allPayments.find((p) => p.po_id === inv.po_id && !p.chain_deleted && (p.bill_amount ?? 0) > 0 && (p.invoice_number ?? p.bill_number) === inv.invoice_number);
   const [invoiceDate, setInvoiceDate] = useState(() => todayDateKey());
-  // The bill normally covers what has been received and not invoiced yet
-  const [invoiceAmount, setInvoiceAmount] = useState<number>(
-    () => queue.find((r) => r.po.id === preselectedPOId)?.balanceToInvoice ?? 0
-  );
+  // The vendor's figure, typed from the bill: the box starts empty (client 11 Dec, item 5), and the PO amount beside
+  // it says what the deliveries ticked were worth
+  const [invoiceAmount, setInvoiceAmount] = useState<number | undefined>(undefined);
+  const amountEntered = invoiceAmount !== undefined && invoiceAmount > 0;
   const [uploadedFiles, setUploadedFiles] = useState<{ name: string; url: string; size: number }[]>([]);
+
+  // A part-billed PO can be closed for invoicing when the vendor will not bill the rest (Changes.pdf 5.4)
+  const activeQueueRow = queue.find((r) => r.po.id === activePO?.id);
+  const [closeReason, setCloseReason] = useState<InvoicingClosure['reason'] | ''>('');
+  const [closeNote, setCloseNote] = useState('');
+  const handleClosePO = () => {
+    if (!activePO) return;
+    setErrorMsg('');
+    setSuccessBanner('');
+    try {
+      if (!closeReason) throw new Error('Pick the reason the rest will not be billed.');
+      const closure = dbStore.closePOInvoicing(activePO.id, { reason: closeReason, note: closeNote }, currentUser);
+      setSuccessBanner(`${activePO.po_number} closed for invoicing: ${formatINR(closure.amount)} will not be billed.`);
+      setSelectedPOId('');
+      setCloseReason('');
+      setCloseNote('');
+      onSuccess?.();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not close the PO for invoicing.');
+    }
+  };
+
+  // No difference, and no reason asked, until an amount is typed
+  const difference = amountEntered ? invoiceDifference({ poAmount, amount: invoiceAmount, returnedInInvoice }) : 0;
+  const needsReason = Boolean(activePO) && amountEntered && differenceNeedsReason(difference);
+  const needsDirector = Boolean(activePO) && amountEntered && differenceNeedsDirector({ poAmount, difference });
+  // The advance on this bill, and what is left to pay once it comes off (client 11 Dec, item 1)
+  const advanceHere = activePO
+    ? billAdvance(tickedDeliveries, dbStore.getAdvancesForPO(activePO.id), {
+        partBill: differenceReason === 'part_bill',
+        billedValue: subtractMoney(invoiceAmount ?? 0, returnedInInvoice),
+      })
+    : null;
+  const netHere = amountEntered && advanceHere ? billNetPayable({ amount: invoiceAmount, advance: advanceHere.advance, returnedInInvoice }) : null;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
@@ -129,7 +199,15 @@ export function InvoiceUploadPanel({
     textColumn('status', 'Status', (inv) => invoiceSettlement(inv, allPayments).status),
   ];
   const invoiceSort = useListSort(invoiceSortColumns, 'date');
-  const sortedInvoices = invoiceSort.apply(allInvoices);
+  // The log follows the header's period, by the invoice's own date (QA 1112, K2)
+  const invoicesInPeriod = allInvoices.filter((inv) => isDateInRange(inv.date || inv.created_at));
+  const sortedInvoices = invoiceSort.apply(invoicesInPeriod);
+  // Goods returned after a PO's bills were paid: its newest invoice says what the vendor owes back (Changes.pdf 3.2)
+  const allReturns = dbStore.getPurchaseReturns();
+  const newestInvoiceOfPO = new Map<string, string>();
+  for (const inv of [...allInvoices].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
+    if (!newestInvoiceOfPO.has(inv.po_id)) newestInvoiceOfPO.set(inv.po_id, inv.id);
+  }
 
   if (isModal && !isOpen) return null;
 
@@ -172,7 +250,10 @@ export function InvoiceUploadPanel({
     setSelectedPOId(row.po.id);
     setInvoiceChallanId('');
     setUntickedDeliveries(new Set());
-    setInvoiceAmount(row.balanceToInvoice);
+    setInvoiceAmount(undefined);
+    setBillsReturnedGoods(false);
+    setDifferenceReason('');
+    setDifferenceNote('');
     setErrorMsg('');
     setSuccessBanner('');
     requestAnimationFrame(() =>
@@ -199,21 +280,30 @@ export function InvoiceUploadPanel({
       return;
     }
 
-    const existingDuplicate = dbStore
-      .getInvoices()
-      .some(
-        (inv) =>
-          inv.po_id === activePO.id &&
-          inv.invoice_number.trim().toLowerCase() === invoiceNumber.trim().toLowerCase()
-      );
-    if (existingDuplicate) {
-      setErrorMsg(`Invoice "${invoiceNumber.trim()}" is already logged against PO ${activePO.po_number}.`);
+    if (!amountEntered) {
+      setErrorMsg("Enter the invoice amount, as on the vendor's bill.");
+      document.getElementById(`invoice-amount${isModal ? '-modal' : ''}`)?.focus();
+      return;
+    }
+
+    // The same vendor's invoice number on any PO, this financial year
+    const bill = { vendor_id: activePO.vendor_id, vendor_name: activePO.vendor_name, invoice_number: invoiceNumber, date: invoiceDate };
+    const earlier = findDuplicateInvoice(bill, loggedBills(dbStore.getInvoices(), dbStore.getPayments('all')));
+    if (earlier) {
+      setErrorMsg(duplicateInvoiceMessage(bill, earlier));
       return;
     }
 
     const coveredDeliveries = waitingDeliveries.filter((d) => !untickedDeliveries.has(d.id));
     if (waitingDeliveries.length > 0 && coveredDeliveries.length === 0) {
       setErrorMsg('Tick the deliveries this invoice covers.');
+      return;
+    }
+
+    const differenceProblem = invoiceDifferenceProblem({ difference, reason: differenceReason, note: differenceNote });
+    if (differenceProblem) {
+      setErrorMsg(differenceProblem);
+      document.getElementById(`invoice-difference-reason${isModal ? '-modal' : ''}`)?.focus();
       return;
     }
 
@@ -244,7 +334,13 @@ export function InvoiceUploadPanel({
           vendor_id: activePO.vendor_id,
           vendor_name: activePO.vendor_name,
           date: invoiceDate,
-          amount: invoiceAmount,
+          amount: invoiceAmount!,
+          // Against the PO amount, with the reason for any difference (Changes.pdf 5.2)
+          po_amount: poAmount,
+          ...(returnedInInvoice > 0 ? { returned_in_invoice: returnedInInvoice } : {}),
+          difference,
+          ...(needsReason && differenceReason ? { difference_reason: differenceReason } : {}),
+          ...(needsReason && differenceNote.trim() ? { difference_note: differenceNote.trim() } : {}),
           status: 'Payment Ready',
           ...(waitingDeliveries.length > 0 ? { grn_ids: coveredDeliveries.flatMap((d) => d.grn_ids) } : {}),
           files: filesPayload,
@@ -265,7 +361,10 @@ export function InvoiceUploadPanel({
       setUntickedDeliveries(new Set());
       setUploadedFiles([]);
       setSelectedPOId('');
-      setInvoiceAmount(0);
+      setInvoiceAmount(undefined);
+      setBillsReturnedGoods(false);
+      setDifferenceReason('');
+      setDifferenceNote('');
       setSuccessBanner(`Invoice ${invoiceNumber.trim()} uploaded and moved to Payment-Ready.`);
       onSuccess?.();
       if (isModal) {
@@ -353,7 +452,7 @@ export function InvoiceUploadPanel({
           </div>
         )}
 
-        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} />
+        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} />
 
         {/* 2-Column Layout: Left = Upload Form, Right = Bundled PO & Challan Documents */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -443,7 +542,7 @@ export function InvoiceUploadPanel({
                 />
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Number *
@@ -459,32 +558,239 @@ export function InvoiceUploadPanel({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="invoice-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Invoice Date *
                   </label>
-                  <input
-                    type="date"
+                  <DateField
+                    id="invoice-date"
                     value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    onChange={setInvoiceDate}
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                     required
                   />
                 </div>
+              </div>
 
+              {/* PO amount | Invoice amount | Difference, and the reason for any difference (Changes.pdf 5.2) */}
+              <div className="grid grid-cols-3 gap-2 sm:gap-3" data-testid="invoice-difference">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Invoice Amount (₹) *
+                  <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1" id={`invoice-po-amount-label${isModal ? '-modal' : ''}`}>
+                    PO amount
+                  </span>
+                  <output
+                    aria-labelledby={`invoice-po-amount-label${isModal ? '-modal' : ''}`}
+                    data-testid="invoice-po-amount"
+                    data-value={poAmount}
+                    className="w-full min-h-10 px-2 sm:px-3 py-2 rounded-xl border border-line bg-slate-100 dark:bg-slate-950 font-bold font-mono tabular-nums flex items-center text-slate-700 dark:text-slate-200"
+                  >
+                    {activePO ? formatINR(poAmount) : '—'}
+                  </output>
+                </div>
+                <div>
+                  <label htmlFor={`invoice-amount${isModal ? '-modal' : ''}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Invoice amount (₹) *
                   </label>
-                  <input
-                    type="number"
+                  <NumberField
+                    id={`invoice-amount${isModal ? '-modal' : ''}`}
+                    decimals={2}
                     value={invoiceAmount}
-                    onChange={(e) => setInvoiceAmount(parseFloat(e.target.value) || 0)}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
+                    onValueChange={(v) => setInvoiceAmount(v)}
+                    placeholder="Enter amount"
+                    data-testid="invoice-amount"
+                    className="w-full h-10 px-2 sm:px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
                   />
                 </div>
+                <div>
+                  <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1" id={`invoice-difference-label${isModal ? '-modal' : ''}`}>
+                    Difference
+                  </span>
+                  <output
+                    aria-labelledby={`invoice-difference-label${isModal ? '-modal' : ''}`}
+                    data-testid="invoice-difference-value"
+                    data-value={amountEntered ? difference : ''}
+                    className={`w-full min-h-10 px-2 sm:px-3 py-2 rounded-xl border font-bold font-mono tabular-nums flex items-center ${
+                      !needsReason
+                        ? 'border-line text-slate-500 dark:text-slate-400'
+                        : difference > 0
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          : 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                    }`}
+                  >
+                    {activePO && amountEntered ? `${difference > 0 ? '+' : difference < 0 ? '−' : ''}${formatINR(Math.abs(difference))}` : '—'}
+                  </output>
+                </div>
               </div>
+
+              {activePO && returnedOnTicked > 0 && (
+                <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={billsReturnedGoods}
+                    onChange={(e) => setBillsReturnedGoods(e.target.checked)}
+                    data-testid="invoice-bills-returned-goods"
+                    className="mt-0.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>
+                    The PO amount is after goods sent back ({formatINR(returnedOnTicked)}). Tick if the invoice still bills them: their
+                    debit note then comes off it.
+                  </span>
+                </label>
+              )}
+
+              {needsReason && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor={`invoice-difference-reason${isModal ? '-modal' : ''}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Reason for the difference *
+                    </label>
+                    <select
+                      id={`invoice-difference-reason${isModal ? '-modal' : ''}`}
+                      value={differenceReason}
+                      onChange={(e) => setDifferenceReason(e.target.value as InvoiceDifferenceReason | '')}
+                      data-testid="invoice-difference-reason"
+                      className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                      required
+                    >
+                      <option value="">Pick the reason</option>
+                      {INVOICE_DIFFERENCE_REASONS.filter((r) => r.value !== 'part_bill' || difference < 0).map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor={`invoice-difference-note${isModal ? '-modal' : ''}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Note{differenceReason === 'other' ? ' *' : ''}
+                    </label>
+                    <input
+                      id={`invoice-difference-note${isModal ? '-modal' : ''}`}
+                      type="text"
+                      value={differenceNote}
+                      onChange={(e) => setDifferenceNote(e.target.value)}
+                      data-testid="invoice-difference-note"
+                      placeholder={differenceReason === 'other' ? 'Say why the invoice differs' : 'Optional'}
+                      required={differenceReason === 'other'}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                    />
+                  </div>
+                  <p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">
+                    {differenceReason === 'part_bill'
+                      ? `The PO stays under "POs waiting for an invoice" for the rest, ${formatINR(Math.abs(difference))}, until the vendor bills it or someone closes it.`
+                      : differenceReason
+                        ? 'This invoice closes these deliveries for invoicing: the amount owed is the invoice amount.'
+                        : 'The amount owed is the invoice amount.'}
+                  </p>
+                </div>
+              )}
+
+              {advanceHere && (advanceHere.advance > 0 || advanceHere.unpaid.length > 0) && (
+                <div className="p-2.5 rounded-xl bg-sky-500/5 border border-sky-500/30 text-xs space-y-1 tabular-nums" data-testid="invoice-advance">
+                  {advanceHere.advance > 0 && (
+                    <div className="flex justify-between gap-2 text-slate-700 dark:text-slate-200">
+                      <span>
+                        Advance paid on this PO{advanceHere.advanceIds.length > 0 ? ` (${advanceHere.advanceIds.join(', ')})` : ''}
+                      </span>
+                      <span className="font-bold font-mono whitespace-nowrap" data-testid="invoice-advance-amount" data-value={advanceHere.advance}>
+                        −{formatINR(advanceHere.advance)}
+                      </span>
+                    </div>
+                  )}
+                  {advanceHere.advance > 0 && returnedInInvoice > 0 && (
+                    <div className="flex justify-between gap-2 text-slate-700 dark:text-slate-200">
+                      <span>Debit note for goods sent back</span>
+                      <span className="font-bold font-mono whitespace-nowrap">−{formatINR(returnedInInvoice)}</span>
+                    </div>
+                  )}
+                  {advanceHere.advance > 0 && netHere && (
+                    <div
+                      className="flex justify-between gap-2 border-t border-sky-500/20 pt-1 font-bold text-slate-900 dark:text-slate-100"
+                      data-testid="invoice-net-payable"
+                      data-value={netHere.net}
+                      data-owes-back={netHere.owesBack}
+                    >
+                      <span>Net payable</span>
+                      <span className="font-mono whitespace-nowrap text-teal-700 dark:text-teal-300">{formatINR(netHere.net)}</span>
+                    </div>
+                  )}
+                  {netHere && netHere.owesBack > 0 && advanceHere.advance > 0 && (
+                    <p className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      The advance is more than this bill: the vendor owes back {formatINR(netHere.owesBack)}.
+                    </p>
+                  )}
+                  {advanceHere.unpaid.map((a) => (
+                    <p key={a.id} className="font-semibold text-amber-800 dark:text-amber-200" data-testid="invoice-advance-unpaid">
+                      Advance {a.id} of {formatINR(a.amount)}
+                      {a.status === 'Requested' ? ' is still waiting for the Director' : ' is still to be paid'}. Logging this invoice closes it: the bill is
+                      owed in full.
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {needsDirector && (
+                <p className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-semibold flex items-start gap-2" data-testid="invoice-needs-director">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    This invoice is more than {THREE_WAY_MATCH_TOLERANCE_PCT}% above the PO amount: the Director approves it before it is paid.
+                  </span>
+                </p>
+              )}
             </div>
+
+            {activeQueueRow && activeQueueRow.partBills.length > 0 && (
+              <details className="p-3.5 rounded-xl bg-sky-500/5 border border-sky-500/30 space-y-2" data-testid="close-for-invoicing">
+                <summary className="cursor-pointer font-bold text-sky-800 dark:text-sky-200">
+                  Part billed ({activeQueueRow.partBills.join(', ')}): the vendor will not bill the rest? Close for invoicing
+                </summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label htmlFor="close-invoicing-reason" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Reason *
+                    </label>
+                    <select
+                      id="close-invoicing-reason"
+                      value={closeReason}
+                      onChange={(e) => setCloseReason(e.target.value as InvoicingClosure['reason'] | '')}
+                      className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                    >
+                      <option value="">Pick the reason</option>
+                      {CLOSING_REASONS.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="close-invoicing-note" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Note{closeReason === 'other' ? ' *' : ''}
+                    </label>
+                    <input
+                      id="close-invoicing-note"
+                      type="text"
+                      value={closeNote}
+                      onChange={(e) => setCloseNote(e.target.value)}
+                      placeholder={closeReason === 'other' ? 'Say why' : 'Optional'}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    Nothing more will be billed for what the part bills left; deliveries still waiting for their own invoice stay.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClosePO}
+                    className="px-3 py-2 rounded-xl text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 shrink-0"
+                  >
+                    Close for invoicing
+                  </button>
+                </div>
+              </details>
+            )}
 
             {/* Multi-File Upload Section */}
             <div className="p-3.5 rounded-xl bg-surface-muted border border-line space-y-2">
@@ -675,7 +981,7 @@ export function InvoiceUploadPanel({
         <div className="bg-surface border border-line rounded-2xl p-4 sm:p-5 shadow-sm space-y-3 text-xs">
           <div className="flex items-center justify-between border-b border-line pb-2.5">
             <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
-              Uploaded Vendor Invoices ({allInvoices.length})
+              Uploaded Vendor Invoices ({invoicesInPeriod.length})
             </span>
             <span className="text-xs font-mono text-teal-600 dark:text-teal-400 font-semibold">
               3-Way Payment Ready Ledger
@@ -686,6 +992,8 @@ export function InvoiceUploadPanel({
             <p className="py-6 text-center text-slate-500 dark:text-slate-400">
               No vendor invoices uploaded yet. Use the form above to attach and log an invoice.
             </p>
+          ) : invoicesInPeriod.length === 0 ? (
+            <PeriodEmptyState message={`No invoices dated in ${presetLabel}. ${allInvoices.length} in other periods.`} showAllTime />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -730,6 +1038,11 @@ export function InvoiceUploadPanel({
                       </td>
                       <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">
                         {formatINR(inv.amount)}
+                        {differenceText(inv) && (
+                          <span className="block text-xs font-normal text-slate-500 dark:text-slate-400 max-w-56 ml-auto" data-testid={`invoice-difference-${inv.id}`}>
+                            {differenceText(inv)}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
                         {formatINR(settlement.settled)}
@@ -742,9 +1055,30 @@ export function InvoiceUploadPanel({
                             <span className="block text-xs font-normal text-rose-600 dark:text-rose-400">incl. {formatINR(returned)} returned</span>
                           ) : null;
                         })()}
+                        {(() => {
+                          // The vendor's credit notes on this bill (item 11)
+                          const credited = allPayments
+                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+                            .reduce((sum, p) => sum + (p.credit_note_adjusted ?? 0), 0);
+                          return credited !== 0 ? (
+                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400" data-testid={`invoice-credit-note-${inv.id}`}>
+                              incl. {formatINR(credited)} credit note
+                            </span>
+                          ) : null;
+                        })()}
                       </td>
                       <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
                         {formatINR(settlement.balance)}
+                        {(() => {
+                          if (newestInvoiceOfPO.get(inv.po_id) !== inv.id) return null;
+                          const owed = vendorOwesBackOnPO(inv.po_id, allReturns, allPayments);
+                          return owed.amount > 0 ? (
+                            <span className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`invoice-owed-back-${inv.id}`}>
+                              Vendor owes back {formatINR(owed.amount)}
+                              {owed.debitNotes.length ? ` (${owed.debitNotes.join(', ')})` : ''}
+                            </span>
+                          ) : null;
+                        })()}
                       </td>
                       <td className="py-2.5 px-3">
                         <span
@@ -777,12 +1111,26 @@ export function InvoiceUploadPanel({
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
+                        {mayUploadCreditNote && billRowOf(inv) && (
+                          <button
+                            type="button"
+                            onClick={() => setCreditNoteFor(billRowOf(inv) ?? null)}
+                            data-testid={`invoice-upload-credit-note-${inv.id}`}
+                            className="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line text-teal-700 dark:text-teal-300 font-semibold whitespace-nowrap"
+                          >
+                            Upload credit note
+                          </button>
+                        )}
+                        <div className="mt-1 flex justify-end">
+                          <DeleteEntryButton kind="invoice" record={inv as unknown as { id: string } & Record<string, unknown>} />
+                        </div>
                       </td>
                     </tr>
                     );
                   })}
                 </tbody>
               </table>
+              {creditNoteFor && <CreditNoteModal payment={creditNoteFor} onClose={() => setCreditNoteFor(null)} />}
             </div>
           )}
         </div>

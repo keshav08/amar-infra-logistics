@@ -17,6 +17,10 @@ export type RequirementStage =
   | 'Query Raised'
   | 'Rejected'
   | 'Approved - PO Pending'
+  // A requirement T.D served from stock (T.D note, cases 1 and 3), with no PO or before its PO
+  | 'Sent from stock'
+  | 'Part sent from stock'
+  | 'Marked complete'
   | PoStage;
 
 export type StageTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger';
@@ -55,6 +59,20 @@ export function poStage(po: Pick<PurchaseOrder, 'id' | 'status'>, records: Lifec
   return hasChallanInTransit ? 'In Transit' : 'PO Issued';
 }
 
+/**
+ * Where a requirement T.D serves stands while no PO says more (T.D note): served from stock in full, in part, or
+ * marked complete. Undefined when there is a PO, or nothing was sent from stock.
+ */
+export function servedStage(
+  serving: { complete: boolean; completeBy?: string; stockChallans: Pick<Challan, 'status'>[]; pos: unknown[] } | null
+): RequirementStage | undefined {
+  if (!serving || serving.pos.length > 0) return undefined;
+  if (serving.completeBy === 'marked') return 'Marked complete';
+  const sent = serving.stockChallans.some((c) => c.status !== 'Rejected');
+  if (!sent) return undefined;
+  return serving.complete ? 'Sent from stock' : 'Part sent from stock';
+}
+
 /** Where a requirement is: its own approval stages first, then the stage of the PO raised against it. */
 export function requirementStage(
   requirement: Pick<SiteRequirement, 'status'>,
@@ -81,11 +99,14 @@ export function stageTone(stage: RequirementStage): StageTone {
   switch (stage) {
     case 'Settled':
     case 'Received':
+    case 'Sent from stock':
+    case 'Marked complete':
       return 'success';
     case 'Rejected':
     case 'Cancelled':
       return 'danger';
     case 'In Transit':
+    case 'Part sent from stock':
     case 'Partially Received':
     case 'PO Issued':
     case 'Invoiced':

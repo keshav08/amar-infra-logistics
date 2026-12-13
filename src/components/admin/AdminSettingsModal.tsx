@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { grnPhotosRequired } from '@/lib/grn-rules';
 import { useAuth } from '@/context/AuthContext';
+import { DeletedEntriesList } from '@/components/common/DeleteEntry';
 import { useLanguage } from '@/context/LanguageContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDate } from '@/lib/utils';
@@ -20,6 +21,7 @@ import {
   Check,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { NumberField } from '@/components/common/NumberField';
 
 interface AdminSettingsModalProps {
   isOpen: boolean;
@@ -63,6 +65,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [decliningSiteId, setDecliningSiteId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [newDirectorName, setNewDirectorName] = useState('');
 
   if (!isOpen) return null;
 
@@ -84,6 +87,19 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     }
   };
 
+  // Deleting wrong entries (Changes.pdf 3.1): off by default, on until the Director turns it off
+  const deletingOn = Boolean(pastDatesSetting.allow_deleting_entries);
+  const toggleDeleting = () => {
+    try {
+      dbStore.setAllowDeletingEntries(!deletingOn, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!deletingOn ? 'Deleting is on. Turn it off when the wrong entries are gone.' : 'Deleting is off.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
   const photosRequired = grnPhotosRequired(pastDatesSetting);
   const togglePhotosRequired = () => {
     try {
@@ -91,13 +107,39 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       setErrorMsg('');
       setSaveMsg(
         !photosRequired
-          ? 'Receipts now need the PDF of their documents, or a reason for having none.'
+          ? 'Receipts now need the PDF of their documents.'
           : 'The GRN document is now optional.'
       );
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
     }
+  };
+
+  // Directors without a login, offered with the Director accounts when an approval names which Director approved
+  const directorNames = pastDatesSetting.director_names ?? [];
+  const directorAccounts = dbStore.getDirectorChoices().filter((d) => d.userId);
+  const saveDirectorNames = (names: string[], message: string) => {
+    try {
+      dbStore.setDirectorNames(names, currentUser);
+      setErrorMsg('');
+      setSaveMsg(message);
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the Directors list.');
+    }
+  };
+  const addDirectorName = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newDirectorName.replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if ([...directorNames, ...directorAccounts.map((d) => d.name)].some((n) => n.trim().toLowerCase() === key)) {
+      setErrorMsg(`${name} is already on the list.`);
+      return;
+    }
+    saveDirectorNames([...directorNames, name], `${name} added to the Directors list.`);
+    setNewDirectorName('');
   };
 
   const handleCreateSite = (e: React.FormEvent) => {
@@ -501,10 +543,10 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100"
                   >
                     <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Odisha">Odisha</option>
-                    <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Jharkhand">Jharkhand</option>
+                    <option value="Madhya Pradesh">Madhya Pradesh</option>
                     <option value="Maharashtra">Maharashtra</option>
+                    <option value="Odisha">Odisha</option>
                   </select>
                 </div>
                 <div>
@@ -549,11 +591,11 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   <label className="text-slate-500 dark:text-slate-400 block mb-1 font-semibold">
                     Allocated Budget (₹)
                   </label>
-                  <input
-                    type="number"
-                    step="1000000"
+                  <NumberField
+                    decimals={2}
                     value={budget}
-                    onChange={(e) => setBudget(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setBudget(v ?? 0)}
+                    aria-label="Allocated budget in rupees"
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100 font-mono"
                   />
                 </div>
@@ -602,7 +644,10 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 {allowPastDates
                   ? 'On: a requirement can be dated any day up to today, including earlier months.'
                   : 'Off: a requirement can be dated only from the 1st of the current month to today.'}{' '}
-                Applies to everyone who raises requirements.
+                Applies to everyone who raises requirements.{' '}
+                {allowPastDates
+                  ? 'You can also date an approval, PO, receipt or payment on an earlier day, to enter old purchases: never after today, never before the step before it.'
+                  : 'On, it also lets you date an approval, PO, receipt or payment on an earlier day, to enter old purchases.'}
               </p>
               {pastDatesSetting.updated_by && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -638,8 +683,8 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               </span>
               <p id="grn-photos-required-help" className="text-xs text-slate-500 dark:text-slate-400">
                 {photosRequired
-                  ? 'On: goods can be received only with one PDF of the challan or bill, the vehicle and any slip, or a reason for having none.'
-                  : 'Off: the PDF is optional when goods are received.'}{' '}
+                  ? 'On: goods can be received only with one PDF (or photos) of the challan or bill, the vehicle and any slip. "No document available" is not offered.'
+                  : 'Off: the PDF is optional when goods are received, and "No document available" can be chosen with a reason.'}{' '}
                 Applies to everyone who receives goods.
               </p>
             </div>
@@ -660,6 +705,98 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${photosRequired ? 'translate-x-5' : ''}`}
               />
             </button>
+          </div>
+        )}
+
+        {/* Deleting wrong entries (Changes.pdf 3.1): the switch, and every delete made (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3" data-testid="deleting-setting">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <span id="allow-deleting-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                  Allow deleting entries
+                </span>
+                <p id="allow-deleting-help" className="text-xs text-slate-500 dark:text-slate-400">
+                  Whoever made an entry, and you, can delete it while this is on. A delete takes everything after it in the chain, and
+                  needs a remark.
+                </p>
+                {deletingOn && (
+                  <p className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                    Deleting is on
+                    {pastDatesSetting.deleting_turned_on_by
+                      ? ` (turned on by ${pastDatesSetting.deleting_turned_on_by}, ${formatDate(pastDatesSetting.deleting_turned_on_at ?? pastDatesSetting.updated_at)})`
+                      : ''}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={deletingOn}
+                aria-labelledby="allow-deleting-label"
+                aria-describedby="allow-deleting-help"
+                data-testid="allow-deleting-switch"
+                onClick={toggleDeleting}
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                  deletingOn ? 'bg-rose-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${deletingOn ? 'translate-x-5' : ''}`}
+                />
+              </button>
+            </div>
+            <div className="space-y-1">
+              <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Deleted entries</span>
+              <DeletedEntriesList />
+              <p className="text-xs text-slate-500 dark:text-slate-400">Tap a row for its remark and full list.</p>
+            </div>
+          </div>
+        )}
+
+        {/* Which Directors an approval can name (Changes.pdf 2.0): the accounts, and names without a login (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2" data-testid="directors-setting">
+            <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Directors</span>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Approve asks which Director approved. It offers every Director with a login
+              {directorAccounts.length > 0 ? ` (${directorAccounts.map((d) => d.name).join(', ')})` : ''} and the names below,
+              for Directors who do not sign in.
+            </p>
+            {directorNames.length > 0 && (
+              <ul className="flex flex-wrap gap-1.5">
+                {directorNames.map((name) => (
+                  <li key={name} className="flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                    <span>{name}</span>
+                    <button
+                      type="button"
+                      onClick={() => saveDirectorNames(directorNames.filter((n) => n !== name), `${name} removed from the Directors list.`)}
+                      aria-label={`Remove ${name}`}
+                      className="w-6 h-6 rounded-full text-slate-500 hover:bg-rose-500/10 hover:text-rose-600 flex items-center justify-center"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form onSubmit={addDirectorName} className="flex gap-2">
+              <label className="sr-only" htmlFor="new-director-name">
+                Director&apos;s name
+              </label>
+              <input
+                id="new-director-name"
+                type="text"
+                value={newDirectorName}
+                onChange={(e) => setNewDirectorName(e.target.value)}
+                placeholder="Director's name"
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+              />
+              <button type="submit" disabled={!newDirectorName.trim()} className="h-10 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold">
+                Add
+              </button>
+            </form>
           </div>
         )}
 

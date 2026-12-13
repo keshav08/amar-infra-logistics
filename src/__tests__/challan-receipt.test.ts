@@ -27,7 +27,7 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import type { Challan, GRNAttachments, PurchaseOrder } from '@/types';
+import type { Challan, GRNAttachments, PurchaseOrder, ShortReceiptChoice } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 
 const PHOTO = 'data:image/jpeg;base64,AAA';
@@ -73,7 +73,7 @@ function createTwoLinePO(): PurchaseOrder {
     grand_total: 1180000,
     advance_amount_paid: 0,
     balance_payable: 1180000,
-    delivery_date: '2026-12-10',
+    delivery_date: dateKeyDaysFromToday(10),
     terms_and_conditions: '30 days net',
     status: 'Issued',
     created_by_id: 'user-pur-1',
@@ -123,13 +123,20 @@ function dispatch(
   );
 }
 
-const receiveAll = (challan: Challan, overrides: Record<number, number> = {}, attachments = ALL_REQUIRED_PHOTOS) =>
-  dbStore.receiveChallan(challan.id, {
-    lines: challan.lines.map((line, i) => ({ line_id: line.id, qty_received: overrides[i] ?? line.qty_sent_site })),
+/** Receives a challan as sent, or with the quantities given; a short line says the rest will come (item 10b). */
+const receiveAll = (challan: Challan, overrides: Record<number, number> = {}, attachments = ALL_REQUIRED_PHOTOS, short: ShortReceiptChoice = 'more_to_come') => {
+  const lines = challan.lines.map((line, i) => {
+    const qty = overrides[i] ?? line.qty_sent_site;
+    return { line_id: line.id, qty_received: qty, ...(qty < line.qty_sent_site ? { short_choice: short } : {}) };
+  });
+  return dbStore.receiveChallan(challan.id, {
+    lines,
     attachments,
+    ...(lines.some((l) => l.short_choice) ? { remarks: 'Truck came part loaded' } : {}),
     receivedById: 'user-se-1',
     receivedByName: 'Raju Goyal',
   });
+};
 
 describe('dispatching a challan', () => {
   beforeEach(() => {
@@ -302,6 +309,7 @@ describe('invoice settlement follows the payments', () => {
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(payment.bill_number).toBe('INV-STEEL-1');
 
+    dbStore.approvePayment(payment.id, 'Karan', 'director');
     dbStore.markPaymentPaid(payment.id, 150000, 'NEFT/RTGS', 'UTR-1', '', true, 'Purchaser');
     expect(dbStore.getInvoices().find((i) => i.invoice_number === 'INV-STEEL-1')?.status).toBe('Partially Paid');
 
@@ -383,6 +391,7 @@ describe('goods sent back to the vendor after delivery', () => {
     const first = dispatch(po, [{ lineId: 'cement', qty: 500 }]);
     receiveAll(first);
     const firstBill = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    dbStore.approvePayment(firstBill.id, 'Karan', 'director');
     dbStore.markPaymentPaid(firstBill.id, firstBill.amount_to_pay, 'NEFT/RTGS', 'UTR-1', '', false, 'Purchaser');
 
     const ret = returnCement(po, 100, first.id);

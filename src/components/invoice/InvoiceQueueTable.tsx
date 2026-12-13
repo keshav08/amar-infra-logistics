@@ -2,20 +2,24 @@
 
 import React, { useEffect, useState } from 'react';
 import type { InvoiceQueueRow } from '@/lib/invoice-queue';
-import { formatDate, formatINR } from '@/lib/utils';
-import { PackageCheck, Search } from 'lucide-react';
-import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
+import { formatDate, formatINR, toLocalDateKey } from '@/lib/utils';
+import { Download, FileText, PackageCheck, Search } from 'lucide-react';
+import { downloadCsv } from '@/lib/csv-export';
+import { NO_OWNER, NO_OWNER_LABEL, invoiceQueueCsv, invoiceQueuePdf } from '@/lib/invoice-queue-export';
+import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 interface InvoiceQueueTableProps {
   rows: InvoiceQueueRow[];
   selectedPOId: string;
   onSelect: (row: InvoiceQueueRow) => void;
+  /** The creditor owner of the PO's vendor, if it has one. */
+  ownerOf: (row: InvoiceQueueRow) => string | undefined;
 }
 
 /**
- * How the queue can be sorted. It opens oldest receipt first (what has waited longest for an invoice, as
- * posAwaitingInvoice orders it) until a header or the phone menu says otherwise.
+ * How the queue can be sorted. It opens newest receipt first, like every list; "Longest waiting" puts first the PO
+ * whose goods have waited longest for an invoice.
  */
 const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
   textColumn('po', 'PO #', (r) => r.po.po_number),
@@ -27,6 +31,7 @@ const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
   numberColumn('invoiced', 'Invoiced so far', (r) => r.invoicedSoFar),
   numberColumn('balance', 'Balance to invoice', (r) => r.balanceToInvoice),
   dateColumn('lastReceived', 'Last received', (r) => r.lastReceivedAt),
+  waitingColumn((r) => r.firstReceivedAt),
 ];
 
 const fieldClass =
@@ -36,21 +41,53 @@ const fieldClass =
  * The POs ready for the vendor's invoice, to pick the one being billed: cards on a phone, a table on wider screens.
  * Picking one fills in the upload form below it.
  */
-export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueueTableProps) {
+export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf }: InvoiceQueueTableProps) {
   const [query, setQuery] = useState('');
   const [vendor, setVendor] = useState('all');
   const [site, setSite] = useState('all');
+  // Changes.pdf 7.1: "how many of Piyush sir's invoices are pending"
+  const [owner, setOwner] = useState('all');
 
-  const vendors = [...new Set(rows.map((r) => r.po.vendor_name))].sort();
-  const sites = [...new Set(rows.map((r) => r.po.site_name))].sort();
+  const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+  const vendors = [...new Set(rows.map((r) => r.po.vendor_name))].sort(byName);
+  const sites = [...new Set(rows.map((r) => r.po.site_name))].sort(byName);
+  const owners = [...new Set(rows.flatMap((r) => ownerOf(r) ?? []))].sort(byName);
+  const hasUnowned = rows.some((r) => !ownerOf(r));
   const q = query.trim().toLowerCase();
-  const sort = useListSort(QUEUE_SORT_COLUMNS, 'lastReceived', 'asc');
+  const sort = useListSort(QUEUE_SORT_COLUMNS, 'lastReceived');
   const shown = sort.apply(rows).filter(
     (r) =>
       (vendor === 'all' || r.po.vendor_name === vendor) &&
       (site === 'all' || r.po.site_name === site) &&
+      (owner === 'all' || (owner === NO_OWNER ? !ownerOf(r) : ownerOf(r) === owner)) &&
       (!q || [r.po.po_number, r.po.vendor_name, r.po.site_name, r.material].some((v) => v.toLowerCase().includes(q)))
   );
+
+  // The exports hold the POs shown, grouped by creditor owner with a subtotal each
+  const filterLabels = () =>
+    [
+      owner !== 'all' && `Creditor owner: ${owner === NO_OWNER ? NO_OWNER_LABEL : owner}`,
+      vendor !== 'all' && `Vendor: ${vendor}`,
+      site !== 'all' && `Site: ${site}`,
+      q && `Search: "${query.trim()}"`,
+    ].filter((label): label is string => Boolean(label));
+  const exportFileName = (extension: string) =>
+    `AmarInfra_Invoices_Not_Uploaded${owner !== 'all' && owner !== NO_OWNER ? `_${owner.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}_${toLocalDateKey(new Date().toISOString())}.${extension}`;
+  const handleExportCSV = () => {
+    if (shown.length === 0) return;
+    const { headers, rows: lines } = invoiceQueueCsv(shown, ownerOf);
+    downloadCsv(exportFileName('csv'), headers, lines);
+  };
+  const handleExportPDF = () => {
+    if (shown.length === 0) return;
+    try {
+      invoiceQueuePdf(shown, { ownerOf, filters: filterLabels() }).save(exportFileName('pdf'));
+    } catch (err) {
+      console.error('Invoice queue PDF error:', err);
+    }
+  };
+  const exportButton =
+    'h-9 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 disabled:opacity-50';
 
   // Opened from a notification: bring the chosen PO into view
   useEffect(() => {
@@ -75,9 +112,21 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
         <h4 id="invoice-queue-heading" className="font-bold text-sm text-slate-900 dark:text-slate-100">
           POs waiting for an invoice
         </h4>
-        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-          {rows.length}
+        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30" data-testid="invoice-queue-count">
+          {shown.length === rows.length ? rows.length : `${shown.length} of ${rows.length}`}
         </span>
+        {rows.length > 0 && (
+          <span className="ml-auto flex gap-2">
+            <button type="button" onClick={handleExportCSV} disabled={shown.length === 0} className={exportButton} title="The POs shown, by creditor owner with subtotals (CSV, opens in Excel)">
+              <Download className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+              <span>CSV</span>
+            </button>
+            <button type="button" onClick={handleExportPDF} disabled={shown.length === 0} className={exportButton} data-testid="invoice-queue-pdf" title="The POs shown, by creditor owner with subtotals (PDF)">
+              <FileText className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
+              <span>PDF</span>
+            </button>
+          </span>
+        )}
       </div>
 
       {rows.length === 0 ? (
@@ -86,7 +135,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto_auto] gap-2">
             <label className="relative">
               <span className="sr-only">Search POs waiting for an invoice</span>
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
@@ -110,6 +159,18 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
               </select>
             </label>
             <label>
+              <span className="sr-only">Creditor owner</span>
+              <select value={owner} onChange={(e) => setOwner(e.target.value)} className={`${fieldClass} w-full sm:w-44`} data-testid="invoice-queue-owner">
+                <option value="all">All creditor owners</option>
+                {owners.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+                {hasUnowned && <option value={NO_OWNER}>{NO_OWNER_LABEL}</option>}
+              </select>
+            </label>
+            <label>
               <span className="sr-only">Site</span>
               <select value={site} onChange={(e) => setSite(e.target.value)} className={`${fieldClass} w-full sm:w-44`}>
                 <option value="all">All sites</option>
@@ -123,7 +184,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
           </div>
 
           {shown.length === 0 ? (
-            <p className="py-3 text-slate-500 dark:text-slate-400">No PO matches. Clear the search or pick another vendor or site.</p>
+            <p className="py-3 text-slate-500 dark:text-slate-400">No PO matches. Clear the search or pick another vendor, owner or site.</p>
           ) : (
             <>
               {/* Phones: one card per PO; tapping it picks the PO */}
@@ -152,6 +213,9 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
                           <span className="block font-bold tabular-nums text-sm text-slate-900 dark:text-slate-100">
                             {formatINR(r.balanceToInvoice)}
                           </span>
+                          {r.partBills.length > 0 && (
+                            <span className="block text-sky-700 dark:text-sky-300">after part bill {r.partBills.join(', ')}</span>
+                          )}
                         </span>
                       </span>
                       <span className="block text-slate-700 dark:text-slate-300">{r.material}</span>
@@ -226,6 +290,11 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect }: InvoiceQueue
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatINR(r.invoicedSoFar)}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-bold text-slate-900 dark:text-slate-100">
                           {formatINR(r.balanceToInvoice)}
+                          {r.partBills.length > 0 && (
+                            <span className="block font-normal text-sky-700 dark:text-sky-300" data-testid={`part-billed-${r.po.id}`}>
+                              after part bill {r.partBills.join(', ')}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           {r.lastReceivedAt ? formatDate(r.lastReceivedAt) : '—'}

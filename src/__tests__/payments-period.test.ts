@@ -87,6 +87,7 @@ describe('the Director sees one figure owed to creditors, whatever the period', 
     const before = figures().dashboard;
     const task = dbStore.getPayments('all').find((p) => isPaymentOpen(p) && outstandingAmountOf(p) > 100000)!;
 
+    dbStore.approvePayment(task.id, 'Karan', 'director');
     dbStore.markPaymentPaid(task.id, 100000, 'NEFT/RTGS', 'UTR-PART', '', true, 'Purchaser');
     const part = dbStore.getPayments('all').find((p) => p.id === task.id)!;
     expect(part.status).toBe('Partially Paid');
@@ -155,6 +156,7 @@ describe("the client's LDO purchase (7 Dec): 1,000 litres for ₹86,700, no chal
     });
 
     dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'ldo', qty_received: 1000 }],
       attachments: { site_slip: 'x', bill: 'x', vehicle_photo_front: 'x' },
       receivedById: 'user-karan',
