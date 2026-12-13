@@ -293,8 +293,14 @@ export function StockIssueDialog({
                           </span>
                           <NumberField
                             value={l.qty}
-                            onValueChange={(v) => setLine(l.key, { qty: v ?? 0 })}
+                            onValueChange={(v) => {
+                              setError('');
+                              setLine(l.key, { qty: v ?? 0 });
+                            }}
                             decimals={3}
+                            max={held}
+                            refuseAboveMax
+                            onRefused={() => setError(`Only ${formatQty(held)} ${l.unit} of ${l.itemName} in hand: you cannot send more.`)}
                             aria-label={`Quantity of ${l.itemName} to send`}
                             className={INPUT}
                           />
