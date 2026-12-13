@@ -107,6 +107,20 @@ export function RequirementList({
     }
   };
 
+  // A rejection says why (QA 1313): the engineer is told the reason
+  const [rejectingReqId, setRejectingReqId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const rejectRequirement = (req: SiteRequirement) => {
+    try {
+      dbStore.updateRequirementStatus(req.id, 'Rejected', rejectReason.trim(), currentUser.name, currentUser.role);
+      setRejectingReqId(null);
+      setRejectReason('');
+      showToast(`Rejected. ${req.requested_by_name} is told why.`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not reject the requirement.', 'warning');
+    }
+  };
+
   const raiseQuery = (req: SiteRequirement) => {
     try {
       dbStore.updateRequirementStatus(req.id, 'Query', queryComment.trim(), currentUser.name, currentUser.role);
@@ -311,25 +325,47 @@ export function RequirementList({
                     <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      dbStore.updateRequirementStatus(
-                        req.id,
-                        'Rejected',
-                        'Rejected by Purchase Head',
-                        currentUser.name,
-                        currentUser.role
-                      );
-                    } catch (err) {
-                      showToast(err instanceof Error ? err.message : 'Could not reject the requirement.', 'warning');
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
-                >
-                  <XCircle className="w-3.5 h-3.5" /><span>Reject</span>
-                </button>
+                {rejectingReqId === req.id ? (
+                  <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-rose-500/40 bg-rose-500/5 w-full">
+                    <label className="sr-only" htmlFor={`reject-${layout}-${req.id}`}>
+                      Reason for rejecting
+                    </label>
+                    <input
+                      id={`reject-${layout}-${req.id}`}
+                      type="text"
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      placeholder="Why is it rejected?"
+                      className="flex-1 min-w-[160px] h-9 px-3 rounded-xl border border-rose-500/30 bg-white dark:bg-slate-900 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!rejectReason.trim()}
+                      onClick={() => rejectRequirement(req)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold active:scale-95"
+                    >
+                      Confirm reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRejectingReqId(null)}
+                      className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRejectReason('');
+                      setRejectingReqId(req.id);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /><span>Reject</span>
+                  </button>
+                )}
                 {req.status !== 'Submitted' ? null : queryingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-purple-500/40 bg-purple-500/5 w-full">
                     <label className="sr-only" htmlFor={`query-${layout}-${req.id}`}>

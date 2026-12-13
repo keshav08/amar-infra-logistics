@@ -1806,7 +1806,7 @@ class DatabaseStore {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${newReq.id}`,
-          message: `${newReq.item_category} at ${newReq.site_name}, raised by ${newReq.requested_by_name}. Ready for PO creation.`,
+          message: `${requirementSubject(newReq)} at ${newReq.site_name}, raised by ${newReq.requested_by_name}. Ready for PO creation.`,
           data: newReq,
           targetRoles: ['purchaser'],
           targetUserIds: this.associateIdsFor(respectiveHead),
@@ -1905,6 +1905,9 @@ class DatabaseStore {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
+    if (newStatus === 'Rejected' && actorRole !== 'director' && !comment?.trim()) {
+      throw new Error('Give the reason for rejecting this requirement.');
+    }
     if (newStatus === 'Query' && !comment?.trim()) {
       throw new Error('Add a comment explaining what needs to be clarified before raising a query.');
     }
@@ -1975,6 +1978,13 @@ class DatabaseStore {
       comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote + this.datedNote(approvalDate),
     });
 
+    // Who approved, as the notices say it: the Director picked, and who recorded it if someone else did (QA 1313)
+    const approvedBy = consultedDirector
+      ? normaliseName(consultedDirector.name) === normaliseName(actorName)
+        ? `Director ${consultedDirector.name}`
+        : `Director ${consultedDirector.name} (recorded by ${actorName})`
+      : actorName;
+
     if (newStatus === 'Approved' && this.purchaseHeadForRequirement(req) === TD_PERSON_NAME) {
       // Sent to the Transport Department: T.D raises the PO or issues from stock
       // (whoever raised it hears once, below)
@@ -1982,7 +1992,7 @@ class DatabaseStore {
         {
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${req.id}`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. Issue it from stock or raise the PO.`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}. Issue it from stock or raise the PO.`,
           data: req,
         },
         [actorAccount?.id, req.requested_by_id]
@@ -1991,7 +2001,7 @@ class DatabaseStore {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Your requirement ${req.id} was approved`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}.${tdOwn ? ' Raise the PO.' : ''}`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}.${tdOwn ? ' Raise the PO.' : ''}`,
           data: req,
           targetUserIds: [req.requested_by_id],
         });
@@ -2005,9 +2015,7 @@ class DatabaseStore {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${req.id}`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}${
-            consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
-          }. Your team can raise the PO.`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}. Your team can raise the PO.`,
           data: req,
           targetRoles: ['purchase_head'],
           targetUserIds: headIds,
@@ -2016,9 +2024,7 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Requirement Approved: ${req.id}`,
-        message: `${requirementSubject(req)} approved by ${actorName}${
-          consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
-        }. Ready for PO creation.`,
+        message: `${requirementSubject(req)} approved by ${approvedBy}. Ready for PO creation.`,
         data: req,
         targetRoles: ['purchaser'],
         targetUserIds: this.associateIdsFor(this.purchaseHeadForRequirement(req) ?? actorName),
@@ -2026,7 +2032,7 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Your requirement ${req.id} was approved`,
-        message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
+        message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}. The purchase team will raise the PO.`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],
@@ -2048,7 +2054,7 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_REJECTED',
         title: `Your requirement ${req.id} was rejected`,
-        message: `${req.item_category} at ${req.site_name} rejected by ${actorName}${comment?.trim() ? `: ${comment.trim()}` : '.'}`,
+        message: `${requirementSubject(req)} at ${req.site_name} rejected by ${actorName}${comment?.trim() ? `: ${comment.trim()}` : '.'}`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],

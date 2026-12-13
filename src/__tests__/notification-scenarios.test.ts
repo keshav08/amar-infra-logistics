@@ -245,6 +245,22 @@ describe('requirement notifications', () => {
     expect(dbStore.getRequirements().find((x) => x.id === req.id)!.status).toBe('Approved');
   });
 
+  it('a Purchase Head gives a reason to reject, and the notice names the material (QA 1313)', () => {
+    const req = raiseRequirement('Steel');
+    expect(() => dbStore.updateRequirementStatus(req.id, 'Rejected', ' ', 'Yogesh Sir', 'purchase_head')).toThrow(/reason/i);
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Rejected', 'Already in stock', 'Yogesh Sir', 'purchase_head'));
+    expect(r.notes[0].message).toMatch(/^Steel at /);
+  });
+
+  it('the approval notice names the Director picked, and who recorded it (QA 1313)', () => {
+    const req = raiseRequirement('Steel');
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(r.notes.every((n) => n.message.includes('approved by Director Karan (recorded by Yogesh Sir)'))).toBe(true);
+    const own = raiseRequirement('Steel');
+    const d = sent(() => dbStore.updateRequirementStatus(own.id, 'Approved', 'OK', 'Karan', 'director', { id: 'user-karan', name: 'Karan' }));
+    expect(d.notes.every((n) => n.message.includes('approved by Director Karan.'))).toBe(true);
+  });
+
   it('a rejection goes only to the engineer who raised the requirement, with the reason', () => {
     const req = raiseRequirement('Steel');
     const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Rejected', 'Already in stock', 'Yogesh Sir', 'purchase_head'));
