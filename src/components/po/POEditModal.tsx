@@ -324,7 +324,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
               onGstPicked={(id) => setChargeGstPicked((prev) => new Set([...prev, id]))}
             />
             <div className="p-3 rounded-xl bg-surface-muted border border-line">
-              <POTotalsRows totals={totals} grandTotalLabel="New total" />
+              <POTotalsRows totals={totals} grandTotalLabel="New total" incomplete={Boolean(linesIncomplete)} />
             </div>
           </div>
 

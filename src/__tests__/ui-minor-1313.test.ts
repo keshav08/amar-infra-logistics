@@ -11,4 +11,9 @@ describe('screen fixes from QA 1312/1313', () => {
     const field = source('src/components/common/NumberField.tsx');
     expect(field).toMatch(/refuseAboveMax && max !== undefined && nextValue !== undefined && nextValue > max/);
   });
+
+  it('Edit PO shows no "New total ₹0" while a line has no rate', () => {
+    expect(source('src/components/po/POEditModal.tsx')).toMatch(/grandTotalLabel="New total" incomplete=\{Boolean\(linesIncomplete\)\}/);
+    expect(source('src/components/po/POChargesEditor.tsx')).toMatch(/incomplete \? 'Not worked out yet' : formatINR\(totals\.grandTotal\)/);
+  });
 });
