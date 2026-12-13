@@ -632,6 +632,12 @@ export interface PaymentRecord {
   updated_at: string;
 }
 
+/** The record a notice or history line waits for: it is not sent, nor kept by the server, until that one is saved. */
+export interface WaitsFor {
+  collection: string;
+  id: string;
+}
+
 export interface AuditLog {
   id: string;
   entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user';
@@ -645,6 +651,8 @@ export interface AuditLog {
   comment?: string;
   created_at: string;
   metadata?: Record<string, unknown>;
+  /** Written beside a record the server may refuse (a new challan): waits for it to be saved (12 Dec). */
+  waits_for?: WaitsFor;
 }
 
 export interface SiteMaster {
@@ -1052,4 +1060,6 @@ export interface NotificationRecord {
   targetNames?: string[];
   created_at: string;
   updated_at: string;
+  /** Told beside a record the server may refuse (a new challan): waits for it to be saved (12 Dec). */
+  waits_for?: WaitsFor;
 }

@@ -18,6 +18,7 @@ import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
+import { recordKey, waitingOn } from '@/lib/waits-for';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
 import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
 import { deleteStockRefusals, isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type DeletingRecord, type StockRecords } from '@/lib/server/stock-check';
@@ -220,7 +221,8 @@ async function stockRecords(sql: Awaited<ReturnType<typeof db>>): Promise<StockR
 /**
  * Saves the records this user may write and reports the rest:
  *  rejected: never accepted for this user (the device stops sending them);
- *  retry:    waiting on another record (a receipt's payment before its GRN arrives).
+ *  retry:    waiting on another record (a receipt's payment before its GRN arrives, a challan's notice before the
+ *            challan is saved).
  */
 export async function POST(request: Request) {
   try {
@@ -249,6 +251,18 @@ export async function POST(request: Request) {
     for (const collection of new Set(items.map((i) => i.collection))) {
       const stored = await storedRecords(sql, collection, items.filter((i) => i.collection === collection).map((i) => String(i.record.id)));
       stored.forEach((payload, id) => existing.set(`${collection}|${id}`, payload));
+    }
+
+    // A notice or history line written beside a record waits until that record is saved (12 Dec): a challan refused
+    // for sending stock already sent must not reach the site engineers, by app or phone alert, as "Challan dispatched"
+    const awaited = new Map<string, Set<string>>();
+    for (const { record } of items) {
+      const w = waitingOn(record);
+      if (w) awaited.set(w.collection, (awaited.get(w.collection) ?? new Set()).add(w.id));
+    }
+    const held = new Set<string>();
+    for (const [collection, ids] of awaited) {
+      (await storedRecords(sql, collection, [...ids])).forEach((_, id) => held.add(`${collection}|${id}`));
     }
 
     const deleting = await deleteContext(sql, items);
@@ -282,6 +296,11 @@ export async function POST(request: Request) {
       const decision = authorizeWrite(user, item, existing.get(`${item.collection}|${id}`), deleting);
       if (!decision.ok) {
         rejected.push({ collection: item.collection, id, reason: decision.reason });
+        continue;
+      }
+      const awaitedRecord = waitingOn(item.record);
+      if (awaitedRecord && !existing.has(`${item.collection}|${id}`) && !held.has(recordKey(awaitedRecord))) {
+        retry.push({ collection: item.collection, id });
         continue;
       }
       if (item.collection === C.CHALLANS && overStock.has(id)) {
@@ -329,6 +348,7 @@ export async function POST(request: Request) {
            OR COALESCE(EXCLUDED.payload->>'updated_at', '') = '';
       `;
       saved++;
+      held.add(`${item.collection}|${id}`);
       if (item.collection === C.NOTIFICATIONS && !existing.has(`${item.collection}|${id}`)) {
         newNotifications.push(record as unknown as NotificationRecord);
       }

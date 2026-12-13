@@ -443,6 +443,30 @@ describe('push alerts from saved notifications', () => {
     expect(vi.mocked(sendPushForNotifications).mock.calls[0][1]).toBe('user-ravi');
   });
 
+  it('keeps back a notice and a history line that wait for a challan the server does not hold: nothing is stored or pushed until it is saved (12 Dec)', async () => {
+    vi.mocked(sendPushForNotifications).mockClear();
+    const waitsFor = { collection: 'siteprocure_challans', id: 'CHAL-WAIT' };
+    const note = { ...newNote, id: 'N-WAIT', type: 'GRN_CREATED', title: 'Challan dispatched: CHAL/HO/2026-080/2', targetRoles: ['site_engineer'], waits_for: waitsFor };
+    const line = { id: 'aud-wait', entity_type: 'requirement', entity_id: 'REQ-2026-080', action: 'ISSUED_FROM_STOCK', actor_id: 'user-karan', actor_name: 'Karan', actor_role: 'director', created_at: t, waits_for: waitsFor };
+    const send = () =>
+      sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_app_notifications', record: note }, { collection: 'siteprocure_audit', record: line }] }, 'karan'));
+
+    const first = (await (await send()).json()) as { retry: Array<{ id: string }>; rejected: unknown[] };
+    expect(first.retry.map((r) => r.id)).toEqual(['N-WAIT', 'aud-wait']);
+    expect(first.rejected).toEqual([]);
+    expect(neon.current.payload('siteprocure_app_notifications', 'N-WAIT')).toBeUndefined();
+    expect(neon.current.payload('siteprocure_audit', 'aud-wait')).toBeUndefined();
+    expect(sendPushForNotifications).not.toHaveBeenCalled();
+
+    // Once the challan is saved they go, and the engineers' phones are alerted
+    neon.current.put('siteprocure_challans', { id: 'CHAL-WAIT', challan_number: 'CHAL/HO/2026-080/2', site_to_id: 'site-odi', status: 'Dispatched', lines: [], updated_at: t });
+    const second = (await (await send()).json()) as { retry: unknown[] };
+    expect(second.retry).toEqual([]);
+    expect(neon.current.payload('siteprocure_app_notifications', 'N-WAIT')).toMatchObject({ waits_for: waitsFor });
+    expect(neon.current.payload('siteprocure_audit', 'aud-wait')).toBeDefined();
+    expect(vi.mocked(sendPushForNotifications).mock.calls.map((c) => c[0].map((n) => n.id))).toEqual([['N-WAIT']]);
+  });
+
   it('sends nothing when the same notification is sent again, or when other records are saved', async () => {
     vi.mocked(sendPushForNotifications).mockClear();
     await sync.POST(post('/api/neon/sync', { items: [{ collection: 'siteprocure_app_notifications', record: { ...newNote, id: 'N-1' } }] }, 'ravi'));

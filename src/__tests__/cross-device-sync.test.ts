@@ -32,6 +32,8 @@ const { device, server } = vi.hoisted(() => {
       calls: 0,
       /** Records the server refused, over all devices. */
       rejected: 0,
+      /** Records the server kept back to send again (waiting on another), by id. */
+      retried: [] as string[],
     },
   };
 });
@@ -49,8 +51,9 @@ vi.mock('@/lib/api-client', () => ({
     if (!path.startsWith('/api/neon/sync')) return new Response('{}', { status: 404 });
     if (init.method !== 'POST') return sync.GET(request);
     const res = await sync.POST(request);
-    const body = (await res.clone().json().catch(() => null)) as { rejected?: unknown[] } | null;
+    const body = (await res.clone().json().catch(() => null)) as { rejected?: unknown[]; retry?: Array<{ id: string }> } | null;
     server.rejected += body?.rejected?.length ?? 0;
+    server.retried.push(...(body?.retry ?? []).map((r) => r.id));
     return res;
   },
 }));
@@ -117,6 +120,7 @@ beforeEach(() => {
   server.offline = false;
   server.calls = 0;
   server.rejected = 0;
+  server.retried = [];
   for (const u of DEMO_USERS) {
     server.db.put('siteprocure_users', { ...u, pin: undefined, account_status: 'Approved' });
     server.db.credentials.set(u.id, { user_id: u.id, pin_hash: 'scrypt$unused', pin_version: 1, failed_attempts: 0, locked_until: null });
@@ -129,11 +133,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/**
- * The stock race (12 Dec): ten tyres in hand at Head Office; another device sends all ten before the Director's
- * device, not yet downloaded since, issues four. The server refuses that challan.
- */
-async function stockRaceRefused() {
+/** Ten tyres in hand at Head Office, and OD-01's requirement for ten; the Director's device has downloaded both. */
+async function tyresInHand() {
   const at = '2026-12-03T08:00:00.000Z';
   server.db.put('siteprocure_stock', {
     id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
@@ -148,6 +149,36 @@ async function stockRaceRefused() {
   const owner = await openApp('user-karan');
   await on(owner, (s) => s.hydrateFromNeon());
   expect(owner.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(10);
+  return owner;
+}
+
+const karanIssues = (owner: Device, qty: number) =>
+  on(owner, (s) =>
+    s.issueFromStock(
+      { requirementId: 'REQ-2026-090', lines: [{ itemName: 'QA Tyre 1112', unit: 'Nos', qty }], vehicleNumber: 'CG04JB8821', date: '2026-12-03' },
+      DEMO_USERS.find((u) => u.id === 'user-karan')!
+    )
+  );
+
+/** What the server holds that tells of a challan, or was written beside it: its notice and history lines. */
+const toldOfOnServer = (challanId: string) =>
+  [...server.db.entities.values()]
+    .filter((r) => (r.collection === 'siteprocure_app_notifications' || r.collection === 'siteprocure_audit') && (r.payload.entity_id === challanId || (r.payload.waits_for as { id?: string } | undefined)?.id === challanId))
+    .map((r) => `${r.collection}: ${String(r.payload.title ?? r.payload.action)}`);
+
+/** What the device holds that waits for a challan. */
+const waitingOnDevice = (d: Device, challanId: string) =>
+  ['siteprocure_app_notifications', 'siteprocure_audit'].flatMap((key) =>
+    (JSON.parse(d.storage.get(key) ?? '[]') as Array<{ waits_for?: { id?: string } }>).filter((r) => r.waits_for?.id === challanId)
+  );
+
+/**
+ * The stock race (12 Dec): ten tyres in hand at Head Office; another device sends all ten before the Director's
+ * device, not yet downloaded since, issues four. The server refuses that challan.
+ */
+async function stockRaceRefused() {
+  const at = '2026-12-03T08:00:00.000Z';
+  const owner = await tyresInHand();
 
   // Meanwhile all ten were sent out from another device, which this one has not downloaded yet
   server.db.put('siteprocure_challans', {
@@ -155,10 +186,8 @@ async function stockRaceRefused() {
     site_from_id: 'site-head-office', site_from_name: 'Head Office (H.O.)', site_to_id: 'site-cg3', status: 'Dispatched', created_at: at, updated_at: at,
     lines: [{ id: 'CH-OTHER-1', challan_id: 'CH-OTHER', po_line_id: 'stock-qa tyre 1112', item_name: 'QA Tyre 1112', unit: 'Nos', qty_received_shop: 10, qty_sent_site: 10 }],
   });
-  const karan = DEMO_USERS.find((u) => u.id === 'user-karan')!;
-  const challan = await on(owner, (s) =>
-    s.issueFromStock({ requirementId: 'REQ-2026-090', lines: [{ itemName: 'QA Tyre 1112', unit: 'Nos', qty: 4 }], vehicleNumber: 'CG04JB8821', date: '2026-12-03' }, karan)
-  );
+  const challan = await karanIssues(owner, 4);
+  await vi.advanceTimersByTimeAsync(1200);
   expect(server.db.payload('siteprocure_challans', challan.id)).toBeUndefined();
   return { owner, challan };
 }
@@ -398,9 +427,13 @@ describe('devices syncing through the API', () => {
     expect(owner.store.getChallans().some((c) => c.id === challan.id)).toBe(true);
 
     const calls = server.calls;
+    expect(waitingOnDevice(owner, challan.id)).toHaveLength(3);
     expect(owner.store.removeNotSaved(note.key)).toBe(true);
     expect(owner.store.getNotSaved()).toEqual([]);
     expect(owner.store.getChallans().some((c) => c.id === challan.id)).toBe(false);
+    // Its notice and history lines, held back for it, go with it
+    expect(waitingOnDevice(owner, challan.id)).toEqual([]);
+    expect(owner.store.getAuditLogs('requirement', 'REQ-2026-090').some((l) => l.comment?.includes(challan.challan_number))).toBe(false);
     expect(JSON.parse(owner.storage.get('siteprocure_challans') ?? '[]').some((c: { id: string }) => c.id === challan.id)).toBe(false);
     await on(owner, (s) => s.hydrateFromNeon());
     expect(owner.store.getHeadOfficeStock().find((i) => i.item === 'QA Tyre 1112')?.inHand).toBe(0);
@@ -411,6 +444,7 @@ describe('devices syncing through the API', () => {
     await on(again, (s) => s.hydrateFromNeon());
     expect(again.store.getChallans().some((c) => c.id === challan.id)).toBe(false);
     expect(again.store.getNotSaved()).toEqual([]);
+    expect(toldOfOnServer(challan.id)).toEqual([]);
     expect(server.calls).toBeGreaterThan(calls);
   });
 
@@ -441,5 +475,44 @@ describe('devices syncing through the API', () => {
     const sent = server.rejected;
     await on(owner, (s) => s.pushCollectionToNeon('siteprocure_challans', s.getChallans()));
     expect(server.rejected).toBe(sent);
+  });
+
+  it('a stock challan the server saves tells the site engineer and keeps its history; one it refuses tells nobody and leaves no history there (12 Dec)', async () => {
+    const owner = await tyresInHand();
+    const sent = await karanIssues(owner, 4);
+    // The notice and history lines go once the challan is saved, with the next send
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(server.db.payload('siteprocure_challans', sent.id)).toBeDefined();
+    expect(toldOfOnServer(sent.id).sort()).toEqual([
+      `siteprocure_app_notifications: Challan dispatched: ${sent.challan_number}`,
+      'siteprocure_audit: CHALLAN_DELIVERY_RECORDED',
+      'siteprocure_audit: ISSUED_FROM_STOCK',
+    ]);
+    const engineer = await openApp('user-engineer');
+    await on(engineer, (s) => s.hydrateFromNeon());
+    expect(engineer.store.getNotifications().map((n) => n.title)).toContain(`Challan dispatched: ${sent.challan_number}`);
+
+    // Six left; another device sends them, and this one, not downloaded since, issues four more: refused
+    server.db.put('siteprocure_challans', {
+      id: 'CH-OTHER', challan_number: 'CHAL/HO/2026-089/1', stock_issue: true, requirement_id: 'REQ-2026-089', vendor_id: 'head-office-stock',
+      site_from_id: 'site-head-office', site_from_name: 'Head Office (H.O.)', site_to_id: 'site-cg3', status: 'Dispatched', created_at: sent.created_at, updated_at: sent.created_at,
+      lines: [{ id: 'CH-OTHER-1', challan_id: 'CH-OTHER', po_line_id: 'stock-qa tyre 1112', item_name: 'QA Tyre 1112', unit: 'Nos', qty_received_shop: 6, qty_sent_site: 6 }],
+    });
+    const refused = await karanIssues(owner, 4);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(server.db.payload('siteprocure_challans', refused.id)).toBeUndefined();
+    expect(owner.store.getNotSaved().map((n) => n.what)).toEqual([`Challan ${refused.challan_number}`]);
+    expect(toldOfOnServer(refused.id)).toEqual([]);
+    const later = await openApp('user-engineer', engineer.storage);
+    await on(later, (s) => s.hydrateFromNeon());
+    expect(later.store.getNotifications().map((n) => n.title)).not.toContain(`Challan dispatched: ${refused.challan_number}`);
+    // Held on the Director's device, never sent (the server kept nothing back), even when the app opens again
+    const held = waitingOnDevice(owner, refused.id) as Array<{ id: string }>;
+    expect(held).toHaveLength(3);
+    const again = await openApp('user-karan', owner.storage);
+    await on(again, (s) => s.hydrateFromNeon());
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(toldOfOnServer(refused.id)).toEqual([]);
+    expect(server.retried.filter((id) => held.some((r) => r.id === id))).toEqual([]);
   });
 });

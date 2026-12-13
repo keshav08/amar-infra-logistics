@@ -33,6 +33,7 @@ import {
   NotificationRecord,
   NotificationType,
   AppSettings,
+  WaitsFor,
 } from '@/types';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
@@ -134,6 +135,7 @@ import {
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
+import { recordKey, waitingOn } from './waits-for';
 import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
@@ -287,6 +289,8 @@ class DatabaseStore {
   private syncedJson: Record<string, Map<string, string>> = {};
   /** The version of a record Neon refused for good (JSON by id, per collection): not sent again unless changed. */
   private refusedJson: Record<string, Map<string, string>> = {};
+  /** Collections holding a notice or history line that waits for a record Neon does not hold yet (see waits-for.ts). */
+  private waitingCollections = new Set<string>();
   /** Saves go to the server one request at a time, in the order they were made (a receipt before its payment). */
   private pushQueue: Promise<unknown> = Promise.resolve();
   private signedOutListeners: Set<() => void> = new Set();
@@ -529,10 +533,20 @@ class DatabaseStore {
     }
     const synced = (this.syncedJson[collectionKey] ??= new Map());
     const refused = (this.refusedJson[collectionKey] ??= new Map());
+    let waitingOnServer = false;
     const changed = ([...data, ...removals] as Array<{ id?: string }>)
       .filter((record) => record?.id)
       .map((record) => ({ record, json: JSON.stringify(record) }))
-      .filter(({ record, json }) => synced.get(String(record.id)) !== json && refused.get(String(record.id)) !== json);
+      .filter(({ record, json }) => synced.get(String(record.id)) !== json && refused.get(String(record.id)) !== json)
+      // A notice or history line about a record Neon does not hold yet (a new challan, maybe refused) waits for it
+      .filter(({ record }) => {
+        const awaited = waitingOn(record);
+        const waits = Boolean(awaited && !this.serverHolds(awaited));
+        if (waits) waitingOnServer = true;
+        return !waits;
+      });
+    if (waitingOnServer) this.waitingCollections.add(collectionKey);
+    else this.waitingCollections.delete(collectionKey);
     if (changed.length === 0) return true;
 
     const records = changed.map(({ record }) => record);
@@ -542,6 +556,7 @@ class DatabaseStore {
     // Saved, or refused for good (not this user's to change): either way, stop sending it. A refused version is kept
     // apart, so Neon's own copy is still known: removing the entry from the device puts that back. "Retry" waits on
     // another record (a receipt's payment until its GRN is saved) and is sent again with the next save.
+    let savedSome = false;
     for (const { record, json } of changed) {
       const id = String(record.id);
       if (result.retry.has(id)) continue;
@@ -550,8 +565,11 @@ class DatabaseStore {
       } else {
         synced.set(id, json);
         refused.delete(id);
+        savedSome = true;
       }
     }
+    // What waited for a record saved now goes after it
+    if (savedSome) this.sendWaiting();
     if (removals.length > 0) {
       // Reported (or refused for good): Neon has been told, so they are no longer kept here
       const sentIds = new Set(removals.map((r) => r.id).filter((id) => !result.retry.has(id)));
@@ -629,6 +647,19 @@ class DatabaseStore {
     }
   }
 
+  /** Whether Neon holds a record: saved or downloaded this session. */
+  private serverHolds(record: WaitsFor): boolean {
+    return Boolean(this.syncedJson[record.collection]?.has(record.id));
+  }
+
+  /** Sends again each collection holding something that waits for a record: it goes if that record is saved now. */
+  private sendWaiting(): void {
+    if (this.waitingCollections.size === 0) return;
+    for (const [key, records] of this.syncedCollections()) {
+      if (this.waitingCollections.has(key)) this.scheduleRemoteSync(key, records);
+    }
+  }
+
   /**
    * Removes a refused entry from this device: the server's copy goes back in its place, as everyone else sees it (a
    * change undone, a delete undone), or the record goes when the server never had it. Nothing is sent: the server
@@ -650,12 +681,29 @@ class DatabaseStore {
       if (now) held.set(id, JSON.stringify(now));
       else held.delete(id);
     }
+    // Gone from the device: its notice and history line, which waited for it and were never sent, go with it
+    if (!records?.some((r) => String(r?.id ?? '') === id)) this.dropWaitingOn(key);
     this.refusedJson[collection]?.delete(id);
     this.changedHere.delete(key);
     this.notSaved = this.notSaved.filter((e) => e !== entry);
     this.writeLocal(NOT_SAVED_KEY, this.notSaved);
     this.notify();
     return true;
+  }
+
+  /** Takes off this device what waits for a record that will never be saved, and was never sent. */
+  private dropWaitingOn(key: string): void {
+    for (const [collection, records] of this.syncedCollections()) {
+      const going = (records as Rec[]).filter((r) => {
+        const awaited = waitingOn(r);
+        return awaited && recordKey(awaited) === key && !this.serverHolds({ collection, id: String(r.id ?? '') });
+      });
+      if (going.length === 0) continue;
+      const left = (records as Rec[]).filter((r) => !going.includes(r));
+      records.splice(0, records.length, ...left);
+      this.writeLocal(collection, records);
+      for (const r of going) this.localJson[collection]?.delete(String(r.id));
+    }
   }
 
   /** The person has read these notices (all of them when no keys are given): they go, and stay gone for that version. */
@@ -718,6 +766,7 @@ class DatabaseStore {
     this.appSettings = [];
     this.syncedJson = {};
     this.refusedJson = {};
+    this.waitingCollections.clear();
     this.lastHydratedAt = null;
     this.firstSyncDone = false;
     Object.values(this.syncTimers).forEach(clearTimeout);
@@ -1100,6 +1149,8 @@ class DatabaseStore {
     targetRoles?: UserRole[];
     targetUserIds?: string[];
     targetNames?: string[];
+    /** A notice told beside a record the server may refuse waits for it (waits-for.ts). */
+    waitsFor?: WaitsFor;
   }) {
     this.init();
     const now = new Date().toISOString();
@@ -1123,6 +1174,7 @@ class DatabaseStore {
       targetRoles: payload.targetRoles,
       targetUserIds: payload.targetUserIds,
       targetNames: payload.targetNames,
+      ...(payload.waitsFor ? { waits_for: payload.waitsFor } : {}),
       created_at: now,
       updated_at: now,
     };
@@ -1195,7 +1247,7 @@ class DatabaseStore {
    */
   private notifySiteReceivers(
     siteId: string,
-    note: { type: NotificationType; title: string; message: string; data: unknown }
+    note: { type: NotificationType; title: string; message: string; data: unknown; waitsFor?: WaitsFor }
   ): void {
     // At Transport Dept, T.D receives (case 4)
     if (isTransportSite(siteId, this.sites)) {
@@ -1269,7 +1321,7 @@ class DatabaseStore {
    * step). Nobody is told what they just did.
    */
   private notifyTD(
-    note: { type: NotificationType; title: string; message: string; data: unknown },
+    note: { type: NotificationType; title: string; message: string; data: unknown; waitsFor?: WaitsFor },
     except?: string | (string | undefined)[],
     roles: UserRole[] = ['purchase_head', 'purchaser']
   ): void {
@@ -3204,6 +3256,8 @@ class DatabaseStore {
       title: `Challan dispatched: ${newChallan.challan_number}`,
       message: `${newChallan.lines.length} line(s) on vehicle ${newChallan.vehicle_number} for ${newChallan.site_to_name}. Verify and receive it at site.`,
       data: newChallan,
+      // Told only once the server has saved the challan: it may refuse it (stock just sent from another device)
+      waitsFor: { collection: STORAGE_KEYS.CHALLANS, id },
     });
 
     // Audit log
@@ -3215,6 +3269,7 @@ class DatabaseStore {
       actor_name: actorName,
       actor_role: actorRole,
       comment: `Delivery Challan ${entry.challan_number} recorded for vehicle ${entry.vehicle_number}. Actual Qty: ${entry.actual_qty}`,
+      waits_for: { collection: STORAGE_KEYS.CHALLANS, id },
     });
 
     this.notify();
@@ -5133,6 +5188,7 @@ class DatabaseStore {
       comment: `Issued from Head Office stock on ${challan.challan_number} by the Transport Department (${actor.name}): ${challanLines
         .map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' '))
         .join(', ')}. Quantity only.`,
+      waits_for: { collection: STORAGE_KEYS.CHALLANS, id: challan.id },
     });
     return challan;
   }
