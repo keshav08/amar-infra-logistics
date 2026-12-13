@@ -1,4 +1,4 @@
-import type { AdvancePaymentRecord, PaymentRecord, PurchaseReturn } from '@/types';
+import type { AdvancePaymentRecord, PaymentRecord } from '@/types';
 import { subtractMoney, sumMoney } from './amounts';
 import { advanceOverBill, billCreditNotes, isAwaitingInvoice, outstandingAmountOf, vendorOwesBackOnPO } from './finance';
 
