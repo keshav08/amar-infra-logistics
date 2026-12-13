@@ -714,12 +714,13 @@ export function resolveMaterialCategory(item: { category?: string; item_name: st
  * goods sent back to the vendor (valued at their debit notes) are taken off.
  */
 export function deliveredValueOfPO(
-  po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'charges'>>,
+  po: Pick<PurchaseOrder, 'id' | 'status' | 'items' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'charges' | 'short_closures'>>,
   grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id'>>)[],
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[] = []
 ): number {
   const returnedValue = sumMoney(returns.filter((r) => r.po_id === po.id).map((r) => r.debit_note_amount));
-  if (po.status === 'Received') return Math.max(0, subtractMoney(po.grand_total, returnedValue));
+  // Received in full, less any shortfall closed at receipt: what will not come is not delivered (QA 1313)
+  if (po.status === 'Received') return Math.max(0, subtractMoney(po.grand_total, sumMoney([returnedValue, shortClosedValue(po)])));
   if (po.status !== 'Partially Received') return 0;
 
   // Each line valued at what it received in all, so the figure is exactly the sum of its lots

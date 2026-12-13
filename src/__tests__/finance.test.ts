@@ -237,6 +237,11 @@ describe('deliveredValueOfPO', () => {
     expect(deliveredValueOfPO({ ...po, status: 'Received' }, [])).toBe(po.grand_total);
   });
 
+  it('takes a shortfall closed at receipt off a received PO (QA 1313: the invoice queue valued PO-0140 in full)', () => {
+    const closed = { ...po, status: 'Received' as const, short_closures: [{ po_line_id: 'l1', item_name: 'x', unit: 'Bags', qty: 0.22, value: 77.88, at: '', by_name: '' }] };
+    expect(deliveredValueOfPO(closed as never, [])).toBe(Math.round((po.grand_total - 77.88) * 100) / 100);
+  });
+
   it('values a partially received PO from what was actually received, not a fixed share', () => {
     const grns = [{ po_id: 'po1', item_name: 'OPC 53 Cement', qty_received: 200 }];
     expect(deliveredValueOfPO(po, grns)).toBe(94400);
