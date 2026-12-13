@@ -36,4 +36,10 @@ describe('screen fixes from QA 1312/1313', () => {
     expect(form).toMatch(/currentUser\.role === 'director' \? ''/);
     expect(form).not.toMatch(/material type above decides which Purchase Head/);
   });
+
+  it('tapping Stock from an item trail goes back to the list', () => {
+    const page = source('src/app/page.tsx');
+    expect(page).toMatch(/if \(tab === 'stock'\) setStockVisit\(\(n\) => n \+ 1\)/);
+    expect(page).toMatch(/<StockPage key=\{stockVisit\} \/>/);
+  });
 });
