@@ -234,8 +234,20 @@ const PENDING_REMOVALS_KEY = 'siteprocure_pending_removals';
 const NOT_SAVED_KEY = 'siteprocure_not_saved';
 const NOT_SAVED_DISMISSED_KEY = 'siteprocure_not_saved_dismissed';
 
-function newestNotifications(list: NotificationRecord[]): NotificationRecord[] {
-  return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, MAX_NOTIFICATIONS);
+/**
+ * The notices a device keeps: the newest MAX_NOTIFICATIONS for the account signed in on it, and as many of others'
+ * (those it sent, waiting to sync). Others' notices no longer push the reader's own out, so their bell count does not
+ * fall as other people work (QA 1313).
+ */
+function newestNotifications(
+  list: NotificationRecord[],
+  reader?: Pick<UserProfile, 'id' | 'name' | 'role'>
+): NotificationRecord[] {
+  const newest = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (!reader) return newest.slice(0, MAX_NOTIFICATIONS);
+  const mine = newest.filter((n) => shouldDeliverNotification(n, reader));
+  const keep = new Set([...mine.slice(0, MAX_NOTIFICATIONS), ...newest.filter((n) => !shouldDeliverNotification(n, reader)).slice(0, MAX_NOTIFICATIONS)]);
+  return newest.filter((n) => keep.has(n));
 }
 
 type StoreListener = () => void;
@@ -625,6 +637,12 @@ class DatabaseStore {
       held.set(id, json);
       this.changedHere.add(`${key}|${id}`);
     }
+  }
+
+  /** The account signed in on this device, if any. */
+  private deviceUser(): UserProfile | undefined {
+    const id = typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) : null;
+    return id ? this.users.find((u) => u.id === id) : undefined;
   }
 
   /** The signed-in account's role on this device. */
@@ -1082,7 +1100,8 @@ class DatabaseStore {
         }
         if (collections[STORAGE_KEYS.NOTIFICATIONS]) {
           this.notifications = newestNotifications(
-            mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[])
+            mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[]),
+            this.deviceUser()
           );
           this.writeLocal(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
         }
@@ -1203,7 +1222,7 @@ class DatabaseStore {
       created_at: now,
       updated_at: now,
     };
-    this.notifications = newestNotifications([record, ...this.notifications]);
+    this.notifications = newestNotifications([record, ...this.notifications], this.deviceUser());
     this.save(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
     this.notificationListeners.forEach((listener) => listener(payload));
   }

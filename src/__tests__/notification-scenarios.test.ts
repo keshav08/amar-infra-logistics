@@ -355,6 +355,19 @@ describe('nobody is told what they just did (QA 1313)', () => {
   });
 });
 
+describe('the bell keeps the reader\'s own notices (QA 1313)', () => {
+  it('others\' notices sent from this phone do not push the reader\'s own out of the newest 150', () => {
+    memoryStorage.set('siteprocure_device_owner', cast.yogesh.id);
+    dbStore.broadcastNotification({ type: 'PAYMENT_APPROVED', title: 'Mine', message: 'for Yogesh', data: {}, targetRoles: ['purchase_head'], targetUserIds: [cast.yogesh.id], actorId: cast.director.id });
+    for (let i = 0; i < 200; i++) {
+      dbStore.broadcastNotification({ type: 'PAYMENT_APPROVED', title: `Theirs ${i}`, message: 'for the engineer', data: {}, targetRoles: ['site_engineer'], targetUserIds: [cast.engA.id] });
+    }
+    const all = dbStore.getNotifications();
+    expect(all.some((n) => n.title === 'Mine')).toBe(true);
+    expect(all.filter((n) => n.title.startsWith('Theirs')).length).toBe(150);
+  });
+});
+
 describe('account and site notifications', () => {
   it('a new Site Engineer account goes only to the Director', () => {
     expect(sent(() => dbStore.registerUser({ name: 'New Engineer', phone: '9100000009', role: 'site_engineer', pin: '1111', assigned_site_ids: [siteA.id] })).to).toEqual(['director']);
