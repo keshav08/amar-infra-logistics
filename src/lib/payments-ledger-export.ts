@@ -153,7 +153,7 @@ export function paymentsLedgerPdf(rows: LedgerRow[], { ownerOf, filters, printed
     notes.unshift(`Rs. ${listPdfMoney(totals.advancesUnbilled)} of advances paid is not yet billed: it comes off the vendor's next bill.`);
   }
   if (totals.owesBack > 0) {
-    notes.unshift(`Vendors owe back Rs. ${listPdfMoney(totals.owesBack)} where an advance or a credit note was more than its bill; it is not taken off the balance.`);
+    notes.unshift(`Vendors owe back Rs. ${listPdfMoney(totals.owesBack)} where an advance or a credit note was more than its bill, or goods were returned after payment; it is not taken off the balance.`);
   }
   return generateListPDF({
     title: 'PAYMENTS LEDGER',
@@ -273,7 +273,7 @@ export function paymentsPartyPdf(
   if (total.advancesToPay > 0) notes.unshift(`Balance O/S includes Rs. ${listPdfMoney(total.advancesToPay)} of approved advances still to pay.`);
   if (total.advancesUnbilled > 0) notes.unshift(`Rs. ${listPdfMoney(total.advancesUnbilled)} of advances paid is not yet billed: it comes off the vendor's next bill.`);
   const owesBack = sumMoney(parties.map((p) => p.totals.owesBack));
-  if (owesBack > 0) notes.unshift(`Vendors owe back Rs. ${listPdfMoney(owesBack)} where an advance or a credit note was more than its bill; it is not taken off the balance.`);
+  if (owesBack > 0) notes.unshift(`Vendors owe back Rs. ${listPdfMoney(owesBack)} where an advance or a credit note was more than its bill, or goods were returned after payment; it is not taken off the balance.`);
   return generateListPDF({
     title: withBills ? 'PAYMENTS LEDGER BY PARTY, WITH BILLS' : 'PAYMENTS LEDGER BY PARTY',
     subtitle: parties.length === 1 ? '1 party' : `${parties.length} parties`,

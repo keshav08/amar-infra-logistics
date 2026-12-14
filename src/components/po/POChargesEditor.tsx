@@ -146,7 +146,18 @@ export function POChargesEditor({ rows, onChange, gstPicked, onGstPicked, varian
 }
 
 /** The totals under the charges, in the order the PO prints them, the grand total last. */
-export function POTotalsRows({ totals, variant = 'form', grandTotalLabel = 'Grand Total' }: { totals: POTotals; variant?: Variant; grandTotalLabel?: string }) {
+export function POTotalsRows({
+  totals,
+  variant = 'form',
+  grandTotalLabel = 'Grand Total',
+  incomplete = false,
+}: {
+  totals: POTotals;
+  variant?: Variant;
+  grandTotalLabel?: string;
+  /** A line still has no quantity or rate: the total is not worked out yet, not ₹0 (QA 1313). */
+  incomplete?: boolean;
+}) {
   const s = STYLES[variant];
   const rows: [string, number][] = [
     ['Items value', totals.base],
@@ -166,7 +177,7 @@ export function POTotalsRows({ totals, variant = 'form', grandTotalLabel = 'Gran
       <div className={`flex justify-between font-extrabold text-sm pt-1 border-t ${variant === 'cart' ? 'border-slate-800 text-slate-100' : 'border-line text-slate-900 dark:text-slate-100'}`}>
         <dt>{grandTotalLabel}</dt>
         <dd className={variant === 'cart' ? 'text-amber-400' : 'text-teal-600 dark:text-teal-400'} data-testid="po-grand-total">
-          {formatINR(totals.grandTotal)}
+          {incomplete ? 'Not worked out yet' : formatINR(totals.grandTotal)}
         </dd>
       </div>
     </dl>

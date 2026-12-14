@@ -234,8 +234,20 @@ const PENDING_REMOVALS_KEY = 'siteprocure_pending_removals';
 const NOT_SAVED_KEY = 'siteprocure_not_saved';
 const NOT_SAVED_DISMISSED_KEY = 'siteprocure_not_saved_dismissed';
 
-function newestNotifications(list: NotificationRecord[]): NotificationRecord[] {
-  return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, MAX_NOTIFICATIONS);
+/**
+ * The notices a device keeps: the newest MAX_NOTIFICATIONS for the account signed in on it, and as many of others'
+ * (those it sent, waiting to sync). Others' notices no longer push the reader's own out, so their bell count does not
+ * fall as other people work (QA 1313).
+ */
+function newestNotifications(
+  list: NotificationRecord[],
+  reader?: Pick<UserProfile, 'id' | 'name' | 'role'>
+): NotificationRecord[] {
+  const newest = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (!reader) return newest.slice(0, MAX_NOTIFICATIONS);
+  const mine = newest.filter((n) => shouldDeliverNotification(n, reader));
+  const keep = new Set([...mine.slice(0, MAX_NOTIFICATIONS), ...newest.filter((n) => !shouldDeliverNotification(n, reader)).slice(0, MAX_NOTIFICATIONS)]);
+  return newest.filter((n) => keep.has(n));
 }
 
 type StoreListener = () => void;
@@ -625,6 +637,12 @@ class DatabaseStore {
       held.set(id, json);
       this.changedHere.add(`${key}|${id}`);
     }
+  }
+
+  /** The account signed in on this device, if any. */
+  private deviceUser(): UserProfile | undefined {
+    const id = typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) : null;
+    return id ? this.users.find((u) => u.id === id) : undefined;
   }
 
   /** The signed-in account's role on this device. */
@@ -1082,7 +1100,8 @@ class DatabaseStore {
         }
         if (collections[STORAGE_KEYS.NOTIFICATIONS]) {
           this.notifications = newestNotifications(
-            mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[])
+            mergeById(this.notifications, collections[STORAGE_KEYS.NOTIFICATIONS] as NotificationRecord[]),
+            this.deviceUser()
           );
           this.writeLocal(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
         }
@@ -1171,9 +1190,13 @@ class DatabaseStore {
     targetNames?: string[];
     /** A notice told beside a record the server may refuse waits for it (waits-for.ts). */
     waitsFor?: WaitsFor;
+    /** Who acted, when not the account signed in on this device. */
+    actorId?: string;
   }) {
     this.init();
     const now = new Date().toISOString();
+    // Whoever acted is never told of what they just did (QA 1313: "Ready to pay", "Payment made" to the payer)
+    const actorId = payload.actorId ?? (typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) ?? undefined : undefined);
     const subject = (payload.data ?? {}) as { id?: unknown; po_id?: unknown; requirement_id?: unknown };
     const entityId = typeof subject.id === 'string' ? subject.id : undefined;
     // A PO is its own PO; payments, invoices and challans name theirs. The requirement comes from the PO.
@@ -1195,10 +1218,11 @@ class DatabaseStore {
       targetUserIds: payload.targetUserIds,
       targetNames: payload.targetNames,
       ...(payload.waitsFor ? { waits_for: payload.waitsFor } : {}),
+      ...(actorId ? { actor_id: actorId } : {}),
       created_at: now,
       updated_at: now,
     };
-    this.notifications = newestNotifications([record, ...this.notifications]);
+    this.notifications = newestNotifications([record, ...this.notifications], this.deviceUser());
     this.save(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
     this.notificationListeners.forEach((listener) => listener(payload));
   }
@@ -1225,18 +1249,19 @@ class DatabaseStore {
     return hasAccount ? [headName] : undefined;
   }
 
-  /** Ids of the approved Purchase Associates working under a head; undefined when none are assigned (notify all). */
+  /**
+   * Ids of the approved Purchase Associates a head's team notice goes to: those working under the head, and those
+   * working under no head, who hear every head's notices (QA 1313: Alok heard nothing once anyone was assigned).
+   * Undefined when none are assigned to the head (notify all).
+   */
   private associateIdsFor(headName: string | undefined): string[] | undefined {
     if (!headName) return undefined;
     const key = normaliseName(headName);
-    const assigned = this.users.filter(
-      (u) =>
-        u.role === 'purchaser' &&
-        (u.account_status || 'Approved') === 'Approved' &&
-        u.reports_to_head_name &&
-        normaliseName(u.reports_to_head_name) === key
-    );
-    return assigned.length > 0 ? assigned.map((u) => u.id) : undefined;
+    const associates = this.users.filter((u) => u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved');
+    const assigned = associates.filter((u) => u.reports_to_head_name && normaliseName(u.reports_to_head_name) === key);
+    if (assigned.length === 0) return undefined;
+    const unassigned = associates.filter((u) => !u.reports_to_head_name && !u.reports_to_head_id && !u.transport_department);
+    return [...assigned, ...unassigned].map((u) => u.id);
   }
 
   /**
@@ -1781,7 +1806,7 @@ class DatabaseStore {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${newReq.id}`,
-          message: `${newReq.item_category} at ${newReq.site_name}, raised by ${newReq.requested_by_name}. Ready for PO creation.`,
+          message: `${requirementSubject(newReq)} at ${newReq.site_name}, raised by ${newReq.requested_by_name}. Ready for PO creation.`,
           data: newReq,
           targetRoles: ['purchaser'],
           targetUserIds: this.associateIdsFor(respectiveHead),
@@ -1791,6 +1816,62 @@ class DatabaseStore {
 
     this.notify();
     return newReq;
+  }
+
+  /**
+   * The answer to a query (QA 1313): whoever raised the requirement replies, and it goes back to Submitted for the
+   * Purchase Head (or Director) to decide again. Whoever asked the question is told, with the reply.
+   */
+  public replyToRequirementQuery(id: string, reply: string, actor: { id: string; name: string; role: UserRole }): SiteRequirement {
+    this.init();
+    const req = this.requirements.find((r) => r.id === id);
+    if (!req) throw new Error('That requirement was not found.');
+    if (req.status !== 'Query') throw new Error('Only a requirement with a query can be answered.');
+    if (!reply.trim()) throw new Error('Type your answer to the query before sending it back.');
+    if (actor.role === 'site_engineer' && req.requested_by_id !== actor.id) {
+      throw new Error('Only the person who raised this requirement can answer its query.');
+    }
+    const asker = req.reviewed_by;
+    const question = req.approval_comment;
+    req.status = 'Submitted';
+    req.approval_comment = `Reply from ${actor.name}: ${reply.trim()}`;
+    req.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.REQUIREMENTS, this.requirements);
+    this.logAudit({
+      entity_type: 'requirement',
+      entity_id: id,
+      action: 'STATUS_CHANGED',
+      from_status: 'Query',
+      to_status: 'Submitted',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Answered the query${question ? ` "${question}"` : ''}: ${reply.trim()}`,
+    });
+
+    const note = {
+      type: 'NEW_REQUIREMENT' as const,
+      title: `Query answered: ${requirementSubject(req)}`,
+      message: `${actor.name} answered the query on ${req.id} at ${req.site_name}: "${reply.trim()}". It waits for approval again.`,
+      data: req,
+    };
+    const head = this.purchaseHeadForRequirement(req);
+    if (isTDOwnRequirement(req, this.sites)) {
+      this.notifyTDApprovers(req);
+    } else if (head === TD_PERSON_NAME) {
+      this.notifyTD(note, actor.id);
+    } else {
+      const headIds = this.headIdsFor(head, actor);
+      if (headIds.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head'], targetUserIds: headIds });
+    }
+    // A Director who asked hears the answer too
+    const askingDirector = asker
+      ? this.users.find((u) => u.role === 'director' && u.id !== actor.id && normaliseName(u.name) === normaliseName(asker))
+      : undefined;
+    if (askingDirector) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: [askingDirector.id] });
+
+    this.notify();
+    return req;
   }
 
   public updateRequirementStatus(
@@ -1824,6 +1905,9 @@ class DatabaseStore {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
+    if (newStatus === 'Rejected' && actorRole !== 'director' && !comment?.trim()) {
+      throw new Error('Give the reason for rejecting this requirement.');
+    }
     if (newStatus === 'Query' && !comment?.trim()) {
       throw new Error('Add a comment explaining what needs to be clarified before raising a query.');
     }
@@ -1894,6 +1978,13 @@ class DatabaseStore {
       comment: (comment || `Status updated from ${oldStatus} to ${newStatus}`) + directorNote + this.datedNote(approvalDate),
     });
 
+    // Who approved, as the notices say it: the Director picked, and who recorded it if someone else did (QA 1313)
+    const approvedBy = consultedDirector
+      ? normaliseName(consultedDirector.name) === normaliseName(actorName)
+        ? `Director ${consultedDirector.name}`
+        : `Director ${consultedDirector.name} (recorded by ${actorName})`
+      : actorName;
+
     if (newStatus === 'Approved' && this.purchaseHeadForRequirement(req) === TD_PERSON_NAME) {
       // Sent to the Transport Department: T.D raises the PO or issues from stock
       // (whoever raised it hears once, below)
@@ -1901,7 +1992,7 @@ class DatabaseStore {
         {
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${req.id}`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. Issue it from stock or raise the PO.`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}. Issue it from stock or raise the PO.`,
           data: req,
         },
         [actorAccount?.id, req.requested_by_id]
@@ -1910,7 +2001,7 @@ class DatabaseStore {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Your requirement ${req.id} was approved`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}.${tdOwn ? ' Raise the PO.' : ''}`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}.${tdOwn ? ' Raise the PO.' : ''}`,
           data: req,
           targetUserIds: [req.requested_by_id],
         });
@@ -1924,9 +2015,7 @@ class DatabaseStore {
         this.broadcastNotification({
           type: 'REQUIREMENT_APPROVED',
           title: `Requirement Approved: ${req.id}`,
-          message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}${
-            consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
-          }. Your team can raise the PO.`,
+          message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}. Your team can raise the PO.`,
           data: req,
           targetRoles: ['purchase_head'],
           targetUserIds: headIds,
@@ -1935,9 +2024,7 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Requirement Approved: ${req.id}`,
-        message: `${requirementSubject(req)} approved by ${actorName}${
-          consultedDirector ? ` (confirmed with ${consultedDirector.name})` : ''
-        }. Ready for PO creation.`,
+        message: `${requirementSubject(req)} approved by ${approvedBy}. Ready for PO creation.`,
         data: req,
         targetRoles: ['purchaser'],
         targetUserIds: this.associateIdsFor(this.purchaseHeadForRequirement(req) ?? actorName),
@@ -1945,7 +2032,7 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_APPROVED',
         title: `Your requirement ${req.id} was approved`,
-        message: `${requirementSubject(req)} at ${req.site_name} approved by ${actorName}. The purchase team will raise the PO.`,
+        message: `${requirementSubject(req)} at ${req.site_name} approved by ${approvedBy}. The purchase team will raise the PO.`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],
@@ -1967,7 +2054,7 @@ class DatabaseStore {
       this.broadcastNotification({
         type: 'REQUIREMENT_REJECTED',
         title: `Your requirement ${req.id} was rejected`,
-        message: `${req.item_category} at ${req.site_name} rejected by ${actorName}${comment?.trim() ? `: ${comment.trim()}` : '.'}`,
+        message: `${requirementSubject(req)} at ${req.site_name} rejected by ${actorName}${comment?.trim() ? `: ${comment.trim()}` : '.'}`,
         data: req,
         targetRoles: ['site_engineer'],
         targetUserIds: [req.requested_by_id],

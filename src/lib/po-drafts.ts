@@ -1,4 +1,4 @@
-import type { POCharge, POLineItem } from '@/types';
+import type { POCharge, POLineItem, PurchaseOrder } from '@/types';
 import { advanceAmountFor, advanceRequestProblem } from './finance';
 import { poVehicleNumberProblem } from './diesel-po';
 import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
@@ -171,3 +171,19 @@ export function repeatedParties(drafts: Pick<PODraft, 'vendorId'>[], nameOf: (ve
   for (const d of drafts) if (d.vendorId) seen.set(d.vendorId, (seen.get(d.vendorId) ?? 0) + 1);
   return sortNamesAZ([...seen.entries()].filter(([, n]) => n > 1).map(([id]) => nameOf(id)));
 }
+
+/**
+ * What the screen says once POs are raised (QA 1313): issued, or waiting for approval, as each one is. It said "PO
+ * submitted to Approve PO queue" even for a PO issued straight away.
+ */
+export function poRaisedToast(created: Pick<PurchaseOrder, 'po_number' | 'status'>[]): string {
+  const waiting = created.filter((po) => po.status === 'Pending Approval');
+  const issued = created.filter((po) => po.status !== 'Pending Approval');
+  const names = (list: typeof created) => list.map((po) => po.po_number).join(', ');
+  const parts = [
+    issued.length > 0 && `${issued.length === 1 ? 'PO' : 'POs'} ${names(issued)} issued.`,
+    waiting.length > 0 && `${names(waiting)} ${waiting.length === 1 ? 'waits' : 'wait'} for approval.`,
+  ].filter(Boolean);
+  return parts.join(' ') || 'PO saved.';
+}
+

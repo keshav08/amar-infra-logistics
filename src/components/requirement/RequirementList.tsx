@@ -94,6 +94,33 @@ export function RequirementList({
   // Which Director approved, asked on every Approve, the Director's own login too (Changes.pdf 2.0)
   const directors = dbStore.getDirectorChoices();
 
+  const [replyingReqId, setReplyingReqId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const replyToQuery = (req: SiteRequirement) => {
+    try {
+      dbStore.replyToRequirementQuery(req.id, replyText, { id: currentUser.id, name: currentUser.name, role: currentUser.role });
+      setReplyingReqId(null);
+      setReplyText('');
+      showToast('Answer sent. The requirement waits for approval again.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send the answer.', 'warning');
+    }
+  };
+
+  // A rejection says why (QA 1313): the engineer is told the reason
+  const [rejectingReqId, setRejectingReqId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const rejectRequirement = (req: SiteRequirement) => {
+    try {
+      dbStore.updateRequirementStatus(req.id, 'Rejected', rejectReason.trim(), currentUser.name, currentUser.role);
+      setRejectingReqId(null);
+      setRejectReason('');
+      showToast(`Rejected. ${req.requested_by_name} is told why.`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not reject the requirement.', 'warning');
+    }
+  };
+
   const raiseQuery = (req: SiteRequirement) => {
     try {
       dbStore.updateRequirementStatus(req.id, 'Query', queryComment.trim(), currentUser.name, currentUser.role);
@@ -202,7 +229,52 @@ export function RequirementList({
               <History className="w-3.5 h-3.5" /><span>Audit Log</span>
             </button>
             {/* T.D's own requirement is approved in its T.D panel, by T.D's approver, with no Director question */}
-            {req.status === 'Submitted' && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && !isTDOwnRequirement(req, sites) && (
+            {/* The question, and its answer, for whoever raised it (QA 1313): it goes back for approval */}
+            {req.status === 'Query' && req.requested_by_id === currentUser.id && (
+              replyingReqId === req.id ? (
+                <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-purple-500/40 bg-purple-500/5 w-full">
+                  <label className="text-xs font-bold text-slate-500 w-full" htmlFor={`reply-${layout}-${req.id}`}>
+                    Your answer{req.reviewed_by ? ` to ${req.reviewed_by}` : ''}
+                  </label>
+                  <input
+                    id={`reply-${layout}-${req.id}`}
+                    type="text"
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Answer the question"
+                    className="flex-1 min-w-[160px] h-9 px-3 rounded-xl border border-purple-500/30 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={!replyText.trim()}
+                    onClick={() => replyToQuery(req)}
+                    className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold active:scale-95"
+                  >
+                    Send answer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReplyingReqId(null)}
+                    className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplyText('');
+                    setReplyingReqId(req.id);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
+                >
+                  <MessageCircleQuestion className="w-3.5 h-3.5" /><span>Answer query</span>
+                </button>
+              )
+            )}
+            {/* A queried requirement can still be decided straight away (QA 1313) */}
+            {(req.status === 'Submitted' || req.status === 'Query') && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && !isTDOwnRequirement(req, sites) && (
               <>
                 {approvingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
@@ -253,26 +325,48 @@ export function RequirementList({
                     <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      dbStore.updateRequirementStatus(
-                        req.id,
-                        'Rejected',
-                        'Rejected by Purchase Head',
-                        currentUser.name,
-                        currentUser.role
-                      );
-                    } catch (err) {
-                      showToast(err instanceof Error ? err.message : 'Could not reject the requirement.', 'warning');
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
-                >
-                  <XCircle className="w-3.5 h-3.5" /><span>Reject</span>
-                </button>
-                {queryingReqId === req.id ? (
+                {rejectingReqId === req.id ? (
+                  <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-rose-500/40 bg-rose-500/5 w-full">
+                    <label className="sr-only" htmlFor={`reject-${layout}-${req.id}`}>
+                      Reason for rejecting
+                    </label>
+                    <input
+                      id={`reject-${layout}-${req.id}`}
+                      type="text"
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      placeholder="Why is it rejected?"
+                      className="flex-1 min-w-[160px] h-9 px-3 rounded-xl border border-rose-500/30 bg-white dark:bg-slate-900 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!rejectReason.trim()}
+                      onClick={() => rejectRequirement(req)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold active:scale-95"
+                    >
+                      Confirm reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRejectingReqId(null)}
+                      className="px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRejectReason('');
+                      setRejectingReqId(req.id);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center gap-1 active:scale-95"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /><span>Reject</span>
+                  </button>
+                )}
+                {req.status !== 'Submitted' ? null : queryingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-purple-500/40 bg-purple-500/5 w-full">
                     <label className="sr-only" htmlFor={`query-${layout}-${req.id}`}>
                       Question for {req.requested_by_name}
@@ -409,7 +503,8 @@ export function RequirementList({
         </div>
       ) : (
         <>
-        <div className="hidden md:block bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
+        {/* The table from 1024px; a tablet gets the cards, which keep the date, ID and actions in view (QA 1313) */}
+        <div className="hidden lg:block bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-surface-muted text-slate-600 dark:text-slate-300 border-b border-line">
@@ -450,7 +545,7 @@ export function RequirementList({
                         <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[140px] truncate">
                           <div className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500 shrink-0" />{req.site_name}</div>
                         </td>
-                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">{qty}</td>
+                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400 max-w-[160px] truncate" title={qty}>{qty}</td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">{req.requested_by_name}</td>
                         <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <StageBadge stage={rowStage(req)} />
@@ -474,8 +569,8 @@ export function RequirementList({
         </div>
 
         {/* Phone layout: one card per requirement instead of a wide table */}
-        <SortMenu sort={sort} className="md:hidden" />
-        <ul className="md:hidden space-y-2.5" aria-label="Material requirements">
+        <SortMenu sort={sort} className="lg:hidden" />
+        <ul className="lg:hidden space-y-2.5" aria-label="Material requirements">
           {filteredRequirements.map((req) => {
             const isExpanded = expandedReqIds.has(req.id);
             const qty = requirementQuantityText(req);

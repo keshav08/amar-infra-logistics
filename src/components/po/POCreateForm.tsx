@@ -8,7 +8,7 @@ import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
 import { canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import type { SiteRequirement, POLineItem, UserProfile } from '@/types';
+import type { SiteRequirement, POLineItem, PurchaseOrder, UserProfile } from '@/types';
 import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
@@ -53,7 +53,8 @@ const FALLBACK_CHOICES = [...SHEET_HEADS, { value: 'Miscellaneous', label: 'Misc
 
 interface POCreateFormProps {
   sourceRequirement?: SiteRequirement | null;
-  onSuccess?: () => void;
+  /** The POs just raised: issued, or waiting for approval, as the store decided. */
+  onSuccess?: (created: PurchaseOrder[]) => void;
   onCancel?: () => void;
 }
 
@@ -499,7 +500,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       }
       setTimeout(() => {
         setIsSubmitting(false);
-        if (onSuccess) onSuccess();
+        if (onSuccess) onSuccess(created);
       }, 450);
     } catch (err) {
       console.error('Create PO failed', err);

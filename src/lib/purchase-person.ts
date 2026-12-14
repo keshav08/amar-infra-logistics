@@ -21,10 +21,17 @@ export function purchasePersons<T extends Person>(users: readonly T[]): T[] {
 
 type Routed = Partial<Pick<SiteRequirement, 'purchase_person_id' | 'purchase_person_name'>>;
 
-/** What a requirement is for, in a line: its material, or "For Yogesh Sir" when the site named only the person. */
-export function requirementSubject(req: Pick<SiteRequirement, 'item_category'> & Routed): string {
+/**
+ * What a requirement is for, in a line: its material; else, sent to a person, the items asked for ("Cement, Sand"
+ * or "Cement and 2 more", QA 1313); else "For Yogesh Sir" when the site named only the person.
+ */
+export function requirementSubject(
+  req: Pick<SiteRequirement, 'item_category'> & Routed & Partial<Pick<SiteRequirement, 'items' | 'item_details'>>
+): string {
   const material = req.item_category?.trim();
   if (material) return material;
+  const names = [...new Set([...(req.items ?? []).map((i) => i.item_name?.trim()), req.item_details?.item_name?.trim()].filter((n): n is string => Boolean(n)))];
+  if (names.length > 0) return names.length <= 2 ? names.join(', ') : `${names[0]} and ${names.length - 1} more`;
   return req.purchase_person_name ? `For ${req.purchase_person_name}` : 'Material';
 }
 

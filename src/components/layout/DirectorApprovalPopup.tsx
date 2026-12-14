@@ -162,8 +162,10 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
   return (
     <AnimatePresence>
-      {/* Above the on-screen alerts (z-90), so none covers its buttons; below the photo viewer it opens (z-100) */}
-      <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
+      {/* Above the on-screen alerts (z-90), so none covers its buttons; below the photo viewer it opens (z-100). A see-through
+          scrim, so the page shows behind it: the light theme paints bg-slate-950/70 as the solid page colour, which left the
+          pop-up over a blank page (QA 1312) */}
+      <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/40 backdrop-blur-[2px]" data-testid="director-popup-scrim">
         <motion.div
           initial={{ y: 80, opacity: 0, scale: 0.95 }}
           animate={{ y: 0, opacity: 1, scale: 1 }}

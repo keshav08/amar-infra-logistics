@@ -50,6 +50,31 @@ export interface HeadOfficeItem {
 /** Whether a movement adds to stock. */
 export const addsToStock = (kind: StockMovementKind) => kind !== 'out';
 
+/** A movement's moment, as a number: a bare date ("2026-12-11") and a full time compare as times (QA 1312, D3). */
+const momentOf = (date: string) => {
+  const t = Date.parse(date);
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * The order the stock card counts movements in: the opening stock first, then by the moment each happened, and of
+ * movements at the same moment, receipts before issues, so the trail does not dip below what was there
+ * (QA 1312, D3).
+ */
+export function movementOrder(a: Pick<StockMovement, 'kind' | 'date'>, b: Pick<StockMovement, 'kind' | 'date'>): number {
+  return (
+    Number(b.kind === 'opening') - Number(a.kind === 'opening') ||
+    momentOf(a.date) - momentOf(b.date) ||
+    tieRank(a.kind) - tieRank(b.kind)
+  );
+}
+
+/**
+ * At the same moment: receipts before issues. What came back from an issue keeps its place after the issue (it is
+ * listed with it, and cannot come back before it went).
+ */
+const tieRank = (kind: StockMovementKind) => (kind === 'out' || kind === 'returned' ? 1 : 0);
+
 /** What each movement is called on the stock card and in its exports (T.D note 2). */
 export const MOVEMENT_LABEL: Record<StockMovementKind, string> = {
   opening: 'Opening stock',
@@ -226,9 +251,7 @@ export function headOfficeStock({
   return [...items.values()]
     .map((item) => {
       // The opening stock is the item's first movement, whatever day it was entered as of
-      const movements = [...item.movements].sort(
-        (a, b) => Number(b.kind === 'opening') - Number(a.kind === 'opening') || String(a.date).localeCompare(String(b.date))
-      );
+      const movements = [...item.movements].sort(movementOrder);
       const added = sumQty(movements.filter((m) => addsToStock(m.kind)).map((m) => m.qty));
       const sent = sumQty(movements.filter((m) => m.kind === 'out').map((m) => m.qty));
       const receipts = movements.filter((m) => m.kind === 'in' || m.kind === 'kept');

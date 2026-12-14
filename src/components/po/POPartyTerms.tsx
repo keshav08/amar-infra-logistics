@@ -44,7 +44,7 @@ export function POPartyTerms({
           <label htmlFor="po-delivery-date" className="block text-slate-400 mb-1">
             {labels.deliveryDate} *
           </label>
-          <DateField id="po-delivery-date" value={draft.deliveryDate} onChange={(v) => update({ deliveryDate: v })} min={poDate} className={box} required />
+          <DateField id="po-delivery-date" value={draft.deliveryDate} onChange={(v) => update({ deliveryDate: v })} min={poDate} className={box} aria-required="true" />
         </div>
         <div>
           <label htmlFor="po-remarks" className="block text-slate-400 mb-1">

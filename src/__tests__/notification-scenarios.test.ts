@@ -197,13 +197,13 @@ describe('requirement notifications', () => {
   it('a requirement raised already approved also reaches the associates who raise the PO', () => {
     const r = sent(() => raiseRequirement('Steel', 'Approved', 'purchase_head'));
     expect(r.toFor('New Requirement')).toEqual(['yogesh']);
-    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh']);
+    expect(r.toFor('Requirement Approved')).toEqual(['alok', 'assocYogesh']);
   });
 
   it('approval goes to the head\'s associates (to raise the PO) and to the engineer who asked', () => {
     const req = raiseRequirement('Steel');
     const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
-    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh']);
+    expect(r.toFor('Requirement Approved')).toEqual(['alok', 'assocYogesh']);
     expect(r.toFor('Your requirement')).toEqual(['engA']);
   });
 
@@ -212,11 +212,71 @@ describe('requirement notifications', () => {
     expect(sent(() => dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head')).to).toEqual(['engA']);
   });
 
+  it('the engineer answers a query: the requirement goes back to Submitted and the head is told (QA 1313)', () => {
+    const req = raiseRequirement('Steel');
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head');
+    const r = sent(() => dbStore.replyToRequirementQuery(req.id, '12 mm', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' }));
+    expect(r.to).toEqual(['yogesh']);
+    expect(r.notes[0].message).toContain('12 mm');
+    const after = dbStore.getRequirements().find((x) => x.id === req.id)!;
+    expect(after.status).toBe('Submitted');
+    expect(after.approval_comment).toContain('12 mm');
+  });
+
+  it('only the engineer who raised it answers, and only while it has a query', () => {
+    const req = raiseRequirement('Steel');
+    expect(() => dbStore.replyToRequirementQuery(req.id, 'x', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' })).toThrow(/query/i);
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head');
+    expect(() => dbStore.replyToRequirementQuery(req.id, 'x', { id: cast.engB.id, name: cast.engB.name, role: 'site_engineer' })).toThrow(/raised/i);
+    expect(() => dbStore.replyToRequirementQuery(req.id, '  ', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' })).toThrow(/answer/i);
+  });
+
+  it('a Director who asked hears the answer', () => {
+    const req = raiseRequirement('Steel');
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Is this urgent?', cast.director.name, 'director');
+    const r = sent(() => dbStore.replyToRequirementQuery(req.id, 'Yes', { id: cast.engA.id, name: cast.engA.name, role: 'site_engineer' }));
+    expect(r.to).toEqual(['director', 'yogesh']);
+  });
+
+  it('a queried requirement can still be approved or rejected straight away', () => {
+    const req = raiseRequirement('Steel');
+    dbStore.updateRequirementStatus(req.id, 'Query', 'Which diameter?', 'Yogesh Sir', 'purchase_head');
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
+    expect(dbStore.getRequirements().find((x) => x.id === req.id)!.status).toBe('Approved');
+  });
+
+  it('a Purchase Head gives a reason to reject, and the notice names the material (QA 1313)', () => {
+    const req = raiseRequirement('Steel');
+    expect(() => dbStore.updateRequirementStatus(req.id, 'Rejected', ' ', 'Yogesh Sir', 'purchase_head')).toThrow(/reason/i);
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Rejected', 'Already in stock', 'Yogesh Sir', 'purchase_head'));
+    expect(r.notes[0].message).toMatch(/^Steel at /);
+  });
+
+  it('the approval notice names the Director picked, and who recorded it (QA 1313)', () => {
+    const req = raiseRequirement('Steel');
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(r.notes.every((n) => n.message.includes('approved by Director Karan (recorded by Yogesh Sir)'))).toBe(true);
+    const own = raiseRequirement('Steel');
+    const d = sent(() => dbStore.updateRequirementStatus(own.id, 'Approved', 'OK', 'Karan', 'director', { id: 'user-karan', name: 'Karan' }));
+    expect(d.notes.every((n) => n.message.includes('approved by Director Karan.'))).toBe(true);
+  });
+
   it('a rejection goes only to the engineer who raised the requirement, with the reason', () => {
     const req = raiseRequirement('Steel');
     const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Rejected', 'Already in stock', 'Yogesh Sir', 'purchase_head'));
     expect(r.to).toEqual(['engA']);
     expect(r.notes[0].message).toContain('Already in stock');
+  });
+});
+
+describe('associates with no head (QA 1313)', () => {
+  it('an associate with no head hears every head\'s team notices, the Bitumen team\'s too', () => {
+    const req = dbStore.createRequirement(
+      { site_id: siteA.id, site_name: siteA.name, item_category: 'Bitumen', input_mode: 'photo', item_details: { item_name: 'VG30', quantity: 5, unit: 'MT' }, priority: 'normal', required_by_date: dateKeyDaysFromToday(14), requested_by_id: cast.engA.id, requested_by_name: cast.engA.name, requested_by_phone: cast.engA.phone, status: 'Submitted' },
+      'site_engineer'
+    );
+    const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Vijay Sahu Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
+    expect(r.toFor('Requirement Approved')).toEqual(['alok', 'assocVijay']);
   });
 });
 
@@ -249,15 +309,15 @@ describe('challan and GRN notifications', () => {
   it('a rejected challan goes to the Purchase Head for the material and their associates', () => {
     const challan = dispatch(raisePO('Issued'));
     const r = sent(() => dbStore.rejectChallan(challan.id, { reason: 'Wrong grade', rejectedById: cast.engA.id, rejectedByName: cast.engA.name }));
-    expect(r.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.to).toEqual(['alok', 'assocYogesh', 'yogesh']);
   });
 
   it('receiving a challan (the GRN) asks the purchase team for the invoice and tells the Director it is due: payment waits for the invoice', () => {
     const challan = dispatch(raisePO('Issued'));
     const r = sent(() => receive(challan.id));
-    expect(r.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.toFor('Upload invoice')).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(r.toFor('Invoice due')).toEqual(['director']);
-    expect(r.to).toEqual(['assocYogesh', 'director', 'yogesh']);
+    expect(r.to).toEqual(['alok', 'assocYogesh', 'director', 'yogesh']);
     expect(r.notes.some((n) => n.type === 'PAYMENT_DUE' || n.type === 'INVOICE_LOGGED')).toBe(false);
   });
 
@@ -289,7 +349,38 @@ describe('payment notifications', () => {
     const challan = dispatch(raisePO('Issued'));
     receive(challan.id);
     const payment = dbStore.getPayments().find((p) => p.po_id === challan.po_id)!;
-    expect(sent(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['assocYogesh', 'yogesh']);
+    expect(sent(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['alok', 'assocYogesh', 'yogesh']);
+  });
+});
+
+describe('nobody is told what they just did (QA 1313)', () => {
+  it('a payment Yogesh approves on his own phone reaches his team, not him', () => {
+    const challan = dispatch(raisePO('Issued'));
+    receive(challan.id);
+    const payment = dbStore.getPayments().find((p) => p.po_id === challan.po_id)!;
+    memoryStorage.set('siteprocure_device_owner', cast.yogesh.id);
+    const r = sent(() => dbStore.approvePayment(payment.id, 'Yogesh Sir', 'purchase_head'));
+    expect(r.to).toEqual(['alok', 'assocYogesh']);
+    expect(r.notes.every((n) => n.actor_id === cast.yogesh.id)).toBe(true);
+  });
+
+  it('a notice carries who acted, and the bell leaves it out for them alone', () => {
+    const note = { targetRoles: ['purchase_head' as const], actor_id: cast.yogesh.id };
+    expect(shouldDeliverNotification(note, cast.yogesh)).toBe(false);
+    expect(shouldDeliverNotification(note, cast.vijay)).toBe(true);
+  });
+});
+
+describe('the bell keeps the reader\'s own notices (QA 1313)', () => {
+  it('others\' notices sent from this phone do not push the reader\'s own out of the newest 150', () => {
+    memoryStorage.set('siteprocure_device_owner', cast.yogesh.id);
+    dbStore.broadcastNotification({ type: 'PAYMENT_APPROVED', title: 'Mine', message: 'for Yogesh', data: {}, targetRoles: ['purchase_head'], targetUserIds: [cast.yogesh.id], actorId: cast.director.id });
+    for (let i = 0; i < 200; i++) {
+      dbStore.broadcastNotification({ type: 'PAYMENT_APPROVED', title: `Theirs ${i}`, message: 'for the engineer', data: {}, targetRoles: ['site_engineer'], targetUserIds: [cast.engA.id] });
+    }
+    const all = dbStore.getNotifications();
+    expect(all.some((n) => n.title === 'Mine')).toBe(true);
+    expect(all.filter((n) => n.title.startsWith('Theirs')).length).toBe(150);
   });
 });
 
@@ -499,7 +590,7 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
   it('2. requirement approved → the engineer who asked, and the head\'s associates who raise the PO', () => {
     const req = raiseRequirement('Steel');
     const s = step(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
-    expect(s.to).toEqual(['assocYogesh', 'engA']);
+    expect(s.to).toEqual(['alok', 'assocYogesh', 'engA']);
     expect(s.tabs('assocYogesh')).toEqual(['requirements']);
   });
 
@@ -544,7 +635,7 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     const po = raisePO('Issued');
     const challan = dispatch(po);
     const s = step(() => receive(challan.id));
-    expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.toFor('Upload invoice')).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(s.tabs('yogesh')).toEqual(['invoice']);
     expect(s.notes.find((n) => n.title.startsWith('Upload invoice'))!.entity_id).toBe(po.id);
     expect(s.toFor('Invoice due')).toEqual(['director']);
@@ -555,7 +646,7 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
   it('5b. no-challan PO received at site → the same: invoice for the purchase team, "Invoice due" for the Director', () => {
     const po = raisePO('Issued', false);
     const s = step(() => receiveDirect(po, 10));
-    expect(s.toFor('Upload invoice')).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.toFor('Upload invoice')).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(s.tabs('assocYogesh')).toEqual(['invoice']);
     expect(s.toFor('Invoice due')).toEqual(['director']);
     expect(s.tabs('director')).toEqual(['invoice']);
@@ -566,7 +657,7 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     receive(dispatch(po).id);
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     const s = step(() => invoice(po, 'JSPL/1', 708000));
-    expect(s.toFor('Ready to pay')).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.toFor('Ready to pay')).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(s.toFor('Approve payment')).toEqual(['director']);
     expect(s.to).not.toContain('engA');
     for (const who of ['director', 'yogesh', 'assocYogesh']) expect(s.tabs(who)).toEqual(['payments']);
@@ -580,7 +671,7 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     dbStore.approvePayment(payment.id, 'Karan', 'director');
     const s = step(() => invoice(po, 'JSPL/9', 708000));
-    expect(s.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(s.to).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(s.notes[0].message).toMatch(/approved: release it/);
   });
 
@@ -589,9 +680,9 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     receive(dispatch(po).id);
     invoice(po, 'JSPL/2', 708000);
     const payment = dbStore.getPayments().find((p) => p.po_id === po.id)!;
-    expect(step(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['assocYogesh', 'yogesh']);
+    expect(step(() => dbStore.approvePayment(payment.id, 'Karan', 'director')).to).toEqual(['alok', 'assocYogesh', 'yogesh']);
     const paid = step(() => dbStore.markPaymentPaid(payment.id, payment.amount_to_pay, 'NEFT/RTGS', 'UTR123', '', false, 'Alok'));
-    expect(paid.to).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(paid.to).toEqual(['alok', 'assocYogesh', 'director', 'engA', 'yogesh']);
     expect(paid.tabs('director')).toEqual(['payments']);
     expect(paid.tabs('engA')).toEqual(['requirements']);
   });
@@ -705,7 +796,7 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     expect(raised.to).toEqual(['yogesh']);
     expect(owed()).toBe(0);
     const approved = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
-    expect(approved.to).toEqual(['assocYogesh', 'engA']);
+    expect(approved.to).toEqual(['alok', 'assocYogesh', 'engA']);
     expect(owed()).toBe(0);
 
     // PO: 10 MT at ₹60,000 + 18% GST = ₹7,08,000. A PO is an order, not a bill
@@ -719,7 +810,7 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     // GRN for the first 4 MT: a payment task appears, waiting for the invoice, but the vendor is not yet a creditor
     const challan1 = dispatch(po, 4);
     const grn1 = sent(() => receive(challan1.id));
-    expect(grn1.to).toEqual(['assocYogesh', 'director', 'yogesh']); // asked for the invoice; payment waits for it
+    expect(grn1.to).toEqual(['alok', 'assocYogesh', 'director', 'yogesh']); // asked for the invoice; payment waits for it
     const lot1 = dbStore.getPayments().find((p) => p.po_id === po.id)!;
     expect(lot1.bill_amount || 0).toBe(0); // shown on Payments as "awaiting invoice"
     expect(owed()).toBe(0);
@@ -727,18 +818,18 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
     // Invoice for those 4 MT (4 × 60,000 × 1.18): now the vendor is owed it
     const inv1 = sent(() => invoice(po, 'JSPL/E1', 283200));
     expect(inv1.toFor('Approve payment')).toEqual(['director']);
-    expect(inv1.toFor('Ready to pay')).toEqual(['assocYogesh', 'yogesh']);
+    expect(inv1.toFor('Ready to pay')).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(new Set(inv1.notes.map((n) => n.entity_id))).toEqual(new Set([lot1.id])); // tapping opens that payment
     expect(owed()).toBe(283200);
 
     // Director approves: nothing is paid yet
     const approval = sent(() => dbStore.approvePayment(lot1.id, 'Karan', 'director'));
-    expect(approval.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(approval.to).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(owed()).toBe(283200);
 
     // Part payment of ₹1,00,000: the Director, the purchase team and the site are told
     const part = sent(() => dbStore.markPaymentPaid(lot1.id, 100000, 'NEFT/RTGS', 'UTR-E1', '', true, 'Alok'));
-    expect(part.toFor('Part payment made')).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(part.toFor('Part payment made')).toEqual(['alok', 'assocYogesh', 'director', 'engA', 'yogesh']);
     expect(owed()).toBe(183200);
 
     // The other 6 MT arrive: received, not billed, so still nothing more is owed
@@ -775,12 +866,12 @@ describe('end to end, requirement → PO → GRN → invoice → payment: what i
 
     // The rest of the first bill, then the second bill in full: nothing is owed
     const rest = sent(() => dbStore.markPaymentPaid(lot1.id, 183200, 'NEFT/RTGS', 'UTR-E2', '', false, 'Alok'));
-    expect(rest.toFor('Payment made')).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(rest.toFor('Payment made')).toEqual(['alok', 'assocYogesh', 'director', 'engA', 'yogesh']);
     expect(owed()).toBe(424800 - 70800);
     const lot2 = dbStore.getPayments().find((p) => p.po_id === po.id && p.id !== lot1.id)!;
     dbStore.approvePayment(lot2.id, 'Karan', 'director');
     const final = sent(() => dbStore.markPaymentPaid(lot2.id, lot2.amount_to_pay, 'NEFT/RTGS', 'UTR-E3', '', false, 'Alok'));
-    expect(final.toFor('Payment made')).toEqual(['assocYogesh', 'director', 'engA', 'yogesh']);
+    expect(final.toFor('Payment made')).toEqual(['alok', 'assocYogesh', 'director', 'engA', 'yogesh']);
     expect(owed()).toBe(0);
     expect(poBalancePayable(po, dbStore.getPayments())).toBe(0);
   });
@@ -1131,7 +1222,7 @@ describe('an advance on a PO: asked for by the purchase team, approved by the Di
     expect(pay).toThrow(/waiting for the Director/);
     expect(() => dbStore.approvePOAdvance(advance.id, as(cast.yogesh))).toThrow(/Only the Director/);
     const approved = sent(() => dbStore.approvePOAdvance(advance.id, as(cast.director)));
-    expect(approved.to).toEqual(['assocYogesh', 'yogesh']);
+    expect(approved.to).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(() => dbStore.payPOAdvance(advance.id, { payment_mode: 'NEFT/RTGS', utr_reference: ' ' }, as(cast.assocYogesh))).toThrow(/UTR/);
     const paid = sent(pay);
     expect(paid.to).toEqual(['director']);
@@ -1212,19 +1303,19 @@ describe('the PO side is told of an approval, and the Challan side of a PO', () 
   it('a requirement the Director approves reaches the Purchase Head and their associates', () => {
     const req = raiseRequirement('Steel');
     const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Karan', 'director'));
-    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh', 'yogesh']);
+    expect(r.toFor('Requirement Approved')).toEqual(['alok', 'assocYogesh', 'yogesh']);
     expect(r.toFor('Your requirement')).toEqual(['engA']);
   });
 
   it('a requirement the Purchase Head approves reaches their associates, not the head who approved it', () => {
     const req = raiseRequirement('Steel');
     const r = sent(() => dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' }));
-    expect(r.toFor('Requirement Approved')).toEqual(['assocYogesh']);
+    expect(r.toFor('Requirement Approved')).toEqual(['alok', 'assocYogesh']);
   });
 
   it('a PO that takes a challan tells the purchase team a challan is due, except whoever issued it', () => {
     const r = sent(() => raisePO('Issued', true));
-    expect(r.toFor('Challan due')).toEqual(['yogesh']);
+    expect(r.toFor('Challan due')).toEqual(['alok', 'yogesh']);
     expect(r.toFor('PO issued')).toEqual(['engA']);
     const note = r.notes.find((n) => n.title.startsWith('Challan due'))!;
     expect(note.type).toBe('CHALLAN_DUE');

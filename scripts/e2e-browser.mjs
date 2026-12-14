@@ -875,18 +875,22 @@ try {
   await owner.shot('12c-owner-purchases-old-period');
   check('the Director sees an open purchase on "All purchases" whatever the period', openInOldPeriod === true, String(openInOldPeriod));
 
-  // The head taps "Ready to pay": the Payments tab opens on that payment, and they release it
+  // The head logged the invoice, so is not told "Ready to pay" for it (QA 1313: nobody is told what they just did);
+  // where tapping that notice goes is checked in the unit tests. The head opens the payment from the Payments tab.
   await head.go('/');
   await sleep(2500);
   await head.clickSel('button[aria-label^="Notifications"]');
   await sleep(600);
-  const readyTapped = await head.ev(`(() => { const el = [...document.querySelectorAll('div.cursor-pointer')].find(e => e.offsetParent && e.textContent.trim().startsWith('Ready to pay: ' + ${JSON.stringify(poNumber)})); el?.click(); return !!el; })()`);
-  await sleep(2000);
-  const focused = await head.ev(`document.getElementById(${JSON.stringify('payment-row-' + payId)})?.getAttribute('aria-current') === 'true'`);
-  await head.shot('13-head-payment-focused');
+  const readyShown = await head.ev(`[...document.querySelectorAll('div.cursor-pointer')].some(e => e.offsetParent && e.textContent.trim().startsWith('Ready to pay: ' + ${JSON.stringify(poNumber)}))`);
+  check('QA 1313: the head who logged the invoice is not told "Ready to pay" for it', readyShown === false, String(readyShown));
+  await head.go('/'); await sleep(2500);
+  await head.tab('Payments'); await sleep(1000);
+  await openParties(head);
+  const headListed = await head.ev(`!!document.getElementById(${JSON.stringify('payment-row-' + payId)})`);
+  await head.shot('13-head-payment-listed');
   const adviceButton = await head.ev(`[...document.querySelectorAll('button')].some((b) => b.offsetParent && /Payment Advice PDF/.test(b.textContent))`);
+  check("the payment is on the head's Payments tab", headListed === true, String(headListed));
   check('the opened payment row has no "Payment Advice PDF" button (Changes.pdf 6.4)', adviceButton === false, String(adviceButton));
-  check('"Ready to pay" opens the Payments tab on that payment', readyTapped && focused, `${readyTapped} ${focused}`);
   // Until the Director approves the bill, the purchase team sees it waiting, with no Release Pay
   const rowAction = (who) => who.ev(`(() => { const r = document.getElementById(${JSON.stringify('payment-row-' + payId)}); return r ? { waiting: !!r.querySelector('[data-testid="awaiting-approval"]'), approve: !!r.querySelector('[data-testid="approve-payment"]'), release: [...r.querySelectorAll('button')].some((b) => b.textContent.includes('Release Pay')) } : null; })()`);
   const beforeApproval = await rowAction(head);

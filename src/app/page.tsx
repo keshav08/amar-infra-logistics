@@ -16,6 +16,7 @@ import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard'
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
 import { StockPage } from '@/components/stock/StockPage';
+import { poRaisedToast } from '@/lib/po-drafts';
 import { OPEN_TAB_EVENT } from '@/lib/open-tab';
 import {
   resolveTabForRole,
@@ -491,7 +492,10 @@ function AppContent() {
   const pendingUsersCount = dbStore.getPendingUsersForRole(currentUser.role).length;
 
   // Tapping a tab (bottom bar, section switch or account menu) leaves any half-made form
+  // Tapping Stock again goes back to the stock list from an item's trail (QA 1312 minor 9)
+  const [stockVisit, setStockVisit] = useState(0);
   const handleNavTabChange = (tab: ActiveTab) => {
+    if (tab === 'stock') setStockVisit((n) => n + 1);
     navigateToTab(tab);
     setIsCreatingRequirement(false);
     setIsCreatingPO(false);
@@ -712,9 +716,9 @@ function AppContent() {
             {isCreatingPO ? (
               <POCreateForm
                 sourceRequirement={sourceRequirementForPO}
-                onSuccess={() => {
+                onSuccess={(created) => {
                   setIsCreatingPO(false);
-                  showToast('PO submitted to Approve PO queue for Purchase Head approval.', 'success');
+                  showToast(poRaisedToast(created), 'success');
                 }}
                 onCancel={() => setIsCreatingPO(false)}
               />
@@ -885,7 +889,7 @@ function AppContent() {
         )}
 
         {/* Head Office stock: the current stock and each item's trail (client 11 Dec, item 2.5) */}
-        {activeTab === 'stock' && <StockPage />}
+        {activeTab === 'stock' && <StockPage key={stockVisit} />}
 
         {/* TAB 4B: UPLOAD VENDOR INVOICE (POST GRN) */}
         {activeTab === 'invoice' && (

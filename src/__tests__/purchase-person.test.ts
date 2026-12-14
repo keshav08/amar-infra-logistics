@@ -128,6 +128,10 @@ describe('a requirement sent to a purchase person', () => {
   it('reads as "For <person>" when the site named no material', () => {
     expect(requirementSubject({ item_category: '', purchase_person_name: 'Piyush Sir' })).toBe('For Piyush Sir');
     expect(requirementSubject({ item_category: 'Cement', purchase_person_name: 'Piyush Sir' })).toBe('Cement');
+    // QA 1313: a notice names the items, not the person
+    const line = (item_name: string) => ({ id: item_name, category: '', item_name, quantity: 1, unit: 'Nos' });
+    expect(requirementSubject({ item_category: '', purchase_person_name: 'Yogesh Sir', items: [line('Binding wire')] })).toBe('Binding wire');
+    expect(requirementSubject({ item_category: '', purchase_person_name: 'Yogesh Sir', items: [line('A'), line('B'), line('C')] })).toBe('A and 2 more');
   });
 
   it('goes to that person only, not to the head of its material', () => {

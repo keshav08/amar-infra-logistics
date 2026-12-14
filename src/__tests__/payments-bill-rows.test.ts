@@ -95,13 +95,13 @@ describe("his case: ₹20,000 paid at the PO, invoice ₹45,000", () => {
   it('waits as "Advance, not yet billed" owing nothing, then becomes one bill row owing ₹25,000', () => {
     const po = cementPO();
     paidAdvance(po, 20000);
-    expect(rowsOf(po)).toEqual([{ kind: 'advance', stage: 'unbilled', advance: 20000, creditNote: 0, paid: 0, balance: 0, owesBack: 0 }]);
+    expect(rowsOf(po)).toEqual([{ kind: 'advance', stage: 'unbilled', advance: 20000, creditNote: 0, paid: 0, balance: 0, owesBack: 0, returnOwedBack: 0 }]);
     receiveLines(dispatchLines(po, [{ lineId: 'cem', qty: 100 }]));
     // Received, not yet invoiced: still not billed
     expect(rowsOf(po).map((r) => r.stage)).toEqual(['unbilled']);
 
     invoice(po, '6849498', 45000, { difference_reason: 'discount' });
-    expect(rowsOf(po)).toEqual([{ kind: 'bill', stage: undefined, bill: 45000, advance: 20000, creditNote: 0, paid: 0, balance: 25000, owesBack: 0 }]);
+    expect(rowsOf(po)).toEqual([{ kind: 'bill', stage: undefined, bill: 45000, advance: 20000, creditNote: 0, paid: 0, balance: 25000, owesBack: 0, returnOwedBack: 0 }]);
     expect(creditors().balanceOfPO(po.id)).toBe(25000);
     expect(added()).toMatchObject({ balance: 25000, tile: 25000 });
   });
@@ -151,8 +151,8 @@ describe('an advance part used, and one bigger than its bill', () => {
     invoice(po, 'HALF-1', 23600);
     expect(rowsOf(po)).toEqual(
       expect.arrayContaining([
-        { kind: 'bill', stage: undefined, bill: 23600, advance: 23600, creditNote: 0, paid: 0, balance: 0, owesBack: 0 },
-        { kind: 'advance', stage: 'unbilled', advance: 6400, creditNote: 0, paid: 0, balance: 0, owesBack: 0 },
+        { kind: 'bill', stage: undefined, bill: 23600, advance: 23600, creditNote: 0, paid: 0, balance: 0, owesBack: 0, returnOwedBack: 0 },
+        { kind: 'advance', stage: 'unbilled', advance: 6400, creditNote: 0, paid: 0, balance: 0, owesBack: 0, returnOwedBack: 0 },
       ])
     );
     expect(rowsOf(po)).toHaveLength(2);
@@ -189,7 +189,7 @@ describe('an advance to pay', () => {
   it('is owed on the tile and in Creditors until paid; once the bill closes it (A2) the bill alone is owed', () => {
     const po = cementPO();
     dbStore.recordPOAdvance(po.id, { amount: 10000, directorKey: KARAN, paid: false }, PURCHASER);
-    expect(rowsOf(po)).toEqual([{ kind: 'advance', stage: 'to_pay', advance: 10000, creditNote: 0, paid: 0, balance: 10000, owesBack: 0 }]);
+    expect(rowsOf(po)).toEqual([{ kind: 'advance', stage: 'to_pay', advance: 10000, creditNote: 0, paid: 0, balance: 10000, owesBack: 0, returnOwedBack: 0 }]);
     expect(added()).toMatchObject({ balance: 10000, tile: 10000 });
 
     receiveLines(dispatchLines(po, [{ lineId: 'cem', qty: 100 }]));

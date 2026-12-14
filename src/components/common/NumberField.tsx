@@ -16,6 +16,9 @@ export interface NumberFieldProps extends NativeProps {
   min?: number;
   /** Largest value allowed, if any. */
   max?: number;
+  /** Refuse a keystroke that would go above max (stock in hand, QA 1313), telling why through onRefused. */
+  refuseAboveMax?: boolean;
+  onRefused?: (typed: number) => void;
 }
 
 /** The same number, with an empty box and 0 counted alike (a cleared box the form keeps as 0 stays empty). */
@@ -29,7 +32,7 @@ const TYPABLE = /^-?[\d,\s]*\.?\d*$/;
  * front of what is typed, and it never rounds. A value with too many decimals, or out of range, is shown in red and
  * stops the form being saved, with a message saying why, instead of being changed silently.
  */
-export function NumberField({ value, onValueChange, decimals = 2, min = 0, max, className = '', placeholder = '0', ...rest }: NumberFieldProps) {
+export function NumberField({ value, onValueChange, decimals = 2, min = 0, max, refuseAboveMax = false, onRefused, className = '', placeholder = '0', ...rest }: NumberFieldProps) {
   const [text, setText] = useState(() => textOf(value));
   // When the form changes the number itself (Fill Remaining, a reset), the box follows it
   const [seen, setSeen] = useState(value);
@@ -75,6 +78,11 @@ export function NumberField({ value, onValueChange, decimals = 2, min = 0, max, 
       onChange={(e) => {
         const next = e.target.value;
         if (!TYPABLE.test(next) || (min >= 0 && next.includes('-'))) return;
+        const nextValue = parseNumberInput(next);
+        if (refuseAboveMax && max !== undefined && nextValue !== undefined && nextValue > max) {
+          onRefused?.(nextValue);
+          return;
+        }
         setText(next);
         setSeen(parseNumberInput(next));
         onValueChange(parseNumberInput(next));

@@ -1,5 +1,5 @@
 import { formatQty, subtractQty, sumQty } from './amounts';
-import { addsToStock, type HeadOfficeItem, type StockMovement } from './head-office-stock';
+import { addsToStock, movementOrder, type HeadOfficeItem, type StockMovement } from './head-office-stock';
 import { generateListPDF, type ListPDFColumn } from './pdf-generator';
 import { formatDate, toLocalDateKey } from './utils';
 import type { XlsxSheet } from './xlsx-writer';
@@ -37,7 +37,7 @@ const dayOf = (date: string) => toLocalDateKey(date);
 
 /** Movements in the order the stock card counts them: the opening stock first, then by date. */
 const inOrder = <M extends Pick<StockMovement, 'kind' | 'date'>>(movements: readonly M[]): M[] =>
-  [...movements].sort((a, b) => Number(b.kind === 'opening') - Number(a.kind === 'opening') || String(a.date).localeCompare(String(b.date)));
+  [...movements].sort(movementOrder);
 
 /**
  * An item's latest movement, for the list's "Last movement": "11 Dec, issued to OD-01". Counted as the stock card
