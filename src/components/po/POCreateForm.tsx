@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import { POQuotesEditor } from './POQuotesEditor';
+import { chosenNotLowest, cleanQuotes, quotesNeeded, quotesThreshold } from '@/lib/po-quotes';
+import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforePO } from '@/lib/step-dates';
@@ -58,7 +60,40 @@ interface POCreateFormProps {
   onCancel?: () => void;
 }
 
-export function POCreateForm({ sourceRequirement: requestedRequirement, onSuccess, onCancel }: POCreateFormProps) {
+/**
+ * The PO being typed, kept when the form is closed by Escape or the phone's Back (enhancement 10): reopening the form
+ * for the same requirement brings it back as it was. An issued PO, Cancel or "Start again" forgets it. Kept in memory
+ * only, for this session.
+ */
+interface KeptPOForm {
+  key: string;
+  poFlowMode: 'requirement' | 'inhouse';
+  inhouseCategory: string;
+  selectedReqId: string;
+  drafts: PODraft[];
+  active: number;
+  partyMode: 'single' | 'multiple';
+}
+let keptPOForm: KeptPOForm | null = null;
+const keepPOForm = (form: KeptPOForm | null) => {
+  keptPOForm = form;
+};
+const keptPOFormFor = (key: string) => (keptPOForm && keptPOForm.key === key ? keptPOForm : null);
+
+/** Whether a draft has anything typed beyond what the form starts with. */
+const draftTyped = (d: PODraft) =>
+  Boolean(d.vendorId || d.deliveryDate || d.remarks.trim() || (d.quotes ?? []).length || d.lineItems.some((l) => (l.rate || 0) > 0));
+
+export function POCreateForm({ sourceRequirement: requestedRequirement, onSuccess, onCancel: cancel }: POCreateFormProps) {
+  const formKey = requestedRequirement?.id ?? 'any';
+  const [kept] = useState(() => keptPOFormFor(formKey));
+  const [restored, setRestored] = useState(Boolean(kept));
+  const onCancel = cancel
+    ? () => {
+        keepPOForm(null);
+        cancel();
+      }
+    : undefined;
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
@@ -85,17 +120,18 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
   // PO Mode: Site Requirement vs In-House Store Purchase (Spare Parts, Crusher/Plant Parts, Site Maintenance, Shuttering Plates)
   const [poFlowMode, setPoFlowMode] = useState<'requirement' | 'inhouse'>(
-    sourceRequirement ? 'requirement' : approvedRequirements.length === 0 ? 'inhouse' : 'requirement'
+    kept?.poFlowMode ?? (sourceRequirement ? 'requirement' : approvedRequirements.length === 0 ? 'inhouse' : 'requirement')
   );
-  const [inhouseCategory, setInhouseCategory] = useState<string>(inhouseCategories[0] ?? '');
+  const [inhouseCategory, setInhouseCategory] = useState<string>(kept?.inhouseCategory ?? inhouseCategories[0] ?? '');
   // The requirement photo beside the form (on a phone, pinned above it), to type the PO while reading the slip
   const [photoBeside, setPhotoBeside] = useState(false);
 
   // Active requirement selection state (only Purchase Head–approved requirements are eligible for PO)
   const [selectedReqId, setSelectedReqId] = useState<string>(
-    sourceRequirement && sourceRequirement.status === 'Approved'
+    kept?.selectedReqId ??
+    (sourceRequirement && sourceRequirement.status === 'Approved'
       ? sourceRequirement.id
-      : approvedRequirements[0]?.id || ''
+      : approvedRequirements[0]?.id || '')
   );
 
   const activeRequirement =
@@ -144,7 +180,14 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const poDate = useStepDate();
   // The day the POs are dated: the delivery date cannot be before it (client 11 Dec, item 9)
   const issueDate = poDate.dateFor() ?? todayDateKey();
-  const draftCheck = { vendorExists: (id: string) => vendors.some((v) => v.id === id), needsMaterial: poFlowMode === 'requirement', poDate: issueDate };
+  const appSettings = dbStore.getAppSettings();
+  const draftCheck = {
+    vendorExists: (id: string) => vendors.some((v) => v.id === id),
+    needsMaterial: poFlowMode === 'requirement',
+    poDate: issueDate,
+    quoteSettings: appSettings,
+    vendorName: (id: string) => vendors.find((v) => v.id === id)?.name ?? '',
+  };
 
   /**
    * A requirement's lines as PO lines: the name, quantity and unit the site typed, and nothing made up. The rate is
@@ -193,9 +236,20 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
     const material = materialOf(req, reqPerson ? materialChoicesFor(reqPerson) : FALLBACK_CHOICES);
     return newDraft('po-1', { material, lineItems: req ? buildLineItemsForReq(req, material) : undefined, ...tdOwnDefaults });
   };
-  const [drafts, setDrafts] = useState<PODraft[]>(() => [firstDraft(activeRequirement, poFlowMode, inhouseCategories[0] ?? '')]);
-  const [active, setActive] = useState(0);
-  const [partyMode, setPartyMode] = useState<'single' | 'multiple'>('single');
+  const [drafts, setDrafts] = useState<PODraft[]>(() => kept?.drafts ?? [firstDraft(activeRequirement, poFlowMode, inhouseCategories[0] ?? '')]);
+  const [active, setActive] = useState(kept?.active ?? 0);
+  const [partyMode, setPartyMode] = useState<'single' | 'multiple'>(kept?.partyMode ?? 'single');
+  // Keep what is typed for the next opening (see keptPOForm); nothing typed keeps nothing
+  useEffect(() => {
+    keepPOForm(drafts.some(draftTyped) ? { key: formKey, poFlowMode, inhouseCategory, selectedReqId, drafts, active, partyMode } : null);
+  }, [formKey, poFlowMode, inhouseCategory, selectedReqId, drafts, active, partyMode]);
+  const startAgain = () => {
+    keepPOForm(null);
+    setRestored(false);
+    setDrafts([firstDraft(activeRequirement, poFlowMode, inhouseCategory)]);
+    setActive(0);
+    setPartyMode('single');
+  };
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   // Parties picked on two POs of one submit: asked once before issuing
@@ -247,6 +301,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [newVendorContact, setNewVendorContact] = useState('');
   const [newVendorPhone, setNewVendorPhone] = useState('');
   const [newVendorAddress, setNewVendorAddress] = useState('');
+  const [newVendorCreditDays, setNewVendorCreditDays] = useState('');
   const [newVendorOwner, setNewVendorOwner] = useState('');
   const [newVendorError, setNewVendorError] = useState('');
   // "+ Add" opens the party form: for the purchase team and the Director (Changes.pdf point 6)
@@ -352,6 +407,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
     setNewVendorContact('');
     setNewVendorPhone('');
     setNewVendorAddress('');
+    setNewVendorCreditDays('');
     setNewVendorOwner(
       person
         ? creditorOwnerFor({ ...person, role: 'purchase_head' }, dbStore.getUsers(), ownerChoices)
@@ -377,6 +433,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       setNewVendorError('Pick the creditor owner of this party.');
       return;
     }
+    const creditDays = newVendorCreditDays.trim() === '' ? undefined : Number(newVendorCreditDays);
     try {
       const vendor = dbStore.addVendor(
         {
@@ -386,6 +443,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           phone: newVendorPhone.trim(),
           email: '',
           address: newVendorAddress.trim(),
+          ...(creditDays === undefined ? {} : { credit_days: creditDays }),
           bank_name: '',
           account_number: '',
           ifsc: '',
@@ -467,6 +525,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
         advance_amount_paid: advancePaid,
         balance_payable: Math.max(0, subtractMoney(fields.grand_total, advancePaid)),
         delivery_date: d.deliveryDate,
+        ...(cleanQuotes(d.quotes ?? []).length ? { quotes: cleanQuotes(d.quotes ?? []) } : {}),
+        ...((d.quoteReason ?? '').trim() && chosenNotLowest(vendor.name, fields.grand_total, cleanQuotes(d.quotes ?? [])) ? { quote_choice_reason: (d.quoteReason ?? '').trim() } : {}),
         terms_and_conditions: d.terms,
         remarks: d.remarks,
         status: 'Issued' as const,
@@ -500,6 +560,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       }
       setTimeout(() => {
         setIsSubmitting(false);
+        keepPOForm(null);
         if (onSuccess) onSuccess(created);
       }, 450);
     } catch (err) {
@@ -632,6 +693,20 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
                 />
               </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Credit days (optional)</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={365}
+                  step={1}
+                  value={newVendorCreditDays}
+                  onChange={(e) => setNewVendorCreditDays(e.target.value)}
+                  placeholder="e.g. 30: days to pay after the bill"
+                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
+                />
+              </div>
               {newVendorError && (
                 <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 font-semibold text-red-300">
                   {newVendorError}
@@ -686,6 +761,15 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           </button>
         )}
       </div>
+
+      {restored && (
+        <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-500/40 bg-teal-500/10 px-3 py-2 text-xs text-teal-200" data-testid="po-form-restored">
+          <span>Your unfinished PO is back as you left it.</span>
+          <button type="button" onClick={startAgain} className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-100 font-bold hover:bg-slate-700">
+            Start again
+          </button>
+        </div>
+      )}
 
       {(() => {
         const photoUrl = poFlowMode === 'requirement' && activeRequirement ? requirementReference(activeRequirement)?.photoUrl : undefined;
@@ -1095,6 +1179,16 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               )}
             </div>
           </div>
+
+          <POQuotesEditor
+            quotes={draft.quotes ?? []}
+            reason={draft.quoteReason ?? ''}
+            onChange={(patch) => updateActive(patch)}
+            chosenName={vendors.find((v) => v.id === draft.vendorId)?.name ?? ''}
+            grandTotal={grandTotal}
+            needed={quotesNeeded(grandTotal, appSettings)}
+            threshold={quotesThreshold(appSettings)}
+          />
 
           <POPartyTerms
             draft={draft}

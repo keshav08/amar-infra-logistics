@@ -3,12 +3,15 @@
 import { PaymentViewButtons } from '@/components/common/RecordViews';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
-import { AdvancePaymentRecord, PaymentRecord, PaymentMode, SiteRequirement } from '@/types';
+import { AdvancePaymentRecord, PaymentRecord, PaymentMode, SiteRequirement, VendorMaster } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { isPaymentVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
+import { dueInfo, dueLabel, dueSummary, isDueThisWeek } from '@/lib/payment-due';
+import { PartyCreditDays } from './PartyCreditDays';
+import { TallyExportDialog } from './TallyExportDialog';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { StepDateField, useStepDate } from '@/components/common/StepDateField';
@@ -138,6 +141,8 @@ export function PaymentTaskQueue({
   const [selectedOwner, setSelectedOwner] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  // Only the bills overdue or due within 7 days, by each party's credit days (enhancement 3)
+  const [dueOnly, setDueOnly] = useState(false);
 
   // Phones: the filters and the export menu stay folded away until asked for
   const [showFilters, setShowFilters] = useState(false);
@@ -251,7 +256,9 @@ export function PaymentTaskQueue({
         (field ?? '').toLowerCase().includes(query)
       );
 
-    return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch;
+    const matchDue = !dueOnly || (row.kind === 'bill' && isDueThisWeek(dueInfo(row.payment, allVendors)));
+
+    return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch && matchDue;
   });
   const billsOf = (rows: LedgerRow[]) => rows.flatMap((r) => (r.kind === 'bill' ? [r.payment] : []));
 
@@ -294,7 +301,8 @@ export function PaymentTaskQueue({
   const activeFilterCount =
     (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
     Number(selectedOwner !== 'all') +
-    Number(statusFilter !== 'all');
+    Number(statusFilter !== 'all') +
+    Number(dueOnly);
   // The Total row under the list. Its balance is also what the tile says matches the filters: a row the period hides
   // owes nothing, so the rows shown carry the whole balance of the filtered list (Changes.pdf 6.3).
   const totals = ledgerTotals(filteredRows);
@@ -344,6 +352,7 @@ export function PaymentTaskQueue({
     let frame = 0;
     const t = setTimeout(() => {
       setStatusFilter('all');
+      setDueOnly(false);
       setSelectedParty('all');
       setSelectedItem('all');
       setSelectedOwner('all');
@@ -576,37 +585,23 @@ export function PaymentTaskQueue({
     document.body.removeChild(link);
   };
 
-  const handleExportTallyXML = () => {
-    if (filteredPayments.length === 0) return;
-    const vouchers = filteredPayments
-      .map(
-        (p) => `  <TALLYMESSAGE>
-    <VOUCHER VCHTYPE="Purchase" ACTION="Create">
-      <DATE>${(p.bill_date || p.created_at).slice(0, 10).replace(/-/g, '')}</DATE>
-      <VOUCHERNUMBER>${billRefOf(p) ?? p.po_number}</VOUCHERNUMBER>
-      <PARTYLEDGERNAME>${p.vendor_name.replace(/&/g, '&amp;')}</PARTYLEDGERNAME>
-      <NARRATION>PO ${p.po_number} • Site: ${p.site_name.replace(/&/g, '&amp;')} • UTR: ${p.utr_number || 'Pending'}</NARRATION>
-      <AMOUNT>${p.net_payable.toFixed(2)}</AMOUNT>
-    </VOUCHER>
-  </TALLYMESSAGE>`
-      )
-      .join('\n');
-    const xml = `<ENVELOPE>\n  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>\n  <BODY>\n    <IMPORTDATA>\n      <REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC>\n      <REQUESTDATA>\n${vouchers}\n      </REQUESTDATA>\n    </IMPORTDATA>\n  </BODY>\n</ENVELOPE>`;
-    const blob = new Blob([xml], { type: 'application/xml' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `AmarInfra_Tally_Vouchers_${new Date().toISOString().split('T')[0]}.xml`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
+  // Tally vouchers (enhancement 8): the dialog asks the dates and ledger names, over the bills the filters show
+  const [showTally, setShowTally] = useState(false);
+  const handleExportTallyXML = () => setShowTally(true);
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto text-slate-800 dark:text-slate-100">
       {/* Workflow Stepper */}
       <WorkflowStepper currentStep="payment" />
+
+      {showTally && (
+        <TallyExportDialog
+          bills={billsOf(ledgerRows)}
+          defaultFrom={range.from || `${todayDateKey().slice(0, 7)}-01`}
+          defaultTo={range.to || todayDateKey()}
+          onClose={() => setShowTally(false)}
+        />
+      )}
 
       {/* What is owed: one tile on a phone (with the ageing in a line), four on wider screens */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -657,6 +652,41 @@ export function PaymentTaskQueue({
           <span className="text-xs text-slate-500 block mt-0.5">Needs attention</span>
         </div>
       </div>
+
+      {/* Bills due by each party's credit days (enhancement 3) */}
+      {(() => {
+        const bills = billsOf(allRows);
+        const anyCreditDays = allVendors.some((v) => v.credit_days !== undefined);
+        if (!anyCreditDays) {
+          return (
+            <p className="text-xs text-slate-500 dark:text-slate-400 px-1" data-testid="due-hint">
+              Due dates: open a party in the Party Wise Ledger and set its credit days to see which bills are due this week.
+            </p>
+          );
+        }
+        const due = dueSummary(bills, allVendors);
+        return (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-line bg-surface p-3 text-xs shadow-sm" data-testid="due-strip">
+            <span className="font-bold text-rose-700 dark:text-rose-400" data-testid="due-overdue" data-value={due.overdue.amount}>
+              Overdue: {due.overdue.count} {due.overdue.count === 1 ? 'bill' : 'bills'}, {formatINR(due.overdue.amount)}
+            </span>
+            <span className="font-bold text-amber-700 dark:text-amber-400" data-testid="due-week" data-value={due.thisWeek.amount}>
+              Due in the next 7 days: {due.thisWeek.count} {due.thisWeek.count === 1 ? 'bill' : 'bills'}, {formatINR(due.thisWeek.amount)}
+            </span>
+            <button
+              type="button"
+              aria-pressed={dueOnly}
+              onClick={() => setDueOnly((v) => !v)}
+              data-testid="due-only-toggle"
+              className={`ml-auto h-8 px-3 rounded-lg font-bold transition-colors ${
+                dueOnly ? 'bg-amber-500 text-slate-950' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {dueOnly ? 'Showing due this week: show all' : 'Show only these'}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Ledger view, exports and filters. A phone shows the search, a Filters button and a "More" menu;
           the filters and exports open from those. */}
@@ -1001,6 +1031,7 @@ export function PaymentTaskQueue({
                         key={`party-${party.key}`}
                         party={party}
                         owner={ownerOfParty(party)}
+                        vendor={party.rows[0] ? getVendorMeta(recordOf(party.rows[0])) : undefined}
                         open={partyOpen(party.key)}
                         onToggle={parties.length === 1 ? undefined : () => toggleParty(party.key)}
                       />
@@ -1051,6 +1082,7 @@ export function PaymentTaskQueue({
                             )}
                             <span>{formatDate(p.created_at)}</span>
                             {!isPaid && <PaymentAge payment={p} />}
+                            {!isPaid && <PaymentDue payment={p} />}
                           </div>
                         </td>
 
@@ -1594,6 +1626,23 @@ function PaymentAge({ payment }: { payment: PaymentRecord }) {
   );
 }
 
+/** When the bill is due, by its party's credit days (enhancement 3); nothing when the party has none set. */
+function PaymentDue({ payment }: { payment: PaymentRecord }) {
+  const info = dueInfo(payment, dbStore.getVendors());
+  if (!info) return null;
+  const style =
+    info.state === 'overdue'
+      ? 'bg-rose-600 text-white'
+      : info.state === 'later'
+        ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+        : 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
+  return (
+    <span data-testid="payment-due" data-state={info.state} title={`Due on ${formatDate(info.dueDate)}`} className={`px-1.5 py-0.5 rounded text-xs font-semibold ${style}`}>
+      {dueLabel(info)}
+    </span>
+  );
+}
+
 /**
  * An advance on a PO in the payments ledger, while no bill has taken it (client 11 Dec, item 1): approved and still to
  * pay (owed, payable here), or paid and not yet billed (owing nothing; it comes off the vendor's next bill). A tap shows
@@ -1606,11 +1655,14 @@ function PaymentAge({ payment }: { payment: PaymentRecord }) {
 function PartyLedgerRow({
   party,
   owner,
+  vendor,
   open,
   onToggle,
 }: {
   party: PartyLedger;
   owner?: string;
+  /** The party in the party list, for its credit days (enhancement 3). */
+  vendor?: VendorMaster;
   open: boolean;
   /** Absent when the list has one party, which stays open. */
   onToggle?: () => void;
@@ -1649,6 +1701,11 @@ function PartyLedgerRow({
           {count}
           {owner ? ` • ${owner}` : ''}
         </span>
+        {open && vendor && (
+          <span className="block pl-5.5 mt-1">
+            <PartyCreditDays vendor={vendor} />
+          </span>
+        )}
       </td>
       <td className="p-3 max-md:hidden text-right font-mono text-slate-800 dark:text-slate-200" data-testid={`party-purchase-${party.key}`} data-value={t.bill}>
         {formatINR(t.bill)}

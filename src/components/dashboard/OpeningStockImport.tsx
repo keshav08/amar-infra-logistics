@@ -1,5 +1,6 @@
 'use client';
 
+import { xlsxToCsv } from '@/lib/xlsx-reader';
 import React, { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
@@ -38,8 +39,19 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
   const readFile = async (file: File | undefined) => {
     setError('');
     if (!file) return;
+    if (/\.xlsx$/i.test(file.name)) {
+      // An Excel file straight from Excel (enhancement 10): its first sheet, read as CSV
+      try {
+        const csv = await xlsxToCsv(new Uint8Array(await file.arrayBuffer()));
+        setFileName(file.name);
+        setText(csv);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'The Excel file could not be read. Save it as CSV and choose that.');
+      }
+      return;
+    }
     if (!/\.(csv|txt|tsv)$/i.test(file.name)) {
-      setError('Choose a CSV file: in Excel, File > Save As > CSV.');
+      setError('Choose an Excel (.xlsx) or CSV file. An older .xls: in Excel, File > Save As > Excel Workbook.');
       return;
     }
     setFileName(file.name);
@@ -97,14 +109,14 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
           </button>
         </div>
         <p className="text-slate-600 dark:text-slate-300">
-          A CSV whose first row names the columns Item, Unit and Quantity, with Date and Rate if you have them. Each item is entered once; nothing is saved until you press Add.
+          An Excel (.xlsx) or CSV file whose first row names the columns Item, Unit and Quantity, with Date and Rate if you have them. Each item is entered once; nothing is saved until you press Add.
         </p>
         <div className="grid grid-cols-[1fr_9rem] gap-2 items-end">
           <label className="font-bold">
             File
             <input
               type="file"
-              accept=".csv,.txt,.tsv,text/csv"
+              accept=".xlsx,.csv,.txt,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={(e) => void readFile(e.target.files?.[0])}
               data-testid="opening-import-file"
               className="mt-1 block w-full text-xs font-normal"

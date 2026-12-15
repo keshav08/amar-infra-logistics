@@ -12,12 +12,14 @@ import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
 import { DeletingBanner } from '@/components/common/DeleteEntry';
 import { NotSavedBanner } from '@/components/common/NotSavedBanner';
+import { StorageFullBanner } from '@/components/common/StorageFullBanner';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
 import { StockPage } from '@/components/stock/StockPage';
 import { poRaisedToast } from '@/lib/po-drafts';
 import { OPEN_TAB_EVENT } from '@/lib/open-tab';
+import { RAISE_REQUIREMENT_EVENT, type RequirementPrefill } from '@/lib/restock';
 import {
   resolveTabForRole,
   getDefaultTabForRole,
@@ -215,6 +217,21 @@ function AppContent() {
 
   // Sub-views (create mode toggles)
   const [isCreatingRequirement, setIsCreatingRequirement] = useState(false);
+  // A requirement started from a low stock item on the Stock page (enhancement 4)
+  const [requirementPrefill, setRequirementPrefill] = useState<{ prefill: RequirementPrefill; at: number } | null>(null);
+  // "Raise requirement" on a low stock item opens the requirement form with the item typed in (enhancement 4)
+  useEffect(() => {
+    const handleRaise = (e: Event) => {
+      const prefill = (e as CustomEvent<RequirementPrefill>).detail;
+      if (!prefill) return;
+      navigateToTab('requirements');
+      setRequirementPrefill({ prefill, at: Date.now() });
+      setIsCreatingRequirement(true);
+      requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+    };
+    window.addEventListener(RAISE_REQUIREMENT_EVENT, handleRaise);
+    return () => window.removeEventListener(RAISE_REQUIREMENT_EVENT, handleRaise);
+  }, [navigateToTab]);
   const [isCreatingPO, setIsCreatingPO] = useState(false);
   const [isCreatingGRN, setIsCreatingGRN] = useState(false);
   const [isCreatingChallan, setIsCreatingChallan] = useState(false);
@@ -531,6 +548,7 @@ function AppContent() {
 
       {/* An entry the server refused is only on this device: every screen says so until dismissed (12 Dec) */}
       <NotSavedBanner />
+      <StorageFullBanner />
 
       {/* Offline Alert Banner */}
       {!isOnline && (
@@ -611,7 +629,10 @@ function AppContent() {
               </div>
 
               <button
-                onClick={() => setIsCreatingRequirement(!isCreatingRequirement)}
+                onClick={() => {
+                  setRequirementPrefill(null);
+                  setIsCreatingRequirement(!isCreatingRequirement);
+                }}
                 className={`px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all min-h-[40px] active:scale-95 ${isCreatingRequirement ? 'flex' : 'hidden sm:flex'}`}
               >
                 {isCreatingRequirement ? (
@@ -633,8 +654,13 @@ function AppContent() {
 
             {isCreatingRequirement ? (
               <RequirementForm
+                key={requirementPrefill?.at ?? 'blank'}
+                prefill={requirementPrefill?.prefill}
                 preselectedSiteId={selectedSiteId !== 'all' ? selectedSiteId : undefined}
-                onSuccess={() => setIsCreatingRequirement(false)}
+                onSuccess={() => {
+                  setRequirementPrefill(null);
+                  setIsCreatingRequirement(false);
+                }}
               />
             ) : (
               <RequirementList
@@ -966,7 +992,10 @@ function AppContent() {
         <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 sm:hidden z-30">
           {activeTab === 'requirements' && (
             <button
-              onClick={() => setIsCreatingRequirement(true)}
+              onClick={() => {
+                setRequirementPrefill(null);
+                setIsCreatingRequirement(true);
+              }}
               className="flex items-center gap-2 pl-3.5 pr-4 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-2xl shadow-amber-500/40 active:scale-95 transition-all"
             >
               <Plus className="w-5 h-5 stroke-[2.5]" />
