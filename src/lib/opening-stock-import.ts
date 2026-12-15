@@ -21,7 +21,8 @@ export interface OpeningImportRow {
 
 export interface OpeningImportPreview {
   added: OpeningImportRow[];
-  matches: { row: OpeningImportRow; existing: string }[];
+  /** Rows already entered (existingId: the opening stock row it matches), or twice in the file. */
+  matches: { row: OpeningImportRow; existing: string; existingId?: string }[];
   unreadable: { line: number; text: string; problem: string }[];
   /** Why the whole file could not be read, if so. */
   problem?: string;
@@ -142,7 +143,7 @@ export function previewOpeningImport(
     const key = mergedItemKey(itemName, aliases);
     const entered = existing(itemName);
     if (entered) {
-      preview.matches.push({ row, existing: `already entered: ${formatQty(entered.opening_stock)} ${entered.unit}${entered.opening_entered_by ? `, by ${entered.opening_entered_by}` : ''}` });
+      preview.matches.push({ row, existingId: entered.id, existing: `already entered: ${formatQty(entered.opening_stock)} ${entered.unit}${entered.opening_entered_by ? `, by ${entered.opening_entered_by}` : ''}` });
     } else if (seen.has(key)) {
       preview.matches.push({ row, existing: `also on line ${seen.get(key)} of this file` });
     } else {

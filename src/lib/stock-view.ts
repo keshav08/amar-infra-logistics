@@ -56,13 +56,133 @@ function shortDay(date: string): string {
   return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
 }
 
+/** Text as the search compares it: lower case, punctuation and runs of spaces as one space. */
+const searchText = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * Whether an item matches a search: every word typed is somewhere in its name or unit, in any order, so "filter oil"
+ * finds "Oil Filter" and "81008623" finds "Cater piler braekliner PN 81008623".
+ */
+export function matchesSearch(item: Pick<HeadOfficeItem, 'item'> & Partial<Pick<HeadOfficeItem, 'unit'>>, query: string): boolean {
+  const words = searchText(query).split(' ').filter(Boolean);
+  if (words.length === 0) return true;
+  const text = ` ${searchText(`${item.item} ${item.unit ?? ''}`)} `;
+  const compact = text.replace(/ /g, '');
+  return words.every((w) => text.includes(w) || compact.includes(w));
+}
+
 /** The current stock as listed: A to Z, narrowed by the search. */
-export function currentStockRows<I extends Pick<HeadOfficeItem, 'item'>>(items: readonly I[], query: string): I[] {
-  const q = query.trim().toLowerCase();
+export function currentStockRows<I extends Pick<HeadOfficeItem, 'item'> & Partial<Pick<HeadOfficeItem, 'unit'>>>(items: readonly I[], query: string): I[] {
   return items
-    .filter((i) => !q || i.item.toLowerCase().includes(q))
+    .filter((i) => matchesSearch(i, query))
     .sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base', numeric: true }));
 }
+
+/** Which store's items the list shows: all of Head Office, T.D's spare parts, or the rest. */
+export type StockStore = 'all' | 'td' | 'ho';
+
+export const STORE_LABEL: Record<StockStore, string> = { all: 'All', td: 'T.D spare parts', ho: 'Other H.O. items' };
+
+export function inStore(item: Pick<HeadOfficeItem, 'td'>, store: StockStore): boolean {
+  return store === 'all' || (store === 'td' ? Boolean(item.td) : !item.td);
+}
+
+/** The list's quick filters. */
+export type StockFilter = 'all' | 'inHand' | 'nil' | 'low' | 'belowZero' | 'noRate';
+
+export const FILTER_LABEL: Record<StockFilter, string> = {
+  all: 'All',
+  inHand: 'In hand',
+  nil: 'Nil',
+  low: 'Low',
+  belowZero: 'Went below 0',
+  noRate: 'No rate',
+};
+
+/** An item's minimum level, by its key (0: none set). */
+export const minLevelOf = (item: Pick<HeadOfficeItem, 'key'>, levels: Record<string, number> = {}) => levels[item.key] ?? 0;
+
+/** Low: a minimum level is set and what is in hand is at or below it. */
+export function isLow(item: Pick<HeadOfficeItem, 'key' | 'inHand'>, levels: Record<string, number> = {}): boolean {
+  const min = minLevelOf(item, levels);
+  return min > 0 && item.inHand <= min + 1e-9;
+}
+
+/**
+ * The first moment an item's balance fell below 0, counted as the stock card counts (QA: the trail went negative
+ * within a day), with the lowest it reached. Undefined when it never did.
+ */
+export function belowZeroAt(item: Pick<HeadOfficeItem, 'movements'>): { date: string; lowest: number } | undefined {
+  let balance = 0;
+  let first: string | undefined;
+  let lowest = 0;
+  for (const m of inOrder(item.movements)) {
+    balance = addsToStock(m.kind) ? sumQty([balance, m.qty]) : subtractQty(balance, m.qty);
+    if (balance < -1e-9) {
+      first ??= m.date;
+      lowest = Math.min(lowest, balance);
+    }
+  }
+  return first ? { date: first, lowest } : undefined;
+}
+
+/** Opening stock entered without a rate: such an item counts as Rs. 0 wherever stock is valued. */
+export const missingRate = (item: Pick<HeadOfficeItem, 'hasOpening' | 'openingRate'>) => Boolean(item.hasOpening && !item.openingRate);
+
+export function passesFilter(item: HeadOfficeItem, filter: StockFilter, levels: Record<string, number> = {}): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'inHand':
+      return item.inHand > 1e-9;
+    case 'nil':
+      return Math.abs(item.inHand) <= 1e-9;
+    case 'low':
+      return isLow(item, levels);
+    case 'belowZero':
+      return item.inHand < -1e-9 || Boolean(belowZeroAt(item));
+    case 'noRate':
+      return missingRate(item);
+  }
+}
+
+/** How many items each quick filter holds, for the chips. */
+export function filterCounts(items: readonly HeadOfficeItem[], levels: Record<string, number> = {}): Record<StockFilter, number> {
+  const counts = { all: 0, inHand: 0, nil: 0, low: 0, belowZero: 0, noRate: 0 } as Record<StockFilter, number>;
+  for (const item of items) {
+    for (const f of Object.keys(counts) as StockFilter[]) if (passesFilter(item, f, levels)) counts[f]++;
+  }
+  return counts;
+}
+
+/** How many rows the list shows at first, and adds with each "Show more". */
+export const STOCK_PAGE_SIZE = 50;
+
+/**
+ * The items an issue from stock took to or below their minimum level: low after it, not low before. What was
+ * already low is not told again with every issue.
+ */
+export function newlyLow(
+  before: readonly HeadOfficeItem[],
+  after: readonly HeadOfficeItem[],
+  levels: Record<string, number> = {}
+): HeadOfficeItem[] {
+  const wasLow = new Set(before.filter((i) => isLow(i, levels)).map((i) => i.key));
+  return after.filter((i) => isLow(i, levels) && !wasLow.has(i.key));
+}
+
+/** "Tyre 10.00-20: 2 Nos in hand (minimum 5)". */
+export function lowStockText(item: Pick<HeadOfficeItem, 'key' | 'item' | 'unit' | 'inHand'>, levels: Record<string, number> = {}): string {
+  return `${item.item}: ${formatQty(item.inHand)}${unitText(item.unit)} in hand (minimum ${formatQty(minLevelOf(item, levels))})`;
+}
+
+/** Units offered when entering opening stock: the ones already in use, then the usual ones not yet used. */
+export const COMMON_UNITS = ['Nos', 'Set', 'Pair', 'Kg', 'Ltr', 'Mtr', 'Box', 'Bags', 'Roll', 'Ft'];
 
 /** How many items are in hand (more than 0). */
 export const itemsInHand = (items: readonly Pick<HeadOfficeItem, 'inHand'>[]) => items.filter((i) => i.inHand > 0).length;
@@ -117,13 +237,30 @@ export const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
 const itemsText = (n: number) => (n === 1 ? '1 item' : `${n} items`);
 const unitText = (unit: string) => (unit ? ` ${unit}` : '');
 
-/** The whole current stock as an Excel sheet: Item | Unit | In hand | Last movement. */
-export function stockListSheet(items: readonly HeadOfficeItem[]): XlsxSheet {
+export interface StockListOptions {
+  /** The minimum levels the Director set: a Minimum column and a Low mark when any item has one. */
+  levels?: Record<string, number>;
+  /** The store shown, for the title. */
+  store?: StockStore;
+}
+
+const listTitle = (store: StockStore = 'all') => (store === 'td' ? 'T.D SPARE PARTS STOCK' : store === 'ho' ? 'HEAD OFFICE STOCK (WITHOUT T.D)' : 'HEAD OFFICE STOCK');
+
+/** The stock listed as an Excel sheet: Item | Unit | In hand | Last movement, with Minimum and Low when levels are set. */
+export function stockListSheet(items: readonly HeadOfficeItem[], { levels = {} }: StockListOptions = {}): XlsxSheet {
+  const withMin = items.some((i) => minLevelOf(i, levels) > 0);
   return {
     name: 'Stock',
-    widths: [36, 8, 12, 32],
+    widths: withMin ? [36, 8, 12, 10, 6, 32] : [36, 8, 12, 32],
     boldRows: [0],
-    rows: [['Item', 'Unit', 'In hand', 'Last movement'], ...items.map((i) => [i.item, i.unit, i.inHand, lastMovement(i)?.text ?? ''])],
+    rows: [
+      withMin ? ['Item', 'Unit', 'In hand', 'Minimum', 'Low', 'Last movement'] : ['Item', 'Unit', 'In hand', 'Last movement'],
+      ...items.map((i) =>
+        withMin
+          ? [i.item, i.unit, i.inHand, minLevelOf(i, levels) || null, isLow(i, levels) ? 'Low' : '', lastMovement(i)?.text ?? '']
+          : [i.item, i.unit, i.inHand, lastMovement(i)?.text ?? '']
+      ),
+    ],
   };
 }
 
@@ -134,14 +271,27 @@ const LIST_COLUMNS: ListPDFColumn[] = [
   { header: 'Last movement', width: 50 },
 ];
 
-/** The whole current stock as a PDF. */
-export function stockListPdf(items: readonly HeadOfficeItem[], { filters = [] as string[], printedAt = new Date() } = {}) {
+const LIST_COLUMNS_MIN: ListPDFColumn[] = [
+  { header: 'Item', width: 56 },
+  { header: 'Unit', width: 12 },
+  { header: 'In hand', width: 18, align: 'right' },
+  { header: 'Minimum', width: 16, align: 'right' },
+  { header: 'Last movement', width: 42 },
+];
+
+/** The stock listed as a PDF, with what it was narrowed to in its filters line. */
+export function stockListPdf(items: readonly HeadOfficeItem[], { filters = [] as string[], printedAt = new Date(), levels = {}, store = 'all' }: StockListOptions & { filters?: string[]; printedAt?: Date } = {}) {
+  const withMin = items.some((i) => minLevelOf(i, levels) > 0);
   return generateListPDF({
-    title: 'HEAD OFFICE STOCK',
+    title: listTitle(store),
     subtitle: `${itemsText(items.length)}, ${itemsInHand(items)} in hand`,
     filters,
-    columns: LIST_COLUMNS,
-    rows: items.map((i) => [i.item, i.unit, formatQty(i.inHand), lastMovement(i)?.text ?? '']),
+    columns: withMin ? LIST_COLUMNS_MIN : LIST_COLUMNS,
+    rows: items.map((i) =>
+      withMin
+        ? [i.item, i.unit, formatQty(i.inHand), minLevelOf(i, levels) ? `${formatQty(minLevelOf(i, levels))}${isLow(i, levels) ? ' (low)' : ''}` : '', lastMovement(i)?.text ?? '']
+        : [i.item, i.unit, formatQty(i.inHand), lastMovement(i)?.text ?? '']
+    ),
     printedAt,
     notes: ['Quantities only: issuing from stock charges no site. Each purchase counts where it was booked.'],
   });

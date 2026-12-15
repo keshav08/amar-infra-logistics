@@ -56,6 +56,8 @@ export function notificationTab(
     case 'PAYMENT_PAID':
       // The site cannot open Payments: it follows its requirement through to payment on Requirements
       return role === 'site_engineer' ? 'requirements' : 'payments';
+    case 'STOCK_LOW':
+      return 'stock';
     case 'NEW_SITE_PROPOSAL':
       return notification.title.startsWith('New Account Approval') ? 'users' : 'dashboard';
   }

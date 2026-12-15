@@ -1,23 +1,39 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
+import { TD_STOCK_GROUP } from '@/lib/head-office-stock';
+import { isTransportAccount } from '@/lib/transport-dept';
 import type { OpeningImportPreview } from '@/lib/opening-stock-import';
 import type { UserProfile } from '@/types';
 
+/** How many lines of each list the preview shows: a file of thousands of rows is counted, not drawn in full. */
+const SHOWN = 20;
+
 /**
  * Opening stock from a file (T.D note, decision G): pick a CSV, see what will be added, what is already entered and
- * what cannot be read, then add. Nothing is saved before "Add".
+ * what cannot be read, then add. Nothing is saved before "Add". The file is read once, and the lists show their first
+ * lines with a count, so a file of thousands of rows (T.D's 6,844 spare parts) loads in one go.
  */
 export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProfile; onClose: () => void; onDone: (message: string) => void }) {
   const [asOf, setAsOf] = useState(todayDateKey());
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState('');
-  const preview: OpeningImportPreview | undefined = text ? dbStore.previewOpeningImport(text, asOf) : undefined;
+  const [busy, setBusy] = useState(false);
+  const [group, setGroup] = useState(() => (isTransportAccount(actor) ? TD_STOCK_GROUP : ''));
+  const preview: OpeningImportPreview | undefined = useMemo(() => (text ? dbStore.previewOpeningImport(text, asOf) : undefined), [text, asOf]);
+  const isDirector = actor.role === 'director';
+  const entered = useMemo(() => {
+    if (!preview || !isDirector) return [];
+    const rows = new Map(dbStore.getOpeningStock().map((r) => [r.id, r]));
+    return [...new Set(preview.matches.map((m) => m.existingId).filter((id): id is string => Boolean(id)))].filter(
+      (id) => (rows.get(id)?.stock_group ?? '') !== group
+    );
+  }, [preview, isDirector, group]);
 
   const readFile = async (file: File | undefined) => {
     setError('');
@@ -31,16 +47,38 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
   };
 
   const add = () => {
-    if (!preview || preview.added.length === 0) return;
-    const { saved, refused } = dbStore.importOpeningStock(preview.added, actor);
-    if (refused.length > 0) {
-      setError(`${saved.length} added. Not added: ${refused.map((r) => `${r.row.itemName} (${r.reason})`).join('; ')}`);
-      setText('');
-      return;
-    }
-    onDone(`Opening stock added for ${saved.length} ${saved.length === 1 ? 'item' : 'items'} from ${fileName}.`);
+    if (!preview || preview.added.length === 0 || busy) return;
+    setBusy(true);
+    // Let "Adding…" show before the work starts
+    setTimeout(() => {
+      try {
+        const { saved, refused } = dbStore.importOpeningStock(preview.added, actor, { group, fileName });
+        if (refused.length > 0) {
+          const listed = refused.slice(0, SHOWN).map((r) => `${r.row.itemName} (${r.reason})`);
+          setError(`${saved.length} added. Not added (${refused.length}): ${listed.join('; ')}${refused.length > SHOWN ? `; and ${refused.length - SHOWN} more` : ''}`);
+          setText('');
+          return;
+        }
+        onDone(`Opening stock added for ${saved.length} ${saved.length === 1 ? 'item' : 'items'} from ${fileName}${group ? `, listed under ${group}` : ''}.`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not add the opening stock.');
+      } finally {
+        setBusy(false);
+      }
+    }, 30);
   };
 
+  const markEntered = () => {
+    setError('');
+    try {
+      const changed = dbStore.setOpeningGroup(entered, group, actor);
+      onDone(group ? `${changed} items already entered are now listed under ${group}.` : `${changed} items already entered are now listed under Head Office.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change the list.');
+    }
+  };
+
+  const more = (n: number) => (n > SHOWN ? <li className="text-slate-500 dark:text-slate-400">and {n - SHOWN} more</li> : null);
   const box = 'rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 space-y-1';
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60" onClick={onClose}>
@@ -83,6 +121,15 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
             />
           </label>
         </div>
+        <fieldset className="flex flex-wrap items-center gap-3">
+          <legend className="font-bold mb-1">List these items under</legend>
+          <label className="inline-flex items-center gap-1.5">
+            <input type="radio" name="opening-group" checked={group === ''} onChange={() => setGroup('')} data-testid="opening-import-group-ho" /> Head Office
+          </label>
+          <label className="inline-flex items-center gap-1.5">
+            <input type="radio" name="opening-group" checked={group === TD_STOCK_GROUP} onChange={() => setGroup(TD_STOCK_GROUP)} data-testid="opening-import-group-td" /> T.D spare parts
+          </label>
+        </fieldset>
 
         {preview?.problem && (
           <p role="alert" className="font-semibold text-rose-600 dark:text-rose-400">
@@ -94,35 +141,48 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
             <section className={box}>
               <h3 className="font-bold text-emerald-700 dark:text-emerald-400">To add: {preview.added.length}</h3>
               <ul className="space-y-0.5">
-                {preview.added.map((r) => (
+                {preview.added.slice(0, SHOWN).map((r) => (
                   <li key={r.line}>
                     {r.itemName}: {formatQty(r.qty)} {r.unit}, as of {formatDate(r.date)}
                     {r.rate ? `, Rs. ${r.rate}` : ''}
                   </li>
                 ))}
+                {more(preview.added.length)}
               </ul>
             </section>
             {preview.matches.length > 0 && (
               <section className={box}>
                 <h3 className="font-bold text-amber-700 dark:text-amber-400">Matches an item already entered: {preview.matches.length} (not added)</h3>
                 <ul className="space-y-0.5">
-                  {preview.matches.map((m) => (
+                  {preview.matches.slice(0, SHOWN).map((m) => (
                     <li key={m.row.line}>
                       Line {m.row.line}, {m.row.itemName}: {m.existing}
                     </li>
                   ))}
+                  {more(preview.matches.length)}
                 </ul>
+                {entered.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={markEntered}
+                    data-testid="opening-import-mark"
+                    className="mt-1 h-8 px-2.5 rounded-lg border border-amber-400 dark:border-amber-700 font-bold hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                  >
+                    List the {entered.length} already entered under {group || 'Head Office'}
+                  </button>
+                )}
               </section>
             )}
             {preview.unreadable.length > 0 && (
               <section className={box}>
                 <h3 className="font-bold text-rose-700 dark:text-rose-400">Could not read: {preview.unreadable.length} (not added)</h3>
                 <ul className="space-y-0.5">
-                  {preview.unreadable.map((u) => (
+                  {preview.unreadable.slice(0, SHOWN).map((u) => (
                     <li key={u.line}>
                       Line {u.line}: {u.problem} <span className="text-slate-500 dark:text-slate-400">({u.text})</span>
                     </li>
                   ))}
+                  {more(preview.unreadable.length)}
                 </ul>
               </section>
             )}
@@ -140,11 +200,11 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
           <button
             type="button"
             onClick={add}
-            disabled={!preview || Boolean(preview.problem) || preview.added.length === 0}
+            disabled={busy || !preview || Boolean(preview.problem) || preview.added.length === 0}
             data-testid="opening-import-save"
             className="px-3 py-2 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50"
           >
-            Add {preview && !preview.problem ? preview.added.length : 0} {preview?.added.length === 1 ? 'item' : 'items'}
+            {busy ? 'Adding…' : `Add ${preview && !preview.problem ? preview.added.length : 0} ${preview?.added.length === 1 ? 'item' : 'items'}`}
           </button>
         </div>
       </div>

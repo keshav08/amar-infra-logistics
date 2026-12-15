@@ -1,31 +1,46 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Warehouse } from 'lucide-react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Warehouse } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
-import { mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
-import { mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { TD_STOCK_GROUP, mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
+import { isTransportAccount, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { unitsFrom } from '@/lib/po-units';
 import {
+  COMMON_UNITS,
+  FILTER_LABEL,
+  STOCK_PAGE_SIZE,
+  STORE_LABEL,
+  belowZeroAt,
   currentStockRows,
+  filterCounts,
+  inStore,
+  isLow,
   itemsInHand,
   lastMovement,
+  matchesSearch,
   mergePreview,
+  minLevelOf,
+  missingRate,
   monthStart,
+  passesFilter,
   stockListPdf,
   stockListSheet,
   stockTrail,
   stockTrailPdf,
   stockTrailSheet,
+  type StockFilter,
+  type StockStore,
 } from '@/lib/stock-view';
 import { downloadXlsx } from '@/lib/xlsx-writer';
 import { DateField } from '@/components/common/DateField';
 import { NumberField } from '@/components/common/NumberField';
 import { OpeningStockImport } from '@/components/dashboard/OpeningStockImport';
 import { OpeningStockCorrect } from '@/components/dashboard/OpeningStockCorrect';
-import type { UserProfile } from '@/types';
+import type { StockLedgerEntry, UserProfile } from '@/types';
 
 type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged';
 
@@ -34,8 +49,16 @@ const button =
 const field = 'mt-1 w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs font-normal';
 const panelBox = 'p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs space-y-2';
 const qtyClass = (n: number) => `font-mono font-bold ${n < 0 ? 'text-rose-600 dark:text-rose-400' : ''}`;
+const badge = 'inline-block ml-1 px-1.5 py-px rounded text-[10px] font-bold align-middle';
 const fileDay = () => todayDateKey();
 const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
+const FILTERS: StockFilter[] = ['all', 'inHand', 'nil', 'low', 'belowZero', 'noRate'];
+/** Quick filters shown even when empty; the others appear once they hold an item. */
+const ALWAYS_SHOWN = new Set<StockFilter>(['all', 'inHand', 'nil']);
+
+/** The opening stock row of an item, merges counted. */
+const openingRowOf = (rows: readonly StockLedgerEntry[], item: Pick<HeadOfficeItem, 'key'>, aliases: Record<string, string>) =>
+  rows.find((r) => mergedItemKey(r.item_name, aliases) === item.key);
 
 /**
  * The Stock page (client 11 Dec, item 2.5): "Where do I see the stock?" The current stock at Head Office, one row
@@ -43,29 +66,61 @@ const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9]+/g, '_').replace(/
  * date range, this month by default, from the balance brought forward. The Director, Purchase Heads and T.D see it;
  * merging, separating, opening stock and its corrections sit under "Manage" (opening stock also for whoever the
  * Director allows). Quantities only (item 2.1).
+ *
+ * Built for thousands of items (T.D's 6,844 spare parts): the stock is worked out once per change, the list shows 50
+ * rows at a time, and the search matches every word typed. T.D's spare parts have their own list (they are still
+ * Head Office stock, decision A), quick filters pick out what is low, nil, went below 0 or has no rate, and the
+ * exports follow what is shown.
  */
 export function StockPage() {
   const { currentUser } = useAuth();
   const [query, setQuery] = useState('');
+  const search = useDeferredValue(query);
+  const [store, setStore] = useState<StockStore | null>(null);
+  const [filter, setFilter] = useState<StockFilter>('all');
+  const [paging, setPaging] = useState({ view: '', count: STOCK_PAGE_SIZE });
   const [shownKey, setShownKey] = useState<string | null>(null);
   const [from, setFrom] = useState(() => monthStart(todayDateKey()));
   const [to, setTo] = useState(() => todayDateKey());
   const [manageOpen, setManageOpen] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [correctId, setCorrectId] = useState('');
   const [saved, setSaved] = useState('');
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   // A movement synced from another phone shows here without a reload
   useEffect(() => dbStore.subscribe(() => setTick((v) => v + 1)), []);
 
+  // Worked out once per change in the records, not on every letter typed
+  const data = useMemo(
+    () => ({
+      items: dbStore.getHeadOfficeStock(),
+      aliases: dbStore.stockAliases(),
+      levels: dbStore.stockMinLevels(),
+      openingRows: dbStore.getOpeningStock(),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tick]
+  );
+  const { items, aliases, levels, openingRows } = data;
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
+  const hasTD = useMemo(() => items.some((i) => i.td), [items]);
+  // T.D opens on its own spare parts; everyone else on all of Head Office
+  const activeStore: StockStore = hasTD ? (store ?? (isTransportAccount(account) ? 'td' : 'all')) : 'all';
+  const storeItems = useMemo(() => items.filter((i) => inStore(i, activeStore)), [items, activeStore]);
+  const counts = useMemo(() => filterCounts(storeItems, levels), [storeItems, levels]);
+  const rows = useMemo(
+    () => currentStockRows(storeItems.filter((i) => passesFilter(i, filter, levels)), search),
+    [storeItems, filter, levels, search]
+  );
+  // A new search, filter or list starts again at the top
+  const view = `${activeStore}|${filter}|${search}`;
+  const shownCount = paging.view === view ? paging.count : STOCK_PAGE_SIZE;
+
   if (!currentUser || !seesStockCard(account)) return null;
   const isDirector = currentUser.role === 'director';
   const entersOpening = mayEnterOpeningStock(account);
-  const items = dbStore.getHeadOfficeStock();
-  const aliases = dbStore.stockAliases();
-  const openingRows = dbStore.getOpeningStock();
-  const rows = currentStockRows(items, query);
   const shown = shownKey ? items.find((i) => i.key === shownKey) : undefined;
+  const inHandCount = itemsInHand(storeItems);
 
   const choices: { id: Panel; label: string }[] = [
     ...(entersOpening
@@ -80,22 +135,43 @@ export function StockPage() {
   ];
   const choose = (id: Panel) => {
     setPanel(panel === id ? null : id);
+    setCorrectId('');
     setManageOpen(false);
     setSaved('');
   };
   const done = (message: string) => {
     setPanel(null);
+    setCorrectId('');
     setSaved(message);
   };
+  const correctItem = (item: HeadOfficeItem) => {
+    const row = openingRowOf(openingRows, item, aliases);
+    if (!row) return;
+    setCorrectId(row.id);
+    setPanel('correct');
+    setSaved('');
+  };
+  const showFilter = (f: StockFilter) => {
+    setFilter(f);
+    setShownKey(null);
+  };
 
+  const filtersText = [
+    ...(activeStore !== 'all' ? [`List: ${STORE_LABEL[activeStore]}`] : []),
+    ...(filter !== 'all' ? [`Showing: ${FILTER_LABEL[filter]}`] : []),
+    ...(query.trim() ? [`Search: "${query.trim()}"`] : []),
+  ];
+  const fileName = `AmarInfra_${activeStore === 'td' ? 'TD_Spare_Parts' : activeStore === 'ho' ? 'Head_Office_Other' : 'Head_Office'}_Stock${
+    filter !== 'all' ? `_${fileSafe(FILTER_LABEL[filter])}` : ''
+  }_${fileDay()}`;
   const exportListPdf = () => {
     try {
-      stockListPdf(rows, { filters: query.trim() ? [`Search: "${query.trim()}"`] : [] }).save(`AmarInfra_Head_Office_Stock_${fileDay()}.pdf`);
+      stockListPdf(rows, { filters: filtersText, levels, store: activeStore }).save(`${fileName}.pdf`);
     } catch (err) {
       console.error('Head Office stock PDF error:', err);
     }
   };
-  const exportListXlsx = () => downloadXlsx(`AmarInfra_Head_Office_Stock_${fileDay()}.xlsx`, [stockListSheet(rows)]);
+  const exportListXlsx = () => downloadXlsx(`${fileName}.xlsx`, [stockListSheet(rows, { levels })]);
 
   return (
     <div className="space-y-4" data-testid="stock-page">
@@ -103,11 +179,11 @@ export function StockPage() {
         <div className="min-w-0">
           <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Warehouse className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
-            Head Office stock
+            {activeStore === 'td' ? 'T.D spare parts' : 'Head Office stock'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="stock-count">
-            {itemsInHand(items) === 1 ? '1 item' : `${itemsInHand(items)} items`} in hand
-            {items.length > itemsInHand(items) ? `, ${items.length - itemsInHand(items)} at nil` : ''}
+            {inHandCount === 1 ? '1 item' : `${inHandCount} items`} in hand
+            {storeItems.length > inHandCount ? `, ${storeItems.length - inHandCount} at nil` : ''}
           </p>
         </div>
         {choices.length > 0 && (
@@ -144,22 +220,92 @@ export function StockPage() {
         )}
       </div>
 
+      {hasTD && (
+        <div role="tablist" aria-label="Which list" className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-950" data-testid="stock-store">
+          {(['all', 'td', 'ho'] as StockStore[]).map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="tab"
+              aria-selected={activeStore === s}
+              onClick={() => {
+                setStore(s);
+                setShownKey(null);
+              }}
+              data-testid={`stock-store-${s}`}
+              className={`h-8 px-3 rounded-lg text-xs font-bold ${
+                activeStore === s ? 'bg-white dark:bg-slate-800 shadow-sm text-teal-700 dark:text-teal-300' : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {STORE_LABEL[s]}
+            </button>
+          ))}
+        </div>
+      )}
+
       {saved && (
         <p role="status" className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
           {saved}
         </p>
       )}
 
-      {panel === 'opening' && <OpeningStockForm actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />}
+      {(counts.belowZero > 0 || (isDirector && counts.noRate > 0)) && !shown && (
+        <div className="space-y-1.5" data-testid="stock-checks">
+          {counts.belowZero > 0 && (
+            <p className="flex items-start gap-2 text-xs font-semibold text-rose-700 dark:text-rose-400" data-testid="stock-check-below-zero">
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+              {counts.belowZero === 1 ? '1 item went' : `${counts.belowZero} items went`} below 0 in its trail: more was sent out than was in hand at that moment.
+              {filter !== 'belowZero' && (
+                <>
+                  {' '}
+                  <button type="button" onClick={() => showFilter('belowZero')} className="underline">
+                    Show {counts.belowZero === 1 ? 'it' : 'them'}
+                  </button>
+                </>
+              )}
+              </span>
+            </p>
+          )}
+          {isDirector && counts.noRate > 0 && (
+            <p className="flex items-start gap-2 text-xs font-semibold text-amber-700 dark:text-amber-400" data-testid="stock-check-no-rate">
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+              {counts.noRate === 1 ? '1 item has' : `${counts.noRate} items have`} opening stock without a rate, so {counts.noRate === 1 ? 'it counts' : 'they count'} as Rs. 0.
+              {filter !== 'noRate' && (
+                <>
+                  {' '}
+                  <button type="button" onClick={() => showFilter('noRate')} className="underline">
+                    Show {counts.noRate === 1 ? 'it' : 'them'}
+                  </button>
+                </>
+              )}
+              </span>
+            </p>
+          )}
+        </div>
+      )}
+
+      {panel === 'opening' && <OpeningStockForm actor={currentUser} units={unitsFrom([...items.map((i) => i.unit), ...COMMON_UNITS])} onCancel={() => setPanel(null)} onDone={done} />}
       {panel === 'import' && <OpeningStockImport actor={currentUser} onClose={() => setPanel(null)} onDone={done} />}
       {panel === 'correct' && (
-        <CorrectOpening rows={openingRows} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
+        <CorrectOpening key={correctId} rows={openingRows} chosenId={correctId} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
       )}
       {panel === 'merge' && <MergeItems items={currentStockRows(items, '')} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />}
       {panel === 'merged' && <MergedNames aliases={aliases} items={items} actor={currentUser} onDone={done} />}
 
       {shown ? (
-        <ItemTrail item={shown} from={from} to={to} setFrom={setFrom} setTo={setTo} onBack={() => setShownKey(null)} />
+        <ItemTrail
+          item={shown}
+          from={from}
+          to={to}
+          setFrom={setFrom}
+          setTo={setTo}
+          onBack={() => setShownKey(null)}
+          minLevel={minLevelOf(shown, levels)}
+          actor={currentUser}
+          onCorrect={isDirector && openingRowOf(openingRows, shown, aliases) ? () => correctItem(shown) : undefined}
+        />
       ) : items.length === 0 ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">
           Nothing is recorded at Head Office yet. Receipts at Head Office and the in-house store show here
@@ -172,7 +318,7 @@ export function StockPage() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search items"
+              placeholder="Search items, part numbers"
               aria-label="Search Head Office stock"
               className="flex-1 min-w-0 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm"
             />
@@ -182,6 +328,26 @@ export function StockPage() {
             <button type="button" onClick={exportListXlsx} disabled={rows.length === 0} className={button} data-testid="stock-xlsx">
               <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" /> Excel
             </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show" data-testid="stock-filters">
+            {FILTERS.filter((f) => ALWAYS_SHOWN.has(f) || counts[f] > 0 || filter === f).map((f) => (
+              <button
+                key={f}
+                type="button"
+                aria-pressed={filter === f}
+                onClick={() => showFilter(f)}
+                data-testid={`stock-filter-${f}`}
+                className={`h-7 px-2.5 rounded-full border text-xs font-bold ${
+                  filter === f
+                    ? 'bg-teal-600 border-teal-600 text-white'
+                    : f === 'belowZero' || f === 'low'
+                      ? 'border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {FILTER_LABEL[f]} {counts[f]}
+              </button>
+            ))}
           </div>
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             <table className="w-full text-sm" data-testid="stock-list">
@@ -194,14 +360,25 @@ export function StockPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {rows.map((i) => {
+                {rows.slice(0, shownCount).map((i) => {
                   const last = lastMovement(i)?.text ?? '';
+                  const dipped = belowZeroAt(i);
                   return (
                     <tr key={i.key} onClick={() => setShownKey(i.key)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" data-testid={`stock-row-${i.key}`}>
                       <td className="px-3 py-2.5">
                         <button type="button" className="text-left font-semibold text-teal-700 dark:text-teal-300 hover:underline" aria-label={`${i.item}: open its trail`}>
                           {i.item}
                         </button>
+                        {isLow(i, levels) && ' '}
+                        {isLow(i, levels) && <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`}>Low</span>}
+                        {dipped && ' '}
+                        {dipped && (
+                          <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`} title={`Lowest ${formatQty(dipped.lowest)}`}>
+                            Below 0 on {formatDate(dipped.date)}
+                          </span>
+                        )}
+                        {isDirector && missingRate(i) && ' '}
+                        {isDirector && missingRate(i) && <span className={`${badge} bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300`}>No rate</span>}
                         {last && <span className="block sm:hidden text-xs text-slate-500 dark:text-slate-400">{last}</span>}
                       </td>
                       <td className="px-2 py-2.5 hidden sm:table-cell">{i.unit}</td>
@@ -215,7 +392,22 @@ export function StockPage() {
                 })}
               </tbody>
             </table>
-            {rows.length === 0 && <p className="px-3 py-3 text-sm text-slate-500 dark:text-slate-400">No item matches “{query}”.</p>}
+            {rows.length === 0 && (
+              <p className="px-3 py-3 text-sm text-slate-500 dark:text-slate-400">
+                {query.trim() ? `No item matches “${query.trim()}”` : 'No item here'}
+                {filter !== 'all' ? ` under ${FILTER_LABEL[filter]}` : ''}.
+              </p>
+            )}
+            {rows.length > shownCount && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400" data-testid="stock-more">
+                <span>
+                  Showing {shownCount} of {rows.length}
+                </span>
+                <button type="button" onClick={() => setPaging({ view, count: shownCount + STOCK_PAGE_SIZE })} className={button} data-testid="stock-show-more">
+                  Show {Math.min(STOCK_PAGE_SIZE, rows.length - shownCount)} more
+                </button>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -231,6 +423,9 @@ function ItemTrail({
   setFrom,
   setTo,
   onBack,
+  minLevel,
+  actor,
+  onCorrect,
 }: {
   item: HeadOfficeItem;
   from: string;
@@ -238,9 +433,14 @@ function ItemTrail({
   setFrom: (day: string) => void;
   setTo: (day: string) => void;
   onBack: () => void;
+  minLevel: number;
+  actor: UserProfile;
+  onCorrect?: () => void;
 }) {
   const today = todayDateKey();
   const trail = stockTrail(item, from, to);
+  const dipped = belowZeroAt(item);
+  const isDirector = actor.role === 'director';
   const name = `AmarInfra_Stock_Trail_${fileSafe(item.item)}_${from}_${to}`;
   const exportPdf = () => {
     try {
@@ -261,6 +461,14 @@ function ItemTrail({
           <h2 className="text-base font-black text-slate-900 dark:text-slate-100">{item.item}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             In hand now: <span className={qtyClass(item.inHand)}>{formatQty(item.inHand)}</span> {item.unit}
+            {minLevel > 0 && (
+              <>
+                {' '}
+                · minimum {formatQty(minLevel)}
+                {item.inHand <= minLevel + 1e-9 && <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`}>Low</span>}
+              </>
+            )}
+            {item.td && <span className={`${badge} bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300`}>{TD_STOCK_GROUP}</span>}
           </p>
         </div>
         <div className="flex gap-2">
@@ -272,6 +480,25 @@ function ItemTrail({
           </button>
         </div>
       </div>
+      {dipped && (
+        <p role="alert" className="flex items-start gap-2 text-xs font-semibold text-rose-700 dark:text-rose-400" data-testid="stock-trail-below-zero">
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>
+            The balance fell below 0 on {formatDate(dipped.date)} (lowest {formatQty(dipped.lowest)}): something was sent out before the stock it came from was
+            recorded. Check the opening stock and the receipts around that day.
+          </span>
+        </p>
+      )}
+      {(isDirector || onCorrect) && (
+        <div className="flex flex-wrap items-end gap-2">
+          {isDirector && <MinLevelForm key={item.key} item={item} level={minLevel} actor={actor} />}
+          {onCorrect && (
+            <button type="button" onClick={onCorrect} className={button} data-testid="stock-trail-correct">
+              Correct opening stock
+            </button>
+          )}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2 max-w-sm">
         <label className="text-xs font-bold">
           From
@@ -334,8 +561,50 @@ function ItemTrail({
   );
 }
 
+/** The Director's minimum level for an item: at or below it the item shows as low, and an issue taking it there is told. */
+function MinLevelForm({ item, level, actor }: { item: HeadOfficeItem; level: number; actor: UserProfile }) {
+  const [value, setValue] = useState(level);
+  const [message, setMessage] = useState('');
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      dbStore.setStockMinLevel(item.item, value, actor);
+      setMessage(value > 0 ? 'Saved.' : 'Minimum taken off.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not save the minimum.');
+    }
+  };
+  return (
+    <form onSubmit={save} className="flex items-end gap-2" data-testid="stock-min-form">
+      <label className="text-xs font-bold w-28">
+        Minimum level
+        <NumberField value={value} onValueChange={(v) => setValue(v ?? 0)} decimals={3} aria-label="Minimum level" className={field} data-testid="stock-min-input" />
+      </label>
+      <button type="submit" disabled={value === level} className={button} data-testid="stock-min-save">
+        Save
+      </button>
+      {message && (
+        <span role="status" className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 self-center">
+          {message}
+        </span>
+      )}
+    </form>
+  );
+}
+
 /** Opening stock, one item at a time: what Head Office held before the app (the Director, or whom he allows). */
-function OpeningStockForm({ actor, onCancel, onDone }: { actor: UserProfile; onCancel: () => void; onDone: (message: string) => void }) {
+function OpeningStockForm({
+  actor,
+  units,
+  onCancel,
+  onDone,
+}: {
+  actor: UserProfile;
+  units: string[];
+  onCancel: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [group, setGroup] = useState(() => (isTransportAccount(actor) ? TD_STOCK_GROUP : ''));
   const [itemName, setItemName] = useState('');
   const [unit, setUnit] = useState('');
   const [qty, setQty] = useState(0);
@@ -346,14 +615,14 @@ function OpeningStockForm({ actor, onCancel, onDone }: { actor: UserProfile; onC
     e.preventDefault();
     setError('');
     try {
-      const row = dbStore.addOpeningStock({ itemName, unit, qty, date: asOf, rate: rate || undefined }, actor);
+      const row = dbStore.addOpeningStock({ itemName, unit, qty, date: asOf, rate: rate || undefined, group }, actor);
       onDone(`Opening stock saved: ${row.item_name} ${formatQty(row.opening_stock)} ${row.unit}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the opening stock.');
     }
   };
   return (
-    <form onSubmit={save} className={`${panelBox} grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_6rem_9rem_auto] gap-2 items-end space-y-0`} data-testid="opening-stock-form">
+    <form onSubmit={save} className={`${panelBox} grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_6rem_9rem_8rem_auto] gap-2 items-end space-y-0`} data-testid="opening-stock-form">
       <p className="col-span-full font-bold">Add opening stock</p>
       <label className="col-span-2 sm:col-span-1 font-bold">
         Item
@@ -365,7 +634,12 @@ function OpeningStockForm({ actor, onCancel, onDone }: { actor: UserProfile; onC
       </label>
       <label className="font-bold">
         Unit
-        <input value={unit} onChange={(e) => setUnit(e.target.value)} required placeholder="PC, Bags…" className={field} />
+        <input value={unit} onChange={(e) => setUnit(e.target.value)} required placeholder="Nos, Kg…" list="opening-units" className={field} />
+        <datalist id="opening-units">
+          {units.map((u) => (
+            <option key={u} value={u} />
+          ))}
+        </datalist>
       </label>
       <label className="font-bold">
         Rate (optional)
@@ -374,6 +648,13 @@ function OpeningStockForm({ actor, onCancel, onDone }: { actor: UserProfile; onC
       <label className="font-bold">
         As of
         <DateField value={asOf} max={todayDateKey()} onChange={setAsOf} aria-label="Opening stock as of" className={`${field} pr-9`} />
+      </label>
+      <label className="font-bold">
+        List
+        <select value={group} onChange={(e) => setGroup(e.target.value)} className={field} data-testid="opening-group">
+          <option value="">Head Office</option>
+          <option value={TD_STOCK_GROUP}>T.D spare parts</option>
+        </select>
       </label>
       <div className="flex gap-2">
         <button type="submit" className="h-9 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">
@@ -392,41 +673,110 @@ function OpeningStockForm({ actor, onCancel, onDone }: { actor: UserProfile; onC
   );
 }
 
-/** The Director corrects an opening stock entry: he picks the item, then the existing correction form opens. */
+/** The Director corrects an opening stock entry: he finds the item by typing, then the existing correction form opens. */
 function CorrectOpening({
   rows,
+  chosenId,
   actor,
   onCancel,
   onDone,
 }: {
-  rows: ReturnType<typeof dbStore.getOpeningStock>;
+  rows: StockLedgerEntry[];
+  chosenId?: string;
   actor: UserProfile;
   onCancel: () => void;
   onDone: (message: string) => void;
 }) {
-  const [id, setId] = useState('');
+  const [id, setId] = useState(chosenId ?? '');
   const row = rows.find((r) => r.id === id);
-  const sorted = [...rows].sort((a, b) => a.item_name.localeCompare(b.item_name, 'en', { sensitivity: 'base', numeric: true }));
+  const options = useMemo(
+    () =>
+      [...rows]
+        .sort((a, b) => a.item_name.localeCompare(b.item_name, 'en', { sensitivity: 'base', numeric: true }))
+        .map((r) => ({
+          key: r.id,
+          name: r.item_name,
+          label: `${r.item_name}: ${formatQty(r.opening_stock)} ${r.unit}${r.opening_rate ? '' : ', no rate'}`,
+        })),
+    [rows]
+  );
   return (
     <div className={panelBox} data-testid="opening-correct-panel">
       <p className="font-bold">Correct opening stock</p>
-      <div className="flex flex-wrap gap-2 items-end">
-        <label className="font-bold min-w-0 flex-1">
-          Which item?
-          <select value={id} onChange={(e) => setId(e.target.value)} className={field}>
-            <option value="">Choose…</option>
-            {sorted.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.item_name}: {formatQty(r.opening_stock)} {r.unit}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" onClick={onCancel} className={button}>
+      <div className="flex flex-wrap gap-2 items-start">
+        <div className="min-w-0 flex-1">
+          <ItemPicker label="Which item?" options={options} value={id} onChange={setId} testId="opening-correct-item" />
+        </div>
+        <button type="button" onClick={onCancel} className={`${button} mt-5`}>
           Cancel
         </button>
       </div>
       {row && <OpeningStockCorrect key={row.id} row={row} actor={actor} onDone={onDone} />}
+    </div>
+  );
+}
+
+/**
+ * Picks one of thousands of items by typing (a dropdown of 7,000 names cannot be used on a phone): every word typed
+ * matches, as in the stock search, and the first matches are offered to tap.
+ */
+function ItemPicker({
+  label,
+  options,
+  value,
+  onChange,
+  testId,
+}: {
+  label: string;
+  options: { key: string; name: string; label: string }[];
+  value: string;
+  onChange: (key: string) => void;
+  testId: string;
+}) {
+  const [typed, setTyped] = useState('');
+  const chosen = options.find((o) => o.key === value);
+  const matches = useMemo(
+    () => (typed.trim() ? options.filter((o) => matchesSearch({ item: o.name }, typed)).slice(0, 8) : []),
+    [options, typed]
+  );
+  if (chosen) {
+    return (
+      <div className="font-bold">
+        {label}
+        <div className="mt-1 flex items-center gap-2 min-h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-normal" data-testid={`${testId}-chosen`}>
+          <span className="flex-1 min-w-0">{chosen.label}</span>
+          <button
+            type="button"
+            onClick={() => {
+              onChange('');
+              setTyped('');
+            }}
+            className="text-teal-700 dark:text-teal-300 font-bold"
+          >
+            Change
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="font-bold">
+      <label>
+        {label}
+        <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type part of the name" className={field} data-testid={testId} />
+      </label>
+      {matches.length > 0 && (
+        <ul className="mt-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 font-normal" data-testid={`${testId}-matches`}>
+          {matches.map((o) => (
+            <li key={o.key}>
+              <button type="button" onClick={() => onChange(o.key)} className="w-full text-left px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800">
+                {o.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {typed.trim() && matches.length === 0 && <p className="mt-1 font-normal text-slate-500 dark:text-slate-400">No item matches.</p>}
     </div>
   );
 }
@@ -458,6 +808,7 @@ function MergeItems({
   const keep = keepKey === second?.key ? second : first;
   const other = keep === first ? second : first;
   const preview = keep && other ? mergePreview(keep, other) : undefined;
+  const options = useMemo(() => items.map((i) => ({ key: i.key, name: i.item, label: itemLabel(i) })), [items]);
 
   const merge = () => {
     if (!keep || !other || !preview) return;
@@ -480,30 +831,14 @@ function MergeItems({
     <div className={panelBox} data-testid="stock-merge">
       <p className="font-bold">Merge two items that are the same thing</p>
       <div className="grid sm:grid-cols-2 gap-2">
-        <label className="font-bold">
-          First item
-          <select value={firstKey} onChange={(e) => pick(e.target.value, setFirstKey)} className={field} data-testid="stock-merge-first">
-            <option value="">Choose…</option>
-            {items.map((i) => (
-              <option key={i.key} value={i.key}>
-                {itemLabel(i)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="font-bold">
-          Second item
-          <select value={secondKey} onChange={(e) => pick(e.target.value, setSecondKey)} className={field} data-testid="stock-merge-second">
-            <option value="">Choose…</option>
-            {items
-              .filter((i) => i.key !== firstKey)
-              .map((i) => (
-                <option key={i.key} value={i.key}>
-                  {itemLabel(i)}
-                </option>
-              ))}
-          </select>
-        </label>
+        <ItemPicker label="First item" options={options} value={firstKey} onChange={(k) => pick(k, setFirstKey)} testId="stock-merge-first" />
+        <ItemPicker
+          label="Second item"
+          options={options.filter((o) => o.key !== firstKey)}
+          value={secondKey}
+          onChange={(k) => pick(k, setSecondKey)}
+          testId="stock-merge-second"
+        />
       </div>
       {first && second && preview && (
         <fieldset className="space-y-1" disabled={confirming}>

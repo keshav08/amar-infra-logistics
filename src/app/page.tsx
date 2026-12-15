@@ -191,7 +191,10 @@ function AppContent() {
   useEffect(() => {
     const handleOpenTab = (e: Event) => {
       const tab = (e as CustomEvent<string>).detail;
-      if (tab) navigateToTab(tab as ActiveTab);
+      if (!tab) return;
+      navigateToTab(tab as ActiveTab);
+      // The link sits low on its screen (Home's stock card): the new tab opens at its top, not partway down
+      requestAnimationFrame(() => window.scrollTo({ top: 0 }));
     };
     window.addEventListener(OPEN_TAB_EVENT, handleOpenTab);
     return () => window.removeEventListener(OPEN_TAB_EVENT, handleOpenTab);
