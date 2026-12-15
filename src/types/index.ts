@@ -738,6 +738,8 @@ export interface StockLedgerEntry {
   opening_corrected_by?: string;
   opening_corrected_at?: string;
   opening_correction_reason?: string;
+  /** Which store's list an opening stock row belongs to: "T.D" for the Transport Department's spare parts. */
+  stock_group?: string;
   updated_at: string;
 }
 
@@ -979,6 +981,8 @@ export interface AppSettings {
    * same as, so "Tyre 10.00x20" and "Tyre 10.00-20" are counted as one.
    */
   stock_item_aliases?: Record<string, string>;
+  /** Head Office stock minimum levels the Director set (item key → quantity): at or below it, the item is low. */
+  stock_min_levels?: Record<string, number>;
   updated_by?: string;
   updated_at: string;
 }
@@ -1041,6 +1045,8 @@ export type NotificationType =
   | 'CREDIT_NOTE_RECORDED'
   /** The Director deleted a credit note: whoever uploaded it is told, with the reason. */
   | 'CREDIT_NOTE_DELETED'
+  /** An issue from Head Office stock took an item to or below the minimum level the Director set. */
+  | 'STOCK_LOW'
   | 'NEW_SITE_PROPOSAL';
 
 /**

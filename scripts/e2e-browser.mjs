@@ -1437,8 +1437,9 @@ try {
   const listXlsx = fileText(`AmarInfra_Head_Office_Stock_${todayKey()}.xlsx`);
   check('item 2.5 and B2: on a phone GRN and Stock share one button with a switch; the Stock page lists each item A to Z with what is in hand and its last movement',
     JSON.stringify(stockSwitch) === JSON.stringify(['grn', 'stock']) && /items? in hand/.test(stockList.count ?? '') && stockList.rows.length === 3 &&
-      /^Bolt M16 \d{2} \w{3}, opening stock 120 PC$/.test(stockList.rows[0]) && /^QA Tube 1112 \d{2} \w{3}, issued to \S+ 0 Nos$/.test(stockList.rows[1]) &&
-      /^QA Tyre 1112 \d{2} \w{3}, issued to \S+ 17 Nos$/.test(stockList.rows[2]),
+      // (the Director also sees "No rate" beside items whose opening stock has no rate)
+      /^Bolt M16 (No rate )?\d{2} \w{3}, opening stock 120 PC$/.test(stockList.rows[0]) && /^QA Tube 1112 (No rate )?\d{2} \w{3}, issued to \S+ 0 Nos$/.test(stockList.rows[1]) &&
+      /^QA Tyre 1112 (No rate )?\d{2} \w{3}, issued to \S+ 17 Nos$/.test(stockList.rows[2]),
     JSON.stringify({ stockSwitch, stockList }));
   check('item 2.5 and B3: the current stock downloads as a real .xlsx workbook (a zip of the Excel parts) with the items in it',
     Boolean(listXlsx && listXlsx.startsWith('PK\x03\x04') && listXlsx.includes('xl/workbook.xml') && listXlsx.includes('QA Tyre 1112') && listXlsx.includes('Last movement')),
@@ -1472,8 +1473,11 @@ try {
   await owner.clickSel('[data-testid="stock-trail-back"]'); await sleep(500);
   await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
   await owner.click('Merge two items', '[role="menuitem"]'); await sleep(500);
+  // Each item is found by typing (a list of thousands cannot be a dropdown), then tapped
   await owner.set(`document.querySelector('[data-testid="stock-merge-first"]')`, 'qa tube 1112'); await sleep(300);
+  await owner.ev(`document.querySelector('[data-testid="stock-merge-first-matches"] button')?.click(); true`); await sleep(300);
   await owner.set(`document.querySelector('[data-testid="stock-merge-second"]')`, 'qa tyre 1112'); await sleep(300);
+  await owner.ev(`document.querySelector('[data-testid="stock-merge-second-matches"] button')?.click(); true`); await sleep(300);
   await owner.ev(`[...document.querySelectorAll('[data-testid="stock-merge"] input[type="radio"]')][1]?.click(); true`); await sleep(300);
   const mergePreviewText = await owner.ev(`document.querySelector('[data-testid="stock-merge-preview"]')?.innerText.trim() ?? null`);
   await owner.clickSel('[data-testid="stock-merge-next"]'); await sleep(400);

@@ -44,8 +44,15 @@ export interface HeadOfficeItem {
   lastReceipt?: string;
   /** The rate typed with the opening stock, if any. */
   openingRate?: number;
+  /** The item has opening stock (so a missing rate can be pointed out). */
+  hasOpening?: boolean;
+  /** A Transport Department item: its opening stock was entered as T.D's, or T.D received it at Transport Dept. */
+  td?: boolean;
   movements: StockMovement[];
 }
+
+/** The store an opening stock row is entered for: T.D's spare parts carry this group. */
+export const TD_STOCK_GROUP = 'T.D';
 
 /** Whether a movement adds to stock. */
 export const addsToStock = (kind: StockMovementKind) => kind !== 'out';
@@ -188,7 +195,9 @@ export function headOfficeStock({
   for (const row of stock) {
     if (!hoIds.has(row.site_id) || row.item_category !== OPENING_STOCK_CATEGORY || !(row.opening_stock > 0)) continue;
     const item = itemFor(row.item_name, row.unit);
+    item.hasOpening = true;
     if (row.opening_rate) item.openingRate = row.opening_rate;
+    if (row.stock_group === TD_STOCK_GROUP) item.td = true;
     item.movements.push({
       date: row.opening_date ?? row.updated_at,
       kind: 'opening',
@@ -205,7 +214,9 @@ export function headOfficeStock({
     const inHouse = inHousePOs.get(grn.po_id);
     if (!hoIds.has(grn.site_id) && !inHouse) continue;
     const kept = Boolean(grn.kept_from_challan_id);
-    itemFor(grn.item_name, grn.unit).movements.push({
+    const received = itemFor(grn.item_name, grn.unit);
+    if (isTransportSite(grn.site_id, sites)) received.td = true;
+    received.movements.push({
       date: grn.created_at,
       kind: kept ? 'kept' : 'in',
       qty: grn.qty_received,
@@ -358,6 +369,24 @@ export function openingStockOf(
       r.item_category === OPENING_STOCK_CATEGORY &&
       mergedItemKey(r.item_name, aliases) === key
   );
+}
+
+/**
+ * The opening stock rows at Head Office by item key (merges counted), first entered first: one pass, for a file of
+ * thousands of rows where openingStockOf on each would read the whole list every time.
+ */
+export function openingStockIndex(
+  stock: readonly StockLedgerEntry[],
+  hoIds: Set<string>,
+  aliases: Record<string, string> = {}
+): Map<string, StockLedgerEntry> {
+  const index = new Map<string, StockLedgerEntry>();
+  for (const r of stock) {
+    if ((r as { deleted_at?: string }).deleted_at || !hoIds.has(r.site_id) || r.item_category !== OPENING_STOCK_CATEGORY) continue;
+    const key = mergedItemKey(r.item_name, aliases);
+    if (!index.has(key)) index.set(key, r);
+  }
+  return index;
 }
 
 /** "Opening stock of Bolt is already entered: 8 PC as of 01 Dec 2026, by Karan. The Director corrects it, with a reason." */

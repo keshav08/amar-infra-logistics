@@ -111,6 +111,7 @@ import {
   headOfficeSiteIds,
   headOfficeStock,
   mergedItemKey,
+  openingStockIndex,
   openingStockOf,
   openingTakenMessage,
   overIssueMessage,
@@ -155,7 +156,8 @@ import {
   type TDFlags,
 } from './transport-dept';
 import { headsToSave, itemHeadsOf } from './item-heads';
-import { itemNameSuggestions, unitsFrom } from './po-units';
+import { itemNameSuggestions, tidyUnit, unitsFrom } from './po-units';
+import { lowStockText, newlyLow } from './stock-view';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 import { deliveryDateProblem, mayBackDate, poDateOf, stepBeforeApproval, stepBeforePayment, stepBeforePO, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
@@ -489,6 +491,7 @@ class DatabaseStore {
   }
 
   private save(key: string, data: unknown) {
+    this.headOfficeCache = undefined;
     if (typeof window !== 'undefined') {
       // Saves while loading or merging a download are the app's own; after that, a save is a person's action
       if (this.enableRemoteSync) this.noteLocalChanges(key, data);
@@ -1173,6 +1176,7 @@ class DatabaseStore {
   }
 
   private notify() {
+    this.headOfficeCache = undefined;
     this.listeners.forEach((listener) => listener());
   }
 
@@ -1693,6 +1697,7 @@ class DatabaseStore {
         | 'deleting_turned_on_by'
         | 'deleting_turned_on_at'
         | 'stock_item_aliases'
+        | 'stock_min_levels'
       >
     >,
     actor: Pick<UserProfile, 'name' | 'role'>
@@ -3337,12 +3342,14 @@ class DatabaseStore {
 
     // Out of Head Office stock (4.1, and T.D's issues): only T.D accounts the Director allowed, or the Director
     // (decision C), and never more than is in hand, for anyone
+    let stockBefore: HeadOfficeItem[] | undefined;
     if (takesFromHeadOfficeStock(entry, headOfficeSiteIds(this.sites))) {
       const actor = this.users.find((u) => u.id === entry.created_by_id) ?? { id: entry.created_by_id, role: actorRole };
       if (!mayIssueFromStock(actor)) {
         throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
       }
-      const over = overIssued(this.getHeadOfficeStock(), entry.lines, this.stockAliases());
+      stockBefore = this.getHeadOfficeStock();
+      const over = overIssued(stockBefore, entry.lines, this.stockAliases());
       if (over) throw new Error(overIssueMessage(over, formatQty));
     }
 
@@ -3379,6 +3386,9 @@ class DatabaseStore {
     // A T.D PO's challan (case 2): what came from the vendor but was not sent on to the site goes into Head Office stock
     if (orderPO && this.isTDPO(orderPO)) this.keepChallanBalance(newChallan, orderPO, actorName, actorRole);
 
+    // An issue that takes an item to or below the minimum level the Director set: the Director and T.D are told
+    if (stockBefore) this.notifyLowStock(stockBefore, newChallan, entry.created_by_id);
+
     // Tell the Site Engineers of the destination site that a delivery is on its way.
     this.notifySiteReceivers(newChallan.site_to_id, {
       type: 'GRN_CREATED',
@@ -3403,6 +3413,26 @@ class DatabaseStore {
 
     this.notify();
     return newChallan;
+  }
+
+  /** Low stock after an issue from Head Office (see stock-view newlyLow): told once, when an item first goes low. */
+  private notifyLowStock(before: HeadOfficeItem[], challan: Challan, actorId: string): void {
+    const levels = this.stockMinLevels();
+    if (Object.keys(levels).length === 0) return;
+    const low = newlyLow(before, this.getHeadOfficeStock(), levels);
+    if (low.length === 0) return;
+    const active = (u: UserProfile) => (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && u.id !== actorId;
+    const directors = this.users.filter((u) => u.role === 'director' && active(u)).map((u) => u.id);
+    const td = transportAccounts(this.users).filter(active).map((u) => u.id);
+    const note = {
+      type: 'STOCK_LOW' as const,
+      title: low.length === 1 ? `Low stock: ${low[0].item}` : `Low stock: ${low.length} items`,
+      message: `After challan ${challan.challan_number}: ${low.map((i) => lowStockText(i, levels)).join('; ')}.`,
+      data: { id: challan.id },
+      waitsFor: { collection: STORAGE_KEYS.CHALLANS, id: challan.id },
+    };
+    if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors, actorId });
+    if (td.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: td, actorId });
   }
 
   /** Only the Site Engineer of the destination site (or the Director) may receive or reject a challan. */
@@ -4978,8 +5008,24 @@ class DatabaseStore {
   // --- Head Office stock (Changes.pdf point 9) ---
 
   /** What Head Office holds, from its receipts, the in-house store and the challans sent out of it, A to Z. */
+  /** Head Office stock as last worked out: dropped at every save and change, and when any record list is replaced. */
+  private headOfficeCache?: { inputs: unknown[]; items: HeadOfficeItem[] };
+
+  /**
+   * Head Office stock, worked out from the records (see head-office-stock). Kept until the next change, so a screen
+   * asking for it many times (a challan's lines, the Stock page) does not work out thousands of items each time.
+   */
   public getHeadOfficeStock(): HeadOfficeItem[] {
     this.init();
+    const inputs = [this.sites, this.grns, this.pos, this.challans, this.stockLedger, this.appSettings];
+    const cached = this.headOfficeCache;
+    if (cached && cached.inputs.every((v, i) => v === inputs[i])) return cached.items;
+    const items = this.workOutHeadOfficeStock();
+    this.headOfficeCache = { inputs, items };
+    return items;
+  }
+
+  private workOutHeadOfficeStock(): HeadOfficeItem[] {
     return headOfficeStock({
       sites: this.sites,
       grns: this.grns,
@@ -5376,25 +5422,59 @@ class DatabaseStore {
    * figure already entered. The Director corrects it (correctOpeningStock). Each records who and when.
    */
   public addOpeningStock(
-    entry: { itemName: string; unit: string; qty: number; date: string; rate?: number },
+    entry: { itemName: string; unit: string; qty: number; date: string; rate?: number; group?: string },
     actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
   ): StockLedgerEntry {
     this.init();
+    this.assertEntersOpening(actor);
+    const hoIds = headOfficeSiteIds(this.sites);
+    const row = this.openingRow(entry, actor, hoIds, this.openingUnits(), (name) => openingStockOf(this.stockLedger, name, hoIds, this.stockAliases()));
+    this.stockLedger = [row, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'OPENING_STOCK_SET',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Opening stock at Head Office: ${row.item_name} ${formatQty(row.opening_stock)} ${row.unit}${row.opening_rate ? ` at Rs. ${row.opening_rate}` : ''}${row.stock_group ? ` (${row.stock_group})` : ''}, as of ${entry.date || todayDateKey()}.`,
+    });
+    this.notify();
+    return row;
+  }
+
+  private assertEntersOpening(actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>): void {
     const account = (actor.id && this.users.find((u) => u.id === actor.id)) || actor;
     if (!mayEnterOpeningStock({ id: actor.id ?? '', ...account })) {
       throw new Error('Only the Director, or whom the Director allows, enters the opening stock.');
     }
+  }
+
+  /** The units already used at Head Office, so "nos" typed is saved as the "Nos" in use. */
+  private openingUnits(): string[] {
+    return unitsFrom(this.stockLedger.map((r) => r.unit));
+  }
+
+  /** A new opening stock row, checked: its figures, and that the item has none yet (`earlier` finds one). */
+  private openingRow(
+    entry: { itemName: string; unit: string; qty: number; date: string; rate?: number; group?: string },
+    actor: Pick<UserProfile, 'name'>,
+    hoIds: Set<string>,
+    units: readonly string[],
+    earlier: (itemName: string) => StockLedgerEntry | undefined
+  ): StockLedgerEntry {
     const itemName = entry.itemName.replace(/\s+/g, ' ').trim();
-    const unit = entry.unit.replace(/\s+/g, ' ').trim();
+    const unit = tidyUnit(entry.unit, units);
     this.checkOpeningFigures({ itemName, unit, qty: entry.qty, date: entry.date, rate: entry.rate });
-    const hoIds = headOfficeSiteIds(this.sites);
-    const earlier = openingStockOf(this.stockLedger, itemName, hoIds, this.stockAliases());
-    if (earlier) throw new Error(openingTakenMessage(earlier, formatQty));
+    const taken = earlier(itemName);
+    if (taken) throw new Error(openingTakenMessage(taken, formatQty));
     const site = this.sites.find((s) => hoIds.has(s.id));
     const now = new Date().toISOString();
     const qty = roundQty(entry.qty);
-    const row: StockLedgerEntry = {
-      id: `HO-OPEN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    const group = entry.group?.trim();
+    return {
+      id: `HO-OPEN-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
       site_name: site?.name ?? 'Head Office',
       item_category: OPENING_STOCK_CATEGORY,
@@ -5408,21 +5488,9 @@ class DatabaseStore {
       opening_date: entry.date ? `${entry.date}T00:00:00.000Z` : now,
       opening_entered_by: actor.name,
       ...(entry.rate ? { opening_rate: roundMoney(entry.rate) } : {}),
+      ...(group ? { stock_group: group } : {}),
       updated_at: now,
     };
-    this.stockLedger = [row, ...this.stockLedger];
-    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
-    this.logAudit({
-      entity_type: 'site',
-      entity_id: row.site_id,
-      action: 'OPENING_STOCK_SET',
-      actor_id: actor.id ?? actor.name,
-      actor_name: actor.name,
-      actor_role: actor.role,
-      comment: `Opening stock at Head Office: ${itemName} ${formatQty(qty)} ${unit}${row.opening_rate ? ` at Rs. ${row.opening_rate}` : ''}, as of ${entry.date || todayDateKey()}.`,
-    });
-    this.notify();
-    return row;
   }
 
   /** What a file of opening stock would add (decision G): nothing is written until importOpeningStock. */
@@ -5430,24 +5498,104 @@ class DatabaseStore {
     this.init();
     const hoIds = headOfficeSiteIds(this.sites);
     const aliases = this.stockAliases();
-    return previewOpeningImport(text, { existing: (name) => openingStockOf(this.stockLedger, name, hoIds, aliases), asOf, today: todayDateKey(), aliases });
+    const index = openingStockIndex(this.stockLedger, hoIds, aliases);
+    return previewOpeningImport(text, { existing: (name) => index.get(mergedItemKey(name, aliases)), asOf, today: todayDateKey(), aliases });
   }
 
-  /** Saves the rows of a preview the user confirmed, each as a hand entry would be; any refused is listed. */
+  /**
+   * Saves the rows of a preview the user confirmed, each checked as a hand entry is; any refused is listed. Saved in
+   * one go (one write, one sync, one history line), so a file of thousands of rows does not freeze the phone: each
+   * row saved on its own wrote the whole stock list again, thousands of times.
+   */
   public importOpeningStock(
     rows: OpeningImportRow[],
-    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>,
+    { group, fileName }: { group?: string; fileName?: string } = {}
   ): { saved: StockLedgerEntry[]; refused: { row: OpeningImportRow; reason: string }[] } {
+    this.init();
+    this.assertEntersOpening(actor);
+    const hoIds = headOfficeSiteIds(this.sites);
+    const aliases = this.stockAliases();
+    const index = openingStockIndex(this.stockLedger, hoIds, aliases);
+    const units = this.openingUnits();
     const saved: StockLedgerEntry[] = [];
     const refused: { row: OpeningImportRow; reason: string }[] = [];
     for (const row of rows) {
       try {
-        saved.push(this.addOpeningStock({ itemName: row.itemName, unit: row.unit, qty: row.qty, date: row.date, rate: row.rate }, actor));
+        const made = this.openingRow({ itemName: row.itemName, unit: row.unit, qty: row.qty, date: row.date, rate: row.rate, group }, actor, hoIds, units, (name) =>
+          index.get(mergedItemKey(name, aliases))
+        );
+        index.set(mergedItemKey(made.item_name, aliases), made);
+        if (!units.some((u) => u.toLowerCase() === made.unit.toLowerCase())) units.push(made.unit);
+        saved.push(made);
       } catch (err) {
         refused.push({ row, reason: err instanceof Error ? err.message : 'Could not save.' });
       }
     }
+    if (saved.length === 0) return { saved, refused };
+    this.stockLedger = [...saved].reverse().concat(this.stockLedger);
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    const shown = saved.slice(0, 20).map((r) => `${r.item_name} ${formatQty(r.opening_stock)} ${r.unit}`);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: saved[0].site_id,
+      action: 'OPENING_STOCK_SET',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Opening stock at Head Office imported${fileName ? ` from ${fileName}` : ''}${group ? ` as ${group}` : ''}: ${saved.length} ${saved.length === 1 ? 'item' : 'items'} (${shown.join('; ')}${saved.length > shown.length ? `; and ${saved.length - shown.length} more` : ''}).`,
+    });
+    this.notify();
     return { saved, refused };
+  }
+
+  /**
+   * The Director marks opening stock rows as one store's (T.D's spare parts), or takes the mark off (group empty):
+   * for items entered before the import screen asked. Only the store's list changes; no quantity does.
+   */
+  public setOpeningGroup(ids: readonly string[], group: string, actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>): number {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director changes which list an item is in.');
+    const wanted = new Set(ids);
+    const now = new Date().toISOString();
+    const tag = group.trim();
+    let changed = 0;
+    this.stockLedger = this.stockLedger.map((r) => {
+      if (!wanted.has(r.id) || r.item_category !== OPENING_STOCK_CATEGORY || (r.stock_group ?? '') === tag) return r;
+      changed++;
+      const next: StockLedgerEntry = { ...r, stock_group: tag, updated_at: now };
+      if (!tag) delete next.stock_group;
+      return next;
+    });
+    if (changed === 0) return 0;
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: HEAD_OFFICE_SITE_ID,
+      action: 'OPENING_STOCK_GROUP',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: tag ? `${changed} opening stock ${changed === 1 ? 'item' : 'items'} marked as ${tag}.` : `${changed} opening stock ${changed === 1 ? 'item' : 'items'} taken off their store list.`,
+    });
+    this.notify();
+    return changed;
+  }
+
+  /** The minimum levels the Director set for Head Office stock items (item key → quantity). */
+  public stockMinLevels(): Record<string, number> {
+    return this.getAppSettings().stock_min_levels ?? {};
+  }
+
+  /** The Director sets an item's minimum level (0 takes it off): at or below it the item shows as low. */
+  public setStockMinLevel(itemName: string, level: number, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    this.init();
+    if (!(level >= 0)) throw new Error('The minimum level cannot be below 0.');
+    const key = mergedItemKey(itemName, this.stockAliases());
+    const next = { ...this.stockMinLevels() };
+    if (level > 0) next[key] = roundQty(level);
+    else delete next[key];
+    return this.changeAppSettings({ stock_min_levels: next }, actor);
   }
 
   /** The Director corrects an opening stock figure (decision G): a reason is compulsory, and kept in the audit log. */
