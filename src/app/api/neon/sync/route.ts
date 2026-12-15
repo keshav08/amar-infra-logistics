@@ -18,6 +18,7 @@ import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
+import { maybeSendDailyDigest } from '@/lib/server/daily-digest';
 import { recordKey, waitingOn } from '@/lib/waits-for';
 import { receiptPOCheck } from '@/lib/server/receipt-po-check';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
@@ -76,6 +77,8 @@ export async function GET(request: Request) {
     const since = sinceText && !Number.isNaN(Date.parse(sinceText)) ? new Date(sinceText).toISOString() : null;
 
     const sql = await db();
+    // The first sync after 8 AM India time sends the day's stuck-work alert (enhancement 2)
+    await maybeSendDailyDigest(sql);
     const rows = (await sql`
       SELECT collection, payload, updated_at
       FROM public.siteprocure_entities

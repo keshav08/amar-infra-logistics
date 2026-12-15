@@ -41,8 +41,12 @@ import { NumberField } from '@/components/common/NumberField';
 import { OpeningStockImport } from '@/components/dashboard/OpeningStockImport';
 import { OpeningStockCorrect } from '@/components/dashboard/OpeningStockCorrect';
 import type { StockLedgerEntry, UserProfile } from '@/types';
+import { raiseRequirementFor, restockPrefill } from '@/lib/restock';
 
 type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged';
+
+/** Who may raise a requirement from a low item (enhancement 4): the Director and T.D, who raise Transport Dept's own. */
+const mayRaiseRequirement = (u: UserProfile) => u.role === 'director' || isTransportAccount(u);
 
 const button =
   'h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50';
@@ -118,6 +122,7 @@ export function StockPage() {
 
   if (!currentUser || !seesStockCard(account)) return null;
   const isDirector = currentUser.role === 'director';
+  const mayRaise = mayRaiseRequirement(currentUser);
   const entersOpening = mayEnterOpeningStock(account);
   const shown = shownKey ? items.find((i) => i.key === shownKey) : undefined;
   const inHandCount = itemsInHand(storeItems);
@@ -371,6 +376,20 @@ export function StockPage() {
                         </button>
                         {isLow(i, levels) && ' '}
                         {isLow(i, levels) && <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`}>Low</span>}
+                        {isLow(i, levels) && mayRaise && ' '}
+                        {isLow(i, levels) && mayRaise && (
+                          <button
+                            type="button"
+                            data-testid={`stock-raise-${i.key}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              raiseRequirementFor(restockPrefill(i, minLevelOf(i, levels)));
+                            }}
+                            className={`${badge} bg-teal-600 text-white hover:bg-teal-500`}
+                          >
+                            Raise requirement
+                          </button>
+                        )}
                         {dipped && ' '}
                         {dipped && (
                           <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`} title={`Lowest ${formatQty(dipped.lowest)}`}>
@@ -466,6 +485,16 @@ function ItemTrail({
                 {' '}
                 · minimum {formatQty(minLevel)}
                 {item.inHand <= minLevel + 1e-9 && <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`}>Low</span>}
+                {item.inHand <= minLevel + 1e-9 && mayRaiseRequirement(actor) && (
+                  <button
+                    type="button"
+                    data-testid="stock-trail-raise"
+                    onClick={() => raiseRequirementFor(restockPrefill(item, minLevel))}
+                    className={`${badge} bg-teal-600 text-white hover:bg-teal-500`}
+                  >
+                    Raise requirement
+                  </button>
+                )}
               </>
             )}
             {item.td && <span className={`${badge} bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300`}>{TD_STOCK_GROUP}</span>}

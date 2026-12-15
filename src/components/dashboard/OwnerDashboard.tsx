@@ -64,6 +64,15 @@ const OwnerPurchasesTab = dynamic(
   { ssr: false }
 );
 import { PendingWorkChecklist } from './PendingWorkChecklist';
+import { TodaySummaryCard } from './TodaySummaryCard';
+import { MonthlyReportsTab } from './MonthlyReportsTab';
+import { FileBarChart } from 'lucide-react';
+import { stuckWork } from '@/lib/stuck-work';
+import { isLow } from '@/lib/stock-view';
+import type { HeadOfficeItem } from '@/lib/head-office-stock';
+
+const lowStockCount = (items: readonly HeadOfficeItem[], levels: Record<string, number>) =>
+  Object.keys(levels).length ? items.filter((i) => isLow(i, levels)).length : 0;
 import { pendingWork } from '@/lib/pending-work';
 import { challanDateOf, poDateOf } from '@/lib/step-dates';
 
@@ -110,7 +119,7 @@ export function OwnerDashboard({
   }, []);
 
   // Primary tabs: site-wise, material-wise, every purchase with its trail, and creditors
-  const [activeTab, setActiveTab] = useState<'sites' | 'materials' | 'purchases' | 'creditors'>('sites');
+  const [activeTab, setActiveTab] = useState<'sites' | 'materials' | 'purchases' | 'creditors' | 'reports'>('sites');
 
   // Fast Search, Sorting & View Controls for Sites and Materials
   const [siteSearchQuery, setSiteSearchQuery] = useState<string>('');
@@ -571,6 +580,19 @@ export function OwnerDashboard({
         onToggleTracking={() => setShowPOOutstandingView((v) => !v)}
       />
 
+      <TodaySummaryCard
+        lines={stuckWork({
+          requirements: dbStore.getRequirements(),
+          pos: dbStore.getPOs(),
+          payments: dbStore.getPayments(),
+          advances: dbStore.getAdvancePayments(),
+          vendors: dbStore.getVendors(),
+          awaitsOrder: (req) => dbStore.awaitsOrder(req),
+          lowStockCount: lowStockCount(dbStore.getHeadOfficeStock(), dbStore.stockMinLevels()),
+        })}
+        onOpen={(tab) => onNavigateTab(tab)}
+      />
+
       <PendingWorkChecklist
         work={(period) =>
           pendingWork(
@@ -737,11 +759,35 @@ export function OwnerDashboard({
             />
           )}
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'reports'}
+          onClick={() => setActiveTab('reports')}
+          data-testid="dashboard-tab-reports"
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap transition-all duration-200 relative ${
+            activeTab === 'reports'
+              ? 'text-teal-700 dark:text-teal-300 bg-teal-500/10'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <FileBarChart className="w-4 h-4 max-sm:hidden" aria-hidden="true" />
+          <span>Reports</span>
+          {activeTab === 'reports' && (
+            <motion.div
+              layoutId="dashboardTabIndicator"
+              className="absolute bottom-0 left-0 right-0 h-0.5 bg-teal-600 dark:bg-teal-400"
+            />
+          )}
+        </button>
       </div>
 
       {/* ======================================================== */}
       {/* TAB 1: SITE WISE TILES & DRILL-DOWN                       */}
       {/* ======================================================== */}
+      {activeTab === 'reports' && <MonthlyReportsTab />}
+
       {activeTab === 'sites' && (
         <div className="space-y-6">
           {!selectedSiteDrilldown ? (

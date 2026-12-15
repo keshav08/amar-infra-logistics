@@ -1,5 +1,6 @@
 'use client';
 
+import { PartyCreditDays } from '@/components/payment/PartyCreditDays';
 import React, { useState } from 'react';
 import { formatINR, formatDate, toLocalDateKey } from '@/lib/utils';
 import { ageingBucket, oldestOpenAgeingDays, type CreditorsLedger } from '@/lib/finance';
@@ -569,8 +570,16 @@ export function OwnerCreditorsTab({
                                 <tr className="bg-slate-50/70 dark:bg-elevated/70">
                                   <td colSpan={8} className="p-4">
                                     <div className="space-y-2">
-                                      <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                                        Invoice Ledger Breakdown for {row.partyName}
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                          Invoice Ledger Breakdown for {row.partyName}
+                                        </div>
+                                        {(() => {
+                                          const vendor = allVendors.find(
+                                            (v) => v.id === row.partyId || v.name.trim().toLowerCase() === row.partyName.trim().toLowerCase()
+                                          );
+                                          return vendor ? <PartyCreditDays vendor={vendor} /> : null;
+                                        })()}
                                       </div>
                                       <div className="overflow-x-auto">
                                         <table className="w-full text-xs">

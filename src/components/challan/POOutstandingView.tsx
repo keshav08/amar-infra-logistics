@@ -15,6 +15,9 @@ import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } fr
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { poDateOf } from '@/lib/step-dates';
 import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
+import { useAuth } from '@/context/AuthContext';
+import { dispatchReminderText, lastReminder, whatsAppLink, whatsAppNumber } from '@/lib/dispatch-reminder';
+import { formatRelativeTime } from '@/lib/utils';
 
 interface OutstandingRow {
   poId: string;
@@ -57,7 +60,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
   const [selectedParty, setSelectedParty] = useState<string>('all');
   const [selectedItem, setSelectedItem] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [reminderSentMap, setReminderSentMap] = useState<Record<string, boolean>>({});
+  const { currentUser } = useAuth();
   const sort = useListSort(OUTSTANDING_SORT_COLUMNS, 'date');
 
   const sites = dbStore.getSites();
@@ -121,10 +124,23 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
     return matchSite && matchParty && matchItem && matchSearch;
   });
 
+  // Opens WhatsApp to the party with every line of the PO still to dispatch, and keeps the reminder on the PO
   const handleSendReminder = (row: OutstandingRow) => {
-    setReminderSentMap((prev) => ({ ...prev, [row.poId]: true }));
+    const po = allPOs.find((p) => p.id === row.poId);
+    if (!po) return;
+    const lines = outstandingRows.filter((r) => r.poId === row.poId);
+    const text = dispatchReminderText(po, lines);
+    window.open(whatsAppLink(po.vendor_phone, text), '_blank', 'noopener');
+    try {
+      dbStore.recordDispatchReminder(po.id, currentUser);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'The reminder was not recorded.', 'error');
+      return;
+    }
     showToast(
-      `Dispatch reminder sent for ${row.poNumber} (${row.vendorName}): ${formatQty(row.outstandingQty)} ${row.unit} pending for ${row.siteName}.`,
+      whatsAppNumber(po.vendor_phone)
+        ? `WhatsApp opened for ${po.vendor_name}. Press send there to deliver the reminder.`
+        : `${po.vendor_name} has no mobile number saved: pick their chat in WhatsApp.`,
       'info'
     );
   };
@@ -247,7 +263,8 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
                 {filteredRows.map((r, idx) => {
-                  const isReminderSent = reminderSentMap[r.poId];
+                  const po = allPOs.find((p) => p.id === r.poId);
+                  const reminded = po ? lastReminder(po) : undefined;
                   return (
                     <tr
                       key={idx}
@@ -291,16 +308,21 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                       >
                         <button
                           onClick={() => handleSendReminder(r)}
-                          disabled={isReminderSent}
+                          title={reminded ? `Last reminded ${formatRelativeTime(reminded.at)} by ${reminded.by_name}` : 'Send the party a WhatsApp reminder'}
                           className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 mx-auto transition-all ${
-                            isReminderSent
-                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                            reminded
+                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
                               : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm'
                           }`}
                         >
                           <Send className="w-3 h-3" />
-                          <span>{isReminderSent ? 'Reminder Sent' : 'Send Reminder'}</span>
+                          <span>{reminded ? 'Remind again' : 'Send Reminder'}</span>
                         </button>
+                        {reminded && (
+                          <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {formatRelativeTime(reminded.at)} · {reminded.by_name}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );

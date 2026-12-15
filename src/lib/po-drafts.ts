@@ -1,4 +1,5 @@
-import type { POCharge, POLineItem, PurchaseOrder } from '@/types';
+import type { AppSettings, POCharge, POLineItem, POQuote, PurchaseOrder } from '@/types';
+import { quotesNeeded, quotesProblem } from './po-quotes';
 import { advanceAmountFor, advanceRequestProblem } from './finance';
 import { poVehicleNumberProblem } from './diesel-po';
 import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
@@ -41,6 +42,9 @@ export interface PODraft {
    * as 0 until then; the PO is not issued while a line, or a charge with an amount, still has it to pick.
    */
   gstPicked: string[];
+  /** Other parties' quotes for the same goods (enhancement 6), and why this party was chosen when not the cheapest. */
+  quotes: POQuote[];
+  quoteReason: string;
 }
 
 export const DEFAULT_TERMS =
@@ -66,6 +70,8 @@ export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
     vehicleNumber: '',
     terms: DEFAULT_TERMS,
     gstPicked: [],
+    quotes: [],
+    quoteReason: '',
     ...init,
   };
 }
@@ -112,6 +118,9 @@ export interface DraftCheckOptions {
   needsMaterial: boolean;
   /** The PO's date (today, or the day the Director back-dates it to): the delivery date cannot be before it (item 9). */
   poDate?: string;
+  /** The Director's quote rule (enhancement 6) and the party's name, to check a draft's quotes. */
+  quoteSettings?: Pick<AppSettings, 'quotes_required_above'>;
+  vendorName?: (id: string) => string;
 }
 
 /** What stops one draft being issued, or null when it is complete. */
@@ -143,6 +152,17 @@ export function draftProblem(draft: PODraft, opts: DraftCheckOptions): string | 
     if (problem) return `Advance: ${problem}`;
     const details = advanceFormProblem(draft.advanceDetails);
     if (details) return `Advance: ${details}`;
+  }
+  if (opts.quoteSettings) {
+    const grandTotal = draftTotals(draft).totals.grandTotal;
+    const quotes = quotesProblem({
+      quotes: draft.quotes ?? [],
+      chosenName: opts.vendorName?.(draft.vendorId) ?? '',
+      grandTotal,
+      needed: quotesNeeded(grandTotal, opts.quoteSettings),
+      reason: draft.quoteReason ?? '',
+    });
+    if (quotes) return `Quotes: ${quotes}`;
   }
   return null;
 }

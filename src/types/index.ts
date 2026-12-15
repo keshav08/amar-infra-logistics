@@ -245,6 +245,21 @@ export interface PurchaseOrder {
    * quantity stays open on the PO. Only ever added to.
    */
   delivery_rejections?: PODeliveryRejection[];
+  /** Dispatch reminders sent to the party from the Outstanding screen (enhancement 1, 15 Dec). Only ever added to. */
+  dispatch_reminders?: { at: string; by_id: string; by_name: string }[];
+  /** Quotes taken from parties before this PO (enhancement 6, 15 Dec), the chosen party's included. */
+  quotes?: POQuote[];
+  /** Why a party other than the cheapest quote was chosen; asked when the PO is not with the lowest. */
+  quote_choice_reason?: string;
+}
+
+/** A party's quote for the PO's goods, taken before raising it (enhancement 6). */
+export interface POQuote {
+  id: string;
+  vendor_name: string;
+  /** The quote's total for the same goods, before GST unless the note says otherwise. */
+  amount: number;
+  note?: string;
 }
 
 /** A delivery refused at site on a PO with no challan: why, on which vehicle, by whom (client 11 Dec, item 8). */
@@ -708,6 +723,8 @@ export interface VendorMaster {
   bank_name: string;
   account_number: string;
   ifsc: string;
+  /** Days the party gives to pay after its bill (enhancement 3, 15 Dec): a bill is due on its bill date plus these. */
+  credit_days?: number;
   last_rates: {
     item_name: string;
     rate: number;
@@ -983,6 +1000,11 @@ export interface AppSettings {
   stock_item_aliases?: Record<string, string>;
   /** Head Office stock minimum levels the Director set (item key → quantity): at or below it, the item is low. */
   stock_min_levels?: Record<string, number>;
+  /**
+   * A PO at or above this grand total needs quotes from 3 parties, its own included (enhancement 6, 15 Dec). Unset or
+   * 0: quotes are optional on every PO.
+   */
+  quotes_required_above?: number;
   updated_by?: string;
   updated_at: string;
 }
@@ -1047,6 +1069,8 @@ export type NotificationType =
   | 'CREDIT_NOTE_DELETED'
   /** An issue from Head Office stock took an item to or below the minimum level the Director set. */
   | 'STOCK_LOW'
+  /** The morning summary of stuck work, sent once a day by the server (enhancement 2, 15 Dec). */
+  | 'DAILY_SUMMARY'
   | 'NEW_SITE_PROPOSAL';
 
 /**

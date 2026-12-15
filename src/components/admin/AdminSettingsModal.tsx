@@ -66,6 +66,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [declineReason, setDeclineReason] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [newDirectorName, setNewDirectorName] = useState('');
+  const [quotesAbove, setQuotesAbove] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -672,6 +673,74 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               />
             </button>
           </div>
+        )}
+
+        {/* How full this phone's storage is (enhancement 9): browsers keep about 5 million characters for the app */}
+        {(() => {
+          const use = dbStore.localStorageUse();
+          const pct = Math.min(100, Math.round((use.total / 5_000_000) * 100));
+          const biggest = Object.entries(use.byKey).sort((a, b) => b[1] - a[1])[0];
+          const chars = (n: number) => (n >= 100_000 ? `${(n / 1_000_000).toFixed(1)} million` : `${Math.max(1, Math.round(n / 1000))} thousand`);
+          return (
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1" data-testid="storage-use">
+              <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">This phone&apos;s storage for the app</span>
+              <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden" aria-hidden>
+                <div className={`h-full ${pct >= 80 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-500' : 'bg-teal-500'}`} style={{ width: `${pct}%` }} />
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                About {pct}% used ({chars(use.total)} of about 5 million characters)
+                {biggest ? `; the largest is ${biggest[0].replace('siteprocure_', '')} at ${chars(biggest[1])}` : ''}. Past 100%, this phone stops keeping a copy
+                and needs signal to work.
+              </p>
+            </div>
+          );
+        })()}
+
+        {/* Quotes before a big PO (enhancement 6): the PO amount from which 3 parties' quotes are needed (Director only) */}
+        {currentUser.role === 'director' && (
+          <form
+            className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
+            data-testid="quotes-setting"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const typed = (quotesAbove ?? '').trim();
+              const amount = typed === '' ? 0 : Number(typed);
+              try {
+                dbStore.setQuotesRequiredAbove(amount, currentUser);
+                setErrorMsg('');
+                setQuotesAbove(null);
+                setSaveMsg(amount > 0 ? `POs of ${formatINR(amount)} or more now need quotes from 3 parties.` : 'Quotes are now optional on every PO.');
+                setTimeout(() => setSaveMsg(''), 3000);
+              } catch (err) {
+                setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+              }
+            }}
+          >
+            <label htmlFor="quotes-required-above" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+              Quotes needed for POs from (₹)
+            </label>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {pastDatesSetting.quotes_required_above
+                ? `Now: a PO of ${formatINR(pastDatesSetting.quotes_required_above)} or more needs quotes from 3 parties, its own included, and a reason when the cheapest is not taken. Leave empty and save to make quotes optional.`
+                : 'Now: quotes are optional on every PO. Type an amount to ask for quotes from 3 parties on POs of that amount or more.'}
+            </p>
+            <div className="flex gap-2">
+              <input
+                id="quotes-required-above"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1000}
+                value={quotesAbove ?? (pastDatesSetting.quotes_required_above ? String(pastDatesSetting.quotes_required_above) : '')}
+                onChange={(e) => setQuotesAbove(e.target.value)}
+                placeholder="e.g. 200000"
+                className="flex-1 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+              />
+              <button type="submit" className="h-9 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">
+                Save
+              </button>
+            </div>
+          </form>
         )}
 
         {/* The GRN document (one PDF): required or optional when goods are received (Director only) */}

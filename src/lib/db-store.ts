@@ -135,6 +135,7 @@ import {
   type CreditNoteInput,
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
+import { creditDaysProblem } from './payment-due';
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
 import { recordKey, waitingOn, waitsToSend } from './waits-for';
 import { purchasePersons, requirementSubject } from './purchase-person';
@@ -306,6 +307,7 @@ class DatabaseStore {
   private lastHydratedAt: string | null = null;
   private firstSyncDone = false;
   private warnedStorageFull = false;
+  private unkeptLocally = new Set<string>();
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
   /** The version of a record Neon refused for good (JSON by id, per collection): not sent again unless changed. */
@@ -510,14 +512,47 @@ class DatabaseStore {
   private writeLocal(key: string, data: unknown): boolean {
     try {
       localStorage.setItem(key, JSON.stringify(data));
+      if (this.unkeptLocally.delete(key)) this.notify();
       return true;
     } catch (err) {
       if (!this.warnedStorageFull) {
         this.warnedStorageFull = true;
         console.warn('Device storage is full; working from memory:', err);
       }
+      // Said on screen (enhancement 9): a phone that cannot keep its records must not look as if it works offline
+      if (!this.unkeptLocally.has(key)) {
+        this.unkeptLocally.add(key);
+        this.notify();
+      }
       return false;
     }
+  }
+
+  /** The collections this device could not keep in its storage (it is full): they live in memory until reloaded. */
+  public storageFullCollections(): string[] {
+    return [...this.unkeptLocally];
+  }
+
+  /**
+   * How much of this device's storage the app's records take, in characters (enhancement 9). Browsers keep about
+   * 5 million characters for a site; past it, records are kept only in memory.
+   */
+  public localStorageUse(): { total: number; byKey: Record<string, number> } {
+    const byKey: Record<string, number> = {};
+    let total = 0;
+    if (typeof window === 'undefined') return { total, byKey };
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const size = key.length + (localStorage.getItem(key)?.length ?? 0);
+        byKey[key] = size;
+        total += size;
+      }
+    } catch {
+      // Storage not readable: report nothing
+    }
+    return { total, byKey };
   }
 
   /**
@@ -1621,6 +1656,8 @@ class DatabaseStore {
     if (same) throw new Error(`"${same.name}" is already in the party list. Pick it from the list.`);
     const owner = vendorData.assigned_owner?.replace(/\s+/g, ' ').trim();
     if (!owner) throw new Error('Pick the creditor owner of this party.');
+    const creditProblem = creditDaysProblem(vendorData.credit_days);
+    if (creditProblem) throw new Error(creditProblem);
     const newVendor: VendorMaster = {
       id: `vendor-${Date.now()}`,
       ...vendorData,
@@ -1632,6 +1669,26 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.VENDORS, this.vendors);
     this.notify();
     return newVendor;
+  }
+
+  /**
+   * Sets the days a party gives to pay after its bill (enhancement 3): the purchase team or the Director. Empty
+   * (undefined) takes it off, and its bills go back to showing only their age.
+   */
+  public setPartyCreditDays(vendorId: string, days: number | undefined, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): VendorMaster {
+    this.init();
+    if (!canAddParty(actor)) throw new Error('Only the purchase team and the Director set credit days.');
+    const problem = creditDaysProblem(days);
+    if (problem) throw new Error(problem);
+    const vendor = this.vendors.find((v) => v.id === vendorId);
+    if (!vendor) throw new Error('This party is not on this phone.');
+    const updated: VendorMaster = { ...vendor };
+    if (days === undefined) delete updated.credit_days;
+    else updated.credit_days = days;
+    this.vendors = this.vendors.map((v) => (v.id === vendorId ? updated : v));
+    this.save(STORAGE_KEYS.VENDORS, this.vendors);
+    this.notify();
+    return updated;
   }
 
   // --- Requirements ---
@@ -1680,6 +1737,12 @@ class DatabaseStore {
     );
   }
 
+  /** The PO amount from which quotes from 3 parties are needed (enhancement 6); 0 or empty makes quotes optional. */
+  public setQuotesRequiredAbove(amount: number | undefined, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    if (amount !== undefined && !(amount >= 0)) throw new Error('The amount cannot be below 0.');
+    return this.changeAppSettings({ quotes_required_above: amount && amount > 0 ? Math.round(amount) : 0 }, actor);
+  }
+
   /** Who can be named as the Director who approved: the Director accounts and the Settings list, A to Z. */
   public getDirectorChoices(): DirectorChoice[] {
     this.init();
@@ -1698,6 +1761,7 @@ class DatabaseStore {
         | 'deleting_turned_on_at'
         | 'stock_item_aliases'
         | 'stock_min_levels'
+        | 'quotes_required_above'
       >
     >,
     actor: Pick<UserProfile, 'name' | 'role'>
@@ -2914,6 +2978,36 @@ class DatabaseStore {
 
     this.notify();
     return po;
+  }
+
+  /**
+   * Keeps a dispatch reminder sent to the party from the Outstanding screen (enhancement 1): who sent it and when, so
+   * the team sees the PO was chased. The message itself goes by WhatsApp from the sender's phone.
+   */
+  public recordDispatchReminder(poId: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): PurchaseOrder {
+    this.init();
+    if (actor.role === 'site_engineer') throw new Error('Only the purchase team and the Director send reminders.');
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('This PO is not on this phone.');
+    const now = new Date().toISOString();
+    const updated: PurchaseOrder = {
+      ...po,
+      dispatch_reminders: [...(po.dispatch_reminders ?? []), { at: now, by_id: actor.id, by_name: actor.name }],
+      updated_at: now,
+    };
+    this.pos = this.pos.map((p) => (p.id === poId ? updated : p));
+    this.save(STORAGE_KEYS.POS, this.pos);
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'DISPATCH_REMINDER',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Dispatch reminder sent to ${po.vendor_name} by WhatsApp.`,
+    });
+    this.notify();
+    return updated;
   }
 
   // --- Goods Receipt Notes (GRN) ---

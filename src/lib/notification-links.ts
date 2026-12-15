@@ -58,6 +58,9 @@ export function notificationTab(
       return role === 'site_engineer' ? 'requirements' : 'payments';
     case 'STOCK_LOW':
       return 'stock';
+    case 'DAILY_SUMMARY':
+      // The Director's summary sits on the home screen's "Today" card; the purchase team's work starts on Requirements
+      return role === 'director' ? 'dashboard' : 'requirements';
     case 'NEW_SITE_PROPOSAL':
       return notification.title.startsWith('New Account Approval') ? 'users' : 'dashboard';
   }

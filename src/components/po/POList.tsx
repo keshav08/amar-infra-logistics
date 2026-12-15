@@ -1,5 +1,6 @@
 'use client';
 
+import { POQuotesView } from './POQuotesEditor';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { PurchaseOrder, SiteRequirement } from '@/types';
@@ -515,6 +516,8 @@ export function POList({
                                 </div>
 
                                 <POAdvanceSection po={po} />
+
+                                <POQuotesView po={po} />
 
                                 <PORevisionHistory po={po} />
 

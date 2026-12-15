@@ -1,5 +1,6 @@
 'use client';
 
+import type { RequirementPrefill } from '@/lib/restock';
 import React, { useState, useEffect } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
@@ -79,6 +80,8 @@ import { TD_PERSON_ID, isTransportSite } from '@/lib/transport-dept';
 interface RequirementFormProps {
   onSuccess?: () => void;
   preselectedSiteId?: string;
+  /** A requirement started from a low stock item (enhancement 4): its site and line, typed in for checking. */
+  prefill?: RequirementPrefill;
 }
 
 export interface FormLineItem {
@@ -98,7 +101,8 @@ export const clean10DigitPhone = (p?: string) => (p ? p.replace(/\D/g, '').slice
 /** The material dropdowns list the materials A to Z by the name shown (Changes.pdf point 6). */
 const MATERIAL_TYPES_AZ = sortAZ(MATERIAL_TYPES, (type) => type.label);
 
-export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFormProps) {
+export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, prefill }: RequirementFormProps) {
+  const preselectedSiteId = prefill?.siteId ?? givenSiteId;
   const { currentUser } = useAuth();
   const { t } = useLanguage();
   const [, setTick] = useState(0);
@@ -172,7 +176,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
   }, [siteId, sites, projectManagers, isNewSiteMode]);
 
   // Most sites send a photo of the handwritten slip, so that is where the form opens.
-  const [inputMode, setInputMode] = useState<InputMode>('photo');
+  const [inputMode, setInputMode] = useState<InputMode>(prefill ? 'typed' : 'photo');
   // Site Engineers raise a requirement with the purchase person and a photo of the slip, nothing typed: typing
   // mistakes on site sent requirements to the wrong Purchase Head. Other roles keep the Indent Sheet.
   const photoOnly = currentUser.role === 'site_engineer';
@@ -187,15 +191,24 @@ export function RequirementForm({ onSuccess, preselectedSiteId }: RequirementFor
 
   // Multi-Category & Multi-Item Requisition State:
   // Starts with 1 clean item ready for the user's requirement (no dummy preloaded data)
-  const [lineItems, setLineItems] = useState<FormLineItem[]>([
-    {
-      id: 'item-1',
-      category: 'Cement',
-      item_name: 'OPC 53 Grade UltraTech',
-      quantity: 0,
-      unit: 'Bags',
-      specs_or_description: '',
-    },
+  const [lineItems, setLineItems] = useState<FormLineItem[]>(() => [
+    prefill
+      ? {
+          id: 'item-1',
+          category: prefill.category,
+          item_name: prefill.itemName,
+          quantity: prefill.quantity,
+          unit: prefill.unit,
+          specs_or_description: prefill.note,
+        }
+      : {
+          id: 'item-1',
+          category: 'Cement',
+          item_name: 'OPC 53 Grade UltraTech',
+          quantity: 0,
+          unit: 'Bags',
+          specs_or_description: '',
+        },
   ]);
 
   // Success overlay custom text

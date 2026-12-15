@@ -11,7 +11,9 @@ export interface EntityRow {
   updated_at: Date;
 }
 
-export function fakeNeon() {
+export function fakeNeon({ dailyDigest = false }: { dailyDigest?: boolean } = {}) {
+  // The day's stuck-work alert (daily-digest.ts) runs only where a test asks: elsewhere each day counts as sent already
+  const dailyRuns = new Set<string>();
   const entities = new Map<string, EntityRow>();
   const credentials = new Map<string, { user_id: string; pin_hash: string; pin_version: number; failed_attempts: number; locked_until: string | null }>();
   const throttle = new Map<string, { window_start: string; failures: number }>();
@@ -69,6 +71,12 @@ export function fakeNeon() {
       if (q.includes('count(*)')) return [{ total: subs.length }];
       if (q.includes('user_id = ANY(')) return subs.filter((s) => (values[0] as string[]).includes(s.user_id));
       return subs;
+    }
+    if (q.includes('siteprocure_daily_runs')) {
+      const key = String(values[0]);
+      if (!dailyDigest || dailyRuns.has(key)) return [];
+      dailyRuns.add(key);
+      return [{ run_key: key }];
     }
     if (q.includes('FROM public.siteprocure_credentials WHERE user_id')) {
       const c = credentials.get(String(values[0]));
@@ -141,5 +149,5 @@ export function fakeNeon() {
     { query: (text: string, values: unknown[] = []) => run(text, values) }
   );
 
-  return { sql, entities, credentials, pushSubscriptions, put, payload };
+  return { sql, entities, credentials, pushSubscriptions, put, payload, dailyRuns };
 }
