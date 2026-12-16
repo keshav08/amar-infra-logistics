@@ -17,6 +17,14 @@ import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '
 import { SortMenu } from '@/components/common/SortControls';
 import { formatQty } from '@/lib/amounts';
 
+/** A challan's PDF: a merged challan (client 15 Dec, item 1) prints every PO's lines on one challan. */
+function downloadChallan(challan: Challan, po?: PurchaseOrder) {
+  const members = challan.challan_group_id
+    ? dbStore.getChallanGroup(challan).map((c) => ({ challan: c, po: dbStore.getPOs().find((p) => p.id === c.po_id) }))
+    : undefined;
+  downloadDeliveryChallanPDF(members?.[0]?.challan ?? challan, members?.[0]?.po ?? po, members);
+}
+
 /** How the PO cards can be sorted: by the PO's date (newest first) unless the "Sort by" menu says otherwise. */
 const PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
   dateColumn('date', 'Date', (po) => po.created_at),
@@ -269,6 +277,9 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                             >
                               <div className="min-w-0">
                                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
+                                {challan.group_po_numbers && challan.group_po_numbers.length > 1 && (
+                                  <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">with {challan.group_po_numbers.filter((n) => n !== challan.po_number).join(', ')}</span>
+                                )}
                                 <span className="text-xs text-slate-500 dark:text-slate-400 block">
                                   {formatDate(challan.date)} • {challan.vehicle_number} • {challan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}`).join(', ')}
                                 </span>
@@ -284,10 +295,10 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
                                 ) : null}
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <ChallanViewButton challan={challan} onDownload={() => downloadDeliveryChallanPDF(challan, po)} />
+                                <ChallanViewButton challan={challan} onDownload={() => downloadChallan(challan, po)} />
                                 <button
                                   type="button"
-                                  onClick={() => downloadDeliveryChallanPDF(challan, po)}
+                                  onClick={() => downloadChallan(challan, po)}
                                   aria-label={`Download challan ${challan.challan_number} as a PDF`}
                                   data-testid="challan-pdf"
                                   className="px-2.5 py-1 rounded-xl border border-line text-slate-700 dark:text-slate-200 bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1 active:scale-95"

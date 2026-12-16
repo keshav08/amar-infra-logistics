@@ -35,6 +35,7 @@ import {
   FileDown,
 } from 'lucide-react';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { MergedChallanForm } from './MergedChallanForm';
 import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
@@ -175,6 +176,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const [errorMsg, setErrorMsg] = useState('');
   // The challan just saved: the screen then offers its PDF before going back (Changes.pdf 4.2)
   const [savedChallan, setSavedChallan] = useState<Challan | null>(null);
+  // One challan for several POs of one vendor to one site (client 15 Dec, item 1)
+  const [merging, setMerging] = useState(false);
 
   // Existing chronological challans for this PO
   const existingChallansForPO = allChallans.filter((c) => c.po_id === activePO?.id);
@@ -260,7 +263,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const typedSomething =
     !savedChallan &&
     Boolean(vehicleNumber.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
-  const askThenClose = useDiscardGuard('create-grn-subview', typedSomething ? 'Discard this challan?' : null);
+  // The merged challan form says whether it holds anything typed (client 15 Dec, item 1)
+  const [mergedTyped, setMergedTyped] = useState(false);
+  const askThenClose = useDiscardGuard('create-grn-subview', (merging ? mergedTyped : typedSomething) ? 'Discard this challan?' : null);
 
   // Recalculate lines when PO or In-House Store Requirement changes
   React.useEffect(() => {
@@ -500,6 +505,20 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       {/* Workflow Stepper */}
       <WorkflowStepper currentStep="challan" />
 
+      {merging ? (
+        <MergedChallanForm
+          openPOs={allPOs}
+          firstPO={activePO}
+          onBack={() => {
+            setMergedTyped(false);
+            setMerging(false);
+          }}
+          onDone={onSuccess ?? (() => setMerging(false))}
+          askThenClose={askThenClose}
+          onTypedChange={setMergedTyped}
+        />
+      ) : (
+
       <form onSubmit={handleSubmit} className="bg-surface border border-line rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 text-slate-800 dark:text-slate-100">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <div className="flex items-center gap-2">
@@ -540,6 +559,18 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </button>
           )}
         </div>
+
+        {/* Several POs of one vendor to one site on one vehicle: one challan (client 15 Dec, item 1) */}
+        {allPOs.length > 1 && !activeInHouseReq && (
+          <button
+            type="button"
+            onClick={() => setMerging(true)}
+            className="w-full sm:w-auto px-3 py-2 rounded-xl border border-teal-500/40 text-teal-700 dark:text-teal-300 text-xs font-bold hover:bg-teal-500/10"
+            data-testid="challan-merge-pos"
+          >
+            Merge several POs into one challan
+          </button>
+        )}
 
         {errorMsg && (
           <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
@@ -915,6 +946,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 }

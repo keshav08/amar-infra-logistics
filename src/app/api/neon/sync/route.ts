@@ -16,6 +16,7 @@ import {
 import { DELETABLE_COLLECTION, entryCreatorId, type DeletableKind } from '@/lib/entry-delete';
 import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { STOCK_COUNT_CATEGORY } from '@/lib/head-office-stock';
+import { mergedChallanRefusals } from '@/lib/challan-group';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
@@ -296,6 +297,10 @@ export async function POST(request: Request) {
     const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans) : new Map<string, string>();
     const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
     const deleteStock = stored && deletesStock ? deleteStockRefusals(stored, deletingRecords, { grns: C.GRNS, challans: C.CHALLANS }) : new Map<string, string>();
+    // A merged challan's records agree on vendor, site, number, vehicle and date (client 15 Dec, item 1)
+    const groupRefused = mergedChallanRefusals(
+      items.filter((i) => i.collection === C.CHALLANS && !existing.has(`${i.collection}|${String(i.record.id)}`)).map((i) => i.record as unknown as Challan)
+    );
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -315,6 +320,10 @@ export async function POST(request: Request) {
       }
       if (item.collection === C.CHALLANS && overStock.has(id)) {
         rejected.push({ collection: item.collection, id, reason: overStock.get(id)! });
+        continue;
+      }
+      if (item.collection === C.CHALLANS && groupRefused.has(id)) {
+        rejected.push({ collection: item.collection, id, reason: groupRefused.get(id)! });
         continue;
       }
       if (item.collection === C.STOCK && openingTaken.has(id)) {

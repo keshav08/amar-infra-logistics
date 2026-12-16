@@ -124,6 +124,7 @@ import {
   type HeadOfficeItem,
 } from './head-office-stock';
 import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
+import { challanGroupProblem, nextMergedChallanNumber } from './challan-group';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
@@ -3452,7 +3453,117 @@ class DatabaseStore {
     actorRole: UserRole
   ): Challan {
     this.init();
+    const checked = this.checkChallan(entry, actorRole);
+    const challan = this.writeChallan(checked.entry, checked.stockBefore, actorName, actorRole);
+    this.notify();
+    return challan;
+  }
 
+  /**
+   * A merged challan (client 15 Dec, item 1): one vendor sends several POs to one site on one vehicle. Each PO gets its
+   * own challan record, so its quantities, outstanding and stock move as with a challan of its own, and all share one
+   * group id, number, vehicle and date. Every PO is checked first: if one is refused, nothing is saved.
+   */
+  public addChallanGroup(entries: Omit<Challan, 'id' | 'created_at'>[], actorName: string, actorRole: UserRole): Challan[] {
+    this.init();
+    const problem = challanGroupProblem(entries, headOfficeSiteIds(this.sites));
+    if (problem) throw new Error(problem);
+    const checked = entries.map((entry) => {
+      try {
+        return this.checkChallan(entry, actorRole);
+      } catch (err) {
+        throw new Error(`${entry.po_number}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    const groupId = `CHG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const number = nextMergedChallanNumber(this.challans.map((c) => c.challan_number), todayDateKey().slice(0, 4));
+    const poNumbers = entries.map((e) => e.po_number);
+    const saved = checked.map(({ entry, stockBefore }, n) =>
+      this.writeChallan(
+        {
+          ...entry,
+          challan_number: number,
+          challan_group_id: groupId,
+          group_po_numbers: poNumbers,
+          // Line ids stay unique across the POs of the group
+          lines: entry.lines.map((l, i) => ({ ...l, id: `cl-${groupId}-${n + 1}-${i + 1}` })),
+        },
+        stockBefore,
+        actorName,
+        actorRole,
+        true
+      )
+    );
+    const first = saved[0];
+    const lineCount = saved.reduce((sum, c) => sum + c.lines.length, 0);
+    this.notifySiteReceivers(first.site_to_id, {
+      type: 'GRN_CREATED',
+      title: `Challan dispatched: ${number}`,
+      message: `${poNumbers.join(', ')}: ${lineCount} line(s) on vehicle ${first.vehicle_number} for ${first.site_to_name}. Verify and receive it at site.`,
+      data: first,
+      waitsFor: { collection: STORAGE_KEYS.CHALLANS, id: first.id },
+    });
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: first.id,
+      action: 'CHALLAN_DELIVERY_RECORDED',
+      actor_id: first.created_by_id,
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment: `Merged challan ${number} recorded for vehicle ${first.vehicle_number}: ${poNumbers.join(', ')}.`,
+      waits_for: { collection: STORAGE_KEYS.CHALLANS, id: first.id },
+    });
+    this.notify();
+    return saved;
+  }
+
+  /** The challans of a merged challan, in PO order (one challan alone when it is not merged). */
+  public getChallanGroup(challan: Pick<Challan, 'id' | 'challan_group_id'>): Challan[] {
+    this.init();
+    if (!challan.challan_group_id) return this.challans.filter((c) => c.id === challan.id);
+    const members = this.challans.filter((c) => c.challan_group_id === challan.challan_group_id);
+    const order = members[0]?.group_po_numbers ?? [];
+    return [...members].sort((a, b) => order.indexOf(a.po_number) - order.indexOf(b.po_number));
+  }
+
+  /** The site receives a merged challan once: every PO's receipt is checked first, then each is saved. */
+  public receiveChallanGroup(
+    groupId: string,
+    input: Omit<Parameters<DatabaseStore['receiveChallan']>[1], 'lines'> & { lines: Parameters<DatabaseStore['receiveChallan']>[1]['lines'] }
+  ): { challans: Challan[]; grns: GoodsReceiptNote[] } {
+    this.init();
+    const members = this.challans.filter((c) => c.challan_group_id === groupId && c.status === 'Dispatched');
+    if (members.length === 0) throw new Error('This challan has already been received.');
+    const inputFor = (c: Challan) => ({ ...input, lines: input.lines.filter((l) => c.lines.some((cl) => cl.id === l.line_id)) });
+    for (const c of members) {
+      try {
+        this.checkReceipt(c.id, inputFor(c));
+      } catch (err) {
+        throw new Error(`${c.po_number}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const results = members.map((c) => this.receiveChallan(c.id, inputFor(c)));
+    return { challans: results.map((r) => r.challan), grns: results.flatMap((r) => r.grns) };
+  }
+
+  /** The site refuses a merged challan whole: every PO's record is rejected with the same reason. */
+  public rejectChallanGroup(groupId: string, input: Parameters<DatabaseStore['rejectChallan']>[1]): Challan[] {
+    this.init();
+    const members = this.challans.filter((c) => c.challan_group_id === groupId && c.status === 'Dispatched');
+    if (members.length === 0) throw new Error('This challan has already been received or rejected.');
+    if (!input.reason.trim()) throw new Error('Enter the reason for rejecting this challan.');
+    for (const c of members) this.assertCanReceiveAtSite(c, input.rejectedById);
+    return members.map((c) => this.rejectChallan(c.id, input));
+  }
+
+  /**
+   * Everything a challan is checked for before anything is written: what it carries, who sends out of Head Office
+   * stock and how much, and what is still outstanding on its PO. Returns the entry with a T.D PO's figures worked out.
+   */
+  private checkChallan(
+    entry: Omit<Challan, 'id' | 'created_at'>,
+    actorRole: UserRole
+  ): { entry: Omit<Challan, 'id' | 'created_at'>; stockBefore?: HeadOfficeItem[] } {
     // A challan carries something (client 11 Dec, item 5): its boxes start empty, so one saved with nothing typed is
     // refused instead of recorded as an empty delivery. Received with nothing sent stays allowed: on a T.D PO that
     // balance goes into Head Office stock.
@@ -3509,7 +3620,21 @@ class DatabaseStore {
       };
     }
 
-    const id = `CHAL-${Date.now()}`;
+    return { entry, stockBefore };
+  }
+
+  /** Writes a checked challan, with its notices and history line (`quiet`: a merged challan tells once, for all). */
+  private writeChallan(
+    entry: Omit<Challan, 'id' | 'created_at'>,
+    stockBefore: HeadOfficeItem[] | undefined,
+    actorName: string,
+    actorRole: UserRole,
+    quiet = false
+  ): Challan {
+    const orderPO = entry.po_id ? this.pos.find((p) => p.id === entry.po_id) : undefined;
+    let id = `CHAL-${Date.now()}`;
+    // Several challans saved in the same moment (a merged challan) each get their own id
+    for (let n = 2; this.challans.some((c) => c.id === id); n++) id = `CHAL-${Date.now()}-${n}`;
     // A new challan is on its way: the Site Engineer receives it at site (see receiveChallan), and only
     // that receipt updates the GRNs, stock, PO status and payments.
     const newChallan: Challan = {
@@ -3529,7 +3654,7 @@ class DatabaseStore {
     if (stockBefore) this.notifyLowStock(stockBefore, newChallan, entry.created_by_id);
 
     // Tell the Site Engineers of the destination site that a delivery is on its way.
-    this.notifySiteReceivers(newChallan.site_to_id, {
+    if (!quiet) this.notifySiteReceivers(newChallan.site_to_id, {
       type: 'GRN_CREATED',
       title: `Challan dispatched: ${newChallan.challan_number}`,
       message: `${newChallan.lines.length} line(s) on vehicle ${newChallan.vehicle_number} for ${newChallan.site_to_name}. Verify and receive it at site.`,
@@ -3539,7 +3664,7 @@ class DatabaseStore {
     });
 
     // Audit log
-    this.logAudit({
+    if (!quiet) this.logAudit({
       entity_type: 'grn',
       entity_id: id,
       action: 'CHALLAN_DELIVERY_RECORDED',
@@ -3550,7 +3675,6 @@ class DatabaseStore {
       waits_for: { collection: STORAGE_KEYS.CHALLANS, id },
     });
 
-    this.notify();
     return newChallan;
   }
 
@@ -3747,7 +3871,8 @@ class DatabaseStore {
    * (with the mandatory photos), records one GRN per line received, and closes the challan. Stock, PO status
    * and payment tasks follow from those GRNs.
    */
-  public receiveChallan(
+  /** Everything a challan's receipt is checked for, before anything is written (a merged challan checks every PO first). */
+  private checkReceipt(
     challanId: string,
     input: {
       /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
@@ -3765,8 +3890,7 @@ class DatabaseStore {
       /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
       receivedDate?: string;
     }
-  ): { challan: Challan; grns: GoodsReceiptNote[] } {
-    this.init();
+  ) {
     const challan = this.challans.find((c) => c.id === challanId);
     if (!challan) throw new Error('Challan not found.');
     if (challan.status !== 'Dispatched') throw new Error('This challan has already been received.');
@@ -3799,9 +3923,33 @@ class DatabaseStore {
     if (shortProblem) throw new Error(shortProblem);
 
     const actorRole = input.actorRole ?? 'site_engineer';
-    const now = new Date().toISOString();
     const po = this.pos.find((p) => p.id === challan.po_id);
     const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan), input.receivedById);
+    return { challan, proof, receivedByLine, choices, checks, actorRole, po, receivedDate };
+  }
+
+  public receiveChallan(
+    challanId: string,
+    input: {
+      /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
+      lines: { line_id: string; qty_received: number; short_choice?: ShortReceiptChoice }[];
+      attachments: GRNAttachments;
+      attachment_timestamps?: AttachmentTimestamps;
+      /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
+      proof?: ReceiptProof;
+      documentsFile?: string;
+      noPhotoReason?: string;
+      remarks?: string;
+      receivedById: string;
+      receivedByName: string;
+      actorRole?: UserRole;
+      /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+      receivedDate?: string;
+    }
+  ): { challan: Challan; grns: GoodsReceiptNote[] } {
+    this.init();
+    const { challan, proof, receivedByLine, choices, checks, actorRole, po, receivedDate } = this.checkReceipt(challanId, input);
+    const now = new Date().toISOString();
     const grns: GoodsReceiptNote[] = [];
 
     challan.lines.forEach((line) => {
@@ -5960,6 +6108,22 @@ class DatabaseStore {
    */
   public deleteEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
     this.init();
+    // A merged challan goes whole (client 15 Dec, item 1): every PO's record is checked first, then each is deleted
+    const merged = kind === 'challan' ? this.challans.find((c) => c.id === id && c.challan_group_id) : undefined;
+    if (merged) {
+      if (!remark.replace(/\s+/g, ' ').trim()) throw new Error('Write a remark: why is this entry being deleted?');
+      const members = this.getChallanGroup(merged);
+      for (const m of members) {
+        const refusal = this.deleteRefusal(this.planDeletion('challan', m.id), actor);
+        if (refusal) throw new Error(`${m.po_number}: ${refusal}`);
+      }
+      const plans = members.map((m) => this.deleteOneEntry('challan', m.id, remark, actor));
+      return plans.find((p) => p.root.id === id) ?? plans[0];
+    }
+    return this.deleteOneEntry(kind, id, remark, actor);
+  }
+
+  private deleteOneEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
     const note = remark.replace(/\s+/g, ' ').trim();
     if (!note) throw new Error('Write a remark: why is this entry being deleted?');
     const plan = this.planDeletion(kind, id);

@@ -17,6 +17,7 @@ import { useToast } from '@/context/ToastContext';
 import { useLightbox } from '@/context/LightboxContext';
 import type { Challan, PurchaseOrder, ReceiptProof, ShortReceiptChoice, UserProfile } from '@/types';
 import { receivesAtSite } from '@/lib/transport-dept';
+import { challanPOText, groupChallans } from '@/lib/challan-group';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, Maximize2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
 import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
@@ -41,6 +42,8 @@ function canReceiveAtSite(user: UserProfile, siteId: string): boolean {
 
 interface ReceivePanelProps {
   challan: Challan;
+  /** A merged challan's records, one per PO (client 15 Dec, item 1): received once, all lines in one form. */
+  members?: Challan[];
   onDone: () => void;
   onCancel: () => void;
 }
@@ -382,13 +385,18 @@ function ReceivingRemarks({ id, value, onChange, required }: { id: string; value
   );
 }
 
-function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
+function ReceivePanel({ challan, members, onDone, onCancel }: ReceivePanelProps) {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
 
-  const matrix = dbStore.getPODeliveryMatrix(challan.po_id);
+  const group = members && members.length > 1 ? members : [challan];
+  const merged = group.length > 1;
+  // Every line of the challan, with the PO it belongs to (a merged challan has several)
+  const allLines = group.flatMap((c) => c.lines.map((line) => ({ line, of: c })));
+  const matrices = new Map(group.map((c) => [c.id, dbStore.getPODeliveryMatrix(c.po_id)]));
+  const matrixOf = (c: Challan) => matrices.get(c.id) ?? [];
   // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived, 0 if none of a line came
-  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(challan.lines.map((line) => [line.id, ''])));
+  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(allLines.map(({ line }) => [line.id, ''])));
   const [choiceByLine, setChoiceByLine] = useState<Record<string, ShortReceiptChoice>>({});
   const docs = useReceiptDocuments(challan.site_to_name);
   const [remarks, setRemarks] = useState('');
@@ -396,14 +404,14 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const [showPhotoErrors, setShowPhotoErrors] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
-  const unitOf = (line: Challan['lines'][number]) =>
-    line.unit ?? matrix.find((row) => row.lineId === line.po_line_id || row.itemName === line.item_name)?.unit;
+  const unitOf = (line: Challan['lines'][number], of: Challan = challan) =>
+    line.unit ?? matrixOf(of).find((row) => row.lineId === line.po_line_id || row.itemName === line.item_name)?.unit;
   // A line short of what the challan sent, and the choice made for it
-  const shortChecks = challan.lines.map((line) => {
+  const shortChecks = allLines.map(({ line, of }) => {
     const typed = parseNumberInput(qtyByLine[line.id]);
     const arrived = typed ?? 0;
     const short = typed === undefined || !Number.isFinite(arrived) || arrived < 0 ? 0 : shortBy(line.qty_sent_site, arrived);
-    return { lineId: line.id, itemName: line.item_name, unit: unitOf(line), due: line.qty_sent_site, arrived, short, choice: short > 0 ? choiceByLine[line.id] : undefined };
+    return { lineId: line.id, itemName: line.item_name, unit: unitOf(line, of), due: line.qty_sent_site, arrived, short, choice: short > 0 ? choiceByLine[line.id] : undefined };
   });
   const anyShort = shortChecks.some((check) => check.short > 0);
   const [rejectReason, setRejectReason] = useState('');
@@ -412,7 +420,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
 
   const handleReceive = async () => {
     setErrorMsg('');
-    const untyped = challan.lines.find((line) => parseNumberInput(qtyByLine[line.id]) === undefined);
+    const untyped = allLines.find(({ line }) => parseNumberInput(qtyByLine[line.id]) === undefined)?.line;
     if (untyped) {
       setErrorMsg(`${untyped.item_name}: enter what arrived (0 if none of it came).`);
       return;
@@ -432,7 +440,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
     setIsSaving(true);
     try {
       const proofFields = await docs.proofInput();
-      dbStore.receiveChallan(challan.id, {
+      const receipt = {
         lines: shortChecks.map((check) => ({ line_id: check.lineId, qty_received: check.arrived, ...(check.choice ? { short_choice: check.choice } : {}) })),
         attachments: {},
         ...proofFields,
@@ -441,7 +449,9 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
         receivedByName: currentUser.name,
         actorRole: currentUser.role,
         receivedDate: receivedDate.dateFor(),
-      });
+      };
+      if (merged && challan.challan_group_id) dbStore.receiveChallanGroup(challan.challan_group_id, receipt);
+      else dbStore.receiveChallan(challan.id, receipt);
       if (!offlineSyncManager.isOnline()) {
         offlineSyncManager.enqueue('CREATE_GRN', { challan_id: challan.id });
       }
@@ -458,12 +468,9 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
   const handleReject = () => {
     setErrorMsg('');
     try {
-      dbStore.rejectChallan(challan.id, {
-        reason: rejectReason,
-        rejectedById: currentUser.id,
-        rejectedByName: currentUser.name,
-        actorRole: currentUser.role,
-      });
+      const rejection = { reason: rejectReason, rejectedById: currentUser.id, rejectedByName: currentUser.name, actorRole: currentUser.role };
+      if (merged && challan.challan_group_id) dbStore.rejectChallanGroup(challan.challan_group_id, rejection);
+      else dbStore.rejectChallan(challan.id, rejection);
       playChime('reject');
       showToast(`Challan ${challan.challan_number} rejected. The quantity is outstanding again.`, 'warning');
       onDone();
@@ -481,7 +488,7 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
             Verify &amp; receive {challan.challan_number}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {challan.po_number} • {challan.vendor_name} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
+            {merged ? group.map((c) => c.po_number).join(', ') : challan.po_number} • {challan.vendor_name} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
           </p>
           <DieselVehicleNote poId={challan.po_id} />
         </div>
@@ -499,8 +506,8 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
 
       {/* Quantity tally: one card per line so it reads the same on a phone and on a desktop */}
       <ul className="grid grid-cols-1 lg:grid-cols-2 gap-2.5" aria-label="Quantity tally">
-        {challan.lines.map((line) => {
-          const matrixLine = matrix.find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
+        {allLines.map(({ line, of }) => {
+          const matrixLine = matrixOf(of).find((row) => row.itemName === line.item_name || row.lineId === line.po_line_id);
           const typed = parseNumberInput(qtyByLine[line.id]);
           const entered = typed ?? 0;
           // Nothing typed yet: no shortfall is worked out until the engineer enters a figure
@@ -512,7 +519,10 @@ function ReceivePanel({ challan, onDone, onCancel }: ReceivePanelProps) {
               key={line.id}
               className="rounded-xl border border-line bg-slate-50/70 dark:bg-elevated/40 p-3 space-y-2.5"
             >
-              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{line.item_name}</p>
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                {line.item_name}
+                {merged && <span className="ml-1.5 font-mono font-semibold text-amber-600 dark:text-amber-400">{of.po_number}</span>}
+              </p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
                   <dt className="text-xs text-slate-500 dark:text-slate-400">Ordered</dt>
@@ -952,7 +962,10 @@ export function ChallanReceiveView({
   const awaiting = challanSort.apply(
     dbStore.getChallans().filter((challan) => challan.status === 'Dispatched' && isChallanVisibleToUser(challan, currentUser))
   );
-  const activeChallan = awaiting.find((challan) => challan.id === activeChallanId);
+  // A merged challan (client 15 Dec, item 1) shows once, its first PO's record standing for all
+  const awaitingGroups = groupChallans(awaiting);
+  const activeGroup = awaitingGroups.find((g) => g.lead.id === activeChallanId);
+  const activeChallan = activeGroup?.lead;
   const canReceiveAt = (siteId: string) => canReceiveAtSite(currentUser, siteId);
   // POs with no challan: the material comes straight to site and is received against the PO
   const users = dbStore.getUsers();
@@ -1047,13 +1060,14 @@ export function ChallanReceiveView({
         <Truck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
         <h2 className="text-sm font-black text-slate-900 dark:text-slate-100">Challans awaiting receipt at site</h2>
         <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-          {awaiting.length}
+          {awaitingGroups.length}
         </span>
       </div>
 
       {activeChallan ? (
         <ReceivePanel
           challan={activeChallan}
+          members={activeGroup?.members}
           onCancel={() => setActiveChallanId(null)}
           onDone={() => {
             setActiveChallanId(null);
@@ -1068,7 +1082,7 @@ export function ChallanReceiveView({
         <>
         {awaiting.length > 1 && <SortMenu sort={challanSort} />}
         <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {awaiting.map((challan) => (
+          {awaitingGroups.map(({ lead: challan, members }) => (
             <li
               key={challan.id}
               id={`receive-item-${challan.id}`}
@@ -1079,7 +1093,7 @@ export function ChallanReceiveView({
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs block">{challan.challan_number}</span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
-                    {challan.po_number} • {challan.vendor_name}
+                    {challanPOText(challan)} • {challan.vendor_name}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                     {challan.site_to_name} • {challan.vehicle_number} • {formatDate(challan.date)}
@@ -1091,7 +1105,7 @@ export function ChallanReceiveView({
                 </span>
               </div>
               <ul className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
-                {challan.lines.map((line) => (
+                {members.flatMap((c) => c.lines).map((line) => (
                   <li key={line.id} className="flex justify-between gap-2">
                     <span className="truncate">{line.item_name}</span>
                     <span className="font-mono font-bold shrink-0">{formatQty(line.qty_sent_site)}</span>

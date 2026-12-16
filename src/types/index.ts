@@ -885,6 +885,13 @@ export interface Challan {
    * to count against): the requirement is then done, with no PO.
    */
   completes_requirement?: boolean;
+  /**
+   * A merged challan (client 15 Dec, item 1): one vendor's delivery of several POs to one site, saved as one challan
+   * record per PO, all with this id, the same number, vehicle and date. Unset on a challan of one PO.
+   */
+  challan_group_id?: string;
+  /** The POs of the merged challan, in order, so lists and the PDF name them all. */
+  group_po_numbers?: string[];
   created_by_id: string;
   created_by_name: string;
   created_at: string;
