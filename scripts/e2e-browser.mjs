@@ -1603,7 +1603,7 @@ try {
   await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
   await owner.click('Update stock count', '[role="menuitem"]'); await sleep(500);
   await owner.set(`document.querySelector('[data-testid="stock-count-form"] input[role="combobox"]')`, 'qa tyre 1112'); await sleep(400);
-  await owner.ev(`document.querySelector('[data-testid="stock-count-suggestions"] [role="option"]')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); true`); await sleep(400);
+  await owner.ev(`document.querySelector('[data-testid="stock-count-suggestions"] [role="option"]')?.click(); true`); await sleep(400);
   const countBook = await owner.ev(`document.querySelector('[data-testid="stock-count-book"]')?.textContent.trim() ?? null`);
   await owner.set(`document.querySelector('[data-testid="stock-count-qty"]')`, '15'); await sleep(300);
   const countDiff = await owner.ev(`document.querySelector('[data-testid="stock-count-diff"]')?.textContent.trim() ?? null`);
