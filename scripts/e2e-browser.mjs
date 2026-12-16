@@ -1411,7 +1411,7 @@ try {
   // A desktop-sized window below the wide-table breakpoint, so the same dialog stays mounted: it used to be a centred
   // box from 640px up
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false }); await sleep(500);
-  const desktopLook = await owner.ev(`(() => { const r = document.querySelector('[data-testid="stock-issue-dialog"]').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), vw: window.innerWidth, vh: window.innerHeight }; })()`);
+  const desktopLook = await owner.ev(`(() => { const r = document.querySelector('[data-testid="stock-issue-dialog"]').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), vw: document.documentElement.clientWidth, vh: window.innerHeight }; })()`);
   await owner.shot('26b-issue-from-stock-desktop');
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
   check('15 Dec, item 5: Escape and the X ask "Discard 2 lines?", Keep editing (or Escape again) keeps the window, a reload brings the lines back, and it fills a desktop screen',
