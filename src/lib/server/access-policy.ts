@@ -3,7 +3,7 @@ import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
-import { hasFullRights, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { hasFullRights, isTransportAccount, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import type { PublicUser } from './login';
@@ -32,6 +32,8 @@ export const C = {
   NOTIFICATIONS: 'siteprocure_app_notifications',
   /** The Director's settings for everyone (one record): read by all, changed by the Director only. */
   SETTINGS: 'siteprocure_settings',
+  /** The fleet list (client 15 Dec, item 3): the Director's; T.D may add a vehicle from an issue. */
+  VEHICLES: 'siteprocure_vehicles',
 } as const;
 
 export const SYNCED_COLLECTIONS: readonly string[] = Object.values(C);
@@ -323,9 +325,23 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return paymentWrite(item.record, existing);
     case C.CREDIT_NOTES:
       return creditNoteWrite(item.record, existing, false);
+    case C.VEHICLES:
+      return vehicleWrite(user, item.record, existing);
     default:
       return ALLOW;
   }
+}
+
+/**
+ * The fleet list is the Director's (client 15 Dec, item 3). A T.D account may add a vehicle while issuing, marked
+ * "added from an issue" for the Director to check; nobody else adds, edits or removes one.
+ */
+export function vehicleWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (existing) return DENY('Only the Director edits the fleet list.');
+  if (!isTransportAccount(user)) return DENY('Only the Director or the Transport Department adds a vehicle.');
+  if (record.added_from_issue !== true) return DENY('A vehicle added by the Transport Department is marked for the Director to check.');
+  if (!str(record.number)?.trim()) return DENY('Enter the vehicle number.');
+  return ALLOW;
 }
 
 /** What is fixed on a vendor's credit note once saved: what it is and what it did to the bill. */

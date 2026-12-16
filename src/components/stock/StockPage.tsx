@@ -10,6 +10,7 @@ import { formatDate, todayDateKey } from '@/lib/utils';
 import { TD_STOCK_GROUP, mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
 import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
 import { StockCountForm, StockCountList } from './StockCountPanel';
+import { FleetPanel } from './FleetPanel';
 import { unitsFrom } from '@/lib/po-units';
 import {
   COMMON_UNITS,
@@ -45,7 +46,7 @@ import { OpeningStockCorrect } from '@/components/dashboard/OpeningStockCorrect'
 import type { StockLedgerEntry, UserProfile } from '@/types';
 import { raiseRequirementFor, restockPrefill } from '@/lib/restock';
 
-type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged' | 'count' | 'counts';
+type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged' | 'count' | 'counts' | 'vehicles';
 
 /** Who may raise a requirement from a low item (enhancement 4): the Director and T.D, who raise Transport Dept's own. */
 const mayRaiseRequirement = (u: UserProfile) => u.role === 'director' || isTransportAccount(u);
@@ -133,6 +134,8 @@ export function StockPage() {
 
   const countsAllowed = countOn && mayCountStock(account);
   const choices: { id: Panel; label: string }[] = [
+    // The fleet list and what each vehicle got (client 15 Dec, item 3)
+    { id: 'vehicles' as const, label: 'Vehicles (fleet list)' },
     ...(countsAllowed ? [{ id: 'count' as const, label: 'Update stock count' }] : []),
     ...(isDirector && countRows.length > 0 ? [{ id: 'counts' as const, label: 'Stock count adjustments' }] : []),
     ...(entersOpening
@@ -302,6 +305,7 @@ export function StockPage() {
       {panel === 'count' && (
         <StockCountForm key={shownKey ?? 'all'} items={items} preselect={shown} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
       )}
+      {panel === 'vehicles' && <FleetPanel actor={currentUser} onClose={() => setPanel(null)} />}
       {panel === 'counts' && <StockCountList rows={countRows} actor={currentUser} onClose={() => setPanel(null)} />}
       {panel === 'import' && <OpeningStockImport actor={currentUser} onClose={() => setPanel(null)} onDone={done} />}
       {panel === 'correct' && (

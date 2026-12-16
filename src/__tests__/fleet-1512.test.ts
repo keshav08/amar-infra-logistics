@@ -1,0 +1,147 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const { memoryStorage } = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  };
+  vi.stubGlobal('localStorage', mockStorage);
+  vi.stubGlobal('navigator', { onLine: false });
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    localStorage: mockStorage,
+    atob: globalThis.atob.bind(globalThis),
+    btoa: globalThis.btoa.bind(globalThis),
+  });
+  return { memoryStorage: store };
+});
+
+import { dbStore } from '@/lib/db-store';
+import { previewFleetImport, vehicleHistory, vehicleKey } from '@/lib/fleet';
+import { vehicleWrite } from '@/lib/server/access-policy';
+import type { PublicUser } from '@/lib/server/login';
+import { TD_PERSON_ID, TD_PERSON_NAME } from '@/lib/transport-dept';
+import type { SiteRequirement, UserProfile, Vehicle } from '@/types';
+import { dateKeyDaysFromToday } from '@/lib/utils';
+import { generateDeliveryChallanPDF } from '@/lib/pdf-generator';
+
+/** Client 15 Dec, item 3: the fleet list, and material issued for one vehicle or several. */
+const karan = { id: 'user-karan', name: 'Karan', role: 'director' as const };
+let sandeep: UserProfile;
+
+function raise(): SiteRequirement {
+  const req = dbStore.createRequirement({
+    site_id: 'site-odi',
+    site_name: 'OD-01 Narbhangpur Odisha',
+    item_category: '',
+    categories: [],
+    items: [{ id: 'l0', category: 'Spare Parts', item_name: 'Tyre 10.00-20', quantity: 6, unit: 'Nos' }],
+    input_mode: 'typed',
+    priority: 'normal',
+    required_by_date: dateKeyDaysFromToday(7),
+    requested_by_id: 'user-engineer',
+    requested_by_name: 'Ramesh Mohanty',
+    requested_by_phone: '9826100099',
+    status: 'Submitted',
+    purchase_person_id: TD_PERSON_ID,
+    purchase_person_name: TD_PERSON_NAME,
+  });
+  dbStore.updateRequirementStatus(req.id, 'Approved', 'ok', 'Karan', 'director', undefined, 'user-karan');
+  return dbStore.getRequirementById(req.id)!;
+}
+
+beforeEach(() => {
+  memoryStorage.clear();
+  dbStore.resetToDefaults();
+  sandeep = dbStore.registerUser({ name: 'Sandeep', phone: '9826100021', role: 'purchase_head', pin: '4821' });
+  dbStore.approveUser(sandeep.id, 'Karan', 'director');
+  dbStore.setTransportSettings([{ userId: sandeep.id, transport_department: true, may_issue_from_stock: true }], karan);
+  sandeep = dbStore.getUsers().find((u) => u.id === sandeep.id)!;
+  dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-3) }, karan);
+});
+
+describe('the fleet list', () => {
+  it('keeps one format and one record per number', () => {
+    expect(vehicleKey('cg-07 ly 4441')).toBe('CG07LY4441');
+    const v = dbStore.addVehicle({ number: 'cg-07-ly-4441', type: 'Hyva' }, karan);
+    expect(v.number).toBe('CG07LY4441');
+    expect(() => dbStore.addVehicle({ number: 'CG07LY4441' }, karan)).toThrow(/already/);
+  });
+
+  it('is the Director’s; T.D adds one only from an issue, marked to check; nobody else', () => {
+    const yogesh = dbStore.getUsers().find((u) => u.id === 'user-yogesh')!;
+    expect(() => dbStore.addVehicle({ number: 'CG04JB8821' }, yogesh)).toThrow(/Director or the Transport Department/);
+    expect(() => dbStore.addVehicle({ number: 'CG04JB8821' }, sandeep)).toThrow();
+    const added = dbStore.addVehicle({ number: 'CG04JB8821', fromIssue: true }, sandeep);
+    expect(added.added_from_issue).toBe(true);
+    expect(() => dbStore.updateVehicle(added.id, { checked: true }, sandeep)).toThrow(/Director/);
+    expect(dbStore.updateVehicle(added.id, { checked: true }, karan).added_from_issue).toBeUndefined();
+    const td = sandeep as unknown as PublicUser;
+    expect(vehicleWrite(td, { ...added, added_from_issue: true }, undefined).ok).toBe(true);
+    expect(vehicleWrite(td, { ...added, added_from_issue: undefined }, undefined).ok).toBe(false);
+    expect(vehicleWrite(td, { ...added }, { ...added }).ok).toBe(false);
+    expect(vehicleWrite(yogesh as unknown as PublicUser, { ...added, added_from_issue: true }, undefined).ok).toBe(false);
+  });
+
+  it('imports a file: new numbers added, numbers in the list updated, never twice', () => {
+    dbStore.addVehicle({ number: 'CG07LY4441', type: 'Tipper' }, karan);
+    const file = 'Vehicle No,Type,Site\nCG-07-LY-4441,Hyva,OD-01 Narbhangpur Odisha\nCG04JB8821,JCB,\ncg04jb8821,JCB,\nNOT A NUMBER,Car,\n';
+    const preview = dbStore.previewFleetImport(file);
+    expect(preview.added.map((r) => r.number)).toEqual(['CG04JB8821']);
+    expect(preview.updated.map((u) => u.row.number)).toEqual(['CG07LY4441']);
+    expect(preview.unreadable).toHaveLength(2);
+    expect(dbStore.importFleet(preview, karan, 'fleet.csv')).toEqual({ added: 1, updated: 1 });
+    expect(dbStore.getVehicles().map((v) => `${v.number} ${v.type}`)).toEqual(['CG04JB8821 JCB', 'CG07LY4441 Hyva']);
+    expect(previewFleetImport(file, dbStore.getVehicles()).added).toHaveLength(0);
+    expect(() => dbStore.importFleet(preview, sandeep)).toThrow(/Director/);
+  });
+});
+
+describe('issuing for vehicles', () => {
+  let a: Vehicle;
+  let b: Vehicle;
+  beforeEach(() => {
+    a = dbStore.addVehicle({ number: 'CG07LY4441', type: 'Hyva' }, karan);
+    b = dbStore.addVehicle({ number: 'CG04JB8821', type: 'JCB' }, karan);
+  });
+
+  it('puts the vehicle on each line, and each vehicle’s page lists what went to it', () => {
+    const req = raise();
+    const challan = dbStore.issueFromStock(
+      {
+        requirementId: req.id,
+        lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 2, forVehicleId: a.id }],
+        vehicleNumber: 'CG07LY4441',
+        date: dateKeyDaysFromToday(0),
+      },
+      sandeep
+    );
+    expect(challan.lines[0].for_vehicle_number).toBe('CG07LY4441');
+    expect(dbStore.getVehicleHistory(a.id).map((h) => `${h.kind} ${h.qty}`)).toEqual(['Issue from stock 2']);
+    expect(dbStore.getVehicleHistory(b.id)).toEqual([]);
+    expect(generateDeliveryChallanPDF(challan).getNumberOfPages()).toBe(1);
+  });
+
+  it('refuses a vehicle not in the list', () => {
+    const req = raise();
+    expect(() =>
+      dbStore.issueFromStock(
+        { requirementId: req.id, lines: [{ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 1, forVehicleId: 'VEH-nope' }], vehicleNumber: 'CG07LY4441', date: dateKeyDaysFromToday(0) },
+        sandeep
+      )
+    ).toThrow(/not in the fleet list/);
+  });
+
+  it('shows older stock challans and diesel POs whose typed number matches, rewriting nothing', () => {
+    const rows = vehicleHistory(
+      a,
+      [{ id: 'c1', challan_number: 'CHAL/HO/1/1', stock_issue: true, vehicle_number: 'CG-07-LY-4441', date: '2026-12-01', created_at: '', created_by_name: 'T.D', lines: [{ item_name: 'Tube', qty_sent_site: 3 }] } as never],
+      [{ id: 'p1', po_number: 'PO-9', vehicle_number: 'CG 07 LY 4441', status: 'Issued', po_date: '2026-12-02', created_at: '', items: [{ item_name: 'Diesel (HSD)', quantity: 100, unit: 'Ltr', rate: 92 }] } as never]
+    );
+    expect(rows.map((r) => `${r.kind} ${r.item}`)).toEqual(['Diesel PO Diesel (HSD)', 'Issue from stock Tube']);
+  });
+});

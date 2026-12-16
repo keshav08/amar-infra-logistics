@@ -667,7 +667,7 @@ export interface WaitsFor {
 
 export interface AuditLog {
   id: string;
-  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user';
+  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user' | 'vehicle';
   entity_id: string;
   action: string;
   from_status?: string;
@@ -834,6 +834,12 @@ export interface ChallanLine {
   qty_site_needs?: number;
   /** On a challan issued from Head Office stock (case 1): the item's unit. */
   unit?: string;
+  /**
+   * The vehicle this line's material is for (client 15 Dec, item 3), picked from the fleet: its id and its number,
+   * copied so the paper still reads right if the vehicle is renamed. Not the truck that carries it (vehicle_number).
+   */
+  for_vehicle_id?: string;
+  for_vehicle_number?: string;
   /**
    * The rate a stock challan was charged at before client 11 Dec, item 2.1 took "Charge to site" back. Kept on old
    * records so nothing is lost; read by nothing. New challans never set it.
@@ -1146,4 +1152,25 @@ export interface NotificationRecord {
   waits_for?: WaitsFor;
   /** Who acted: they are never told of what they just did, on the bell or by push (QA 1313). */
   actor_id?: string;
+}
+
+/** A vehicle of the client's fleet (client 15 Dec, item 3): what material is issued or bought for. */
+export interface Vehicle {
+  id: string;
+  /** Unique, in one format: CG07LY4441. */
+  number: string;
+  /** Tipper, Hyva, JCB, Grader, Car… free text. */
+  type?: string;
+  /** Where it usually works. */
+  site_id?: string;
+  site_name?: string;
+  /** Off hides it from pick lists; its history stays. */
+  active: boolean;
+  /** Added with "+ Add vehicle" while issuing, for the Director to check. */
+  added_from_issue?: boolean;
+  created_by_id?: string;
+  created_by_name?: string;
+  created_at: string;
+  updated_at?: string;
+  deleted_at?: string;
 }

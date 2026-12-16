@@ -15,12 +15,19 @@ import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
 import { SuggestBox } from '@/components/common/SuggestBox';
+import { VehiclePicker } from '@/components/stock/VehiclePicker';
 import type { Challan, SiteRequirement } from '@/types';
 
 /** What the dialog keeps as a draft on this device (client 15 Dec, item 5). */
 interface IssueDraft {
   lines: Line[];
   sendsAll?: boolean;
+  /** Who the material is for (client 15 Dec, item 3): one vehicle for every line, or a vehicle per line. */
+  forMode?: 'single' | 'multiple';
+  forVehicleId?: string;
+  forVehicleText?: string;
+  /** The truck that carries it is the vehicle it is for. */
+  sameVehicle?: boolean;
   vehicle: string;
   date: string;
   remarks: string;
@@ -31,6 +38,9 @@ interface Line {
   itemName: string;
   unit: string;
   qty: number;
+  /** Multiple: the fleet vehicle this line is for, and what is typed in its box. */
+  vehicleId?: string;
+  vehicleText?: string;
 }
 
 const INPUT = 'w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs';
@@ -72,6 +82,10 @@ export function StockIssueDialog({
       })
       .filter((l): l is Line => Boolean(l)),
     sendsAll: undefined,
+    forMode: 'single',
+    forVehicleId: '',
+    forVehicleText: '',
+    sameVehicle: false,
     vehicle: '',
     date: todayDateKey(),
     remarks: '',
@@ -89,13 +103,21 @@ export function StockIssueDialog({
   const [adding, setAdding] = useState<{ id: string; query: string }[]>(() => (first.lines.length === 0 ? [{ id: 'add-1', query: '' }] : []));
   const [sendsAll, setSendsAll] = useState<boolean | undefined>(first.sendsAll);
   const [vehicle, setVehicle] = useState(first.vehicle);
+  const [forMode, setForMode] = useState<'single' | 'multiple'>(first.forMode ?? 'single');
+  const [forVehicleId, setForVehicleId] = useState(first.forVehicleId ?? '');
+  const [forVehicleText, setForVehicleText] = useState(first.forVehicleText ?? '');
+  const [sameVehicle, setSameVehicle] = useState(Boolean(first.sameVehicle));
+  const fleetHasVehicles = dbStore.getVehicles({ activeOnly: true }).length > 0;
   const [date, setDate] = useState(first.date || todayDateKey());
   const [remarks, setRemarks] = useState(first.remarks);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan | null>(null);
   const [restoredAt, setRestoredAt] = useState(kept?.at ?? '');
 
-  const current: IssueDraft = useMemo(() => ({ lines, sendsAll, vehicle, date, remarks }), [lines, sendsAll, vehicle, date, remarks]);
+  const current: IssueDraft = useMemo(
+    () => ({ lines, sendsAll, forMode, forVehicleId, forVehicleText, sameVehicle, vehicle, date, remarks }),
+    [lines, sendsAll, forMode, forVehicleId, forVehicleText, sameVehicle, vehicle, date, remarks]
+  );
   const changed = !saved && JSON.stringify(current) !== JSON.stringify(start);
   // Keep the draft while anything differs from how the dialog opened; nothing changed, nothing kept
   useEffect(() => {
@@ -116,6 +138,10 @@ export function StockIssueDialog({
   const startAgain = () => {
     setLines(start.lines);
     setSendsAll(start.sendsAll);
+    setForMode('single');
+    setForVehicleId('');
+    setForVehicleText('');
+    setSameVehicle(false);
     setVehicle(start.vehicle);
     setDate(start.date);
     setRemarks(start.remarks);
@@ -135,7 +161,11 @@ export function StockIssueDialog({
   const pickForRow = (rowId: string, key: string) => {
     const item = stock.find((i) => i.key === key);
     if (!item) return;
-    setLines((prev) => [...prev, lineFor(item, 0)]);
+    // Multiple: a new line is for the vehicle of the line above until changed
+    setLines((prev) => {
+      const above = prev[prev.length - 1];
+      return [...prev, { ...lineFor(item, 0), ...(above?.vehicleId ? { vehicleId: above.vehicleId, vehicleText: above.vehicleText } : {}) }];
+    });
     setAdding((prev) => prev.filter((r) => r.id !== rowId));
     // The cursor goes to the new line's quantity
     setTimeout(() => document.querySelector<HTMLInputElement>(`input[aria-label="Quantity of ${CSS.escape(item.item)} to send"]`)?.focus(), 0);
@@ -157,16 +187,28 @@ export function StockIssueDialog({
     e.preventDefault();
     setError('');
     if (over) return setError(overIssueMessage(over, formatQty));
-    const vehicleIssue = vehicleNumberProblem(vehicle);
+    // Who it is for, from the fleet: once the fleet list has vehicles, every line names one
+    if (fleetHasVehicles && forMode === 'single' && !forVehicleId) return setError('Pick the vehicle this is for from the fleet list.');
+    if (fleetHasVehicles && forMode === 'multiple') {
+      const missing = lines.find((l) => !l.vehicleId);
+      if (missing) return setError(`${missing.itemName}: pick the vehicle it is for.`);
+    }
+    const carried = sameVehicle && forMode === 'single' && forVehicleId ? (dbStore.getVehicleById(forVehicleId)?.number ?? vehicle) : vehicle;
+    const vehicleIssue = vehicleNumberProblem(carried);
     if (vehicleIssue) return setError(vehicleIssue);
     if (typedLines.length === 0 && sendsAll === undefined) return setError('Say whether this sends everything the requirement asked for.');
     try {
       const challan = dbStore.issueFromStock(
         {
           requirementId: req.id,
-          lines: lines.map((l) => ({ itemName: l.itemName, unit: l.unit, qty: l.qty })),
+          lines: lines.map((l) => ({
+            itemName: l.itemName,
+            unit: l.unit,
+            qty: l.qty,
+            ...((forMode === 'single' ? forVehicleId : l.vehicleId) ? { forVehicleId: forMode === 'single' ? forVehicleId : l.vehicleId } : {}),
+          })),
           sendsAll,
-          vehicleNumber: vehicle,
+          vehicleNumber: carried,
           date,
           remarks,
         },
@@ -295,6 +337,56 @@ export function StockIssueDialog({
               </table>
             )}
 
+            {/* Who the material is for, from the fleet list (client 15 Dec, item 3) */}
+            <fieldset className="space-y-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800" data-testid="stock-issue-for">
+              <legend className="font-bold px-1">For{fleetHasVehicles ? ' *' : ''}</legend>
+              <div className="flex flex-wrap items-center gap-3">
+                {(['single', 'multiple'] as const).map((m) => (
+                  <label key={m} className="flex items-center gap-1.5 font-semibold">
+                    <input
+                      type="radio"
+                      name="issue-for"
+                      checked={forMode === m}
+                      onChange={() => setForMode(m)}
+                      data-testid={`stock-issue-for-${m}`}
+                      className="accent-teal-600"
+                    />
+                    {m === 'single' ? 'Single vehicle' : 'Multiple vehicles (one per line)'}
+                  </label>
+                ))}
+              </div>
+              {forMode === 'single' && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="w-64 max-w-full">
+                    <VehiclePicker
+                      value={forVehicleText}
+                      onType={(t) => {
+                        setForVehicleText(t);
+                        setForVehicleId('');
+                      }}
+                      onPick={(v) => {
+                        setForVehicleId(v.id);
+                        setForVehicleText(v.number);
+                        setError('');
+                      }}
+                      onError={setError}
+                      actor={currentUser}
+                      ariaLabel="Vehicle this is for"
+                      inputClassName={`${INPUT} uppercase`}
+                      testId="stock-issue-vehicle-suggestions"
+                    />
+                  </div>
+                  <label className="flex items-center gap-1.5 font-semibold">
+                    <input type="checkbox" checked={sameVehicle} onChange={(e) => setSameVehicle(e.target.checked)} data-testid="stock-issue-same-vehicle" className="accent-teal-600" />
+                    Carried in the same vehicle
+                  </label>
+                </div>
+              )}
+              {!fleetHasVehicles && (
+                <p className="text-slate-500 dark:text-slate-400">The fleet list is empty: the Director imports it on the Stock page (Vehicles). Until then this is optional.</p>
+              )}
+            </fieldset>
+
             <section className="space-y-1.5" aria-label="Items to send">
               <h3 className="font-bold">To send</h3>
               {lines.length === 0 ? (
@@ -320,7 +412,25 @@ export function StockIssueDialog({
                           data-testid={`stock-line-${l.key}`}
                           className="grid grid-cols-[1fr_1fr_6.5rem_1fr_2.25rem] sm:grid-cols-[minmax(0,1fr)_6rem_6rem_7.5rem_6rem_2.5rem] gap-x-2 gap-y-1 items-center p-2 rounded-xl border border-slate-200 dark:border-slate-800"
                         >
-                          <span className="col-span-5 sm:col-span-1 font-semibold truncate">{l.itemName}</span>
+                          <span className="col-span-5 sm:col-span-1 font-semibold truncate">
+                            {l.itemName}
+                            {forMode === 'multiple' && (
+                              <span className="block mt-1 font-normal" data-testid={`stock-line-vehicle-${l.key}`}>
+                                <VehiclePicker
+                                  value={l.vehicleText ?? ''}
+                                  onType={(t) => setLine(l.key, { vehicleText: t, vehicleId: undefined })}
+                                  onPick={(v) => {
+                                    setLine(l.key, { vehicleId: v.id, vehicleText: v.number });
+                                    setError('');
+                                  }}
+                                  onError={setError}
+                                  actor={currentUser}
+                                  ariaLabel={`Vehicle ${l.itemName} is for`}
+                                  inputClassName={`${INPUT} uppercase`}
+                                />
+                              </span>
+                            )}
+                          </span>
                           <span className="sm:text-right font-mono">
                             <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">Wanted</span>
                             {wanted !== undefined ? formatQty(wanted) : '—'}
@@ -417,8 +527,15 @@ export function StockIssueDialog({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="font-bold">
-                Vehicle number *
-                <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441" className={`mt-1 ${INPUT} uppercase`} />
+                Vehicle carrying it *
+                <input
+                  value={sameVehicle && forMode === 'single' ? forVehicleText : vehicle}
+                  onChange={(e) => setVehicle(e.target.value)}
+                  disabled={sameVehicle && forMode === 'single'}
+                  placeholder="e.g. CG07LY4441"
+                  data-testid="stock-issue-carrying"
+                  className={`mt-1 ${INPUT} uppercase disabled:opacity-70`}
+                />
               </label>
               <label className="font-bold">
                 Challan date

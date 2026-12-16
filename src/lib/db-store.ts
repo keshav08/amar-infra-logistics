@@ -26,6 +26,7 @@ import {
   ShortReceiptChoice,
   PurchaseReturn,
   VendorCreditNote,
+  Vehicle,
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
@@ -39,6 +40,7 @@ import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
+import { fleetNumberProblem, previewFleetImport, vehicleHistory, vehicleKey, type FleetImportPreview, type VehicleHistoryRow } from './fleet';
 import { allocateBillPayment, billGroupOutstanding, billGroupProblem, billGroupRows, newBillGroupId, splitByReceivedValue } from './invoice-group';
 import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, deliveryValueOf, foldDeliveries, splitForPartBill } from './invoice-billing';
 import {
@@ -225,6 +227,7 @@ const STORAGE_KEYS = {
   USERS: 'siteprocure_users',
   NOTIFICATIONS: 'siteprocure_app_notifications',
   SETTINGS: 'siteprocure_settings',
+  VEHICLES: 'siteprocure_vehicles',
 };
 
 /**
@@ -289,6 +292,7 @@ class DatabaseStore {
   private invoices: Invoice[] = [];
   private purchaseReturns: PurchaseReturn[] = [];
   private creditNotes: VendorCreditNote[] = [];
+  private vehicles: Vehicle[] = [];
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
@@ -356,6 +360,7 @@ class DatabaseStore {
         this.invoices = this.load(STORAGE_KEYS.INVOICES, sample(INITIAL_INVOICES));
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, sample(INITIAL_PURCHASE_RETURNS));
         this.creditNotes = this.load<VendorCreditNote[]>(STORAGE_KEYS.CREDIT_NOTES, []);
+        this.vehicles = this.load<Vehicle[]>(STORAGE_KEYS.VEHICLES, []);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
@@ -844,6 +849,7 @@ class DatabaseStore {
     this.invoices = [];
     this.purchaseReturns = [];
     this.creditNotes = [];
+    this.vehicles = [];
     this.poRevisions = [];
     this.userItemPermissions = [];
     this.users = [];
@@ -978,6 +984,7 @@ class DatabaseStore {
       [STORAGE_KEYS.AUDIT, this.auditLogs],
       [STORAGE_KEYS.RETURNS, this.purchaseReturns],
       [STORAGE_KEYS.CREDIT_NOTES, this.creditNotes],
+      [STORAGE_KEYS.VEHICLES, this.vehicles],
       [STORAGE_KEYS.REVISIONS, this.poRevisions],
       [STORAGE_KEYS.USERS, this.users],
       [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
@@ -1125,6 +1132,10 @@ class DatabaseStore {
           this.purchaseReturns = mergeById(this.purchaseReturns, collections[STORAGE_KEYS.RETURNS] as PurchaseReturn[]);
           this.writeLocal(STORAGE_KEYS.RETURNS, this.purchaseReturns);
         }
+        if (collections[STORAGE_KEYS.VEHICLES]) {
+          this.vehicles = mergeById(this.vehicles, collections[STORAGE_KEYS.VEHICLES] as Vehicle[]);
+          this.writeLocal(STORAGE_KEYS.VEHICLES, this.vehicles);
+        }
         if (collections[STORAGE_KEYS.CREDIT_NOTES]) {
           this.creditNotes = mergeById(this.creditNotes, collections[STORAGE_KEYS.CREDIT_NOTES] as VendorCreditNote[]);
           this.writeLocal(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
@@ -1188,6 +1199,7 @@ class DatabaseStore {
     this.invoices = [...INITIAL_INVOICES];
     this.purchaseReturns = [...INITIAL_PURCHASE_RETURNS];
     this.creditNotes = [];
+    this.vehicles = [];
     this.poRevisions = [...INITIAL_PO_REVISIONS];
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
@@ -5720,10 +5732,171 @@ class DatabaseStore {
    * goes to Payments, Creditors or the invoice list. It moves quantities only: no rate, nothing on any site's spend
    * (client 11 Dec, item 2.1, which took back "Charge to site").
    */
+  // --- Fleet (client 15 Dec, item 3) ---
+  /** The fleet list, A to Z by number; with active=true only vehicles offered in pick lists. */
+  public getVehicles(opts: { activeOnly?: boolean } = {}): Vehicle[] {
+    this.init();
+    return this.vehicles
+      .filter((v) => !v.deleted_at && (!opts.activeOnly || v.active))
+      .sort((a, b) => a.number.localeCompare(b.number));
+  }
+
+  public getVehicleById(id: string): Vehicle | undefined {
+    this.init();
+    return this.vehicles.find((v) => v.id === id && !v.deleted_at);
+  }
+
+  private newVehicleId(): string {
+    const used = new Set(this.vehicles.map((v) => v.id));
+    const stamp = Date.now();
+    let id = `VEH-${stamp}`;
+    for (let n = 1; used.has(id); n++) id = `VEH-${stamp}-${n}`;
+    return id;
+  }
+
+  /**
+   * Adds a vehicle. The Director adds to the list; a T.D account adds one only while issuing ("+ Add vehicle"), and
+   * it is marked for the Director to check. A number already in the list is refused.
+   */
+  public addVehicle(
+    input: { number: string; type?: string; siteId?: string; fromIssue?: boolean },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Vehicle {
+    this.init();
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    const isDirector = actor.role === 'director';
+    if (!isDirector && !(isTransportAccount(account) && input.fromIssue)) throw new Error('Only the Director or the Transport Department adds a vehicle.');
+    const problem = fleetNumberProblem(input.number);
+    if (problem) throw new Error(problem);
+    const number = vehicleKey(input.number);
+    const same = this.vehicles.find((v) => !v.deleted_at && vehicleKey(v.number) === number);
+    if (same) throw new Error(`${number} is already in the fleet list.`);
+    const site = input.siteId ? this.sites.find((x) => x.id === input.siteId) : undefined;
+    const now = new Date().toISOString();
+    const vehicle: Vehicle = {
+      id: this.newVehicleId(),
+      number,
+      ...(input.type?.trim() ? { type: input.type.trim() } : {}),
+      ...(site ? { site_id: site.id, site_name: site.name } : {}),
+      active: true,
+      ...(!isDirector ? { added_from_issue: true } : {}),
+      created_by_id: actor.id,
+      created_by_name: actor.name,
+      created_at: now,
+      updated_at: now,
+    };
+    this.vehicles = [...this.vehicles, vehicle];
+    this.save(STORAGE_KEYS.VEHICLES, this.vehicles);
+    this.logAudit({
+      entity_type: 'vehicle',
+      entity_id: vehicle.id,
+      action: 'VEHICLE_ADDED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${number} added to the fleet${vehicle.type ? ` (${vehicle.type})` : ''}${vehicle.added_from_issue ? ' from an issue, for the Director to check' : ''}`,
+    });
+    this.notify();
+    return vehicle;
+  }
+
+  /** The Director edits a vehicle's type, site or whether it is offered; marking it checked clears "added from an issue". */
+  public updateVehicle(
+    id: string,
+    change: { type?: string; siteId?: string | null; active?: boolean; checked?: boolean },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Vehicle {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director edits the fleet list.');
+    const vehicle = this.vehicles.find((v) => v.id === id && !v.deleted_at);
+    if (!vehicle) throw new Error('Vehicle not found.');
+    if (change.type !== undefined) vehicle.type = change.type.trim() || undefined;
+    if (change.siteId !== undefined) {
+      const site = change.siteId ? this.sites.find((x) => x.id === change.siteId) : undefined;
+      vehicle.site_id = site?.id;
+      vehicle.site_name = site?.name;
+    }
+    if (change.active !== undefined) vehicle.active = change.active;
+    if (change.checked) delete vehicle.added_from_issue;
+    vehicle.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.VEHICLES, this.vehicles);
+    this.notify();
+    return vehicle;
+  }
+
+  public previewFleetImport(text: string): FleetImportPreview {
+    this.init();
+    return previewFleetImport(text, this.vehicles);
+  }
+
+  /** Imports the fleet file (Director only): new numbers are added, numbers already in the list are updated. */
+  public importFleet(preview: FleetImportPreview, actor: Pick<UserProfile, 'id' | 'name' | 'role'>, fileName = ''): { added: number; updated: number } {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director imports the fleet list.');
+    const siteOf = (name?: string) => {
+      const key = (name ?? '').trim().toLowerCase();
+      return key ? this.sites.find((x) => x.name.trim().toLowerCase() === key || (x.code ?? '').trim().toLowerCase() === key) : undefined;
+    };
+    const now = new Date().toISOString();
+    const taken = new Set(this.vehicles.filter((v) => !v.deleted_at).map((v) => vehicleKey(v.number)));
+    const added: Vehicle[] = [];
+    preview.added.forEach((row, i) => {
+      if (taken.has(row.number)) return;
+      taken.add(row.number);
+      const site = siteOf(row.site);
+      added.push({
+        id: `VEH-${Date.now()}-${i + 1}`,
+        number: row.number,
+        ...(row.type ? { type: row.type } : {}),
+        ...(site ? { site_id: site.id, site_name: site.name } : row.site ? { site_name: row.site } : {}),
+        active: true,
+        created_by_id: actor.id,
+        created_by_name: actor.name,
+        created_at: now,
+        updated_at: now,
+      });
+    });
+    let updated = 0;
+    for (const { row, existing } of preview.updated) {
+      const vehicle = this.vehicles.find((v) => v.id === existing.id);
+      if (!vehicle) continue;
+      const site = siteOf(row.site);
+      if (row.type) vehicle.type = row.type;
+      if (row.site) {
+        vehicle.site_id = site?.id;
+        vehicle.site_name = site?.name ?? row.site;
+      }
+      vehicle.updated_at = now;
+      updated++;
+    }
+    this.vehicles = [...this.vehicles, ...added];
+    this.save(STORAGE_KEYS.VEHICLES, this.vehicles);
+    this.logAudit({
+      entity_type: 'vehicle',
+      entity_id: added[0]?.id ?? 'fleet',
+      action: 'FLEET_IMPORTED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Fleet list imported${fileName ? ` from ${fileName}` : ''}: ${added.length} added, ${updated} updated`,
+    });
+    this.notify();
+    return { added: added.length, updated };
+  }
+
+  /** Everything issued or bought for a vehicle, newest first. */
+  public getVehicleHistory(id: string): VehicleHistoryRow[] {
+    this.init();
+    const vehicle = this.vehicles.find((v) => v.id === id);
+    if (!vehicle) return [];
+    return vehicleHistory(vehicle, this.challans, this.pos);
+  }
+
   public issueFromStock(
     input: {
       requirementId: string;
-      lines: { itemName: string; unit: string; qty: number }[];
+      /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
+      lines: { itemName: string; unit: string; qty: number; forVehicleId?: string }[];
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
       vehicleNumber: string;
@@ -5750,6 +5923,13 @@ class DatabaseStore {
     }
     const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
     if (vehicleProblem) throw new Error(vehicleProblem);
+    const forVehicle = (id?: string) => {
+      if (!id) return undefined;
+      const vehicle = this.vehicles.find((v) => v.id === id && !v.deleted_at);
+      if (!vehicle) throw new Error('That vehicle is not in the fleet list. Pick it again, or add it with "+ Add vehicle".');
+      return vehicle;
+    };
+    const lineVehicles = lines.map((l) => forVehicle(l.forVehicleId));
 
     const hoIds = headOfficeSiteIds(this.sites);
     const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
@@ -5768,6 +5948,7 @@ class DatabaseStore {
       qty_sent_site: line.qty,
       outstanding_qty: 0,
       stock_qty: 0,
+      ...(lineVehicles[i] ? { for_vehicle_id: lineVehicles[i]!.id, for_vehicle_number: lineVehicles[i]!.number } : {}),
     }));
     const covered =
       (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)

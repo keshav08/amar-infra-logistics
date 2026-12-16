@@ -792,7 +792,8 @@ export function generateDeliveryChallanPDF(
       doc.setTextColor(15, 23, 42);
       doc.setFont('helvetica', 'normal');
       doc.text(String(index + 1), 16, y + 6);
-      doc.text(doc.splitTextToSize(line.item_name, 100)[0], 24, y + 6);
+      // The vehicle the line is for (client 15 Dec, item 3)
+      doc.text(doc.splitTextToSize(`${line.item_name}${line.for_vehicle_number ? `  (for ${line.for_vehicle_number})` : ''}`, 100)[0], 24, y + 6);
       doc.text(unitOf(line), 128, y + 6);
       doc.setFont('helvetica', 'bold');
       doc.text(formatQty(line.qty_sent_site), pageWidth - 16, y + 6, { align: 'right' });
