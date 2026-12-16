@@ -20,6 +20,7 @@ export function POPartyTerms({
   directors,
   ownDirectorKey,
   siteName,
+  deliveryIssue,
 }: {
   draft: PODraft;
   update: (patch: Partial<PODraft>) => void;
@@ -33,6 +34,8 @@ export function POPartyTerms({
   /** The signed-in Director's own key, named for them when they tick an advance; '' for anyone else. */
   ownDirectorKey: string;
   siteName?: string;
+  /** After a refused submit: what is wrong with the delivery date, shown red beside it (client 15 Dec, item 8). */
+  deliveryIssue?: string;
 }) {
   const box = 'w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500';
   const pill = (on: boolean, onClass: string) =>
@@ -40,11 +43,24 @@ export function POPartyTerms({
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
+        <div data-po-invalid={deliveryIssue ? true : undefined}>
           <label htmlFor="po-delivery-date" className="block text-slate-400 mb-1">
             {labels.deliveryDate} *
           </label>
-          <DateField id="po-delivery-date" value={draft.deliveryDate} onChange={(v) => update({ deliveryDate: v })} min={poDate} className={box} aria-required="true" />
+          <DateField
+            id="po-delivery-date"
+            value={draft.deliveryDate}
+            onChange={(v) => update({ deliveryDate: v })}
+            min={poDate}
+            className={`${box} ${deliveryIssue ? '!border-rose-500 ring-2 ring-rose-500/60' : ''}`}
+            aria-required="true"
+            aria-invalid={deliveryIssue ? true : undefined}
+          />
+          {deliveryIssue && (
+            <p role="alert" className="mt-1 text-xs font-bold text-rose-500">
+              {deliveryIssue.charAt(0).toUpperCase() + deliveryIssue.slice(1)}
+            </p>
+          )}
         </div>
         <div>
           <label htmlFor="po-remarks" className="block text-slate-400 mb-1">

@@ -6,10 +6,15 @@ import type { ItemMaster, POLineItem, PurchaseOrder } from '@/types';
 import { ADD_OPTION_VALUE } from '@/lib/party-add';
 import { itemSuggestionsFor, tidyUnit } from '@/lib/po-units';
 import { pastRateFor } from '@/lib/past-rate';
+import type { LineField } from '@/lib/po-drafts';
 import { calculateRateVariance, formatDate, formatINR } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
 
 const GST_OPTIONS = [0, 5, 12, 18, 28];
+
+/** A box that is missing, after a refused submit (client 15 Dec, item 8). */
+const INVALID = '!border-rose-500 ring-2 ring-rose-500/60';
+const LINE_FIELD_LABEL: Record<LineField, string> = { name: 'item name', qty: 'quantity', unit: 'unit', rate: 'rate', gst: 'GST' };
 
 /** The PO form's dark cart, or the themed Edit PO form (client 11 Dec, item 12b): the same boxes, styled for each. */
 type Variant = 'cart' | 'form';
@@ -92,12 +97,14 @@ function ItemNameBox({
   names,
   onChange,
   styles,
+  invalid = false,
 }: {
   index: number;
   value: string;
   names: string[];
   onChange: (value: string) => void;
   styles: LineStyles;
+  invalid?: boolean;
 }) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -142,7 +149,8 @@ function ItemNameBox({
         autoComplete="off"
         placeholder="Type item name"
         aria-label={`Line ${index + 1} item name`}
-        className={styles.name}
+        aria-invalid={invalid || undefined}
+        className={`${styles.name} ${invalid ? INVALID : ''}`}
       />
       {options.length > 0 && (
         <ul
@@ -192,6 +200,8 @@ interface POLinesEditorProps {
   firstLineNumber?: number;
   /** The fewest lines kept: a new PO keeps one, Edit PO's added lines can all be taken off. */
   minLines?: number;
+  /** After a refused submit: the boxes missing on each line (by index), shown red (client 15 Dec, item 8). */
+  lineProblems?: Map<number, LineField[]>;
 }
 
 /**
@@ -217,6 +227,7 @@ export function POLinesEditor({
   variant = 'cart',
   firstLineNumber = 1,
   minLines = 1,
+  lineProblems,
 }: POLinesEditorProps) {
   const s = STYLES[variant];
   const lineNo = (idx: number) => firstLineNumber + idx;
@@ -238,10 +249,12 @@ export function POLinesEditor({
         // What this vendor last charged for this item: a hint only, never filled in
         const pastRate = pastRateFor(allPOs, vendorId, item.item_name);
         const unitChoices = item.unit && !units.some((u) => u.toLowerCase() === item.unit.toLowerCase()) ? [item.unit, ...units] : units;
+        const missing = lineProblems?.get(idx) ?? [];
+        const bad = (f: LineField) => (missing.includes(f) ? INVALID : '');
         return (
-          <div key={item.id} className={s.box} data-testid="po-line">
+          <div key={item.id} className={`${s.box} ${missing.length > 0 ? '!border-rose-500' : ''}`} data-testid="po-line" data-po-invalid={missing.length > 0 || undefined}>
             <div className="flex items-start justify-between gap-2">
-              <ItemNameBox index={lineNo(idx) - 1} value={item.item_name} names={suggestions} onChange={(value) => onChange(idx, 'item_name', value)} styles={s} />
+              <ItemNameBox index={lineNo(idx) - 1} value={item.item_name} names={suggestions} onChange={(value) => onChange(idx, 'item_name', value)} styles={s} invalid={missing.includes('name')} />
               {lines.length > minLines && (
                 <button type="button" onClick={() => onRemove(idx)} aria-label={`Remove line ${lineNo(idx)}`} className={s.remove}>
                   <Trash2 className="w-3.5 h-3.5" />
@@ -257,8 +270,9 @@ export function POLinesEditor({
                   value={item.quantity}
                   onValueChange={(v) => onChange(idx, 'quantity', v ?? 0)}
                   aria-label={`Line ${lineNo(idx)} quantity`}
+                  aria-invalid={missing.includes('qty') || undefined}
                   placeholder="Enter qty"
-                  className={`${s.input} ${s.value} font-bold`}
+                  className={`${s.input} ${s.value} font-bold ${bad('qty')}`}
                 />
               </div>
               <div>
@@ -274,7 +288,8 @@ export function POLinesEditor({
                     }
                   }}
                   aria-label={`Line ${lineNo(idx)} unit`}
-                  className={`${s.input} ${item.unit ? s.value : s.empty}`}
+                  aria-invalid={missing.includes('unit') || undefined}
+                  className={`${s.input} ${item.unit ? s.value : s.empty} ${bad('unit')}`}
                 >
                   <option value="" disabled>
                     Unit
@@ -318,8 +333,9 @@ export function POLinesEditor({
                   value={item.rate}
                   onValueChange={(v) => onChange(idx, 'rate', v ?? 0)}
                   aria-label={`Line ${lineNo(idx)} rate`}
+                  aria-invalid={missing.includes('rate') || undefined}
                   placeholder="Enter rate"
-                  className={`${s.input} ${s.rate} font-bold`}
+                  className={`${s.input} ${s.rate} font-bold ${bad('rate')}`}
                 />
                 {pastRate && (
                   <p className={s.hint} data-testid="past-rate">
@@ -333,7 +349,8 @@ export function POLinesEditor({
                   value={gstPicked.has(item.id) ? String(item.gst_percent) : ''}
                   onChange={(e) => onChange(idx, 'gst_percent', parseFloat(e.target.value) || 0)}
                   aria-label={`Line ${lineNo(idx)} GST`}
-                  className={`${s.input} ${gstPicked.has(item.id) ? s.value : s.empty}`}
+                  aria-invalid={missing.includes('gst') || undefined}
+                  className={`${s.input} ${gstPicked.has(item.id) ? s.value : s.empty} ${bad('gst')}`}
                 >
                   <option value="" disabled>
                     Select GST
@@ -346,6 +363,11 @@ export function POLinesEditor({
                 </select>
               </div>
             </div>
+            {missing.length > 0 && (
+              <p role="alert" className="text-xs font-bold text-rose-500" data-testid="po-line-missing">
+                Line {lineNo(idx)}: enter the {missing.map((f) => LINE_FIELD_LABEL[f]).join(', ')}.
+              </p>
+            )}
             {(() => {
               const name = item.item_name.toLowerCase();
               const matchedMaster = name

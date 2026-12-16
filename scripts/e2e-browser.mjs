@@ -503,6 +503,27 @@ try {
   await head.type('input[aria-label="Line 1 item name"]', 'TMT Steel 16mm'); await sleep(200);
   await head.clickSel('[data-testid="po-party-tab-2"]'); await sleep(400);
   const po2Start = await head.ev(`({ party: document.querySelector('[data-testid="po-vendor-select"]')?.value, name: document.querySelector('input[aria-label="Line 1 item name"]')?.value, material: document.querySelector('[data-testid="po-material-select"]')?.value })`);
+  // Client 15 Dec, item 8: issuing with PO 2 still empty lists everything missing at the top, marks PO 2's tab and
+  // its boxes red, and opens PO 2 at the first one
+  await head.clickSel('[data-testid="po-party-tab-1"]'); await sleep(300);
+  await head.click('Issue 2 POs', 'button[type="submit"]'); await sleep(900);
+  const missingLook = await head.ev(`(() => {
+    const box = document.querySelector('[data-testid="po-missing-summary"]');
+    return {
+      items: box ? [...box.querySelectorAll('li')].map((li) => li.innerText.trim()) : null,
+      tab2Red: document.querySelector('[data-testid="po-party-tab-2"]')?.hasAttribute('data-has-issues'),
+      tab1Red: document.querySelector('[data-testid="po-party-tab-1"]')?.hasAttribute('data-has-issues'),
+      onTab2: document.querySelector('[data-testid="po-party-tab-2"]')?.getAttribute('aria-selected') === 'true',
+      redBoxes: document.querySelectorAll('[data-testid="po-create-form"] [data-po-invalid]').length,
+      lineMsg: document.querySelector('[data-testid="po-line-missing"]')?.innerText.trim() ?? null,
+    };
+  })()`);
+  await head.shot('9c2-head-multiple-po-missing');
+  const noPOsYet = ![...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-005');
+  check('15 Dec, item 8: a refused Multiple PO lists every missing box at the top, marks PO 2 red and opens it, with its boxes red',
+    noPOsYet && missingLook.items && missingLook.items.includes('PO 2: vendor missing') && missingLook.items.some((t) => /^PO 2, line 1: .*missing/.test(t)) &&
+      missingLook.items.some((t) => /Site in-charge/.test(t)) && missingLook.tab2Red && !missingLook.tab1Red && missingLook.onTab2 && missingLook.redBoxes >= 2 && /^Line 1: enter the/.test(missingLook.lineMsg ?? ''),
+    JSON.stringify(missingLook));
   await fillPO('vendor-2', 'TMT Steel 20mm', '3', '51000');
   await head.clickSel('[data-testid="po-party-tab-1"]'); await sleep(400);
   const po1Kept = await head.ev(`document.querySelector('input[aria-label="Line 1 item name"]')?.value`);
