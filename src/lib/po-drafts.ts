@@ -235,9 +235,9 @@ export function lineFieldProblems(lines: POLineItem[], gstPicked: ReadonlySet<st
   const out = new Map<number, LineField[]>();
   lines.forEach((line, i) => {
     const missing: LineField[] = [];
-    if (!line.item_name.trim()) missing.push('name');
+    if (!(line.item_name ?? '').trim()) missing.push('name');
     if (!(line.quantity > 0)) missing.push('qty');
-    if (!line.unit.trim()) missing.push('unit');
+    if (!(line.unit ?? '').trim()) missing.push('unit');
     if (!(line.rate > 0)) missing.push('rate');
     if (!gstPicked.has(line.id)) missing.push('gst');
     if (missing.length > 0) out.set(i, missing);

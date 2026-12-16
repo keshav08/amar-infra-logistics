@@ -282,8 +282,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   // The site in-charge is shared by every PO of the set
   const sharedIssues = triedSubmit
     ? [
-        ...(!inchargeName.trim() ? [{ key: 'inchargeName', text: 'Site in-charge name missing' }] : []),
-        ...(!inchargeMobile.trim() ? [{ key: 'inchargeMobile', text: 'Site in-charge mobile missing' }] : []),
+        ...(!(inchargeName ?? '').trim() ? [{ key: 'inchargeName', text: 'Site in-charge name missing' }] : []),
+        ...(!(inchargeMobile ?? '').trim() ? [{ key: 'inchargeMobile', text: 'Site in-charge mobile missing' }] : []),
       ]
     : [];
   const summary = [...sharedIssues.map((i) => ({ index: -1, text: i.text })), ...issuesSummary(issuesByDraft)];
@@ -537,10 +537,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
     // Every PO of the set must be complete; the first one that is not is opened and named
     const problem = firstDraftProblem(drafts, draftCheck);
-    if (!inchargeName.trim() || !inchargeMobile.trim()) {
+    if (!(inchargeName ?? '').trim() || !(inchargeMobile ?? '').trim()) {
       setTriedSubmit(true);
-      goToIssue(-1);
-      setErrorMsg(problem ? '' : `Enter the site in-charge's ${!inchargeName.trim() ? 'name' : 'mobile'}.`);
+      // Opens the first PO with something missing too; the view goes to the first red box, the in-charge here
+      goToIssue(problem ? problem.index : -1);
+      setErrorMsg(problem ? '' : `Enter the site in-charge's ${!(inchargeName ?? '').trim() ? 'name' : 'mobile'}.`);
       return;
     }
     if (problem) {
