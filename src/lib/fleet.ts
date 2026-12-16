@@ -130,8 +130,12 @@ export function vehicleHistory(vehicle: Pick<Vehicle, 'id' | 'number'>, challans
     }
   }
   for (const po of pos) {
-    if (!po.vehicle_number || vehicleKey(po.vehicle_number) !== key || po.status === 'Cancelled' || (po as { deleted_at?: string }).deleted_at) continue;
-    for (const l of po.items ?? []) {
+    if (po.status === 'Cancelled' || (po as { deleted_at?: string }).deleted_at) continue;
+    // A line picked for the vehicle counts on its own; a PO for the vehicle (diesel) counts whole
+    const forLine = (l: PurchaseOrder['items'][number]) => l.for_vehicle_id === vehicle.id || (Boolean(l.for_vehicle_number) && vehicleKey(l.for_vehicle_number) === key);
+    const wholePO = po.vehicle_id === vehicle.id || (Boolean(po.vehicle_number) && vehicleKey(po.vehicle_number) === key);
+    const lines = (po.items ?? []).filter((l) => wholePO || forLine(l));
+    for (const l of lines) {
       rows.push({
         date: po.po_date || po.created_at,
         kind: /diesel|hsd/i.test(l.item_name) ? 'Diesel PO' : 'PO',

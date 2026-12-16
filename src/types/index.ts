@@ -68,6 +68,9 @@ export interface RequirementLineItem {
   unit: string;
   specs_or_description?: string;
   steel_details?: SteelQuantities;
+  /** On a T.D requirement: the fleet vehicle the line is for (client 15 Dec, item 3), its number copied. */
+  for_vehicle_id?: string;
+  for_vehicle_number?: string;
 }
 
 export interface SiteRequirement {
@@ -158,6 +161,9 @@ export interface POLineItem {
   freight_amount: number;
   steel_breakdown?: SteelQuantities;
   category?: string;
+  /** The fleet vehicle the line is for (client 15 Dec, item 3), kept from the T.D requirement line or picked. */
+  for_vehicle_id?: string;
+  for_vehicle_number?: string;
 }
 
 /**
@@ -194,6 +200,8 @@ export interface PurchaseOrder {
   site_incharge_mobile: string;
   /** The vehicle (gaadi) a diesel PO fuels, as CG-04-JB-8821; required when any line is diesel. */
   vehicle_number?: string;
+  /** That vehicle in the fleet list, when picked from it (client 15 Dec, item 3); vehicle_number still holds the number. */
+  vehicle_id?: string;
   vendor_id: string;
   vendor_name: string;
   vendor_gstin: string;

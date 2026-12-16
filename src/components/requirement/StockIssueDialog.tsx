@@ -74,22 +74,31 @@ export function StockIssueDialog({
   const lineFor = (item: HeadOfficeItem, qty: number): Line => ({ key: item.key, itemName: item.item, unit: item.unit, qty });
   // What was asked and is in hand starts on the challan, up to what is left and what is in hand
   const draftKey = `stock-issue:${req.id}`;
-  const [start] = useState<IssueDraft>(() => ({
-    lines: typedLines
+  // The vehicle each requirement line named (client 15 Dec, item 3) starts on the challan line
+  const reqVehicle = (key: string) => (req.items ?? []).find((it) => it.for_vehicle_id && mergedItemKey(it.item_name, aliases) === key);
+  const [start] = useState<IssueDraft>(() => {
+    const startLines = typedLines
       .map((l) => {
         const item = stock.find((i) => i.key === mergedItemKey(l.item, aliases) && i.inHand > 0);
-        return item && l.left > 0 ? lineFor(item, Math.min(l.left, item.inHand)) : null;
+        if (!item || !(l.left > 0)) return null;
+        const named = reqVehicle(item.key);
+        return { ...lineFor(item, Math.min(l.left, item.inHand)), ...(named ? { vehicleId: named.for_vehicle_id, vehicleText: named.for_vehicle_number } : {}) };
       })
-      .filter((l): l is Line => Boolean(l)),
+      .filter((l): l is Line => Boolean(l));
+    const named = [...new Set(startLines.map((l) => l.vehicleId).filter(Boolean))];
+    const one = named.length === 1 && startLines.every((l) => l.vehicleId === named[0]) ? startLines[0] : undefined;
+    return {
+    lines: startLines,
     sendsAll: undefined,
-    forMode: 'single',
-    forVehicleId: '',
-    forVehicleText: '',
+    forMode: named.length > 0 && !one ? 'multiple' : 'single',
+    forVehicleId: one?.vehicleId ?? '',
+    forVehicleText: one?.vehicleText ?? '',
     sameVehicle: false,
     vehicle: '',
     date: todayDateKey(),
     remarks: '',
-  }));
+    };
+  });
   // A draft left on this device for this requirement comes back, with only items Head Office still knows
   const [kept] = useState(() => {
     const draft = loadDraft<IssueDraft>(draftKey);
@@ -138,9 +147,9 @@ export function StockIssueDialog({
   const startAgain = () => {
     setLines(start.lines);
     setSendsAll(start.sendsAll);
-    setForMode('single');
-    setForVehicleId('');
-    setForVehicleText('');
+    setForMode(start.forMode ?? 'single');
+    setForVehicleId(start.forVehicleId ?? '');
+    setForVehicleText(start.forVehicleText ?? '');
     setSameVehicle(false);
     setVehicle(start.vehicle);
     setDate(start.date);

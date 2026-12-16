@@ -2678,7 +2678,7 @@ class DatabaseStore {
       ...person,
       ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
       ...(tdApprover && !orderData.td_approver_name ? { td_approver_name: tdApprover } : {}),
-      ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!) } : {}),
+      ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!), ...this.dieselVehicleIdOf(vehicleNumber) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
       challan_required: isInHousePurchase ? false : tdOwn && poData.challan_required === undefined ? false : poData.challan_required,
       po_date: poDate,
@@ -5035,7 +5035,7 @@ class DatabaseStore {
     if (updatedPO.vehicle_number !== undefined) {
       const vehicleProblem = poVehicleNumberProblem({ items: updatedPO.items ?? oldPO.items, vehicle_number: updatedPO.vehicle_number });
       if (vehicleProblem) throw new Error(vehicleProblem);
-      updatedPO = { ...updatedPO, vehicle_number: formatVehicleNumber(updatedPO.vehicle_number) };
+      updatedPO = { ...updatedPO, vehicle_number: formatVehicleNumber(updatedPO.vehicle_number), ...this.dieselVehicleIdOf(updatedPO.vehicle_number) };
       if (updatedPO.vehicle_number !== oldPO.vehicle_number) {
         changes.push({ field: 'Vehicle', old_value: oldPO.vehicle_number ?? '', new_value: updatedPO.vehicle_number });
       }
@@ -5733,6 +5733,18 @@ class DatabaseStore {
    * (client 11 Dec, item 2.1, which took back "Charge to site").
    */
   // --- Fleet (client 15 Dec, item 3) ---
+  /**
+   * The fleet vehicle a diesel PO is for. Once the fleet list has vehicles, the number must be one of them; before
+   * that the typed number stands alone, as it did.
+   */
+  private dieselVehicleIdOf(number: string | undefined): { vehicle_id?: string } {
+    const fleet = this.vehicles.filter((v) => !v.deleted_at && v.active);
+    if (fleet.length === 0) return {};
+    const vehicle = fleet.find((v) => vehicleKey(v.number) === vehicleKey(number));
+    if (!vehicle) throw new Error(`${vehicleKey(number) || 'That vehicle'} is not in the fleet list. Pick the vehicle from the list, or add it with "+ Add vehicle".`);
+    return { vehicle_id: vehicle.id };
+  }
+
   /** The fleet list, A to Z by number; with active=true only vehicles offered in pick lists. */
   public getVehicles(opts: { activeOnly?: boolean } = {}): Vehicle[] {
     this.init();
