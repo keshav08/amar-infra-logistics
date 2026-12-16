@@ -10,6 +10,7 @@ import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from
 import { stillToFind, stockPickList } from '@/lib/stock-issue';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { FleetPicker } from '@/components/common/FleetPicker';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import type { Challan, SiteRequirement } from '@/types';
@@ -58,20 +59,28 @@ export function StockIssueDialog({
       .filter((l): l is Line => Boolean(l))
   );
   const [query, setQuery] = useState('');
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const [inlineAddQuery, setInlineAddQuery] = useState('');
+  const [inlineHighlightedIdx, setInlineHighlightedIdx] = useState(0);
   const [sendsAll, setSendsAll] = useState<boolean | undefined>(undefined);
   const [vehicle, setVehicle] = useState('');
+  const [multiFleet, setMultiFleet] = useState(false);
   const [date, setDate] = useState(todayDateKey());
   const [remarks, setRemarks] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan | null>(null);
 
   const pickList = stockPickList(stock, lines.map((l) => l.key), query);
+  const inlinePickList = stockPickList(stock, lines.map((l) => l.key), inlineAddQuery);
   const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === key)?.left;
 
   const setLine = (key: string, change: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)));
   const addItem = (item: HeadOfficeItem) => {
     setLines((prev) => [...prev, lineFor(item, 0)]);
     setQuery('');
+    setInlineAddQuery('');
+    setHighlightedIdx(0);
+    setInlineHighlightedIdx(0);
   };
 
   const over = overIssued(
@@ -89,7 +98,8 @@ export function StockIssueDialog({
     e.preventDefault();
     setError('');
     if (over) return setError(overIssueMessage(over, formatQty));
-    const vehicleIssue = vehicleNumberProblem(vehicle);
+    const vehicleList = vehicle.split(',').map((v) => v.trim()).filter(Boolean);
+    const vehicleIssue = vehicleList.length === 0 ? vehicleNumberProblem('') : vehicleList.map(vehicleNumberProblem).find(Boolean);
     if (vehicleIssue) return setError(vehicleIssue);
     if (typedLines.length === 0 && sendsAll === undefined) return setError('Say whether this sends everything the requirement asked for.');
     try {
@@ -111,15 +121,19 @@ export function StockIssueDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-stretch sm:items-center justify-center sm:p-4 bg-slate-950/60" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-stretch justify-center bg-slate-950/60">
       <form
         role="dialog"
         aria-modal="true"
         aria-label={`Issue ${req.id} from stock`}
         data-testid="stock-issue-dialog"
         onSubmit={save}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full h-full sm:h-auto sm:max-w-4xl sm:max-h-[92vh] overflow-y-auto sm:rounded-2xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-800 shadow-2xl p-4 space-y-4 text-slate-900 dark:text-slate-100 text-xs"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+            e.preventDefault();
+          }
+        }}
+        className="w-full h-full overflow-y-auto bg-white dark:bg-slate-900 shadow-2xl p-4 sm:p-6 space-y-4 text-slate-900 dark:text-slate-100 text-xs"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold flex items-center gap-2">
@@ -221,19 +235,40 @@ export function StockIssueDialog({
               <input
                 type="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search stock: tyre, tube, bolt…"
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHighlightedIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (pickList.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setHighlightedIdx((i) => Math.min(pickList.length - 1, i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setHighlightedIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const picked = pickList[highlightedIdx] ?? pickList[0];
+                    if (picked) addItem(picked);
+                  } else if (e.key === 'Escape') {
+                    setQuery('');
+                  }
+                }}
+                placeholder="Search stock: tyre, tube, bolt… (↑/↓ & Enter)"
                 aria-label="Search Head Office stock"
                 className={INPUT}
               />
               {pickList.length > 0 ? (
                 <ul className="max-h-48 sm:max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Items in hand">
-                  {pickList.map((i) => (
+                  {pickList.map((i, idx) => (
                     <li key={i.key}>
                       <button
                         type="button"
                         onClick={() => addItem(i)}
-                        className="w-full min-h-10 px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-teal-500/5 active:bg-teal-500/10"
+                        className={`w-full min-h-10 px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-teal-500/5 active:bg-teal-500/10 ${
+                          idx === highlightedIdx ? 'bg-teal-500/10' : ''
+                        }`}
                       >
                         <span className="flex items-center gap-1.5 font-semibold min-w-0">
                           <Plus className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
@@ -320,6 +355,61 @@ export function StockIssueDialog({
                       );
                     })}
                   </ul>
+                  {/* Inline Add Item row at the bottom so users don't scroll back to top */}
+                  <div className="pt-2 space-y-1.5">
+                    <div className="relative">
+                      <input
+                        type="search"
+                        value={inlineAddQuery}
+                        onChange={(e) => {
+                          setInlineAddQuery(e.target.value);
+                          setInlineHighlightedIdx(0);
+                        }}
+                        onKeyDown={(e) => {
+                          if (inlinePickList.length === 0) return;
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setInlineHighlightedIdx((i) => Math.min(inlinePickList.length - 1, i + 1));
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setInlineHighlightedIdx((i) => Math.max(0, i - 1));
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const picked = inlinePickList[inlineHighlightedIdx] ?? inlinePickList[0];
+                            if (picked) addItem(picked);
+                          } else if (e.key === 'Escape') {
+                            setInlineAddQuery('');
+                          }
+                        }}
+                        placeholder="+ Add another item from stock (type name, ↑/↓ & Enter)…"
+                        aria-label="Add another item from stock"
+                        className={INPUT}
+                      />
+                      {inlineAddQuery.trim() && inlinePickList.length > 0 && (
+                        <ul className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 shadow-lg">
+                          {inlinePickList.slice(0, 12).map((i, idx) => (
+                            <li key={i.key}>
+                              <button
+                                type="button"
+                                onClick={() => addItem(i)}
+                                className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-teal-500/5 ${
+                                  idx === inlineHighlightedIdx ? 'bg-teal-500/10' : ''
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 font-semibold truncate">
+                                  <Plus className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                                  <span className="truncate">{i.item}</span>
+                                </span>
+                                <span className="font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {formatQty(i.inHand)} {i.unit}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
             </section>
@@ -337,10 +427,27 @@ export function StockIssueDialog({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <label className="font-bold">
-                Vehicle number *
-                <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441" className={`mt-1 ${INPUT} uppercase`} />
-              </label>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold">Vehicle / Fleet *</span>
+                  <button
+                    type="button"
+                    onClick={() => setMultiFleet((v) => !v)}
+                    className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                  >
+                    {multiFleet ? 'Single vehicle' : 'Multiple fleet'}
+                  </button>
+                </div>
+                <FleetPicker
+                  value={vehicle}
+                  onChange={setVehicle}
+                  multiple={multiFleet}
+                  label=""
+                  placeholder="e.g. CG07LY4441"
+                  inputClassName={INPUT + ' uppercase'}
+                  required
+                />
+              </div>
               <label className="font-bold">
                 Challan date
                 <DateField value={date} onChange={setDate} max={todayDateKey()} className={`mt-1 ${INPUT}`} aria-label="Challan date" />

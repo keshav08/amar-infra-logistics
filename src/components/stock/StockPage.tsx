@@ -27,7 +27,7 @@ import { OpeningStockImport } from '@/components/dashboard/OpeningStockImport';
 import { OpeningStockCorrect } from '@/components/dashboard/OpeningStockCorrect';
 import type { UserProfile } from '@/types';
 
-type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged';
+type Panel = 'opening' | 'import' | 'correct' | 'adjust' | 'merge' | 'merged';
 
 const button =
   'h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50';
@@ -61,6 +61,7 @@ export function StockPage() {
   if (!currentUser || !seesStockCard(account)) return null;
   const isDirector = currentUser.role === 'director';
   const entersOpening = mayEnterOpeningStock(account);
+  const canAdjustStock = isDirector || Boolean(dbStore.getAppSettings().allow_stock_update);
   const items = dbStore.getHeadOfficeStock();
   const aliases = dbStore.stockAliases();
   const openingRows = dbStore.getOpeningStock();
@@ -75,6 +76,7 @@ export function StockPage() {
         ]
       : []),
     ...(isDirector && openingRows.length > 0 ? [{ id: 'correct' as const, label: 'Correct opening stock' }] : []),
+    ...(canAdjustStock && items.length > 0 ? [{ id: 'adjust' as const, label: 'Update physical stock' }] : []),
     ...(isDirector && items.length > 1 ? [{ id: 'merge' as const, label: 'Merge two items' }] : []),
     ...(isDirector && Object.keys(aliases).length > 0 ? [{ id: 'merged' as const, label: 'Merged names' }] : []),
   ];
@@ -154,6 +156,9 @@ export function StockPage() {
       {panel === 'import' && <OpeningStockImport actor={currentUser} onClose={() => setPanel(null)} onDone={done} />}
       {panel === 'correct' && (
         <CorrectOpening rows={openingRows} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
+      )}
+      {panel === 'adjust' && (
+        <AdjustPhysicalStock items={currentStockRows(items, '')} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
       )}
       {panel === 'merge' && <MergeItems items={currentStockRows(items, '')} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />}
       {panel === 'merged' && <MergedNames aliases={aliases} items={items} actor={currentUser} onDone={done} />}
@@ -560,6 +565,117 @@ function MergeItems({
         </p>
       )}
     </div>
+  );
+}
+
+function AdjustPhysicalStock({
+  items,
+  actor,
+  onCancel,
+  onDone,
+}: {
+  items: HeadOfficeItem[];
+  actor: UserProfile;
+  onCancel: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [selectedKey, setSelectedKey] = useState(items[0]?.key ?? '');
+  const selected = items.find((i) => i.key === selectedKey) ?? items[0];
+  const [newQty, setNewQty] = useState<number | undefined>(() => selected?.inHand ?? 0);
+  const [date, setDate] = useState(() => todayDateKey());
+  const [reason, setReason] = useState('');
+  const [directorName, setDirectorName] = useState(() => (actor.role === 'director' ? actor.name : dbStore.getAppSettings().stock_update_turned_on_by ?? ''));
+  const [error, setError] = useState('');
+  const directors = dbStore.getDirectorChoices();
+
+  const handleSelect = (key: string) => {
+    setSelectedKey(key);
+    const next = items.find((i) => i.key === key);
+    setNewQty(next?.inHand ?? 0);
+    setError('');
+  };
+
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    setError('');
+    try {
+      dbStore.adjustHeadOfficeStock(
+        {
+          itemName: selected.item,
+          unit: selected.unit || 'Nos',
+          newQty: newQty ?? 0,
+          date,
+          reason,
+          directorName,
+        },
+        actor
+      );
+      onDone(`${selected.item} physical stock updated to ${formatQty(newQty ?? 0)} ${selected.unit}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update stock.');
+    }
+  };
+
+  return (
+    <form onSubmit={save} className={panelBox} data-testid="stock-adjust-form">
+      <p className="font-bold">Update physical stock (Director approved)</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+        <label className="font-bold">
+          Item *
+          <select value={selectedKey} onChange={(e) => handleSelect(e.target.value)} className={field}>
+            {items.map((i) => (
+              <option key={i.key} value={i.key}>
+                {i.item} ({formatQty(i.inHand)} {i.unit})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="font-bold">
+          Physical count ({selected?.unit || 'Nos'}) *
+          <NumberField value={newQty} onValueChange={setNewQty} decimals={3} className={field} aria-label="Physical count" />
+        </label>
+        <label className="font-bold">
+          Date
+          <DateField value={date} onChange={setDate} max={todayDateKey()} className={field} aria-label="Adjustment date" />
+        </label>
+        {actor.role !== 'director' && (
+          <label className="font-bold">
+            Approved by Director *
+            <select value={directorName} onChange={(e) => setDirectorName(e.target.value)} className={field}>
+              <option value="">Select Director</option>
+              {directors.map((d) => (
+                <option key={d.name} value={d.name}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <label className="block font-bold">
+        Reason for adjustment *
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. Monthly physical stock verification"
+          className={field}
+        />
+      </label>
+      {error && (
+        <p role="alert" className="font-semibold text-rose-600 dark:text-rose-400">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className={button}>
+          Cancel
+        </button>
+        <button type="submit" className="h-9 px-3 rounded-lg bg-teal-600 text-white text-xs font-bold">
+          Save stock update
+        </button>
+      </div>
+    </form>
   );
 }
 

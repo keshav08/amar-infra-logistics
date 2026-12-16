@@ -38,6 +38,7 @@ import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { FleetPicker } from '@/components/common/FleetPicker';
 import { requirementSubject } from '@/lib/purchase-person';
 
 /** The challans already recorded on the PO, newest first: the challan's date, then the moment it was entered. */
@@ -76,10 +77,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     .getChallans()
     .filter((c) => isChallanVisibleToUser(c, currentUser));
 
-  // PO Reference selection
+  // PO Reference selection (single or merged multiple POs)
   const [selectedPOId, setSelectedPOId] = useState<string>(
     preselectedPO?.id || (allPOs[0]?.id || '')
   );
+  const [mergePOsMode, setMergePOsMode] = useState(false);
+  const [mergedPOIds, setMergedPOIds] = useState<string[]>(() => (preselectedPO?.id ? [preselectedPO.id] : []));
+  const mergedPOs = mergePOsMode ? allPOs.filter((p) => mergedPOIds.includes(p.id)) : [];
 
   const isInHouseReqSelection = selectedPOId.startsWith('req:');
   const approvedInHouseReqs = dbStore
@@ -174,19 +178,24 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   // The challan just saved: the screen then offers its PDF before going back (Changes.pdf 4.2)
   const [savedChallan, setSavedChallan] = useState<Challan | null>(null);
 
-  // Existing chronological challans for this PO
-  const existingChallansForPO = allChallans.filter((c) => c.po_id === activePO?.id);
+  // Existing chronological challans for this PO (or merged POs)
+  const existingChallansForPO = allChallans.filter((c) =>
+    mergePOsMode ? mergedPOIds.includes(c.po_id) || (c.po_ids ?? []).some((id) => mergedPOIds.includes(id)) : c.po_id === activePO?.id
+  );
 
   // One delivery matrix per PO drives every "already sent" figure on this form
   const deliveryMatrix = activePO ? dbStore.getPODeliveryMatrix(activePO.id) : [];
-  const sentKey = deliveryMatrix.map((row) => `${row.lineId}:${row.sent}`).join('|');
+  const sentKey = mergePOsMode
+    ? mergedPOs.map((p) => dbStore.getPODeliveryMatrix(p.id).map((r) => `${r.lineId}:${r.sent}`).join(',')).join('|')
+    : deliveryMatrix.map((row) => `${row.lineId}:${row.sent}`).join('|');
   // Earlier challans' totals for a line: by its PO line, so two lines of the same material keep their own counts
-  const previousTotals = (line: { po_line_id?: string; item_name: string }) => {
+  const previousTotals = (line: { po_id?: string; po_line_id?: string; item_name: string }) => {
+    const lineMatrix = line.po_id ? dbStore.getPODeliveryMatrix(line.po_id) : deliveryMatrix;
     const sameLine = (l: { po_line_id?: string; item_name: string }) =>
       line.po_line_id && l.po_line_id ? l.po_line_id === line.po_line_id : l.item_name.toLowerCase().includes(line.item_name.toLowerCase());
     return {
       prevSent:
-        deliveryMatrix.find((row) => (line.po_line_id ? row.lineId === line.po_line_id : row.itemName === line.item_name))?.sent ?? 0,
+        lineMatrix.find((row) => (line.po_line_id ? row.lineId === line.po_line_id : row.itemName === line.item_name))?.sent ?? 0,
       prevReceived: sumQty(
         existingChallansForPO
           .filter((c) => c.status !== 'Rejected')
@@ -197,7 +206,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     };
   };
   /** A line's running totals with this challan: exact to 3 decimals, so 111.72 of 111.72 leaves 0 outstanding. */
-  const runningTotals = (line: { po_line_id?: string; item_name: string; qty_required_po: number; qty_sent_site: number; qty_received_shop: number }) => {
+  const runningTotals = (line: { po_id?: string; po_line_id?: string; item_name: string; qty_required_po: number; qty_sent_site: number; qty_received_shop: number }) => {
     const { prevSent, prevReceived } = previousTotals(line);
     const cumulativeSent = sumQty([prevSent, line.qty_sent_site]);
     const cumulativeRec = sumQty([prevReceived, line.qty_received_shop]);
@@ -211,12 +220,41 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
   // Editable Lot Inputs for this current Challan. They start empty (client 11 Dec, item 5): a pre-filled figure was
   // saved unread. "Fill Remaining Qty" still puts in what is left to send.
-  const initialLineState = activePO ? emptyQuantities(defaultChallanLines(activePO, deliveryMatrix)) : [];
+  const initialLineState: Array<{
+    po_id?: string;
+    po_number?: string;
+    po_line_id: string;
+    item_name: string;
+    qty_required_po: number;
+    qty_received_shop: number;
+    qty_sent_site: number;
+  }> = activePO ? emptyQuantities(defaultChallanLines(activePO, deliveryMatrix)) : [];
 
   const [currentLines, setCurrentLines] = useState(initialLineState);
 
-  // Recalculate lines when PO or In-House Store Requirement changes
+  // Recalculate lines when PO, merged POs, or In-House Store Requirement changes
   React.useEffect(() => {
+    if (mergePOsMode) {
+      const t = setTimeout(() => {
+        if (mergedPOs.length === 0) {
+          setCurrentLines([]);
+          return;
+        }
+        const first = mergedPOs[0];
+        setSiteToId(first.site_id);
+        setSiteFrom(first.vendor_name || '');
+        setParticular(mergedPOs.map((p) => p.po_number).join(', '));
+        const combined = mergedPOs.flatMap((p) =>
+          emptyQuantities(defaultChallanLines(p, dbStore.getPODeliveryMatrix(p.id))).map((l) => ({
+            ...l,
+            po_id: p.id,
+            po_number: p.po_number,
+          }))
+        );
+        setCurrentLines(combined);
+      }, 0);
+      return () => clearTimeout(t);
+    }
     if (activeInHouseReq) {
       const t = setTimeout(() => {
         setSiteToId(activeInHouseReq.site_id);
@@ -245,9 +283,9 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     }, 0);
     return () => clearTimeout(t);
   // sentKey changes only when quantities already sent change, so typed quantities are not reset on re-render
-  }, [activePO, activeInHouseReq, sentKey]);
+  }, [activePO, activeInHouseReq, sentKey, mergePOsMode, mergedPOIds.join(',')]);
 
-  const handleLineChange = (index: number, field: 'qty_received_shop' | 'qty_sent_site', val: number) => {
+  const handleLineChange = (index: number, field: 'qty_received_shop' | 'qty_sent_site' | 'qty_required_po', val: number) => {
     setCurrentLines((prev) => {
       const copy = [...prev];
       copy[index] = { ...copy[index], [field]: val };
@@ -328,6 +366,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 id: `cl-${Date.now()}-${idx}`,
                 challan_id: '',
                 po_line_id: line.po_line_id,
+                ...(line.po_id ? { po_id: line.po_id, po_number: line.po_number } : {}),
                 item_name: line.item_name,
                 qty_received_shop: line.qty_received_shop,
                 qty_required_po: line.qty_required_po,
@@ -352,13 +391,19 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
       const dispatchedSum = sumQty(challanLines.map((l) => l.qty_sent_site));
 
+      const primaryPO = mergePOsMode ? mergedPOs[0] : activePO;
       const challanPayload = {
         challan_number: challanNumber,
-        po_id: activePO?.id || '',
-        po_number: activePO?.po_number || (activeInHouseReq ? 'IN-HOUSE-STORE' : 'STANDALONE'),
-        requirement_id: activeInHouseReq?.id || activePO?.requirement_id,
-        vendor_id: activePO?.vendor_id || (activeInHouseReq ? 'inhouse-central-store' : 'direct'),
-        vendor_name: activePO?.vendor_name || siteFrom.trim(),
+        po_id: primaryPO?.id || '',
+        po_number: mergePOsMode && mergedPOs.length > 0
+          ? mergedPOs.map((p) => p.po_number).join(', ')
+          : primaryPO?.po_number || (activeInHouseReq ? 'IN-HOUSE-STORE' : 'STANDALONE'),
+        ...(mergePOsMode && mergedPOs.length > 0
+          ? { po_ids: mergedPOs.map((p) => p.id), po_numbers: mergedPOs.map((p) => p.po_number) }
+          : {}),
+        requirement_id: activeInHouseReq?.id || primaryPO?.requirement_id,
+        vendor_id: primaryPO?.vendor_id || (activeInHouseReq ? 'inhouse-central-store' : 'direct'),
+        vendor_name: primaryPO?.vendor_name || siteFrom.trim(),
         // From Head Office: a transfer out of its stock, which falls when the challan is sent (4.1, meaning (b))
         site_from_id: siteFrom === HEAD_OFFICE_FROM ? [...headOfficeSiteIds(sites)].find((id) => sites.some((s) => s.id === id)) ?? HEAD_OFFICE_SITE_ID : 'shop-vendor',
         site_from_name: siteFrom.trim(),
@@ -499,33 +544,73 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Target PO / In-House Requirement
-              </label>
-              <select
-                value={selectedPOId}
-                onChange={(e) => setSelectedPOId(e.target.value)}
-                className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
-              >
-                <option value="">Standalone / No PO</option>
-                {approvedInHouseReqs.length > 0 && (
-                  <optgroup label="In-House Store Requirements (REQ → Challan → GRN)">
-                    {sortAZ(approvedInHouseReqs, (r) => r.id).map((r) => (
-                      <option key={`req:${r.id}`} value={`req:${r.id}`}>
-                        {r.id} • {requirementSubject(r)} ({r.site_name})
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Target PO / In-House Requirement
+                </label>
+                {allPOs.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !mergePOsMode;
+                      setMergePOsMode(next);
+                      if (next && selectedPOId && !selectedPOId.startsWith('req:')) {
+                        setMergedPOIds([selectedPOId]);
+                      }
+                    }}
+                    className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                    data-testid="merge-po-challan-toggle"
+                  >
+                    {mergePOsMode ? 'Single PO' : 'Merge multiple POs'}
+                  </button>
+                )}
+              </div>
+              {mergePOsMode ? (
+                <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 space-y-1">
+                  {sortAZ(allPOs, (p) => p.po_number).map((p) => {
+                    const checked = mergedPOIds.includes(p.id);
+                    return (
+                      <label key={p.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setMergedPOIds((prev) => (checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]))
+                          }
+                          className="accent-teal-600"
+                        />
+                        <span className="font-mono font-bold">{p.po_number}</span>
+                        <span className="truncate text-slate-500">{p.vendor_name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <select
+                  value={selectedPOId}
+                  onChange={(e) => setSelectedPOId(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
+                >
+                  <option value="">Standalone / No PO</option>
+                  {approvedInHouseReqs.length > 0 && (
+                    <optgroup label="In-House Store Requirements (REQ → Challan → GRN)">
+                      {sortAZ(approvedInHouseReqs, (r) => r.id).map((r) => (
+                        <option key={`req:${r.id}`} value={`req:${r.id}`}>
+                          {r.id} • {requirementSubject(r)} ({r.site_name})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Approved Purchase Orders">
+                    {sortAZ(allPOs, (p) => p.po_number).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.po_number}
+                        {p.requirement_id ? ` • ${p.requirement_id}` : ''} ({p.vendor_name})
                       </option>
                     ))}
                   </optgroup>
-                )}
-                <optgroup label="Approved Purchase Orders">
-                  {sortAZ(allPOs, (p) => p.po_number).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.po_number}
-                      {p.requirement_id ? ` • ${p.requirement_id}` : ''} ({p.vendor_name})
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
+                </select>
+              )}
             </div>
 
             <div>
@@ -608,15 +693,12 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Vehicle Number *
-              </label>
-              <input
-                type="text"
+              <FleetPicker
                 value={vehicleNumber}
-                onChange={(e) => handleVehicleChange(e.target.value)}
+                onChange={handleVehicleChange}
+                label="Vehicle Number"
                 placeholder="e.g. CG07LY4441"
-                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                inputClassName="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold uppercase"
                 required
               />
               {vehicleError && <p className="text-xs text-rose-500 mt-1">{vehicleError}</p>}
@@ -734,9 +816,16 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-slate-100">{line.item_name}</span>
-                    <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-300">
-                      PO: {formatQty(line.qty_required_po)}
-                    </span>
+                    <label className="flex items-center gap-1.5 font-mono text-xs font-bold text-slate-500 dark:text-slate-300">
+                      <span>Req:</span>
+                      <NumberField
+                        decimals={3}
+                        value={line.qty_required_po}
+                        onValueChange={(v) => handleLineChange(idx, 'qty_required_po', v ?? 0)}
+                        aria-label={`${line.item_name} required quantity`}
+                        className="w-20 h-7 px-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-slate-800 dark:text-slate-100"
+                      />
+                    </label>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -797,7 +886,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                         {line.item_name}
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
-                        {formatQty(line.qty_required_po)}
+                        <NumberField
+                          decimals={3}
+                          value={line.qty_required_po}
+                          onValueChange={(v) => handleLineChange(idx, 'qty_required_po', v ?? 0)}
+                          aria-label={`${line.item_name} required quantity`}
+                          className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-slate-800 dark:text-slate-100"
+                        />
                       </td>
                       <td className="p-2.5 text-right">
                         <NumberField

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { vehicleNumberProblem } from '@/lib/utils';
+import { FleetPicker } from '@/components/common/FleetPicker';
 
 interface VehicleNumberFieldProps {
   value: string;
@@ -21,18 +22,14 @@ export function VehicleNumberField({ value, onChange, showProblem, labelClassNam
       <label htmlFor="po-vehicle-number" className={labelClassName ?? 'block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1'}>
         Vehicle number (diesel is for) *
       </label>
-      <input
-        id="po-vehicle-number"
-        type="text"
+      <FleetPicker
         value={value}
-        onChange={(e) => onChange(e.target.value.toUpperCase())}
+        onChange={onChange}
+        label=""
         placeholder="e.g. CG07LY4441"
-        autoComplete="off"
-        aria-invalid={Boolean(visibleProblem)}
-        aria-describedby={visibleProblem ? 'po-vehicle-number-problem' : undefined}
-        className={
+        inputClassName={
           inputClassName ??
-          'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold'
+          'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold uppercase'
         }
         required
       />

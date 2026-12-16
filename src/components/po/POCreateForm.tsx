@@ -432,6 +432,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
       setTriedSubmit(true);
       setActive(problem.index);
       setErrorMsg(problem.message);
+      requestAnimationFrame(() => {
+        const bad = document.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid="true"], [role="alert"]');
+        bad?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (bad && typeof bad.focus === 'function' && bad.getAttribute('role') !== 'alert') bad.focus();
+      });
       return;
     }
     const repeated = repeatedParties(drafts, vendorName);
@@ -731,7 +736,16 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             <ZoomPanImage key={besideUrl} src={besideUrl} alt={`Requirement slip for ${activeRequirement.id}`} className="h-[38vh] lg:h-[calc(100vh-12rem)]" />
           </aside>
         )}
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs min-w-0">
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return;
+          const tag = (e.target as HTMLElement | null)?.tagName;
+          if (tag === 'TEXTAREA' || tag === 'BUTTON') return;
+          e.preventDefault();
+        }}
+        className="space-y-4 text-xs min-w-0"
+      >
         {errorMsg && (
           <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />

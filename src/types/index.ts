@@ -31,6 +31,8 @@ export interface UserProfile {
   may_issue_from_stock?: boolean;
   approves_td_requirements?: boolean;
   may_enter_opening_stock?: boolean;
+  /** On: Director granted this Purchase Head / Associate full A-to-Z entry access (raise, approve, PO, GRN, invoice). */
+  full_access_entry?: boolean;
   updated_at?: string;
   deleted_at?: string; // Set when the Director deletes the account
 }
@@ -126,6 +128,8 @@ export interface SiteRequirement {
   po_ids?: string[];
   advance_required?: boolean;
   advance_payment_id?: string;
+  /** Single or multiple fleet vehicle numbers linked to this requirement (Dec 15). */
+  fleet_vehicles?: string[];
   created_at: string;
   updated_at: string;
   sla_hours_elapsed?: number;
@@ -774,6 +778,9 @@ export interface ChallanLine {
   id: string;
   challan_id: string;
   po_line_id: string;
+  /** Set when multiple POs are merged into one challan (Dec 15). */
+  po_id?: string;
+  po_number?: string;
   item_name: string;
   qty_received_shop: number;
   qty_required_po: number;
@@ -812,6 +819,9 @@ export interface Challan {
   rejected_at?: string;
   po_id: string;
   po_number: string;
+  /** When multiple POs are merged into one challan (Dec 15). */
+  po_ids?: string[];
+  po_numbers?: string[];
   requirement_id?: string;
   vendor_id: string;
   vendor_name: string;
@@ -864,6 +874,9 @@ export interface Invoice {
   invoice_number: string;
   po_id: string;
   po_number: string;
+  /** When one vendor invoice covers multiple POs from the same party (Dec 16). */
+  po_ids?: string[];
+  po_numbers?: string[];
   challan_id?: string;
   site_id: string;
   site_name: string;
@@ -952,6 +965,13 @@ export interface CompanySettings {
   updated_at: string;
 }
 
+export interface FleetVehicle {
+  id: string;
+  vehicle_number: string;
+  label?: string;
+  vehicle_type?: string;
+}
+
 /** Settings the Director sets for everyone: one record, synced to every phone. */
 export interface AppSettings {
   id: string;
@@ -974,11 +994,16 @@ export interface AppSettings {
   allow_deleting_entries?: boolean;
   deleting_turned_on_by?: string;
   deleting_turned_on_at?: string;
+  /** On: stock-card users may update physical stock counts after Director permission (Dec 15). */
+  allow_stock_update?: boolean;
+  stock_update_turned_on_by?: string;
   /**
    * Head Office stock items the Director merged (T.D note): an item's key, pointing at the key of the item it is the
    * same as, so "Tyre 10.00x20" and "Tyre 10.00-20" are counted as one.
    */
   stock_item_aliases?: Record<string, string>;
+  /** Master list of Fleet vehicle numbers (400-500 vehicles, Dec 15) managed by the Director. */
+  fleet_vehicles?: FleetVehicle[];
   updated_by?: string;
   updated_at: string;
 }

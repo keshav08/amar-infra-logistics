@@ -100,12 +100,23 @@ export function InvoiceUploadPanel({
   const ownerOfQueueRow = (row: InvoiceQueueRow) => creditorOwnerOf(allVendors, row.po.vendor_id, row.po.vendor_name);
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
   const activePO = allPOs.find((p) => p.id === selectedPOId);
-  const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
+  const samePartyQueuePOs = activePO
+    ? queue
+        .map((r) => r.po)
+        .filter((p) => p.id !== activePO.id && (p.vendor_id === activePO.vendor_id || p.vendor_name === activePO.vendor_name))
+    : [];
+  const [bulkMode, setBulkMode] = useState(false);
+  const [extraPOIds, setExtraPOIds] = useState<string[]>([]);
+  const mergedPOs = activePO
+    ? [activePO, ...(bulkMode ? samePartyQueuePOs.filter((p) => extraPOIds.includes(p.id)) : [])]
+    : [];
+  const mergedPOIds = mergedPOs.map((p) => p.id);
+  const activeChallans = allChallans.filter((c) => mergedPOIds.includes(c.po_id) || (c.po_ids ?? []).some((id) => mergedPOIds.includes(id)));
   // An invoice can be tied to one of the challans that has been received at site
   const receivedChallans = activeChallans.filter((c) => c.status !== 'Dispatched' && c.status !== 'Rejected');
   const [invoiceChallanId, setInvoiceChallanId] = useState('');
   // The PO's deliveries still waiting for an invoice: all ticked unless the person unticks some (see addInvoice)
-  const waitingDeliveries = activePO ? dbStore.getDeliveriesAwaitingInvoice(activePO.id) : [];
+  const waitingDeliveries = mergedPOs.flatMap((p) => dbStore.getDeliveriesAwaitingInvoice(p.id));
   const grnsById = new Map(dbStore.getGRNs().map((g) => [g.id, g]));
   const [untickedDeliveries, setUntickedDeliveries] = useState<ReadonlySet<string>>(new Set());
   const tickedValue = (unticked: ReadonlySet<string>) =>
@@ -117,7 +128,10 @@ export function InvoiceUploadPanel({
   // The PO amount the invoice is checked against (Changes.pdf 5.2): what the deliveries ticked were worth as received
   // and kept, after returns; with no delivery waiting, what is left to invoice on the PO
   const tickedDeliveries = waitingDeliveries.filter((d) => !untickedDeliveries.has(d.id));
-  const poAmount = waitingDeliveries.length > 0 ? tickedValue(untickedDeliveries) : (queue.find((r) => r.po.id === activePO?.id)?.balanceToInvoice ?? 0);
+  const poAmount =
+    waitingDeliveries.length > 0
+      ? tickedValue(untickedDeliveries)
+      : sumMoney(mergedPOs.map((p) => queue.find((r) => r.po.id === p.id)?.balanceToInvoice ?? 0));
   // Goods sent back from those deliveries: the invoice may still bill them, and then their debit notes come off it
   const returnedOnTicked = sumMoney(tickedDeliveries.map((d) => d.debit_note_adjusted));
   const [billsReturnedGoods, setBillsReturnedGoods] = useState(false);
@@ -327,7 +341,10 @@ export function InvoiceUploadPanel({
         {
           invoice_number: invoiceNumber.trim(),
           po_id: activePO.id,
-          po_number: activePO.po_number,
+          po_number: mergedPOs.length > 1 ? mergedPOs.map((p) => p.po_number).join(', ') : activePO.po_number,
+          ...(mergedPOs.length > 1
+            ? { po_ids: mergedPOs.map((p) => p.id), po_numbers: mergedPOs.map((p) => p.po_number) }
+            : {}),
           challan_id: invoiceChallanId || undefined,
           site_id: activePO.site_id,
           site_name: activePO.site_name,
@@ -361,6 +378,8 @@ export function InvoiceUploadPanel({
       setUntickedDeliveries(new Set());
       setUploadedFiles([]);
       setSelectedPOId('');
+      setBulkMode(false);
+      setExtraPOIds([]);
       setInvoiceAmount(undefined);
       setBillsReturnedGoods(false);
       setDifferenceReason('');
@@ -469,9 +488,24 @@ export function InvoiceUploadPanel({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1" id={`invoice-po-label${isModal ? '-modal' : ''}`}>
-                    PO *
-                  </span>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="block text-xs font-bold text-slate-700 dark:text-slate-300" id={`invoice-po-label${isModal ? '-modal' : ''}`}>
+                      PO *
+                    </span>
+                    {activePO && samePartyQueuePOs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkMode((v) => !v);
+                          if (bulkMode) setExtraPOIds([]);
+                        }}
+                        data-testid="bulk-invoice-toggle"
+                        className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                      >
+                        {bulkMode ? 'Single PO' : `+ Merge ${samePartyQueuePOs.length} more from party`}
+                      </button>
+                    )}
+                  </div>
                   <output
                     aria-labelledby={`invoice-po-label${isModal ? '-modal' : ''}`}
                     data-testid="invoice-po"
@@ -482,8 +516,32 @@ export function InvoiceUploadPanel({
                         : 'border-dashed border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-medium'
                     }`}
                   >
-                    {activePO ? activePO.po_number : 'Choose a PO from the list above'}
+                    {activePO ? (mergedPOs.length > 1 ? mergedPOs.map((p) => p.po_number).join(', ') : activePO.po_number) : 'Choose a PO from the list above'}
                   </output>
+                  {bulkMode && samePartyQueuePOs.length > 0 && (
+                    <div className="mt-2 p-2 rounded-xl border border-teal-500/30 bg-teal-500/5 space-y-1 max-h-32 overflow-y-auto">
+                      <span className="block text-[11px] font-bold text-teal-700 dark:text-teal-300">
+                        Also cover these {activePO?.vendor_name} POs with this invoice:
+                      </span>
+                      {samePartyQueuePOs.map((p) => {
+                        const checked = extraPOIds.includes(p.id);
+                        return (
+                          <label key={p.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setExtraPOIds((prev) => (checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]))
+                              }
+                              className="accent-teal-600"
+                            />
+                            <span className="font-mono font-bold">{p.po_number}</span>
+                            <span className="text-slate-500 truncate">{p.site_name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div>

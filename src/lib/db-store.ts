@@ -107,6 +107,7 @@ import {
   HEAD_OFFICE_SITE_ID,
   HEAD_OFFICE_STOCK_VENDOR_ID,
   OPENING_STOCK_CATEGORY,
+  STOCK_ADJUSTMENT_CATEGORY,
   challanLineReturn,
   headOfficeSiteIds,
   headOfficeStock,
@@ -1663,6 +1664,11 @@ class DatabaseStore {
     return this.changeAppSettings({ director_names: cleanDirectorNames(names) }, actor);
   }
 
+  /** Saves the Director's Fleet Vehicles master list (400-500 vehicles, Dec 15). */
+  public setFleetVehicles(vehicles: import('@/types').FleetVehicle[], actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ fleet_vehicles: vehicles }, actor);
+  }
+
   /**
    * Turns deleting on or off (Changes.pdf 3.1). Off by default; it stays on until the Director turns it off, and a
    * banner on every screen says who turned it on and when.
@@ -1672,6 +1678,16 @@ class DatabaseStore {
       allow
         ? { allow_deleting_entries: true, deleting_turned_on_by: actor.name, deleting_turned_on_at: new Date().toISOString() }
         : { allow_deleting_entries: false },
+      actor
+    );
+  }
+
+  /** Turns physical stock count updates on or off (Dec 15): off by default; Director enables when reconciling stock. */
+  public setAllowStockUpdate(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings(
+      allow
+        ? { allow_stock_update: true, stock_update_turned_on_by: actor.name }
+        : { allow_stock_update: false },
       actor
     );
   }
@@ -1692,6 +1708,9 @@ class DatabaseStore {
         | 'allow_deleting_entries'
         | 'deleting_turned_on_by'
         | 'deleting_turned_on_at'
+        | 'allow_stock_update'
+        | 'stock_update_turned_on_by'
+        | 'fleet_vehicles'
         | 'stock_item_aliases'
       >
     >,
@@ -3346,20 +3365,27 @@ class DatabaseStore {
       if (over) throw new Error(overIssueMessage(over, formatQty));
     }
 
-    // A challan cannot send more than is still outstanding on its PO (the Director may override).
+    // A challan cannot send more than is still outstanding on its PO(s) (the Director may override).
+    const poIdsToCheck = entry.po_ids && entry.po_ids.length > 0 ? entry.po_ids : entry.po_id ? [entry.po_id] : [];
     const orderPO = entry.po_id ? this.pos.find((p) => p.id === entry.po_id) : undefined;
-    if (orderPO && actorRole !== 'director') {
-      const before = poDeliveryMatrix(orderPO, this.challans, this.grns);
-      const after = poDeliveryMatrix(
-        orderPO,
-        [...this.challans, { po_id: orderPO.id, status: 'Dispatched', lines: entry.lines }],
-        this.grns
-      );
-      const over = after.find((row, i) => row.sent > row.ordered + 1e-9 && row.sent > before[i].sent + 1e-9);
-      if (over) {
-        throw new Error(
-          `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${formatQty(before[after.indexOf(over)].outstandingToSend)} ${over.unit} left to send.`
+    if (poIdsToCheck.length > 0 && actorRole !== 'director') {
+      for (const pid of poIdsToCheck) {
+        const targetPO = this.pos.find((p) => p.id === pid);
+        if (!targetPO) continue;
+        const poLines = entry.lines.filter((l) => !l.po_id || l.po_id === pid);
+        if (poLines.length === 0) continue;
+        const before = poDeliveryMatrix(targetPO, this.challans, this.grns);
+        const after = poDeliveryMatrix(
+          targetPO,
+          [...this.challans, { po_id: targetPO.id, po_ids: [targetPO.id], status: 'Dispatched', lines: poLines }],
+          this.grns
         );
+        const over = after.find((row, i) => row.sent > row.ordered + 1e-9 && row.sent > before[i].sent + 1e-9);
+        if (over) {
+          throw new Error(
+            `Cannot send more than is outstanding on ${targetPO.po_number}: "${over.itemName}" has ${formatQty(before[after.indexOf(over)].outstandingToSend)} ${over.unit} left to send.`
+          );
+        }
       }
     }
 
@@ -3644,12 +3670,14 @@ class DatabaseStore {
       else delete line.short_choice;
       if (qtyReceived <= 0) return;
 
-      // The challan line names its PO line; older challans are matched by the item's name
-      const poLine = po ? po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name) : undefined;
-      const matrixLine = po ? poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
+      // The challan line names its PO (for merged challans) and PO line; older challans are matched by the item's name
+      const linePo = line.po_id ? this.pos.find((p) => p.id === line.po_id) : po;
+      const poLine = linePo ? linePo.items.find((it) => it.id === line.po_line_id) ?? findPOLine(linePo.items, line.item_name) : undefined;
+      const matrixLine = linePo ? poDeliveryMatrix(linePo, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
       const ordered = poLine?.quantity ?? line.qty_required_po;
       const receivedBefore = matrixLine?.received ?? 0;
-      const poRef = challan.po_id || (challan.stock_issue ? 'FROM-STOCK' : 'IN-HOUSE-STORE');
+      const poRef = linePo?.id || challan.po_id || (challan.stock_issue ? 'FROM-STOCK' : 'IN-HOUSE-STORE');
+      const poNum = line.po_number || linePo?.po_number || challan.po_number || poRef;
       const lotNumber = this.grns.filter((g) => g.po_id === poRef && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1;
       const difference = subtractQty(qtyReceived, line.qty_sent_site);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
@@ -3658,7 +3686,7 @@ class DatabaseStore {
         this.createGRN(
           {
             po_id: poRef,
-            po_number: challan.po_number || poRef,
+            po_number: poNum,
             requirement_id: challan.requirement_id,
             site_id: challan.site_to_id,
             site_name: challan.site_to_name,
@@ -3708,15 +3736,18 @@ class DatabaseStore {
 
     // "Short: will not come" on a PO's challan closes the PO line at what arrived (item 10b). On a stock challan the
     // shortfall is back in Head Office stock either way, and the requirement line closes at what arrived
-    if (po) {
-      for (const line of challan.lines.filter((l) => l.short_choice === 'will_not_come')) {
-        const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
-        this.closePOLineShort(po, {
+    const touchedPOIds = challan.po_ids && challan.po_ids.length > 0 ? challan.po_ids : po ? [po.id] : [];
+    for (const pid of touchedPOIds) {
+      const targetPO = this.pos.find((p) => p.id === pid);
+      if (!targetPO) continue;
+      for (const line of challan.lines.filter((l) => l.short_choice === 'will_not_come' && (!l.po_id || l.po_id === pid))) {
+        const poLine = targetPO.items.find((it) => it.id === line.po_line_id) ?? findPOLine(targetPO.items, line.item_name);
+        this.closePOLineShort(targetPO, {
           lineId: poLine?.id,
           itemName: line.item_name,
           unit: poLine?.unit ?? line.unit ?? '',
           qty: shortBy(line.qty_sent_site, line.qty_received_site ?? 0),
-          grnId: grns.find((g) => g.challan_id === challan.id && g.item_name === line.item_name)?.id,
+          grnId: grns.find((g) => g.challan_id === challan.id && g.po_id === pid && g.item_name === line.item_name)?.id,
           challanId: challan.id,
           remark: input.remarks ?? '',
           byName: input.receivedByName,
@@ -3724,7 +3755,7 @@ class DatabaseStore {
           byRole: actorRole,
         });
       }
-      this.refreshPOReceiptStatus(po);
+      this.refreshPOReceiptStatus(targetPO);
     }
 
     this.logAudit({
@@ -4168,7 +4199,8 @@ class DatabaseStore {
     ];
     this.removeRecords(STORAGE_KEYS.PAYMENTS, folded);
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
-    this.syncInvoiceSettlement(invoice.po_id);
+    const poIdsToSync = invoice.po_ids && invoice.po_ids.length > 0 ? invoice.po_ids : [invoice.po_id];
+    for (const pid of poIdsToSync) this.syncInvoiceSettlement(pid);
     return payment;
   }
 
@@ -4933,6 +4965,7 @@ class DatabaseStore {
         f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : '',
         f.approves_td_requirements ? "approves T.D's requirements" : '',
         f.may_enter_opening_stock ? 'enters opening stock' : '',
+        f.full_access_entry ? 'A–Z entry' : '',
       ].filter(Boolean).join(', ') || 'none';
     for (const change of changes) {
       const user = this.users.find((u) => u.id === change.userId);
@@ -5494,6 +5527,72 @@ class DatabaseStore {
     });
     this.notify();
     return updated;
+  }
+
+  /**
+   * Adjusts Head Office physical stock to match a physical count (Dec 15): requires either Director role or
+   * Director's allow_stock_update setting, plus a mandatory reason and Director approval name.
+   */
+  public adjustHeadOfficeStock(
+    entry: { itemName: string; unit: string; newQty: number; date: string; reason: string; directorName?: string },
+    actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
+  ): StockLedgerEntry {
+    this.init();
+    const settings = this.getAppSettings();
+    const isDirector = actor.role === 'director';
+    if (!isDirector && !settings.allow_stock_update) {
+      throw new Error('Stock updates require Director permission.');
+    }
+    const itemName = entry.itemName.replace(/\s+/g, ' ').trim();
+    const unit = entry.unit.replace(/\s+/g, ' ').trim();
+    const reason = entry.reason.replace(/\s+/g, ' ').trim();
+    if (!itemName) throw new Error('Select the item to update.');
+    if (!(entry.newQty >= 0)) throw new Error('Physical count cannot be negative.');
+    if (!reason) throw new Error('Enter a reason for the physical stock adjustment.');
+    const approvedBy = isDirector ? actor.name : (entry.directorName?.trim() || settings.stock_update_turned_on_by || '');
+    if (!approvedBy) throw new Error('Name the Director who approved this stock update.');
+
+    const ho = this.getHeadOfficeStock();
+    const key = mergedItemKey(itemName, this.stockAliases());
+    const current = ho.find((i) => i.key === key)?.inHand ?? 0;
+    const target = roundQty(entry.newQty);
+    const delta = roundQty(target - current);
+    if (delta === 0) throw new Error(`${itemName} is already at ${formatQty(target)} ${unit}.`);
+
+    const now = new Date().toISOString();
+    const hoSite = this.sites.find((s) => headOfficeSiteIds(this.sites).has(s.id));
+    const row: StockLedgerEntry = {
+      id: `stk-adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      site_id: hoSite?.id ?? HEAD_OFFICE_SITE_ID,
+      site_name: hoSite?.name ?? 'Head Office',
+      item_category: STOCK_ADJUSTMENT_CATEGORY,
+      item_name: itemName,
+      unit: unit || 'Nos',
+      opening_stock: current,
+      received_qty: delta > 0 ? delta : 0,
+      issued_qty: delta < 0 ? Math.abs(delta) : 0,
+      closing_stock: target,
+      minimum_threshold: 0,
+      opening_date: entry.date ? `${entry.date}T00:00:00.000Z` : now,
+      opening_entered_by: actor.name,
+      opening_corrected_by: approvedBy,
+      opening_corrected_at: now,
+      opening_correction_reason: reason,
+      updated_at: now,
+    };
+    this.stockLedger = [row, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'STOCK_ADJUSTED',
+      actor_id: actor.id ?? actor.name,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Physical stock of ${itemName} updated from ${formatQty(current)} to ${formatQty(target)} ${row.unit} (Director approved: ${approvedBy}). Reason: ${reason}`,
+    });
+    this.notify();
+    return row;
   }
 
   /** The opening stock rows at Head Office, A to Z: for the Director's corrections. */

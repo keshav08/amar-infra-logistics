@@ -1,5 +1,5 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
-import { subtractQty, sumQty } from './amounts';
+import { roundQty, subtractQty, sumQty } from './amounts';
 import { TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
 
 /**
@@ -21,6 +21,7 @@ export const INHOUSE_STORE_VENDOR_ID = 'inhouse-central-store';
 export const HEAD_OFFICE_STOCK_VENDOR_ID = 'head-office-stock';
 /** A stock row holding the opening stock, as the first movement of its item. */
 export const OPENING_STOCK_CATEGORY = 'Opening stock';
+export const STOCK_ADJUSTMENT_CATEGORY = 'Stock adjustment';
 
 export type StockMovementKind = 'opening' | 'in' | 'kept' | 'out' | 'returned';
 
@@ -186,19 +187,39 @@ export function headOfficeStock({
   };
 
   for (const row of stock) {
-    if (!hoIds.has(row.site_id) || row.item_category !== OPENING_STOCK_CATEGORY || !(row.opening_stock > 0)) continue;
-    const item = itemFor(row.item_name, row.unit);
-    if (row.opening_rate) item.openingRate = row.opening_rate;
-    item.movements.push({
-      date: row.opening_date ?? row.updated_at,
-      kind: 'opening',
-      qty: row.opening_stock,
-      ref: 'Opening stock',
-      detail: [row.opening_entered_by ? `entered by ${row.opening_entered_by}` : '', row.opening_corrected_by ? `corrected by ${row.opening_corrected_by}` : '']
-        .filter(Boolean)
-        .join(', '),
-      ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
-    });
+    if (!hoIds.has(row.site_id)) continue;
+    if (row.item_category === OPENING_STOCK_CATEGORY && row.opening_stock > 0) {
+      const item = itemFor(row.item_name, row.unit);
+      if (row.opening_rate) item.openingRate = row.opening_rate;
+      item.movements.push({
+        date: row.opening_date ?? row.updated_at,
+        kind: 'opening',
+        qty: row.opening_stock,
+        ref: 'Opening stock',
+        detail: [row.opening_entered_by ? `entered by ${row.opening_entered_by}` : '', row.opening_corrected_by ? `corrected by ${row.opening_corrected_by}` : '']
+          .filter(Boolean)
+          .join(', '),
+        ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
+      });
+    } else if (row.item_category === STOCK_ADJUSTMENT_CATEGORY) {
+      const delta = roundQty((row.received_qty || 0) - (row.issued_qty || 0));
+      if (delta === 0) continue;
+      const item = itemFor(row.item_name, row.unit);
+      item.movements.push({
+        date: row.opening_date ?? row.updated_at,
+        kind: delta >= 0 ? 'in' : 'out',
+        qty: Math.abs(delta),
+        ref: 'Physical count adjustment',
+        detail: [
+          row.opening_corrected_by ? `Director approved: ${row.opening_corrected_by}` : '',
+          row.opening_entered_by ? `updated by ${row.opening_entered_by}` : '',
+          row.opening_correction_reason ?? '',
+        ]
+          .filter(Boolean)
+          .join(' • '),
+        ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
+      });
+    }
   }
   const inHousePOs = new Map(pos.filter((p) => p.is_inhouse_store).map((p) => [p.id, p]));
   for (const grn of grns) {

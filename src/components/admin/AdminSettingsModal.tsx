@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NumberField } from '@/components/common/NumberField';
+import { parseFleetBulkText } from '@/lib/fleet';
 
 interface AdminSettingsModalProps {
   isOpen: boolean;
@@ -66,6 +67,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [declineReason, setDeclineReason] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [newDirectorName, setNewDirectorName] = useState('');
+  const [fleetText, setFleetText] = useState(() => (pastDatesSetting.fleet_vehicles ?? []).map((v) => v.vehicle_number).join('\n'));
 
   if (!isOpen) return null;
 
@@ -89,6 +91,17 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
 
   // Deleting wrong entries (Changes.pdf 3.1): off by default, on until the Director turns it off
   const deletingOn = Boolean(pastDatesSetting.allow_deleting_entries);
+  const stockUpdateOn = Boolean(pastDatesSetting.allow_stock_update);
+  const toggleStockUpdate = () => {
+    try {
+      dbStore.setAllowStockUpdate(!stockUpdateOn, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!stockUpdateOn ? 'Physical stock updates enabled (with Director approval).' : 'Physical stock updates locked.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
   const toggleDeleting = () => {
     try {
       dbStore.setAllowDeletingEntries(!deletingOn, currentUser);
@@ -745,6 +758,64 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   aria-hidden="true"
                   className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${deletingOn ? 'translate-x-5' : ''}`}
                 />
+              </button>
+            </div>
+            <div className="flex items-start justify-between gap-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="space-y-1">
+                <span id="allow-stock-update-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                  Allow physical stock count updates
+                </span>
+                <p id="allow-stock-update-help" className="text-xs text-slate-500 dark:text-slate-400">
+                  When on, authorized stock-card users can reconcile physical stock counts (requires Director approval & reason).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={stockUpdateOn}
+                aria-labelledby="allow-stock-update-label"
+                aria-describedby="allow-stock-update-help"
+                data-testid="allow-stock-update-switch"
+                onClick={toggleStockUpdate}
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                  stockUpdateOn ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${stockUpdateOn ? 'translate-x-5' : ''}`}
+                />
+              </button>
+            </div>
+            <div className="space-y-1 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                Fleet Vehicles Master ({(pastDatesSetting.fleet_vehicles ?? []).length} saved)
+              </span>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Paste vehicle numbers (one per line or comma-separated) for the Fleet dropdown across Stock Issue, PO, and Challan.
+              </p>
+              <textarea
+                rows={3}
+                value={fleetText}
+                onChange={(e) => setFleetText(e.target.value)}
+                placeholder="CG07LY4441&#10;CG04JB8821"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs font-mono uppercase"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const parsed = parseFleetBulkText(fleetText);
+                    dbStore.setFleetVehicles(parsed, currentUser);
+                    setSaveMsg(`Saved ${parsed.length} fleet vehicles.`);
+                    setTimeout(() => setSaveMsg(''), 3000);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'Could not save fleet list.');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-bold hover:bg-teal-700"
+              >
+                Save Fleet List
               </button>
             </div>
             <div className="space-y-1">

@@ -15,7 +15,10 @@ export const TD_PERSON_NAME = 'Transport Department';
 /** The Transport Dept site, where T.D's own requirements are raised and its purchases received (case 4). */
 export const TRANSPORT_SITE_ID = TRANSPORT_DEPT_SITE.id;
 
-export type TDFlags = Pick<UserProfile, 'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock'>;
+export type TDFlags = Pick<
+  UserProfile,
+  'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock' | 'full_access_entry'
+>;
 type Account = Pick<UserProfile, 'id' | 'role'> & Partial<Pick<UserProfile, 'name' | 'account_status' | 'deleted_at'>> & Partial<TDFlags>;
 
 const isActive = (u: Account) => (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at;
@@ -27,10 +30,10 @@ export function isTransportAccount(u: Account | undefined | null): boolean {
   return Boolean(u && takesTDSettings(u) && u.transport_department);
 }
 
-/** Issue from Head Office stock (decision C): the Director, or a T.D account the Director allowed. */
+/** Issue from Head Office / Store stock (decision C + Dec 14 Piyush store): the Director, or an account the Director allowed. */
 export function mayIssueFromStock(u: Account | undefined | null): boolean {
   if (!u) return false;
-  return u.role === 'director' || (isTransportAccount(u) && Boolean(u.may_issue_from_stock));
+  return u.role === 'director' || (takesTDSettings(u) && Boolean(u.may_issue_from_stock));
 }
 
 /** Enter opening stock (decision G): the Director, or an account the Director allowed. */
@@ -58,7 +61,7 @@ export function receivesAtSite(
   siteId: string,
   sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []
 ): boolean {
-  if (user.role === 'site_engineer' || user.role === 'director') return true;
+  if (user.role === 'site_engineer' || user.role === 'director' || user.full_access_entry) return true;
   return isTransportAccount(user) && isTransportSite(siteId, sites);
 }
 
