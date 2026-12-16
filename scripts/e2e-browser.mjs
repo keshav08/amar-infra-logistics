@@ -1618,6 +1618,20 @@ try {
       countRow?.adjustment_qty === -2 && countRow?.book_qty === 17 && countRow?.count_reason === 'Lost',
     JSON.stringify({ countBanner, countBook, countDiff, countStatus, countTyre, countRow: countRow && { a: countRow.adjustment_qty, b: countRow.book_qty, r: countRow.count_reason } }));
 
+  // Client 15 Dec, item 3: the Director adds a vehicle to the fleet list on Stock > Manage > Vehicles; it reaches the server
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Vehicles (fleet list)', '[role="menuitem"]'); await sleep(500);
+  await owner.set(`document.querySelector('[data-testid="fleet-add-number"]')`, 'cg-07-ly-4441'); await sleep(200);
+  await owner.clickSel('[data-testid="fleet-add-save"]'); await sleep(2500);
+  const fleetMessage = await owner.ev(`document.querySelector('[data-testid="fleet-message"]')?.textContent.trim() ?? null`);
+  const fleetListed = await owner.ev(`[...document.querySelectorAll('[data-testid="fleet-vehicle"]')].map((b) => b.textContent.trim().slice(0, 10))`);
+  const fleetRow = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_vehicles')?.payload;
+  check('client 15 Dec, item 3: the Director adds CG07LY4441 to the fleet list, in one format, saved to the server',
+    fleetMessage === 'CG07LY4441 added to the fleet.' && (fleetListed ?? []).includes('CG07LY4441') && fleetRow?.number === 'CG07LY4441',
+    JSON.stringify({ fleetMessage, fleetListed, fleetRow: fleetRow && fleetRow.number }));
+  // Set it "Not in use" so the later stock issues on this run need no vehicle (an empty fleet leaves it optional)
+  await owner.ev(`[...document.querySelectorAll('[data-testid="fleet-list"] button')].find((b) => b.textContent.trim() === 'Not in use')?.click(); true`); await sleep(1500);
+
   // B2: on a tablet or desktop the Stock page is its own tab
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
   await owner.go('/'); await sleep(2500);
