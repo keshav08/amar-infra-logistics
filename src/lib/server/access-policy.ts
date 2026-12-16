@@ -65,7 +65,8 @@ export function recordSites(collection: string, record: Rec): string[] {
 // What a Site Engineer may download: their own sites' work, the material list, and who to notify.
 // Never payments, advances, invoices, vendors (bank details), returns, permissions or diesel.
 const ENGINEER_SITE_COLLECTIONS = new Set<string>([C.SITES, C.REQUIREMENTS, C.POS, C.GRNS, C.CHALLANS, C.STOCK]);
-const ENGINEER_OPEN_COLLECTIONS = new Set<string>([C.ITEMS, C.SETTINGS]);
+// The fleet list (client 15 Dec, item 3) is read by engineers too, to pick the vehicle a T.D requirement line is for
+const ENGINEER_OPEN_COLLECTIONS = new Set<string>([C.ITEMS, C.SETTINGS, C.VEHICLES]);
 
 /** A colleague as a Site Engineer sees them: enough to route notifications, no phone number. */
 function colleagueView(user: UserProfile) {

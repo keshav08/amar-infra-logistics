@@ -28,6 +28,8 @@ import { TD_PERSON_ID, TD_PERSON_NAME } from '@/lib/transport-dept';
 import type { SiteRequirement, UserProfile, Vehicle } from '@/types';
 import { dateKeyDaysFromToday } from '@/lib/utils';
 import { generateDeliveryChallanPDF } from '@/lib/pdf-generator';
+import type { POLineItem } from '@/types';
+import { line } from './helpers/lifecycle-fixtures';
 
 /** Client 15 Dec, item 3: the fleet list, and material issued for one vehicle or several. */
 const karan = { id: 'user-karan', name: 'Karan', role: 'director' as const };
@@ -143,5 +145,70 @@ describe('issuing for vehicles', () => {
       [{ id: 'p1', po_number: 'PO-9', vehicle_number: 'CG 07 LY 4441', status: 'Issued', po_date: '2026-12-02', created_at: '', items: [{ item_name: 'Diesel (HSD)', quantity: 100, unit: 'Ltr', rate: 92 }] } as never]
     );
     expect(rows.map((r) => `${r.kind} ${r.item}`)).toEqual(['Diesel PO Diesel (HSD)', 'Issue from stock Tube']);
+  });
+});
+
+/** A PO at the T.D site's requirement, with the given lines and vehicle. */
+function dieselPO(items: POLineItem[], vehicleNumber?: string) {
+  const vendor = dbStore.getVendors()[0];
+  const req = raise();
+  const total = items.reduce((sum, it) => sum + it.amount, 0);
+  return dbStore.createPO(
+    {
+      requirement_id: req.id,
+      site_id: req.site_id,
+      site_name: req.site_name,
+      site_address: 'Odisha',
+      site_incharge_name: 'Store keeper',
+      site_incharge_mobile: '9000000000',
+      vendor_id: vendor.id,
+      vendor_name: vendor.name,
+      vendor_gstin: vendor.gstin,
+      vendor_phone: vendor.phone,
+      vendor_address: vendor.address,
+      items,
+      total_base_amount: total,
+      total_tax_amount: 0,
+      total_freight: 0,
+      grand_total: total,
+      advance_amount_paid: 0,
+      balance_payable: total,
+      delivery_date: dateKeyDaysFromToday(10),
+      terms_and_conditions: '30 days net',
+      status: 'Issued',
+      challan_required: false,
+      created_by_id: 'user-karan',
+      created_by_name: 'Karan',
+      ...(vehicleNumber ? { vehicle_number: vehicleNumber } : {}),
+    },
+    'Karan',
+    'director'
+  );
+}
+
+describe('T.D lines and the diesel PO', () => {
+  const diesel = () => ({ ...line('d1', 'HSD Diesel', 'Litres', 100, 92, 0), category: 'Diesel', amount: 9200 });
+
+  it('a diesel PO takes a number typed freely while the fleet is empty', () => {
+    expect(dieselPO([diesel()], 'CG-04-JB-8821').vehicle_id).toBeUndefined();
+  });
+
+  it('once the fleet has vehicles, a diesel PO’s vehicle must be one of them, and it is tied to it', () => {
+    const v = dbStore.addVehicle({ number: 'CG04JB8821' }, karan);
+    expect(() => dieselPO([diesel()], 'CG07LY9999')).toThrow(/not in the fleet list/);
+    const po = dieselPO([diesel()], 'cg04jb8821');
+    expect(po.vehicle_id).toBe(v.id);
+    expect(dbStore.getVehicleHistory(v.id).map((h) => `${h.kind} ${h.qty}`)).toEqual(['Diesel PO 100']);
+  });
+
+  it('a PO line keeps the vehicle its T.D requirement line named, and shows on that vehicle only', () => {
+    const a = dbStore.addVehicle({ number: 'CG07LY4441' }, karan);
+    const b = dbStore.addVehicle({ number: 'CG04JB8821' }, karan);
+    dieselPO([
+      { ...line('t1', 'Tyre 10.00-20', 'Nos', 2, 18000, 28), for_vehicle_id: a.id, for_vehicle_number: a.number },
+      { ...line('t2', 'Tube 10.00-20', 'Nos', 2, 1200, 28), for_vehicle_id: b.id, for_vehicle_number: b.number },
+    ]);
+    expect(dbStore.getVehicleHistory(a.id).map((h) => h.item)).toEqual(['Tyre 10.00-20']);
+    expect(dbStore.getVehicleHistory(b.id).map((h) => `${h.kind} ${h.item} ${h.rate}`)).toEqual(['PO Tube 10.00-20 1200']);
   });
 });

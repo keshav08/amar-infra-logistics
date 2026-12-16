@@ -76,6 +76,7 @@ import confetti from 'canvas-confetti';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { TD_PERSON_ID, isTransportSite } from '@/lib/transport-dept';
+import { VehiclePicker } from '@/components/stock/VehiclePicker';
 
 interface RequirementFormProps {
   onSuccess?: () => void;
@@ -92,6 +93,10 @@ export interface FormLineItem {
   unit: string;
   specs_or_description?: string;
   steel_details?: SteelQuantities;
+  /** A T.D line's vehicle from the fleet (client 15 Dec, item 3), and what is typed in its box. */
+  for_vehicle_id?: string;
+  for_vehicle_number?: string;
+  vehicleText?: string;
 }
 
 export const STANDARD_STEEL_SIZES = ['10mm', '12mm', '16mm', '20mm'];
@@ -187,6 +192,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
   // T.D's own requirement, at Transport Dept (case 4), always goes to the Transport Department
   const forTransportDept = isTransportSite(siteId, sites);
   const purchasePersonId = forTransportDept ? TD_PERSON_ID : pickedPersonId;
+  const hasFleet = dbStore.getVehicles({ activeOnly: true }).length > 0;
   const purchasePerson = persons.find((p) => p.id === purchasePersonId);
 
   // Multi-Category & Multi-Item Requisition State:
@@ -737,6 +743,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
         quantity: it.quantity,
         unit: it.unit,
         specs_or_description: it.specs_or_description,
+        ...(purchasePersonId === TD_PERSON_ID && it.for_vehicle_id ? { for_vehicle_id: it.for_vehicle_id, for_vehicle_number: it.for_vehicle_number } : {}),
       })),
       input_mode: photoOnly ? 'photo' : inputMode,
       steel_details: aggregatedSteel,
@@ -1348,6 +1355,19 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                             placeholder="Where it is used, purpose..."
                             className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-teal-500 transition-colors"
                           />
+                          {/* A T.D line names the vehicle it is for, from the fleet (client 15 Dec, item 3) */}
+                          {purchasePersonId === TD_PERSON_ID && hasFleet && (
+                            <div className="mt-1" data-testid="req-line-vehicle">
+                              <VehiclePicker
+                                value={item.vehicleText ?? item.for_vehicle_number ?? ''}
+                                onType={(t) => handleUpdateLineItem(item.id, { vehicleText: t, for_vehicle_id: undefined, for_vehicle_number: undefined })}
+                                onPick={(v) => handleUpdateLineItem(item.id, { vehicleText: v.number, for_vehicle_id: v.id, for_vehicle_number: v.number })}
+                                actor={currentUser}
+                                ariaLabel={`Vehicle ${item.item_name || 'this line'} is for`}
+                                inputClassName="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs font-mono uppercase"
+                              />
+                            </div>
+                          )}
                         </td>
 
                         {/* Purchase Lead */}

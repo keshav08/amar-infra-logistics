@@ -233,6 +233,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               quantity: isSteel ? it.steel_details!.total_ton : (leftOf(it.item_name) ?? it.quantity) || 0,
               unit: isSteel ? 'MT' : it.unit || '',
               ...(it.steel_details ? { steel_breakdown: it.steel_details } : {}),
+              ...(it.for_vehicle_id ? { for_vehicle_id: it.for_vehicle_id, for_vehicle_number: it.for_vehicle_number } : {}),
             };
           })
         : [

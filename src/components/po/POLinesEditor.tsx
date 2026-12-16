@@ -205,6 +205,13 @@ export function POLinesEditor({
               )}
             </div>
 
+            {/* The vehicle a T.D requirement line is for, kept on the PO line (client 15 Dec, item 3) */}
+            {item.for_vehicle_number && (
+              <p className="text-xs font-semibold text-teal-600 dark:text-teal-400" data-testid="po-line-vehicle">
+                For vehicle <span className="font-mono">{item.for_vehicle_number}</span>
+              </p>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <div>
                 <label className={s.label}>Quantity</label>

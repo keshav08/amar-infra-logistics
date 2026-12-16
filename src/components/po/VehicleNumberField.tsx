@@ -1,7 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { vehicleNumberProblem } from '@/lib/utils';
+import { dbStore } from '@/lib/db-store';
+import { useAuth } from '@/context/AuthContext';
+import { vehicleKey } from '@/lib/fleet';
+import { VehiclePicker } from '@/components/stock/VehiclePicker';
 
 interface VehicleNumberFieldProps {
   value: string;
@@ -13,7 +17,42 @@ interface VehicleNumberFieldProps {
 }
 
 /** The vehicle (gaadi) a diesel PO fuels. Required, checked by the same rule as a challan's vehicle number. */
-export function VehicleNumberField({ value, onChange, showProblem, labelClassName, inputClassName }: VehicleNumberFieldProps) {
+export function VehicleNumberField(props: VehicleNumberFieldProps) {
+  // Once the fleet list has vehicles, the diesel PO's vehicle is picked from it (client 15 Dec, item 3)
+  const hasFleet = dbStore.getVehicles({ activeOnly: true }).length > 0;
+  return hasFleet ? <FleetVehicleField {...props} /> : <TypedVehicleField {...props} />;
+}
+
+function FleetVehicleField({ value, onChange, showProblem, labelClassName, inputClassName }: VehicleNumberFieldProps) {
+  const { currentUser } = useAuth();
+  const [addError, setAddError] = useState('');
+  const known = dbStore.getVehicles({ activeOnly: true }).some((v) => vehicleKey(v.number) === vehicleKey(value));
+  const problem = addError || (!value.trim() ? 'Pick the vehicle from the fleet list.' : !known ? `${vehicleKey(value)} is not in the fleet list. Pick it from the list, or add it with "+ Add vehicle".` : null);
+  const visibleProblem = problem && (showProblem || value.trim().length > 4) ? problem : null;
+  return (
+    <div data-testid="po-vehicle-fleet">
+      <span className={labelClassName ?? 'block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1'}>Vehicle (diesel is for) *</span>
+      <VehiclePicker
+        value={value}
+        onType={(t) => {
+          setAddError('');
+          onChange(t.toUpperCase());
+        }}
+        onPick={(v) => {
+          setAddError('');
+          onChange(v.number);
+        }}
+        onError={setAddError}
+        actor={currentUser}
+        ariaLabel="Vehicle the diesel is for"
+        inputClassName={inputClassName ?? 'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold'}
+      />
+      {visibleProblem && <p className="text-xs text-rose-500 mt-1">{visibleProblem}</p>}
+    </div>
+  );
+}
+
+function TypedVehicleField({ value, onChange, showProblem, labelClassName, inputClassName }: VehicleNumberFieldProps) {
   const problem = vehicleNumberProblem(value);
   const visibleProblem = problem && (showProblem || value.trim().length > 4) ? problem : null;
   return (
