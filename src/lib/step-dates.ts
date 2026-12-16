@@ -1,6 +1,7 @@
-import type { AppSettings, Challan, GoodsReceiptNote, PaymentRecord, PurchaseOrder, SiteRequirement, UserRole } from '@/types';
+import type { AppSettings, Challan, GoodsReceiptNote, PaymentRecord, PurchaseOrder, SiteRequirement, UserProfile, UserRole } from '@/types';
 import { formatDate, toLocalDateKey, todayDateKey } from './utils';
 import { requirementDateOf } from './requirement-date';
+import { hasFullRights } from './transport-dept';
 
 /**
  * The dates of a purchase's steps as they happened (QA 1112, K1). With past dates on in Settings, the Director enters
@@ -11,9 +12,15 @@ import { requirementDateOf } from './requirement-date';
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const dayOf = (iso: string | undefined) => (iso ? toLocalDateKey(iso) : '');
 
-/** Whether this person dates steps before today: the Director, with past dates on. */
-export function mayBackDate(role: UserRole | undefined, settings: Pick<AppSettings, 'allow_past_requirement_dates'>): boolean {
-  return role === 'director' && Boolean(settings.allow_past_requirement_dates);
+/** Whether this person dates steps before today: the Director (or a purchase account with full rights), with past dates on. */
+export function mayBackDate(
+  who: UserRole | (Pick<UserProfile, 'role'> & Partial<Pick<UserProfile, 'full_rights' | 'account_status' | 'deleted_at'>>) | undefined | null,
+  settings: Pick<AppSettings, 'allow_past_requirement_dates'>
+): boolean {
+  if (!settings.allow_past_requirement_dates || !who) return false;
+  const account = typeof who === 'string' ? { role: who } : who;
+  // The Director, and a purchase account the Director gave full rights (client 15 Dec, item 10)
+  return account.role === 'director' || hasFullRights(account);
 }
 
 /** The day a requirement was approved: as dated, or for older records the day it was reviewed. */

@@ -463,7 +463,7 @@ export function PaymentTaskQueue({
         currentUser.name,
         remarks,
         { tdsRate, retentionAmount },
-        { date: paymentDate.dateFor(), actorRole: currentUser.role }
+        { date: paymentDate.dateFor(), actorRole: currentUser.role, actorId: currentUser.id }
       );
 
       try {

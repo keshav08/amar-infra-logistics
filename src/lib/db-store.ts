@@ -143,6 +143,7 @@ import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
   TD_PERSON_NAME,
+  hasFullRights,
   isTDOwnRequirement,
   isTDRequirement,
   isTransportAccount,
@@ -1958,20 +1959,20 @@ class DatabaseStore {
     this.init();
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
-    const approvalDate = newStatus === 'Approved' ? this.stepDate(options?.date, 'approval date', actorRole, stepBeforeApproval(req)) : undefined;
-
     // T.D's own requirement (case 4, decision D): approved by the account the Director named, else the Director.
     // Their approval is final: no Director step, no "which Director" question.
     const tdOwn = isTDOwnRequirement(req, this.sites);
     const actorAccount =
       (actorId ? this.users.find((u) => u.id === actorId) : undefined) ??
       this.users.find((u) => u.role === actorRole && normaliseName(u.name) === normaliseName(actorName));
+    const approvalDate =
+      newStatus === 'Approved' ? this.stepDate(options?.date, 'approval date', actorRole, stepBeforeApproval(req), actorAccount?.id) : undefined;
     const deciding = newStatus === 'Approved' || newStatus === 'Rejected';
     if (deciding && tdOwn) {
       if (!mayApproveTDRequirement(actorAccount ?? { id: actorId ?? '', role: actorRole }, this.users)) {
         throw new Error(`Transport Dept requirements are approved by ${tdApproverText(this.users)}.`);
       }
-    } else if (deciding && actorRole !== 'purchase_head' && actorRole !== 'director') {
+    } else if (deciding && actorRole !== 'purchase_head' && actorRole !== 'director' && !hasFullRights(actorAccount)) {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
@@ -1995,7 +1996,7 @@ class DatabaseStore {
     // An approval names the Director who approved it (Changes.pdf 2.0): a Director account, or a name on the
     // Settings list. A Purchase Head must pick one; a Director who picks none is taken to be the one approving.
     let consultedDirector: { id?: string; name: string } | undefined;
-    if (newStatus === 'Approved' && !tdOwn && (actorRole === 'purchase_head' || actorRole === 'director')) {
+    if (newStatus === 'Approved' && !tdOwn && (actorRole === 'purchase_head' || actorRole === 'director' || hasFullRights(actorAccount))) {
       if (confirmedWithDirector) {
         const wanted = confirmedWithDirector.name.trim().toLowerCase();
         const picked = directorChoices(this.users, this.getAppSettings()).find((d) =>
@@ -2539,10 +2540,13 @@ class DatabaseStore {
    * A step's date (QA 1112, K1): today, or the day given, which only the Director with past dates on may set before
    * today, never after today and never before the step before it. Throws why a date is not allowed.
    */
-  private stepDate(given: string | undefined, label: string, actorRole: UserRole | undefined, before?: StepBefore): string {
+  private stepDate(given: string | undefined, label: string, actorRole: UserRole | undefined, before?: StepBefore, actorId?: string): string {
     const today = todayDateKey();
     if (!given || given === today) return today;
-    const problem = stepDateProblem(given, label, { backDating: mayBackDate(actorRole, this.getAppSettings()), before, today });
+    // The account, when known: a purchase account with full rights back-dates too (client 15 Dec, item 10)
+    // (and only when it is the one acting: a role that does not match is taken as given)
+    const account = actorId ? this.users.find((u) => u.id === actorId && (!actorRole || u.role === actorRole)) : undefined;
+    const problem = stepDateProblem(given, label, { backDating: mayBackDate(account ?? actorRole, this.getAppSettings()), before, today });
     if (problem) throw new Error(problem);
     return given;
   }
@@ -2553,9 +2557,9 @@ class DatabaseStore {
   }
 
   /** A new PO's date: after its requirement's approval. */
-  private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'>, creatorRole: UserRole): string {
+  private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'> & Partial<Pick<PurchaseOrder, 'created_by_id'>>, creatorRole: UserRole): string {
     const req = poData.requirement_id ? this.requirements.find((r) => r.id === poData.requirement_id) : undefined;
-    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req));
+    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req), poData.created_by_id);
   }
 
   public createPOSet(
@@ -3212,7 +3216,7 @@ class DatabaseStore {
     remarks?: string,
     deductions?: { tdsRate?: number; retentionAmount?: number },
     /** The payment's date: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
-    options?: { date?: string; actorRole?: UserRole }
+    options?: { date?: string; actorRole?: UserRole; actorId?: string }
   ): PaymentRecord | undefined {
     this.init();
     const payment = this.payments.find((p) => p.id === id);
@@ -3230,7 +3234,7 @@ class DatabaseStore {
     const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
     const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
-    const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO));
+    const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO), options?.actorId);
     const now = new Date().toISOString();
     // Every part keeps its own details: the fields below hold only the latest (QA 1112, E6)
     payment.payment_parts = withPaymentPart(payment, {
@@ -3776,7 +3780,7 @@ class DatabaseStore {
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
     const po = this.pos.find((p) => p.id === challan.po_id);
-    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan));
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan), input.receivedById);
     const grns: GoodsReceiptNote[] = [];
 
     challan.lines.forEach((line) => {
@@ -4022,7 +4026,7 @@ class DatabaseStore {
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
-    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po));
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po), input.receivedById);
     const vehicle = formatVehicleNumber(input.vehicleNumber!);
     const grns: GoodsReceiptNote[] = [];
     for (const line of lines) {
@@ -5077,6 +5081,7 @@ class DatabaseStore {
         f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : '',
         f.approves_td_requirements ? "approves T.D's requirements" : '',
         f.may_enter_opening_stock ? 'enters opening stock' : '',
+        f.full_rights ? 'full rights A to Z' : '',
       ].filter(Boolean).join(', ') || 'none';
     for (const change of changes) {
       const user = this.users.find((u) => u.id === change.userId);
@@ -5088,12 +5093,14 @@ class DatabaseStore {
         may_issue_from_stock: inTD && Boolean(change.may_issue_from_stock),
         approves_td_requirements: Boolean(change.approves_td_requirements),
         may_enter_opening_stock: Boolean(change.may_enter_opening_stock),
+        full_rights: Boolean(change.full_rights),
       };
       const before: TDFlags = {
         transport_department: Boolean(user.transport_department),
         may_issue_from_stock: Boolean(user.may_issue_from_stock),
         approves_td_requirements: Boolean(user.approves_td_requirements),
         may_enter_opening_stock: Boolean(user.may_enter_opening_stock),
+        full_rights: Boolean(user.full_rights),
       };
       if ((Object.keys(next) as (keyof TDFlags)[]).every((k) => next[k] === before[k])) continue;
       Object.assign(user, next, { updated_at: now });

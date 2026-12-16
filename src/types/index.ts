@@ -31,6 +31,12 @@ export interface UserProfile {
   may_issue_from_stock?: boolean;
   approves_td_requirements?: boolean;
   may_enter_opening_stock?: boolean;
+  /**
+   * "Full rights: A to Z" (client 15 Dec, item 10), set by the Director per account, not per role: a Purchase
+   * Associate (or Head) who may also approve requirements (naming the Director who approved), receive goods (GRN) at
+   * any site, and date each step in the past while the Director's past-date switch is on. Off by default.
+   */
+  full_rights?: boolean;
   updated_at?: string;
   deleted_at?: string; // Set when the Director deletes the account
 }

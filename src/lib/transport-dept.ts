@@ -15,12 +15,20 @@ export const TD_PERSON_NAME = 'Transport Department';
 /** The Transport Dept site, where T.D's own requirements are raised and its purchases received (case 4). */
 export const TRANSPORT_SITE_ID = TRANSPORT_DEPT_SITE.id;
 
-export type TDFlags = Pick<UserProfile, 'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock'>;
+export type TDFlags = Pick<UserProfile, 'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock' | 'full_rights'>;
 type Account = Pick<UserProfile, 'id' | 'role'> & Partial<Pick<UserProfile, 'name' | 'account_status' | 'deleted_at'>> & Partial<TDFlags>;
 
 const isActive = (u: Account) => (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at;
 /** The accounts the settings can be given to: Purchase Heads and Purchase Associates. */
 export const takesTDSettings = (u: Pick<UserProfile, 'role'>) => u.role === 'purchase_head' || u.role === 'purchaser';
+
+/**
+ * "Full rights: A to Z" (client 15 Dec, item 10): a purchase account the Director allowed to do every step from its
+ * own ID: approve requirements, receive goods, and back-date steps while past dates are on.
+ */
+export function hasFullRights(u: Partial<Pick<UserProfile, 'role' | 'full_rights' | 'account_status' | 'deleted_at'>> | undefined | null): boolean {
+  return Boolean(u && (u.role === 'purchase_head' || u.role === 'purchaser') && u.full_rights && (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at);
+}
 
 /** The account belongs to T.D. */
 export function isTransportAccount(u: Account | undefined | null): boolean {
@@ -59,6 +67,8 @@ export function receivesAtSite(
   sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []
 ): boolean {
   if (user.role === 'site_engineer' || user.role === 'director') return true;
+  // A purchase account with full rights receives too (client 15 Dec, item 10)
+  if (hasFullRights(user)) return true;
   return isTransportAccount(user) && isTransportSite(siteId, sites);
 }
 

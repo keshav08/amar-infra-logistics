@@ -3,7 +3,7 @@ import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
-import { mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { hasFullRights, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import type { PublicUser } from './login';
@@ -475,11 +475,17 @@ export function indiaDateKey(now: Date = new Date()): string {
 }
 
 /**
- * A step's date (approval, PO, receipt, payment) is never after today, and only the Director dates one before today:
- * anyone else's is today's, or a day or two earlier from a phone that was offline (QA 1112, K1). Checked only when it
- * changes, so records saved before are untouched.
+ * A step's date (approval, PO, receipt, payment) is never after today, and only the Director (or a purchase account
+ * the Director gave full rights, client 15 Dec item 10) dates one before today: anyone else's is today's, or a day or
+ * two earlier from a phone that was offline (QA 1112, K1). Checked only when it changes, so records saved before are
+ * untouched.
  */
-export function stepDateWrite(user: Pick<PublicUser, 'role'>, item: WriteItem, existing: Rec | undefined, now: Date = new Date()): WriteDecision | null {
+export function stepDateWrite(
+  user: Pick<PublicUser, 'role'> & Partial<Pick<PublicUser, 'full_rights' | 'account_status' | 'deleted_at'>>,
+  item: WriteItem,
+  existing: Rec | undefined,
+  now: Date = new Date()
+): WriteDecision | null {
   const field = STEP_DATE_FIELDS[item.collection];
   const date = field ? item.record[field] : undefined;
   if (typeof date !== 'string' || !date || date === existing?.[field]) return null;
@@ -487,7 +493,7 @@ export function stepDateWrite(user: Pick<PublicUser, 'role'>, item: WriteItem, e
   const today = indiaDateKey(now);
   if (date > today) return DENY('A date cannot be after today.');
   const earliest = indiaDateKey(new Date(now.getTime() - OFFLINE_GRACE_DAYS * 86_400_000));
-  if (user.role !== 'director' && date < earliest) return DENY('Only the Director dates a step before today.');
+  if (user.role !== 'director' && !hasFullRights(user) && date < earliest) return DENY('Only the Director dates a step before today.');
   return null;
 }
 

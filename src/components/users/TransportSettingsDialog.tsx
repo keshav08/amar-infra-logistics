@@ -14,6 +14,11 @@ const COLUMNS: { key: keyof TDFlags; label: string; help: string }[] = [
   { key: 'may_issue_from_stock', label: 'Issues from stock', help: 'May issue from Head Office stock (T.D accounts only)' },
   { key: 'approves_td_requirements', label: "Approves T.D's requirements", help: 'Approves what T.D buys for itself, at Transport Dept' },
   { key: 'may_enter_opening_stock', label: 'Enters opening stock', help: 'May enter the opening stock at Head Office' },
+  {
+    key: 'full_rights',
+    label: 'Full rights: A to Z',
+    help: 'Also approves requirements (naming the Director), receives goods (GRN), and back-dates each step while past dates are on',
+  },
 ];
 
 const flagsOf = (u: UserProfile): TDFlags => ({
@@ -21,6 +26,7 @@ const flagsOf = (u: UserProfile): TDFlags => ({
   may_issue_from_stock: Boolean(u.may_issue_from_stock),
   approves_td_requirements: Boolean(u.approves_td_requirements),
   may_enter_opening_stock: Boolean(u.may_enter_opening_stock),
+  full_rights: Boolean(u.full_rights),
 });
 
 /**
