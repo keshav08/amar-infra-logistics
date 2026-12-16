@@ -26,6 +26,7 @@ import {
   ShortReceiptChoice,
   PurchaseReturn,
   VendorCreditNote,
+  Vehicle,
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
@@ -35,12 +36,16 @@ import {
   AppSettings,
   WaitsFor,
 } from '@/types';
+import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
+import { fleetNumberProblem, previewFleetImport, vehicleHistory, vehicleKey, type FleetImportPreview, type VehicleHistoryRow } from './fleet';
+import { allocateBillPayment, billGroupOutstanding, billGroupProblem, billGroupRows, newBillGroupId, splitByReceivedValue } from './invoice-group';
 import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, deliveryValueOf, foldDeliveries, splitForPartBill } from './invoice-billing';
 import {
   CLOSING_REASONS,
+  differenceNeedsReason,
   differenceText,
   invoiceDifferenceProblem,
   paymentNeedsDirectorForDifference,
@@ -107,6 +112,8 @@ import {
   HEAD_OFFICE_SITE_ID,
   HEAD_OFFICE_STOCK_VENDOR_ID,
   OPENING_STOCK_CATEGORY,
+  STOCK_COUNT_CATEGORY,
+  STOCK_COUNT_REASONS,
   challanLineReturn,
   headOfficeSiteIds,
   headOfficeStock,
@@ -116,10 +123,12 @@ import {
   openingTakenMessage,
   overIssueMessage,
   overIssued,
+  stockCountDetail,
   takesFromHeadOfficeStock,
   type HeadOfficeItem,
 } from './head-office-stock';
 import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
+import { challanGroupProblem, nextMergedChallanNumber } from './challan-group';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
@@ -142,11 +151,13 @@ import { purchasePersons, requirementSubject } from './purchase-person';
 import {
   TD_PERSON,
   TD_PERSON_NAME,
+  hasFullRights,
   isTDOwnRequirement,
   isTDRequirement,
   isTransportAccount,
   isTransportSite,
   mayApproveTDRequirement,
+  mayCountStock,
   mayEnterOpeningStock,
   mayIssueFromStock,
   receivesAtSite,
@@ -216,6 +227,7 @@ const STORAGE_KEYS = {
   USERS: 'siteprocure_users',
   NOTIFICATIONS: 'siteprocure_app_notifications',
   SETTINGS: 'siteprocure_settings',
+  VEHICLES: 'siteprocure_vehicles',
 };
 
 /**
@@ -280,6 +292,7 @@ class DatabaseStore {
   private invoices: Invoice[] = [];
   private purchaseReturns: PurchaseReturn[] = [];
   private creditNotes: VendorCreditNote[] = [];
+  private vehicles: Vehicle[] = [];
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
@@ -347,6 +360,7 @@ class DatabaseStore {
         this.invoices = this.load(STORAGE_KEYS.INVOICES, sample(INITIAL_INVOICES));
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, sample(INITIAL_PURCHASE_RETURNS));
         this.creditNotes = this.load<VendorCreditNote[]>(STORAGE_KEYS.CREDIT_NOTES, []);
+        this.vehicles = this.load<Vehicle[]>(STORAGE_KEYS.VEHICLES, []);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
@@ -835,6 +849,7 @@ class DatabaseStore {
     this.invoices = [];
     this.purchaseReturns = [];
     this.creditNotes = [];
+    this.vehicles = [];
     this.poRevisions = [];
     this.userItemPermissions = [];
     this.users = [];
@@ -969,6 +984,7 @@ class DatabaseStore {
       [STORAGE_KEYS.AUDIT, this.auditLogs],
       [STORAGE_KEYS.RETURNS, this.purchaseReturns],
       [STORAGE_KEYS.CREDIT_NOTES, this.creditNotes],
+      [STORAGE_KEYS.VEHICLES, this.vehicles],
       [STORAGE_KEYS.REVISIONS, this.poRevisions],
       [STORAGE_KEYS.USERS, this.users],
       [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
@@ -1116,6 +1132,10 @@ class DatabaseStore {
           this.purchaseReturns = mergeById(this.purchaseReturns, collections[STORAGE_KEYS.RETURNS] as PurchaseReturn[]);
           this.writeLocal(STORAGE_KEYS.RETURNS, this.purchaseReturns);
         }
+        if (collections[STORAGE_KEYS.VEHICLES]) {
+          this.vehicles = mergeById(this.vehicles, collections[STORAGE_KEYS.VEHICLES] as Vehicle[]);
+          this.writeLocal(STORAGE_KEYS.VEHICLES, this.vehicles);
+        }
         if (collections[STORAGE_KEYS.CREDIT_NOTES]) {
           this.creditNotes = mergeById(this.creditNotes, collections[STORAGE_KEYS.CREDIT_NOTES] as VendorCreditNote[]);
           this.writeLocal(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
@@ -1179,6 +1199,7 @@ class DatabaseStore {
     this.invoices = [...INITIAL_INVOICES];
     this.purchaseReturns = [...INITIAL_PURCHASE_RETURNS];
     this.creditNotes = [];
+    this.vehicles = [];
     this.poRevisions = [...INITIAL_PO_REVISIONS];
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
@@ -1737,6 +1758,20 @@ class DatabaseStore {
     );
   }
 
+  /** The Director's stock count switch (client 15 Dec, item 4): off by default, with a banner while on. */
+  public setAllowStockCount(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings(
+      allow
+        ? { allow_stock_count: true, stock_count_turned_on_by: actor.name, stock_count_turned_on_at: new Date().toISOString() }
+        : { allow_stock_count: false },
+      actor
+    );
+  }
+
+  public isStockCountOn(): boolean {
+    return Boolean(this.getAppSettings().allow_stock_count);
+  }
+
   /** The PO amount from which quotes from 3 parties are needed (enhancement 6); 0 or empty makes quotes optional. */
   public setQuotesRequiredAbove(amount: number | undefined, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
     if (amount !== undefined && !(amount >= 0)) throw new Error('The amount cannot be below 0.');
@@ -1762,6 +1797,9 @@ class DatabaseStore {
         | 'stock_item_aliases'
         | 'stock_min_levels'
         | 'quotes_required_above'
+        | 'allow_stock_count'
+        | 'stock_count_turned_on_by'
+        | 'stock_count_turned_on_at'
       >
     >,
     actor: Pick<UserProfile, 'name' | 'role'>
@@ -1957,20 +1995,20 @@ class DatabaseStore {
     this.init();
     const req = this.requirements.find((r) => r.id === id);
     if (!req) return undefined;
-    const approvalDate = newStatus === 'Approved' ? this.stepDate(options?.date, 'approval date', actorRole, stepBeforeApproval(req)) : undefined;
-
     // T.D's own requirement (case 4, decision D): approved by the account the Director named, else the Director.
     // Their approval is final: no Director step, no "which Director" question.
     const tdOwn = isTDOwnRequirement(req, this.sites);
     const actorAccount =
       (actorId ? this.users.find((u) => u.id === actorId) : undefined) ??
       this.users.find((u) => u.role === actorRole && normaliseName(u.name) === normaliseName(actorName));
+    const approvalDate =
+      newStatus === 'Approved' ? this.stepDate(options?.date, 'approval date', actorRole, stepBeforeApproval(req), actorAccount?.id) : undefined;
     const deciding = newStatus === 'Approved' || newStatus === 'Rejected';
     if (deciding && tdOwn) {
       if (!mayApproveTDRequirement(actorAccount ?? { id: actorId ?? '', role: actorRole }, this.users)) {
         throw new Error(`Transport Dept requirements are approved by ${tdApproverText(this.users)}.`);
       }
-    } else if (deciding && actorRole !== 'purchase_head' && actorRole !== 'director') {
+    } else if (deciding && actorRole !== 'purchase_head' && actorRole !== 'director' && !hasFullRights(actorAccount)) {
       throw new Error('Only Purchase Head or Director can approve or reject requirements.');
     }
 
@@ -1994,7 +2032,7 @@ class DatabaseStore {
     // An approval names the Director who approved it (Changes.pdf 2.0): a Director account, or a name on the
     // Settings list. A Purchase Head must pick one; a Director who picks none is taken to be the one approving.
     let consultedDirector: { id?: string; name: string } | undefined;
-    if (newStatus === 'Approved' && !tdOwn && (actorRole === 'purchase_head' || actorRole === 'director')) {
+    if (newStatus === 'Approved' && !tdOwn && (actorRole === 'purchase_head' || actorRole === 'director' || hasFullRights(actorAccount))) {
       if (confirmedWithDirector) {
         const wanted = confirmedWithDirector.name.trim().toLowerCase();
         const picked = directorChoices(this.users, this.getAppSettings()).find((d) =>
@@ -2538,10 +2576,13 @@ class DatabaseStore {
    * A step's date (QA 1112, K1): today, or the day given, which only the Director with past dates on may set before
    * today, never after today and never before the step before it. Throws why a date is not allowed.
    */
-  private stepDate(given: string | undefined, label: string, actorRole: UserRole | undefined, before?: StepBefore): string {
+  private stepDate(given: string | undefined, label: string, actorRole: UserRole | undefined, before?: StepBefore, actorId?: string): string {
     const today = todayDateKey();
     if (!given || given === today) return today;
-    const problem = stepDateProblem(given, label, { backDating: mayBackDate(actorRole, this.getAppSettings()), before, today });
+    // The account, when known: a purchase account with full rights back-dates too (client 15 Dec, item 10)
+    // (and only when it is the one acting: a role that does not match is taken as given)
+    const account = actorId ? this.users.find((u) => u.id === actorId && (!actorRole || u.role === actorRole)) : undefined;
+    const problem = stepDateProblem(given, label, { backDating: mayBackDate(account ?? actorRole, this.getAppSettings()), before, today });
     if (problem) throw new Error(problem);
     return given;
   }
@@ -2552,9 +2593,9 @@ class DatabaseStore {
   }
 
   /** A new PO's date: after its requirement's approval. */
-  private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'>, creatorRole: UserRole): string {
+  private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'> & Partial<Pick<PurchaseOrder, 'created_by_id'>>, creatorRole: UserRole): string {
     const req = poData.requirement_id ? this.requirements.find((r) => r.id === poData.requirement_id) : undefined;
-    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req));
+    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req), poData.created_by_id);
   }
 
   public createPOSet(
@@ -3211,7 +3252,7 @@ class DatabaseStore {
     remarks?: string,
     deductions?: { tdsRate?: number; retentionAmount?: number },
     /** The payment's date: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
-    options?: { date?: string; actorRole?: UserRole }
+    options?: { date?: string; actorRole?: UserRole; actorId?: string }
   ): PaymentRecord | undefined {
     this.init();
     const payment = this.payments.find((p) => p.id === id);
@@ -3229,7 +3270,7 @@ class DatabaseStore {
     const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
     const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
-    const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO));
+    const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO), options?.actorId);
     const now = new Date().toISOString();
     // Every part keeps its own details: the fields below hold only the latest (QA 1112, E6)
     payment.payment_parts = withPaymentPart(payment, {
@@ -3426,7 +3467,117 @@ class DatabaseStore {
     actorRole: UserRole
   ): Challan {
     this.init();
+    const checked = this.checkChallan(entry, actorRole);
+    const challan = this.writeChallan(checked.entry, checked.stockBefore, actorName, actorRole);
+    this.notify();
+    return challan;
+  }
 
+  /**
+   * A merged challan (client 15 Dec, item 1): one vendor sends several POs to one site on one vehicle. Each PO gets its
+   * own challan record, so its quantities, outstanding and stock move as with a challan of its own, and all share one
+   * group id, number, vehicle and date. Every PO is checked first: if one is refused, nothing is saved.
+   */
+  public addChallanGroup(entries: Omit<Challan, 'id' | 'created_at'>[], actorName: string, actorRole: UserRole): Challan[] {
+    this.init();
+    const problem = challanGroupProblem(entries, headOfficeSiteIds(this.sites));
+    if (problem) throw new Error(problem);
+    const checked = entries.map((entry) => {
+      try {
+        return this.checkChallan(entry, actorRole);
+      } catch (err) {
+        throw new Error(`${entry.po_number}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    const groupId = `CHG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const number = nextMergedChallanNumber(this.challans.map((c) => c.challan_number), todayDateKey().slice(0, 4));
+    const poNumbers = entries.map((e) => e.po_number);
+    const saved = checked.map(({ entry, stockBefore }, n) =>
+      this.writeChallan(
+        {
+          ...entry,
+          challan_number: number,
+          challan_group_id: groupId,
+          group_po_numbers: poNumbers,
+          // Line ids stay unique across the POs of the group
+          lines: entry.lines.map((l, i) => ({ ...l, id: `cl-${groupId}-${n + 1}-${i + 1}` })),
+        },
+        stockBefore,
+        actorName,
+        actorRole,
+        true
+      )
+    );
+    const first = saved[0];
+    const lineCount = saved.reduce((sum, c) => sum + c.lines.length, 0);
+    this.notifySiteReceivers(first.site_to_id, {
+      type: 'GRN_CREATED',
+      title: `Challan dispatched: ${number}`,
+      message: `${poNumbers.join(', ')}: ${lineCount} line(s) on vehicle ${first.vehicle_number} for ${first.site_to_name}. Verify and receive it at site.`,
+      data: first,
+      waitsFor: { collection: STORAGE_KEYS.CHALLANS, id: first.id },
+    });
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: first.id,
+      action: 'CHALLAN_DELIVERY_RECORDED',
+      actor_id: first.created_by_id,
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment: `Merged challan ${number} recorded for vehicle ${first.vehicle_number}: ${poNumbers.join(', ')}.`,
+      waits_for: { collection: STORAGE_KEYS.CHALLANS, id: first.id },
+    });
+    this.notify();
+    return saved;
+  }
+
+  /** The challans of a merged challan, in PO order (one challan alone when it is not merged). */
+  public getChallanGroup(challan: Pick<Challan, 'id' | 'challan_group_id'>): Challan[] {
+    this.init();
+    if (!challan.challan_group_id) return this.challans.filter((c) => c.id === challan.id);
+    const members = this.challans.filter((c) => c.challan_group_id === challan.challan_group_id);
+    const order = members[0]?.group_po_numbers ?? [];
+    return [...members].sort((a, b) => order.indexOf(a.po_number) - order.indexOf(b.po_number));
+  }
+
+  /** The site receives a merged challan once: every PO's receipt is checked first, then each is saved. */
+  public receiveChallanGroup(
+    groupId: string,
+    input: Omit<Parameters<DatabaseStore['receiveChallan']>[1], 'lines'> & { lines: Parameters<DatabaseStore['receiveChallan']>[1]['lines'] }
+  ): { challans: Challan[]; grns: GoodsReceiptNote[] } {
+    this.init();
+    const members = this.challans.filter((c) => c.challan_group_id === groupId && c.status === 'Dispatched');
+    if (members.length === 0) throw new Error('This challan has already been received.');
+    const inputFor = (c: Challan) => ({ ...input, lines: input.lines.filter((l) => c.lines.some((cl) => cl.id === l.line_id)) });
+    for (const c of members) {
+      try {
+        this.checkReceipt(c.id, inputFor(c));
+      } catch (err) {
+        throw new Error(`${c.po_number}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const results = members.map((c) => this.receiveChallan(c.id, inputFor(c)));
+    return { challans: results.map((r) => r.challan), grns: results.flatMap((r) => r.grns) };
+  }
+
+  /** The site refuses a merged challan whole: every PO's record is rejected with the same reason. */
+  public rejectChallanGroup(groupId: string, input: Parameters<DatabaseStore['rejectChallan']>[1]): Challan[] {
+    this.init();
+    const members = this.challans.filter((c) => c.challan_group_id === groupId && c.status === 'Dispatched');
+    if (members.length === 0) throw new Error('This challan has already been received or rejected.');
+    if (!input.reason.trim()) throw new Error('Enter the reason for rejecting this challan.');
+    for (const c of members) this.assertCanReceiveAtSite(c, input.rejectedById);
+    return members.map((c) => this.rejectChallan(c.id, input));
+  }
+
+  /**
+   * Everything a challan is checked for before anything is written: what it carries, who sends out of Head Office
+   * stock and how much, and what is still outstanding on its PO. Returns the entry with a T.D PO's figures worked out.
+   */
+  private checkChallan(
+    entry: Omit<Challan, 'id' | 'created_at'>,
+    actorRole: UserRole
+  ): { entry: Omit<Challan, 'id' | 'created_at'>; stockBefore?: HeadOfficeItem[] } {
     // A challan carries something (client 11 Dec, item 5): its boxes start empty, so one saved with nothing typed is
     // refused instead of recorded as an empty delivery. Received with nothing sent stays allowed: on a T.D PO that
     // balance goes into Head Office stock.
@@ -3464,7 +3615,40 @@ class DatabaseStore {
       }
     }
 
-    const id = `CHAL-${Date.now()}`;
+    // A T.D PO's challan says what the site needs (client 15 Dec, item 9): its outstanding is what the site still
+    // needs and its stock what was kept at Head Office, worked out here so every device saves the same figures. The
+    // challan screen makes it compulsory; an entry without it (an older device) keeps the figures it came with
+    if (orderPO && this.isTDPO(orderPO)) {
+      entry = {
+        ...entry,
+        lines: entry.lines.map((l) => {
+          if (l.qty_site_needs === undefined) return l;
+          const figures = tdChallanFigures({
+            siteNeeds: l.qty_site_needs,
+            receivedShop: l.qty_received_shop,
+            sentSite: l.qty_sent_site,
+            sentToSiteBefore: sentToSiteBefore(this.challans, orderPO.id, l),
+          });
+          return { ...l, outstanding_qty: figures.outstanding, stock_qty: figures.keptAtHeadOffice };
+        }),
+      };
+    }
+
+    return { entry, stockBefore };
+  }
+
+  /** Writes a checked challan, with its notices and history line (`quiet`: a merged challan tells once, for all). */
+  private writeChallan(
+    entry: Omit<Challan, 'id' | 'created_at'>,
+    stockBefore: HeadOfficeItem[] | undefined,
+    actorName: string,
+    actorRole: UserRole,
+    quiet = false
+  ): Challan {
+    const orderPO = entry.po_id ? this.pos.find((p) => p.id === entry.po_id) : undefined;
+    let id = `CHAL-${Date.now()}`;
+    // Several challans saved in the same moment (a merged challan) each get their own id
+    for (let n = 2; this.challans.some((c) => c.id === id); n++) id = `CHAL-${Date.now()}-${n}`;
     // A new challan is on its way: the Site Engineer receives it at site (see receiveChallan), and only
     // that receipt updates the GRNs, stock, PO status and payments.
     const newChallan: Challan = {
@@ -3484,7 +3668,7 @@ class DatabaseStore {
     if (stockBefore) this.notifyLowStock(stockBefore, newChallan, entry.created_by_id);
 
     // Tell the Site Engineers of the destination site that a delivery is on its way.
-    this.notifySiteReceivers(newChallan.site_to_id, {
+    if (!quiet) this.notifySiteReceivers(newChallan.site_to_id, {
       type: 'GRN_CREATED',
       title: `Challan dispatched: ${newChallan.challan_number}`,
       message: `${newChallan.lines.length} line(s) on vehicle ${newChallan.vehicle_number} for ${newChallan.site_to_name}. Verify and receive it at site.`,
@@ -3494,7 +3678,7 @@ class DatabaseStore {
     });
 
     // Audit log
-    this.logAudit({
+    if (!quiet) this.logAudit({
       entity_type: 'grn',
       entity_id: id,
       action: 'CHALLAN_DELIVERY_RECORDED',
@@ -3505,7 +3689,6 @@ class DatabaseStore {
       waits_for: { collection: STORAGE_KEYS.CHALLANS, id },
     });
 
-    this.notify();
     return newChallan;
   }
 
@@ -3702,7 +3885,8 @@ class DatabaseStore {
    * (with the mandatory photos), records one GRN per line received, and closes the challan. Stock, PO status
    * and payment tasks follow from those GRNs.
    */
-  public receiveChallan(
+  /** Everything a challan's receipt is checked for, before anything is written (a merged challan checks every PO first). */
+  private checkReceipt(
     challanId: string,
     input: {
       /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
@@ -3720,8 +3904,7 @@ class DatabaseStore {
       /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
       receivedDate?: string;
     }
-  ): { challan: Challan; grns: GoodsReceiptNote[] } {
-    this.init();
+  ) {
     const challan = this.challans.find((c) => c.id === challanId);
     if (!challan) throw new Error('Challan not found.');
     if (challan.status !== 'Dispatched') throw new Error('This challan has already been received.');
@@ -3754,9 +3937,33 @@ class DatabaseStore {
     if (shortProblem) throw new Error(shortProblem);
 
     const actorRole = input.actorRole ?? 'site_engineer';
-    const now = new Date().toISOString();
     const po = this.pos.find((p) => p.id === challan.po_id);
-    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan));
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po, challan), input.receivedById);
+    return { challan, proof, receivedByLine, choices, checks, actorRole, po, receivedDate };
+  }
+
+  public receiveChallan(
+    challanId: string,
+    input: {
+      /** A line that arrives short says whether the rest will still come (client 11 Dec, item 10b). */
+      lines: { line_id: string; qty_received: number; short_choice?: ShortReceiptChoice }[];
+      attachments: GRNAttachments;
+      attachment_timestamps?: AttachmentTimestamps;
+      /** The separate photos (default), one photo or PDF of the documents, or none with a reason. */
+      proof?: ReceiptProof;
+      documentsFile?: string;
+      noPhotoReason?: string;
+      remarks?: string;
+      receivedById: string;
+      receivedByName: string;
+      actorRole?: UserRole;
+      /** The day the goods arrived: today unless the Director, with past dates on, picks an earlier day (QA 1112, K1). */
+      receivedDate?: string;
+    }
+  ): { challan: Challan; grns: GoodsReceiptNote[] } {
+    this.init();
+    const { challan, proof, receivedByLine, choices, checks, actorRole, po, receivedDate } = this.checkReceipt(challanId, input);
+    const now = new Date().toISOString();
     const grns: GoodsReceiptNote[] = [];
 
     challan.lines.forEach((line) => {
@@ -4002,7 +4209,7 @@ class DatabaseStore {
 
     const actorRole = input.actorRole ?? 'site_engineer';
     const now = new Date().toISOString();
-    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po));
+    const receivedDate = this.stepDate(input.receivedDate, 'received date', actorRole, stepBeforeReceipt(po), input.receivedById);
     const vehicle = formatVehicleNumber(input.vehicleNumber!);
     const grns: GoodsReceiptNote[] = [];
     for (const line of lines) {
@@ -4142,16 +4349,7 @@ class DatabaseStore {
       if (differenceProblem) throw new Error(differenceProblem);
     }
     const id = `INV-${Date.now()}`;
-    const newInvoice: Invoice = {
-      id,
-      ...entry,
-      created_at: new Date().toISOString(),
-    };
-
-    this.invoices = [newInvoice, ...this.invoices];
-    this.save(STORAGE_KEYS.INVOICES, this.invoices);
-    const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
-    this.closeUnpaidAdvancesOnBill(newInvoice, actorName, actorRole);
+    const { invoice: newInvoice, billedPayment } = this.writeInvoice({ id, ...entry, created_at: new Date().toISOString() }, actorName, actorRole);
 
     this.logAudit({
       entity_type: 'payment',
@@ -4169,6 +4367,162 @@ class DatabaseStore {
 
     this.notify();
     return newInvoice;
+  }
+
+  /** Saves an invoice and bills the deliveries it covers: the part addInvoice and addInvoiceGroup share. */
+  private writeInvoice(newInvoice: Invoice, actorName: string, actorRole: UserRole): { invoice: Invoice; billedPayment?: PaymentRecord } {
+    this.invoices = [newInvoice, ...this.invoices];
+    this.save(STORAGE_KEYS.INVOICES, this.invoices);
+    const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
+    this.closeUnpaidAdvancesOnBill(newInvoice, actorName, actorRole);
+    return { invoice: newInvoice, billedPayment };
+  }
+
+  /**
+   * One vendor invoice for several POs (client 15 Dec, item 2). Every PO is checked first, then each gets its own
+   * invoice record sharing bill_group_id, the number, date and file; the amount is split by what each PO received
+   * (see splitByReceivedValue) and the difference from the received value carries the one reason given.
+   */
+  public addInvoiceGroup(
+    common: Pick<Invoice, 'invoice_number' | 'date' | 'amount' | 'files' | 'uploaded_by_id' | 'uploaded_by_name'> &
+      Partial<Pick<Invoice, 'difference_reason' | 'difference_note'>>,
+    parts: { po_id: string; grn_ids: string[] }[],
+    actorName: string,
+    actorRole: UserRole
+  ): Invoice[] {
+    this.init();
+    if (actorRole === 'site_engineer') throw new Error('The purchase team logs vendor invoices.');
+    if (!common.invoice_number.trim()) throw new Error('Please specify the vendor invoice number.');
+    if (!(common.amount > 0)) throw new Error("Enter the invoice amount, as on the vendor's bill.");
+    const resolved = parts.map((part) => {
+      const po = this.pos.find((p) => p.id === part.po_id);
+      if (!po) throw new Error('PO not found');
+      const named = new Set(part.grn_ids);
+      const covered = deliveriesAwaitingInvoice(po.id, this.payments).filter((d) => (d.grn_ids ?? []).some((g) => named.has(g)));
+      return { po, grnIds: part.grn_ids, received: sumMoney(covered.map(deliveryValueOf)) };
+    });
+    const problem = billGroupProblem(resolved.map((r) => ({ po_id: r.po.id, vendor_id: r.po.vendor_id, vendor_name: r.po.vendor_name, received: r.received })));
+    if (problem) throw new Error(problem);
+    const first = resolved[0].po;
+    const bill = { vendor_id: first.vendor_id, vendor_name: first.vendor_name, invoice_number: common.invoice_number, date: common.date };
+    const earlier = findDuplicateInvoice(bill, loggedBills(this.invoices, this.payments));
+    if (earlier) throw new Error(duplicateInvoiceMessage(bill, earlier));
+    const receivedTotal = sumMoney(resolved.map((r) => r.received));
+    const groupDifference = subtractMoney(common.amount, receivedTotal);
+    const differenceProblem = invoiceDifferenceProblem({ difference: groupDifference, reason: common.difference_reason, note: common.difference_note });
+    if (differenceProblem) throw new Error(differenceProblem.replace('the PO amount', 'what the POs received'));
+    const withReason = differenceNeedsReason(groupDifference);
+
+    const shares = splitByReceivedValue(common.amount, resolved.map((r) => r.received));
+    const groupId = newBillGroupId(this.invoices);
+    const poNumbers = resolved.map((r) => r.po.po_number);
+    const stamp = Date.now();
+    const now = new Date().toISOString();
+    const written = resolved.map((r, i) => {
+      const { invoice, billedPayment } = this.writeInvoice(
+        {
+          id: `INV-${stamp}-${i + 1}`,
+          invoice_number: common.invoice_number.trim(),
+          po_id: r.po.id,
+          po_number: r.po.po_number,
+          site_id: r.po.site_id,
+          site_name: r.po.site_name,
+          vendor_id: r.po.vendor_id,
+          vendor_name: r.po.vendor_name,
+          date: common.date,
+          amount: shares[i],
+          po_amount: r.received,
+          difference: subtractMoney(shares[i], r.received),
+          ...(withReason && common.difference_reason ? { difference_reason: common.difference_reason } : {}),
+          ...(withReason && common.difference_note?.trim() ? { difference_note: common.difference_note.trim() } : {}),
+          status: 'Payment Ready',
+          grn_ids: r.grnIds,
+          files: common.files,
+          uploaded_by_id: common.uploaded_by_id,
+          uploaded_by_name: common.uploaded_by_name,
+          bill_group_id: groupId,
+          group_po_numbers: poNumbers,
+          group_amount: common.amount,
+          created_at: now,
+        },
+        actorName,
+        actorRole
+      );
+      if (billedPayment) {
+        const row = this.payments.find((p) => p.id === billedPayment.id);
+        if (row) row.bill_group_id = groupId;
+      }
+      return { invoice, billedPayment: billedPayment ? { ...billedPayment, bill_group_id: groupId } : undefined };
+    });
+    this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+
+    this.logAudit({
+      entity_type: 'payment',
+      entity_id: written[0].invoice.id,
+      action: 'INVOICE_UPLOADED',
+      actor_id: common.uploaded_by_id,
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment: `Vendor Invoice ${common.invoice_number.trim()} uploaded for ₹${common.amount.toLocaleString('en-IN')}, one bill for ${poNumbers.join(', ')}: ${written
+        .map((w) => `${w.invoice.po_number} ₹${w.invoice.amount.toLocaleString('en-IN')}`)
+        .join(', ')}${withReason ? `. ${differenceText({ ...written[0].invoice, difference: groupDifference, po_amount: receivedTotal })}` : ''}`,
+    });
+    // One notice for the bill, standing on its first PO's row
+    const lead = written[0];
+    this.notifyPaymentStage(
+      { ...lead.invoice, po_number: poNumbers.join(', '), amount: common.amount, difference: groupDifference, po_amount: receivedTotal },
+      lead.billedPayment && written.some((w) => !w.billedPayment || w.billedPayment.status === 'Pending') ? { ...lead.billedPayment, status: 'Pending' } : lead.billedPayment,
+      actorName
+    );
+    this.notify();
+    return written.map((w) => w.invoice);
+  }
+
+  /** The payment rows of one bill group, oldest PO first. */
+  public getBillGroupRows(groupId: string): PaymentRecord[] {
+    this.init();
+    const order = this.invoices.find((i) => i.bill_group_id === groupId)?.group_po_numbers ?? [];
+    return billGroupRows(groupId, this.payments, order);
+  }
+
+  /** Approves every row of a bill group waiting for approval. Payment approval is the Director's (Sunny, 16 Dec). */
+  public approveBillGroup(groupId: string, approvedByName: string, actorRole: UserRole): PaymentRecord[] {
+    this.init();
+    if (actorRole !== 'director') throw new Error('Only the Director approves payments.');
+    const pending = this.getBillGroupRows(groupId).filter((p) => p.status === 'Pending');
+    if (pending.length === 0) throw new Error('Nothing on this bill is waiting for approval.');
+    return pending.map((p) => this.approvePayment(p.id, approvedByName, actorRole)).filter((p): p is PaymentRecord => Boolean(p));
+  }
+
+  /**
+   * A payment on a whole bill group: split across its rows oldest PO first (see allocateBillPayment), each part
+   * recorded on its row with the same UTR, mode and date. Every row must be approved and the amount at most what the
+   * bill still owes.
+   */
+  public payBillGroup(
+    groupId: string,
+    amount: number,
+    mode: PaymentMode,
+    utr: string,
+    proofUrl: string,
+    paidBy: string,
+    remarks?: string,
+    options?: { date?: string; actorRole?: UserRole; actorId?: string }
+  ): PaymentRecord[] {
+    this.init();
+    const rows = this.getBillGroupRows(groupId);
+    if (rows.length === 0) throw new Error('Bill not found');
+    const owed = billGroupOutstanding(rows);
+    if (!(amount > 0)) throw new Error('Enter the amount paid.');
+    if (amount > owed + 1) throw new Error(`The bill owes ${formatINR(owed)}: the amount is more than that.`);
+    const parts = allocateBillPayment(Math.min(amount, owed), rows);
+    // Check every row before paying any, so the bill is never half paid by a refusal
+    parts.forEach((part) => this.assertPaymentApproved(part.row));
+    return parts
+      .map((part) =>
+        this.markPaymentPaid(part.row.id, part.amount, mode, utr, proofUrl, part.amount < outstandingAmountOf(part.row), paidBy, remarks, undefined, options)
+      )
+      .filter((p): p is PaymentRecord => Boolean(p));
   }
 
   /**
@@ -5057,6 +5411,7 @@ class DatabaseStore {
         f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : '',
         f.approves_td_requirements ? "approves T.D's requirements" : '',
         f.may_enter_opening_stock ? 'enters opening stock' : '',
+        f.full_rights ? 'full rights A to Z' : '',
       ].filter(Boolean).join(', ') || 'none';
     for (const change of changes) {
       const user = this.users.find((u) => u.id === change.userId);
@@ -5068,12 +5423,14 @@ class DatabaseStore {
         may_issue_from_stock: inTD && Boolean(change.may_issue_from_stock),
         approves_td_requirements: Boolean(change.approves_td_requirements),
         may_enter_opening_stock: Boolean(change.may_enter_opening_stock),
+        full_rights: Boolean(change.full_rights),
       };
       const before: TDFlags = {
         transport_department: Boolean(user.transport_department),
         may_issue_from_stock: Boolean(user.may_issue_from_stock),
         approves_td_requirements: Boolean(user.approves_td_requirements),
         may_enter_opening_stock: Boolean(user.may_enter_opening_stock),
+        full_rights: Boolean(user.full_rights),
       };
       if ((Object.keys(next) as (keyof TDFlags)[]).every((k) => next[k] === before[k])) continue;
       Object.assign(user, next, { updated_at: now });
@@ -5375,10 +5732,171 @@ class DatabaseStore {
    * goes to Payments, Creditors or the invoice list. It moves quantities only: no rate, nothing on any site's spend
    * (client 11 Dec, item 2.1, which took back "Charge to site").
    */
+  // --- Fleet (client 15 Dec, item 3) ---
+  /** The fleet list, A to Z by number; with active=true only vehicles offered in pick lists. */
+  public getVehicles(opts: { activeOnly?: boolean } = {}): Vehicle[] {
+    this.init();
+    return this.vehicles
+      .filter((v) => !v.deleted_at && (!opts.activeOnly || v.active))
+      .sort((a, b) => a.number.localeCompare(b.number));
+  }
+
+  public getVehicleById(id: string): Vehicle | undefined {
+    this.init();
+    return this.vehicles.find((v) => v.id === id && !v.deleted_at);
+  }
+
+  private newVehicleId(): string {
+    const used = new Set(this.vehicles.map((v) => v.id));
+    const stamp = Date.now();
+    let id = `VEH-${stamp}`;
+    for (let n = 1; used.has(id); n++) id = `VEH-${stamp}-${n}`;
+    return id;
+  }
+
+  /**
+   * Adds a vehicle. The Director adds to the list; a T.D account adds one only while issuing ("+ Add vehicle"), and
+   * it is marked for the Director to check. A number already in the list is refused.
+   */
+  public addVehicle(
+    input: { number: string; type?: string; siteId?: string; fromIssue?: boolean },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Vehicle {
+    this.init();
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    const isDirector = actor.role === 'director';
+    if (!isDirector && !(isTransportAccount(account) && input.fromIssue)) throw new Error('Only the Director or the Transport Department adds a vehicle.');
+    const problem = fleetNumberProblem(input.number);
+    if (problem) throw new Error(problem);
+    const number = vehicleKey(input.number);
+    const same = this.vehicles.find((v) => !v.deleted_at && vehicleKey(v.number) === number);
+    if (same) throw new Error(`${number} is already in the fleet list.`);
+    const site = input.siteId ? this.sites.find((x) => x.id === input.siteId) : undefined;
+    const now = new Date().toISOString();
+    const vehicle: Vehicle = {
+      id: this.newVehicleId(),
+      number,
+      ...(input.type?.trim() ? { type: input.type.trim() } : {}),
+      ...(site ? { site_id: site.id, site_name: site.name } : {}),
+      active: true,
+      ...(!isDirector ? { added_from_issue: true } : {}),
+      created_by_id: actor.id,
+      created_by_name: actor.name,
+      created_at: now,
+      updated_at: now,
+    };
+    this.vehicles = [...this.vehicles, vehicle];
+    this.save(STORAGE_KEYS.VEHICLES, this.vehicles);
+    this.logAudit({
+      entity_type: 'vehicle',
+      entity_id: vehicle.id,
+      action: 'VEHICLE_ADDED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${number} added to the fleet${vehicle.type ? ` (${vehicle.type})` : ''}${vehicle.added_from_issue ? ' from an issue, for the Director to check' : ''}`,
+    });
+    this.notify();
+    return vehicle;
+  }
+
+  /** The Director edits a vehicle's type, site or whether it is offered; marking it checked clears "added from an issue". */
+  public updateVehicle(
+    id: string,
+    change: { type?: string; siteId?: string | null; active?: boolean; checked?: boolean },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Vehicle {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director edits the fleet list.');
+    const vehicle = this.vehicles.find((v) => v.id === id && !v.deleted_at);
+    if (!vehicle) throw new Error('Vehicle not found.');
+    if (change.type !== undefined) vehicle.type = change.type.trim() || undefined;
+    if (change.siteId !== undefined) {
+      const site = change.siteId ? this.sites.find((x) => x.id === change.siteId) : undefined;
+      vehicle.site_id = site?.id;
+      vehicle.site_name = site?.name;
+    }
+    if (change.active !== undefined) vehicle.active = change.active;
+    if (change.checked) delete vehicle.added_from_issue;
+    vehicle.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.VEHICLES, this.vehicles);
+    this.notify();
+    return vehicle;
+  }
+
+  public previewFleetImport(text: string): FleetImportPreview {
+    this.init();
+    return previewFleetImport(text, this.vehicles);
+  }
+
+  /** Imports the fleet file (Director only): new numbers are added, numbers already in the list are updated. */
+  public importFleet(preview: FleetImportPreview, actor: Pick<UserProfile, 'id' | 'name' | 'role'>, fileName = ''): { added: number; updated: number } {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director imports the fleet list.');
+    const siteOf = (name?: string) => {
+      const key = (name ?? '').trim().toLowerCase();
+      return key ? this.sites.find((x) => x.name.trim().toLowerCase() === key || (x.code ?? '').trim().toLowerCase() === key) : undefined;
+    };
+    const now = new Date().toISOString();
+    const taken = new Set(this.vehicles.filter((v) => !v.deleted_at).map((v) => vehicleKey(v.number)));
+    const added: Vehicle[] = [];
+    preview.added.forEach((row, i) => {
+      if (taken.has(row.number)) return;
+      taken.add(row.number);
+      const site = siteOf(row.site);
+      added.push({
+        id: `VEH-${Date.now()}-${i + 1}`,
+        number: row.number,
+        ...(row.type ? { type: row.type } : {}),
+        ...(site ? { site_id: site.id, site_name: site.name } : row.site ? { site_name: row.site } : {}),
+        active: true,
+        created_by_id: actor.id,
+        created_by_name: actor.name,
+        created_at: now,
+        updated_at: now,
+      });
+    });
+    let updated = 0;
+    for (const { row, existing } of preview.updated) {
+      const vehicle = this.vehicles.find((v) => v.id === existing.id);
+      if (!vehicle) continue;
+      const site = siteOf(row.site);
+      if (row.type) vehicle.type = row.type;
+      if (row.site) {
+        vehicle.site_id = site?.id;
+        vehicle.site_name = site?.name ?? row.site;
+      }
+      vehicle.updated_at = now;
+      updated++;
+    }
+    this.vehicles = [...this.vehicles, ...added];
+    this.save(STORAGE_KEYS.VEHICLES, this.vehicles);
+    this.logAudit({
+      entity_type: 'vehicle',
+      entity_id: added[0]?.id ?? 'fleet',
+      action: 'FLEET_IMPORTED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Fleet list imported${fileName ? ` from ${fileName}` : ''}: ${added.length} added, ${updated} updated`,
+    });
+    this.notify();
+    return { added: added.length, updated };
+  }
+
+  /** Everything issued or bought for a vehicle, newest first. */
+  public getVehicleHistory(id: string): VehicleHistoryRow[] {
+    this.init();
+    const vehicle = this.vehicles.find((v) => v.id === id);
+    if (!vehicle) return [];
+    return vehicleHistory(vehicle, this.challans, this.pos);
+  }
+
   public issueFromStock(
     input: {
       requirementId: string;
-      lines: { itemName: string; unit: string; qty: number }[];
+      /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
+      lines: { itemName: string; unit: string; qty: number; forVehicleId?: string }[];
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
       vehicleNumber: string;
@@ -5405,6 +5923,13 @@ class DatabaseStore {
     }
     const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
     if (vehicleProblem) throw new Error(vehicleProblem);
+    const forVehicle = (id?: string) => {
+      if (!id) return undefined;
+      const vehicle = this.vehicles.find((v) => v.id === id && !v.deleted_at);
+      if (!vehicle) throw new Error('That vehicle is not in the fleet list. Pick it again, or add it with "+ Add vehicle".');
+      return vehicle;
+    };
+    const lineVehicles = lines.map((l) => forVehicle(l.forVehicleId));
 
     const hoIds = headOfficeSiteIds(this.sites);
     const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
@@ -5423,6 +5948,7 @@ class DatabaseStore {
       qty_sent_site: line.qty,
       outstanding_qty: 0,
       stock_qty: 0,
+      ...(lineVehicles[i] ? { for_vehicle_id: lineVehicles[i]!.id, for_vehicle_number: lineVehicles[i]!.number } : {}),
     }));
     const covered =
       (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)
@@ -5585,6 +6111,111 @@ class DatabaseStore {
       ...(group ? { stock_group: group } : {}),
       updated_at: now,
     };
+  }
+
+  /**
+   * A stock count (client 15 Dec, item 4): for each item counted, an adjustment of counted − book, dated now. Past
+   * movements are never edited. Only while the Director's switch is on, by the Director or T.D with stock rights; a
+   * reason is compulsory ("Other" needs a note). An item counted as the book holds adds nothing.
+   */
+  public recordStockCount(
+    counts: Array<{ itemKey: string; counted: number }>,
+    why: { reason: string; note?: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): StockLedgerEntry[] {
+    this.init();
+    if (!this.isStockCountOn()) throw new Error('Stock count update is off. The Director turns it on in Settings.');
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    if (!mayCountStock({ ...account, id: actor.id })) throw new Error('Only the Director, or T.D with stock rights, updates a stock count.');
+    const reason = why.reason.trim();
+    const note = why.note?.replace(/\s+/g, ' ').trim();
+    if (!(STOCK_COUNT_REASONS as readonly string[]).includes(reason)) throw new Error('Pick why the count differs.');
+    if (reason === 'Other' && !note) throw new Error('Write a note for "Other".');
+    if (counts.length === 0) throw new Error('Enter the counted quantity of at least one item.');
+    const items = new Map(this.getHeadOfficeStock().map((i) => [i.key, i]));
+    const hoIds = headOfficeSiteIds(this.sites);
+    const site = this.sites.find((s) => hoIds.has(s.id));
+    const now = new Date().toISOString();
+    const rows: StockLedgerEntry[] = [];
+    for (const { itemKey, counted } of counts) {
+      const item = items.get(itemKey);
+      if (!item) throw new Error('That item is not in Head Office stock.');
+      if (!Number.isFinite(counted) || counted < 0) throw new Error(`${item.item}: the count cannot be below 0.`);
+      const countedQty = roundQty(counted);
+      const book = roundQty(item.inHand);
+      const adjustment = subtractQty(countedQty, book);
+      if (adjustment === 0) continue;
+      rows.push({
+        id: `HO-COUNT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
+        site_name: site?.name ?? 'Head Office',
+        item_category: STOCK_COUNT_CATEGORY,
+        item_name: item.item,
+        unit: item.unit,
+        opening_stock: 0,
+        received_qty: 0,
+        issued_qty: 0,
+        closing_stock: countedQty,
+        minimum_threshold: 0,
+        counted_qty: countedQty,
+        book_qty: book,
+        adjustment_qty: adjustment,
+        count_reason: reason,
+        ...(note ? { count_note: note } : {}),
+        counted_by_id: actor.id,
+        counted_by_name: actor.name,
+        counted_at: now,
+        ...(item.td ? { stock_group: 'T.D' } : {}),
+        updated_at: now,
+      });
+    }
+    if (rows.length === 0) return rows;
+    this.stockLedger = [...rows, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: rows[0].site_id,
+      action: 'STOCK_COUNT',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Stock count: ${rows
+        .map((r) => `${r.item_name} counted ${formatQty(r.counted_qty ?? 0)}, book ${formatQty(r.book_qty ?? 0)} (${(r.adjustment_qty ?? 0) > 0 ? '+' : ''}${formatQty(r.adjustment_qty ?? 0)} ${r.unit})`)
+        .join('; ')}. Reason: ${reason}${note ? ` (${note})` : ''}.`,
+    });
+    this.notify();
+    return rows;
+  }
+
+  /** Every stock count adjustment, newest first, for the Director's review. */
+  public getStockCounts(): StockLedgerEntry[] {
+    this.init();
+    return this.stockLedger
+      .filter((r) => r.item_category === STOCK_COUNT_CATEGORY)
+      .sort((a, b) => String(b.counted_at ?? b.updated_at).localeCompare(String(a.counted_at ?? a.updated_at)));
+  }
+
+  /** The Director deletes a wrong count adjustment, with deleting on: the book goes back to what it was without it. */
+  public deleteStockCount(id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): void {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director deletes a stock count.');
+    if (!this.isDeletingOn()) throw new Error('Turn on deleting in Settings first.');
+    if (!remark.trim()) throw new Error('Write why this count is deleted.');
+    const row = this.stockLedger.find((r) => r.id === id && r.item_category === STOCK_COUNT_CATEGORY);
+    if (!row) throw new Error('That stock count no longer exists.');
+    this.stockLedger = this.stockLedger.filter((r) => r.id !== id);
+    this.removeRecords(STORAGE_KEYS.STOCK, [row]);
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'STOCK_COUNT_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Deleted the stock count of ${row.item_name} (${stockCountDetail(row, formatQty)}). Remark: ${remark.trim()}.`,
+    });
+    this.notify();
   }
 
   /** What a file of opening stock would add (decision G): nothing is written until importOpeningStock. */
@@ -5807,6 +6438,34 @@ class DatabaseStore {
    */
   public deleteEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
     this.init();
+    // A merged challan goes whole (client 15 Dec, item 1): every PO's record is checked first, then each is deleted
+    const merged = kind === 'challan' ? this.challans.find((c) => c.id === id && c.challan_group_id) : undefined;
+    if (merged) {
+      if (!remark.replace(/\s+/g, ' ').trim()) throw new Error('Write a remark: why is this entry being deleted?');
+      const members = this.getChallanGroup(merged);
+      for (const m of members) {
+        const refusal = this.deleteRefusal(this.planDeletion('challan', m.id), actor);
+        if (refusal) throw new Error(`${m.po_number}: ${refusal}`);
+      }
+      const plans = members.map((m) => this.deleteOneEntry('challan', m.id, remark, actor));
+      return plans.find((p) => p.root.id === id) ?? plans[0];
+    }
+    // One invoice for several POs goes whole too (client 15 Dec, item 2)
+    const grouped = kind === 'invoice' ? this.invoices.find((i) => i.id === id && i.bill_group_id) : undefined;
+    if (grouped) {
+      if (!remark.replace(/\s+/g, ' ').trim()) throw new Error('Write a remark: why is this entry being deleted?');
+      const members = this.invoices.filter((i) => i.bill_group_id === grouped.bill_group_id);
+      for (const m of members) {
+        const refusal = this.deleteRefusal(this.planDeletion('invoice', m.id), actor);
+        if (refusal) throw new Error(`${m.po_number}: ${refusal}`);
+      }
+      const plans = members.map((m) => this.deleteOneEntry('invoice', m.id, remark, actor));
+      return plans.find((p) => p.root.id === id) ?? plans[0];
+    }
+    return this.deleteOneEntry(kind, id, remark, actor);
+  }
+
+  private deleteOneEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
     const note = remark.replace(/\s+/g, ' ').trim();
     if (!note) throw new Error('Write a remark: why is this entry being deleted?');
     const plan = this.planDeletion(kind, id);

@@ -2,8 +2,8 @@ import type { NotificationRecord, UserProfile } from '@/types';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
-import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
-import { mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { hasFullRights, isTransportAccount, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import type { PublicUser } from './login';
@@ -32,6 +32,8 @@ export const C = {
   NOTIFICATIONS: 'siteprocure_app_notifications',
   /** The Director's settings for everyone (one record): read by all, changed by the Director only. */
   SETTINGS: 'siteprocure_settings',
+  /** The fleet list (client 15 Dec, item 3): the Director's; T.D may add a vehicle from an issue. */
+  VEHICLES: 'siteprocure_vehicles',
 } as const;
 
 export const SYNCED_COLLECTIONS: readonly string[] = Object.values(C);
@@ -211,6 +213,8 @@ function insertOnly(existing: Rec | undefined): WriteDecision {
 export interface DeleteContext {
   deletingOn: boolean;
   rootCreators: Map<string, string>;
+  /** The Director's stock count switch (client 15 Dec, item 4), read when a write carries a stock count. */
+  stockCountOn?: boolean;
 }
 export const NO_DELETING: DeleteContext = { deletingOn: false, rootCreators: new Map() };
 
@@ -303,7 +307,7 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
     case C.CHALLANS:
       return challanWrite(user, item.record, existing);
     case C.STOCK:
-      return openingStockWrite(user, item.record, existing);
+      return stockCountWrite(user, item.record, existing, ctx) ?? openingStockWrite(user, item.record, existing);
     case C.PERMISSIONS:
       return DENY('Only the Director changes permissions.');
     case C.SETTINGS:
@@ -321,9 +325,23 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return paymentWrite(item.record, existing);
     case C.CREDIT_NOTES:
       return creditNoteWrite(item.record, existing, false);
+    case C.VEHICLES:
+      return vehicleWrite(user, item.record, existing);
     default:
       return ALLOW;
   }
+}
+
+/**
+ * The fleet list is the Director's (client 15 Dec, item 3). A T.D account may add a vehicle while issuing, marked
+ * "added from an issue" for the Director to check; nobody else adds, edits or removes one.
+ */
+export function vehicleWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (existing) return DENY('Only the Director edits the fleet list.');
+  if (!isTransportAccount(user)) return DENY('Only the Director or the Transport Department adds a vehicle.');
+  if (record.added_from_issue !== true) return DENY('A vehicle added by the Transport Department is marked for the Director to check.');
+  if (!str(record.number)?.trim()) return DENY('Enter the vehicle number.');
+  return ALLOW;
 }
 
 /** What is fixed on a vendor's credit note once saved: what it is and what it did to the bill. */
@@ -376,6 +394,19 @@ function challanWrite(user: PublicUser, record: Rec, existing: Rec | undefined):
  * Opening stock at Head Office (T.D note, decision G): entered by whom the Director allows, and corrected by the
  * Director only. Other stock rows are as before. The sync route refuses a second entry for an item.
  */
+/**
+ * A stock count (client 15 Dec, item 4) is added, never changed: only while the Director's switch is on, by T.D with
+ * stock rights. Deleting one is the Director's (deleteWrite). Null when the record is no count.
+ */
+function stockCountWrite(user: PublicUser, record: Rec, existing: Rec | undefined, ctx: DeleteContext): WriteDecision | null {
+  const count = (r: Rec | undefined) => r?.item_category === STOCK_COUNT_CATEGORY;
+  if (!count(record) && !count(existing)) return null;
+  if (existing) return DENY('A stock count cannot be changed. The Director can delete a wrong one.');
+  if (!ctx.stockCountOn) return DENY('Stock count update is off. The Director turns it on in Settings.');
+  if (!mayCountStock(user)) return DENY('Only the Director, or T.D with stock rights, updates a stock count.');
+  return ALLOW;
+}
+
 function openingStockWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
   const opening = (r: Rec | undefined) => r?.item_category === OPENING_STOCK_CATEGORY;
   if (!opening(record) && !opening(existing)) return ALLOW;
@@ -475,11 +506,17 @@ export function indiaDateKey(now: Date = new Date()): string {
 }
 
 /**
- * A step's date (approval, PO, receipt, payment) is never after today, and only the Director dates one before today:
- * anyone else's is today's, or a day or two earlier from a phone that was offline (QA 1112, K1). Checked only when it
- * changes, so records saved before are untouched.
+ * A step's date (approval, PO, receipt, payment) is never after today, and only the Director (or a purchase account
+ * the Director gave full rights, client 15 Dec item 10) dates one before today: anyone else's is today's, or a day or
+ * two earlier from a phone that was offline (QA 1112, K1). Checked only when it changes, so records saved before are
+ * untouched.
  */
-export function stepDateWrite(user: Pick<PublicUser, 'role'>, item: WriteItem, existing: Rec | undefined, now: Date = new Date()): WriteDecision | null {
+export function stepDateWrite(
+  user: Pick<PublicUser, 'role'> & Partial<Pick<PublicUser, 'full_rights' | 'account_status' | 'deleted_at'>>,
+  item: WriteItem,
+  existing: Rec | undefined,
+  now: Date = new Date()
+): WriteDecision | null {
   const field = STEP_DATE_FIELDS[item.collection];
   const date = field ? item.record[field] : undefined;
   if (typeof date !== 'string' || !date || date === existing?.[field]) return null;
@@ -487,7 +524,7 @@ export function stepDateWrite(user: Pick<PublicUser, 'role'>, item: WriteItem, e
   const today = indiaDateKey(now);
   if (date > today) return DENY('A date cannot be after today.');
   const earliest = indiaDateKey(new Date(now.getTime() - OFFLINE_GRACE_DAYS * 86_400_000));
-  if (user.role !== 'director' && date < earliest) return DENY('Only the Director dates a step before today.');
+  if (user.role !== 'director' && !hasFullRights(user) && date < earliest) return DENY('Only the Director dates a step before today.');
   return null;
 }
 

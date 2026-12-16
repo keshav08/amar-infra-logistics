@@ -52,7 +52,7 @@ export function ReceiveIntoStockButton({ po }: { po: PurchaseOrder }) {
         <span>Receive into stock</span>
       </button>
       {open && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60">
           <form
             role="dialog"
             aria-modal="true"

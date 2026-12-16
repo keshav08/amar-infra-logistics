@@ -14,7 +14,7 @@ import { formatDate, todayDateKey } from '@/lib/utils';
  */
 export function useStepDate(): { show: boolean; date: string; setDate: (date: string) => void; dateFor: () => string | undefined } {
   const { currentUser } = useAuth();
-  const show = mayBackDate(currentUser?.role, dbStore.getAppSettings());
+  const show = mayBackDate(currentUser, dbStore.getAppSettings());
   const [date, setDate] = useState(() => todayDateKey());
   // Only a date picked here is sent: with the box hidden the store dates the step today
   return { show, date, setDate, dateFor: () => (show && date ? date : undefined) };

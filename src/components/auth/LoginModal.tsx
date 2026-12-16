@@ -304,7 +304,8 @@ export function LoginModal({ variant }: LoginModalProps) {
   };
 
   const formContent = (
-    <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+    // Signing in still goes on Enter (client 15 Dec, item 6 is about data entry)
+    <form onSubmit={handleSubmit} data-enter-submits className="space-y-4 text-xs">
       {/* Mode Switcher */}
       <div
         role="tablist"

@@ -140,6 +140,11 @@ export function draftProblem(draft: PODraft, opts: DraftCheckOptions): string | 
   if (charges) return charges;
   const vehicle = poVehicleNumberProblem({ items: withMaterial(draft.lineItems, draft.material), vehicle_number: draft.vehicleNumber });
   if (vehicle) return vehicle;
+  return advanceOrQuotesProblem(draft, opts);
+}
+
+/** The advance asked with the PO, then the other parties' quotes: what draftProblem checks last. */
+function advanceOrQuotesProblem(draft: PODraft, opts: DraftCheckOptions): string | null {
   if (draft.advanceWanted) {
     const grandTotal = draftTotals(draft).totals.grandTotal;
     const ask = advanceAsk(draft);
@@ -207,3 +212,87 @@ export function poRaisedToast(created: Pick<PurchaseOrder, 'po_number' | 'status
   return parts.join(' ') || 'PO saved.';
 }
 
+
+/** The boxes of a PO line that can be missing (client 15 Dec, item 8). */
+export type LineField = 'name' | 'qty' | 'unit' | 'rate' | 'gst';
+
+/** One thing that stops a PO of the set, tied to the box that shows it red. */
+export interface DraftIssue {
+  /** material, vendor, deliveryDate, line, charges, vehicle, advance, quotes, other */
+  field: 'material' | 'vendor' | 'deliveryDate' | 'line' | 'charges' | 'vehicle' | 'advance' | 'quotes' | 'other';
+  /** For a line: its index, and which of its boxes are missing. */
+  line?: number;
+  lineFields?: LineField[];
+  /** Short, as the summary lists it: "vendor missing", "line 1: rate missing". */
+  message: string;
+}
+
+const LINE_FIELD_NAME: Record<LineField, string> = { name: 'item name', qty: 'quantity', unit: 'unit', rate: 'rate', gst: 'GST' };
+const listOf = (words: string[]) => (words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
+
+/** Which boxes of each line are missing: index → boxes. */
+export function lineFieldProblems(lines: POLineItem[], gstPicked: ReadonlySet<string>): Map<number, LineField[]> {
+  const out = new Map<number, LineField[]>();
+  lines.forEach((line, i) => {
+    const missing: LineField[] = [];
+    if (!(line.item_name ?? '').trim()) missing.push('name');
+    if (!(line.quantity > 0)) missing.push('qty');
+    if (!(line.unit ?? '').trim()) missing.push('unit');
+    if (!(line.rate > 0)) missing.push('rate');
+    if (!gstPicked.has(line.id)) missing.push('gst');
+    if (missing.length > 0) out.set(i, missing);
+  });
+  return out;
+}
+
+/**
+ * Everything that stops this PO, not just the first thing (client 15 Dec, item 8: "I can't see where I'm making the
+ * mistake"). Each issue names the box to show red. The order is the order of the form.
+ */
+export function draftIssues(draft: PODraft, opts: DraftCheckOptions): DraftIssue[] {
+  const issues: DraftIssue[] = [];
+  if (opts.needsMaterial && !draft.material) issues.push({ field: 'material', message: 'material missing' });
+  if (!draft.vendorId || !opts.vendorExists(draft.vendorId)) issues.push({ field: 'vendor', message: 'vendor missing' });
+  if (draft.lineItems.length === 0) issues.push({ field: 'line', message: 'no line' });
+  lineFieldProblems(draft.lineItems, new Set(draft.gstPicked)).forEach((fields, i) => {
+    issues.push({ field: 'line', line: i, lineFields: fields, message: `line ${i + 1}: ${listOf(fields.map((f) => LINE_FIELD_NAME[f]))} missing` });
+  });
+  // Decimals and the like: what poLinesProblem says beyond missing boxes
+  if (!issues.some((i) => i.field === 'line')) {
+    const lines = poLinesProblem(draft.lineItems);
+    if (lines) issues.push({ field: 'line', message: lines });
+  }
+  const picked = new Set(draft.gstPicked);
+  const charges = chargesProblem(draft.charges) ?? chargesGstProblem(draft.charges, picked);
+  if (charges) issues.push({ field: 'charges', message: charges });
+  const vehicle = poVehicleNumberProblem({ items: withMaterial(draft.lineItems, draft.material), vehicle_number: draft.vehicleNumber });
+  if (vehicle) issues.push({ field: 'vehicle', message: vehicle });
+  if (!draft.deliveryDate) issues.push({ field: 'deliveryDate', message: 'delivery date missing' });
+  else {
+    const dateProblem = opts.poDate ? deliveryDateProblem(draft.deliveryDate, opts.poDate) : null;
+    if (dateProblem) issues.push({ field: 'deliveryDate', message: dateProblem });
+  }
+  const rest = advanceOrQuotesProblem(draft, opts);
+  if (rest) issues.push({ field: rest.startsWith('Advance') ? 'advance' : 'quotes', message: rest });
+  // Anything else draftProblem refuses (it stays the one gate) is still listed
+  const gate = draftProblem(draft, opts);
+  if (gate && issues.length === 0) issues.push({ field: 'other', message: gate });
+  return issues;
+}
+
+/** The summary at the top: "PO 2: vendor missing; PO 3, line 1: rate missing". */
+export function issuesSummary(issuesByDraft: DraftIssue[][]): { index: number; issue: DraftIssue; text: string }[] {
+  const many = issuesByDraft.length > 1;
+  return issuesByDraft.flatMap((issues, index) =>
+    issues.map((issue) => {
+      const label = many ? `PO ${index + 1}` : '';
+      const text =
+        issue.field === 'line' && issue.line !== undefined && label
+          ? `${label}, ${issue.message}`
+          : label
+            ? `${label}: ${issue.message}`
+            : issue.message.charAt(0).toUpperCase() + issue.message.slice(1);
+      return { index, issue, text };
+    })
+  );
+}

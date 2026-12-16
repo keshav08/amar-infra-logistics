@@ -32,7 +32,7 @@ export function RecordAdvanceModal({ user, siteId, onClose }: { user: UserProfil
   useModalDismiss({ isOpen: true, onDismiss: onClose, modalId: 'record-advance', priority: 15 });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/80 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/80 backdrop-blur-sm">
       <div
         role="dialog"
         aria-modal="true"

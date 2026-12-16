@@ -1,5 +1,5 @@
 import { formatQty, subtractQty, sumQty } from './amounts';
-import { addsToStock, movementOrder, type HeadOfficeItem, type StockMovement } from './head-office-stock';
+import { addsToStock, inOutOf, movementOrder, type HeadOfficeItem, type StockMovement } from './head-office-stock';
 import { generateListPDF, type ListPDFColumn } from './pdf-generator';
 import { formatDate, toLocalDateKey } from './utils';
 import type { XlsxSheet } from './xlsx-writer';
@@ -22,12 +22,14 @@ export function movementWhat(m: Pick<StockMovement, 'kind' | 'site'>): string {
       return `Issued to ${m.site ?? 'site'}`;
     case 'returned':
       return `Back from ${m.site ?? 'site'}`;
+    case 'count':
+      return 'Count adjustment';
   }
 }
 
 /** The reference a trail row shows: the GRN, the challan, or who entered the opening stock. */
 export function movementReference(m: Pick<StockMovement, 'kind' | 'ref' | 'source'>): string {
-  if (m.kind === 'opening') return m.source ?? '';
+  if (m.kind === 'opening' || m.kind === 'count') return m.source ?? '';
   if (m.kind === 'kept') return m.source ?? m.ref;
   return m.ref.replace(/^Challan /, '');
 }
@@ -223,8 +225,8 @@ export function stockTrail(item: Pick<HeadOfficeItem, 'movements'>, from: string
       date: m.date,
       what: movementWhat(m),
       reference: movementReference(m),
-      in: addsToStock(m.kind) ? m.qty : 0,
-      out: addsToStock(m.kind) ? 0 : m.qty,
+      in: inOutOf(m).in,
+      out: inOutOf(m).out,
       balance,
     };
   });

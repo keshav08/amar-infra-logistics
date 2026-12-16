@@ -1,5 +1,5 @@
 import { formatQty } from './amounts';
-import { MOVEMENT_LABEL, addsToStock, withBalance, type HeadOfficeItem } from './head-office-stock';
+import { MOVEMENT_LABEL, inOutOf, withBalance, type HeadOfficeItem } from './head-office-stock';
 import { generateListPDF, type ListPDFColumn, type ListPDFRow } from './pdf-generator';
 import { formatDate } from './utils';
 
@@ -24,8 +24,8 @@ export function stockCardCsv(items: readonly HeadOfficeItem[]) {
       MOVEMENT_LABEL[m.kind],
       m.ref,
       m.detail,
-      addsToStock(m.kind) ? m.qty : '',
-      addsToStock(m.kind) ? '' : m.qty,
+      inOutOf(m).in || '',
+      inOutOf(m).out || '',
       m.balance,
     ]),
     [item.item, item.unit, '', 'In hand', '', '', '', '', item.inHand],
@@ -52,8 +52,8 @@ export function stockCardPdf(items: readonly HeadOfficeItem[], { filters = [] as
       MOVEMENT_LABEL[m.kind],
       m.ref,
       m.detail,
-      addsToStock(m.kind) ? formatQty(m.qty) : '',
-      addsToStock(m.kind) ? '' : formatQty(m.qty),
+      inOutOf(m).in ? formatQty(inOutOf(m).in) : '',
+      inOutOf(m).out ? formatQty(inOutOf(m).out) : '',
       formatQty(m.balance),
     ]),
     { kind: 'subtotal', cells: ['', 'In hand', '', '', '', '', `${formatQty(item.inHand)}${item.unit ? ` ${item.unit}` : ''}`] },

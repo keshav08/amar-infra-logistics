@@ -5,7 +5,7 @@ import { PurchaseOrder, PurchaseReturnLine } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { sortAZ } from '@/lib/sort-az';
 import { useAuth } from '@/context/AuthContext';
-import { useModalDismiss } from '@/lib/modal-stack';
+import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
@@ -166,6 +166,13 @@ export function PurchaseReturnModal({
     return () => clearTimeout(t);
   }, [activePO, source, storeTick]);
 
+  // Escape, Back, the X and Cancel ask before throwing away a typed return (client 15 Dec, item 5)
+  const typedSomething = Boolean(
+    vendorReturnChallan.trim() || returnReason || remarks.trim() || photos.length > 0 || returnLines.some((l) => (l.qty_returned || 0) > 0)
+  );
+  const askThenClose = useDiscardGuard(['purchase-return-modal', 'return-modal'], isOpen && typedSomething ? 'Discard this return?' : null);
+  const requestClose = () => askThenClose(onClose);
+
   if (!isOpen) return null;
 
   const handleQtyChange = (index: number, val: number) => {
@@ -306,14 +313,14 @@ export function PurchaseReturnModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
             </button>
             <button
-              onClick={onClose}
+              onClick={requestClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               title="Close (Esc)"
             >
@@ -529,7 +536,7 @@ export function PurchaseReturnModal({
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               Cancel

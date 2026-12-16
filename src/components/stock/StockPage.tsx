@@ -1,5 +1,6 @@
 'use client';
 
+import { useListKeys } from '@/lib/keyboard-entry';
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Warehouse } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
@@ -7,7 +8,9 @@ import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
 import { TD_STOCK_GROUP, mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
-import { isTransportAccount, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { StockCountForm, StockCountList } from './StockCountPanel';
+import { FleetPanel } from './FleetPanel';
 import { unitsFrom } from '@/lib/po-units';
 import {
   COMMON_UNITS,
@@ -43,7 +46,7 @@ import { OpeningStockCorrect } from '@/components/dashboard/OpeningStockCorrect'
 import type { StockLedgerEntry, UserProfile } from '@/types';
 import { raiseRequirementFor, restockPrefill } from '@/lib/restock';
 
-type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged';
+type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged' | 'count' | 'counts' | 'vehicles';
 
 /** Who may raise a requirement from a low item (enhancement 4): the Director and T.D, who raise Transport Dept's own. */
 const mayRaiseRequirement = (u: UserProfile) => u.role === 'director' || isTransportAccount(u);
@@ -101,11 +104,13 @@ export function StockPage() {
       aliases: dbStore.stockAliases(),
       levels: dbStore.stockMinLevels(),
       openingRows: dbStore.getOpeningStock(),
+      countRows: dbStore.getStockCounts(),
+      countOn: dbStore.isStockCountOn(),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tick]
   );
-  const { items, aliases, levels, openingRows } = data;
+  const { items, aliases, levels, openingRows, countRows, countOn } = data;
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
   const hasTD = useMemo(() => items.some((i) => i.td), [items]);
   // T.D opens on its own spare parts; everyone else on all of Head Office
@@ -127,7 +132,12 @@ export function StockPage() {
   const shown = shownKey ? items.find((i) => i.key === shownKey) : undefined;
   const inHandCount = itemsInHand(storeItems);
 
+  const countsAllowed = countOn && mayCountStock(account);
   const choices: { id: Panel; label: string }[] = [
+    // The fleet list and what each vehicle got (client 15 Dec, item 3)
+    { id: 'vehicles' as const, label: 'Vehicles (fleet list)' },
+    ...(countsAllowed ? [{ id: 'count' as const, label: 'Update stock count' }] : []),
+    ...(isDirector && countRows.length > 0 ? [{ id: 'counts' as const, label: 'Stock count adjustments' }] : []),
     ...(entersOpening
       ? [
           { id: 'opening' as const, label: 'Add opening stock' },
@@ -292,6 +302,11 @@ export function StockPage() {
       )}
 
       {panel === 'opening' && <OpeningStockForm actor={currentUser} units={unitsFrom([...items.map((i) => i.unit), ...COMMON_UNITS])} onCancel={() => setPanel(null)} onDone={done} />}
+      {panel === 'count' && (
+        <StockCountForm key={shownKey ?? 'all'} items={items} preselect={shown} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
+      )}
+      {panel === 'vehicles' && <FleetPanel actor={currentUser} onClose={() => setPanel(null)} />}
+      {panel === 'counts' && <StockCountList rows={countRows} actor={currentUser} onClose={() => setPanel(null)} />}
       {panel === 'import' && <OpeningStockImport actor={currentUser} onClose={() => setPanel(null)} onDone={done} />}
       {panel === 'correct' && (
         <CorrectOpening key={correctId} rows={openingRows} chosenId={correctId} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
@@ -768,6 +783,8 @@ function ItemPicker({
     () => (typed.trim() ? options.filter((o) => matchesSearch({ item: o.name }, typed)).slice(0, 8) : []),
     [options, typed]
   );
+  // Down and Up move through the matches, Enter picks the highlighted one, Escape clears (client 15 Dec, item 6)
+  const keys = useListKeys(matches.length, (i) => onChange(matches[i].key), () => setTyped(''));
   if (chosen) {
     return (
       <div className="font-bold">
@@ -792,13 +809,29 @@ function ItemPicker({
     <div className="font-bold">
       <label>
         {label}
-        <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type part of the name" className={field} data-testid={testId} />
+        <input
+          type="search"
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            keys.setActive(-1);
+          }}
+          onKeyDown={keys.onKeyDown}
+          placeholder="Type part of the name"
+          className={field}
+          data-testid={testId}
+        />
       </label>
       {matches.length > 0 && (
         <ul className="mt-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 font-normal" data-testid={`${testId}-matches`}>
-          {matches.map((o) => (
+          {matches.map((o, n) => (
             <li key={o.key}>
-              <button type="button" onClick={() => onChange(o.key)} className="w-full text-left px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800">
+              <button
+                type="button"
+                aria-current={n === keys.active || undefined}
+                onClick={() => onChange(o.key)}
+                className={`w-full text-left px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 ${n === keys.active ? 'bg-teal-500/15' : ''}`}
+              >
                 {o.label}
               </button>
             </li>

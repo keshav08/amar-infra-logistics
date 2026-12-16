@@ -699,7 +699,12 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
  * The delivery challan, printed in the PO's Amar format (Changes.pdf 4.2): the letterhead, a From and a Deliver To
  * box, the lines with their units, and signatures for whoever dispatched and whoever receives at site.
  */
-export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder): jsPDF {
+export function generateDeliveryChallanPDF(
+  challan: Challan,
+  po?: PurchaseOrder,
+  /** A merged challan's POs (client 15 Dec, item 1): each PO's lines under its number, on one challan. */
+  members?: { challan: Challan; po?: PurchaseOrder }[]
+): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   drawLetterhead(doc, {
@@ -745,7 +750,7 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
       ].filter(Boolean)
     : [
         challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
-        challan.po_number && challan.po_id ? `Against PO: ${challan.po_number}` : '',
+        challan.po_number && challan.po_id ? `Against PO: ${challan.group_po_numbers?.length ? challan.group_po_numbers.join(', ') : challan.po_number}` : '',
         challan.requirement_id ? `Requirement: ${challan.requirement_id}` : '',
       ].filter(Boolean);
   box(18, 'FROM (DISPATCHED BY):', fromStock ? 'Issued from Head Office stock' : challan.site_from_name || challan.vendor_name, fromLines);
@@ -759,7 +764,8 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
   box(rightX, 'DELIVER TO (SITE):', challan.site_to_name, toLines);
 
   y += 44;
-  const received = challan.lines.some((l) => l.qty_received_site != null);
+  const blocks = members && members.length > 1 ? members : [{ challan, po }];
+  const received = blocks.some((b) => b.challan.lines.some((l) => l.qty_received_site != null));
   // A stock challan's lines carry their unit; a PO challan's come from its PO line
   const unitOf = (line: ChallanLine) => line.unit || po?.items.find((it) => it.id === line.po_line_id)?.unit || '';
 
@@ -786,7 +792,8 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
       doc.setTextColor(15, 23, 42);
       doc.setFont('helvetica', 'normal');
       doc.text(String(index + 1), 16, y + 6);
-      doc.text(doc.splitTextToSize(line.item_name, 100)[0], 24, y + 6);
+      // The vehicle the line is for (client 15 Dec, item 3)
+      doc.text(doc.splitTextToSize(`${line.item_name}${line.for_vehicle_number ? `  (for ${line.for_vehicle_number})` : ''}`, 100)[0], 24, y + 6);
       doc.text(unitOf(line), 128, y + 6);
       doc.setFont('helvetica', 'bold');
       doc.text(formatQty(line.qty_sent_site), pageWidth - 16, y + 6, { align: 'right' });
@@ -802,33 +809,56 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
     doc.text('#', 16, y + 5);
     doc.text('Item Description', 24, y + 5);
     doc.text('Unit', 96, y + 5);
-    doc.text('PO Qty', 128, y + 5, { align: 'right' });
+    // A T.D PO's challan counts against what the site needs, not what the PO bought (client 15 Dec, item 9)
+    const bySiteNeeds = blocks.some((b) => b.challan.lines.some((l) => l.qty_site_needs !== undefined));
+    doc.text(bySiteNeeds ? 'Site needs' : 'PO Qty', 128, y + 5, { align: 'right' });
     doc.text('Sent', 150, y + 5, { align: 'right' });
     if (received) doc.text('Received', 172, y + 5, { align: 'right' });
     doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
     y += 7;
 
     doc.setFontSize(8);
-    challan.lines.forEach((line, index) => {
-      if (index % 2 === 0) {
-        doc.setFillColor(248, 250, 252);
-        doc.rect(14, y, pageWidth - 28, 9, 'F');
+    let index = 0;
+    for (const block of blocks) {
+      if (blocks.length > 1) {
+        if (y > 265) {
+          doc.addPage();
+          y = 20;
+        }
+        doc.setFillColor(226, 232, 240);
+        doc.rect(14, y, pageWidth - 28, 7, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        doc.text(block.challan.po_number, 16, y + 5);
+        y += 7;
       }
-      doc.setDrawColor(226, 232, 240);
-      doc.line(14, y + 9, pageWidth - 14, y + 9);
-      doc.setTextColor(15, 23, 42);
-      doc.setFont('helvetica', 'normal');
-      doc.text(String(index + 1), 16, y + 6);
-      doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
-      doc.text(unitOf(line), 96, y + 6);
-      doc.text(formatQty(line.qty_required_po), 128, y + 6, { align: 'right' });
-      doc.setFont('helvetica', 'bold');
-      doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
-      doc.setFont('helvetica', 'normal');
-      if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
-      doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
-      y += 9;
-    });
+      const blockUnit = (line: ChallanLine) => line.unit || block.po?.items.find((it) => it.id === line.po_line_id)?.unit || unitOf(line);
+      for (const line of block.challan.lines) {
+        if (y > 270) {
+          doc.addPage();
+          y = 20;
+        }
+        if (index % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(14, y, pageWidth - 28, 9, 'F');
+        }
+        index++;
+        doc.setDrawColor(226, 232, 240);
+        doc.line(14, y + 9, pageWidth - 14, y + 9);
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'normal');
+        doc.text(String(index), 16, y + 6);
+        doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
+        doc.text(blockUnit(line), 96, y + 6);
+        doc.text(formatQty(bySiteNeeds ? (line.qty_site_needs ?? line.qty_required_po) : line.qty_required_po), 128, y + 6, { align: 'right' });
+        doc.setFont('helvetica', 'bold');
+        doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
+        doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
+        y += 9;
+      }
+    }
   }
 
   if (challan.remarks?.trim()) {
@@ -869,8 +899,8 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
 }
 
 /** Downloads the delivery challan as a PDF named after its number, from the screen it was saved on or the list. */
-export function downloadDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder): void {
-  generateDeliveryChallanPDF(challan, po).save(`Delivery-Challan-${challan.challan_number.replace(/[^\w.-]+/g, '-')}.pdf`);
+export function downloadDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder, members?: { challan: Challan; po?: PurchaseOrder }[]): void {
+  generateDeliveryChallanPDF(challan, po, members).save(`Delivery-Challan-${challan.challan_number.replace(/[^\w.-]+/g, '-')}.pdf`);
 }
 
 export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsPDF {

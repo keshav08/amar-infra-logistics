@@ -6,13 +6,14 @@ import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, Paymen
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
-import { useModalDismiss } from '@/lib/modal-stack';
+import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary, vendorOwesBackOnPO } from '@/lib/finance';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { creditorOwnerOf } from '@/lib/invoice-queue-export';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
+import { BillGroupForm } from './BillGroupForm';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
@@ -177,6 +178,16 @@ export function InvoiceUploadPanel({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successBanner, setSuccessBanner] = useState('');
+  // Escape, Back, the X and Cancel ask before throwing away a typed invoice (client 15 Dec, item 5)
+  // One invoice for several POs (client 15 Dec, item 2): its own form, in place of the one-PO form
+  const [severalPOs, setSeveralPOs] = useState(false);
+  const [groupTyped, setGroupTyped] = useState(false);
+  const typedSomething = Boolean(
+    (severalPOs && groupTyped) ||
+    invoiceNumber.trim() || invoiceAmount !== undefined || uploadedFiles.length > 0 || differenceNote.trim() || closeNote.trim()
+  );
+  const askThenClose = useDiscardGuard(['invoice-upload-modal', 'invoice-modal'], isModal && typedSomething ? 'Discard this invoice?' : null);
+  const requestClose = () => askThenClose(() => onClose?.());
 
   // The receipts a bill was matched to (see billDeliveriesWithInvoice)
   const grnIdsOfInvoice = (inv: Invoice) =>
@@ -414,7 +425,7 @@ export function InvoiceUploadPanel({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestClose}
                 className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all"
               >
                 <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -423,7 +434,7 @@ export function InvoiceUploadPanel({
               <button
                 type="button"
                 aria-label="Close invoice upload modal"
-                onClick={onClose}
+                onClick={requestClose}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
                 title="Close (Esc)"
               >
@@ -454,6 +465,45 @@ export function InvoiceUploadPanel({
 
         <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} />
 
+        {!severalPOs && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              data-testid="invoice-several-pos"
+              onClick={() => {
+                setSeveralPOs(true);
+                setSelectedPOId('');
+                setErrorMsg('');
+                setSuccessBanner('');
+              }}
+              className="px-3 py-1.5 rounded-lg border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 font-bold text-xs flex items-center gap-1"
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              One invoice for several POs
+            </button>
+          </div>
+        )}
+
+        {severalPOs ? (
+          <BillGroupForm
+            queue={queue}
+            onTypedChange={setGroupTyped}
+            onBack={() => askThenClose(() => {
+              setSeveralPOs(false);
+              setGroupTyped(false);
+            })}
+            onDone={(message) => {
+              setSeveralPOs(false);
+              setGroupTyped(false);
+              setSuccessBanner(message);
+              try {
+                confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
+              } catch {}
+              onSuccess?.();
+            }}
+          />
+        ) : (
+        <>
         {/* 2-Column Layout: Left = Upload Form, Right = Bundled PO & Challan Documents */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Fields */}
@@ -850,7 +900,7 @@ export function InvoiceUploadPanel({
               {isModal && onClose && (
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={requestClose}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   Cancel
@@ -974,6 +1024,8 @@ export function InvoiceUploadPanel({
             </div>
           </div>
         </div>
+        </>
+        )}
       </div>
 
       {/* Uploaded Invoices Log (in Tab Mode) */}

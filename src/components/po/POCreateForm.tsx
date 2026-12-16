@@ -4,6 +4,7 @@ import { POQuotesEditor } from './POQuotesEditor';
 import { chosenNotLowest, cleanQuotes, quotesNeeded, quotesThreshold } from '@/lib/po-quotes';
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { confirmDiscard } from '@/lib/modal-stack';
 import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforePO } from '@/lib/step-dates';
 import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
@@ -37,9 +38,12 @@ import {
   type PODraft,
   draftAdvanceAsk,
   draftHasWork,
+  draftIssues,
   draftProblem,
   draftTotals,
   firstDraftProblem,
+  issuesSummary,
+  type DraftIssue,
   newDraft,
   repeatedParties,
   resizeDrafts,
@@ -84,14 +88,31 @@ const keptPOFormFor = (key: string) => (keptPOForm && keptPOForm.key === key ? k
 const draftTyped = (d: PODraft) =>
   Boolean(d.vendorId || d.deliveryDate || d.remarks.trim() || (d.quotes ?? []).length || d.lineItems.some((l) => (l.rate || 0) > 0));
 
+/** A part of the PO that is missing after a refused submit: red, with what is wrong beside it (client 15 Dec, item 8). */
+function MissingRing({ issue, children }: { issue?: DraftIssue; children: React.ReactNode }) {
+  if (!issue) return <>{children}</>;
+  return (
+    <div data-po-invalid className="rounded-2xl ring-2 ring-rose-500 space-y-1">
+      {children}
+      <p role="alert" className="px-3.5 pb-2 text-xs font-bold text-rose-500">
+        {issue.message.charAt(0).toUpperCase() + issue.message.slice(1)}
+      </p>
+    </div>
+  );
+}
+
 export function POCreateForm({ sourceRequirement: requestedRequirement, onSuccess, onCancel: cancel }: POCreateFormProps) {
   const formKey = requestedRequirement?.id ?? 'any';
   const [kept] = useState(() => keptPOFormFor(formKey));
   const [restored, setRestored] = useState(Boolean(kept));
+  // Cancel forgets what was typed, so it asks first (client 15 Dec, item 5); Escape and Back keep it (see keptPOForm)
   const onCancel = cancel
     ? () => {
-        keepPOForm(null);
-        cancel();
+        const typed = keptPOFormFor(formKey)?.drafts.filter(draftTyped).length ?? 0;
+        confirmDiscard(typed > 0 ? (typed === 1 ? 'Discard this PO?' : `Discard ${typed} POs?`) : null, () => {
+          keepPOForm(null);
+          cancel();
+        });
       }
     : undefined;
   const { currentUser } = useAuth();
@@ -256,6 +277,36 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const [repeatAsk, setRepeatAsk] = useState<string[] | null>(null);
   const draft = drafts[Math.min(active, drafts.length - 1)];
   const activeIndex = Math.min(active, drafts.length - 1);
+  // After a refused submit, everything missing on every PO of the set, red where it is (client 15 Dec, item 8)
+  const issuesByDraft = triedSubmit ? drafts.map((d) => draftIssues(d, draftCheck)) : [];
+  // The site in-charge is shared by every PO of the set
+  const sharedIssues = triedSubmit
+    ? [
+        ...(!(inchargeName ?? '').trim() ? [{ key: 'inchargeName', text: 'Site in-charge name missing' }] : []),
+        ...(!(inchargeMobile ?? '').trim() ? [{ key: 'inchargeMobile', text: 'Site in-charge mobile missing' }] : []),
+      ]
+    : [];
+  const summary = [...sharedIssues.map((i) => ({ index: -1, text: i.text })), ...issuesSummary(issuesByDraft)];
+  const activeIssues = issuesByDraft[activeIndex] ?? [];
+  const issueOf = (field: DraftIssue['field']) => activeIssues.find((i) => i.field === field);
+  const lineProblems = new Map(activeIssues.filter((i) => i.field === 'line' && i.line !== undefined).map((i) => [i.line!, i.lineFields ?? []]));
+  // Opens that PO's tab and brings its first red box into view, with the cursor in it
+  const [jumpTick, setJumpTick] = useState(0);
+  const goToIssue = (index: number) => {
+    if (index >= 0) setActive(index);
+    setJumpTick((n) => n + 1);
+  };
+  useEffect(() => {
+    if (jumpTick === 0) return;
+    const t = setTimeout(() => {
+      const first = document.querySelector<HTMLElement>('[data-testid="po-create-form"] [data-po-invalid]');
+      if (!first) return;
+      first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const box = first.matches('input, select, textarea') ? first : first.querySelector<HTMLElement>('[aria-invalid="true"], input, select, textarea');
+      box?.focus({ preventScroll: true });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [jumpTick]);
   const update = (index: number, patch: Partial<PODraft>) => {
     setDrafts((prev) => prev.map((d, i) => (i === index ? { ...d, ...patch } : d)));
     setRepeatAsk(null);
@@ -486,10 +537,18 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
 
     // Every PO of the set must be complete; the first one that is not is opened and named
     const problem = firstDraftProblem(drafts, draftCheck);
+    if (!(inchargeName ?? '').trim() || !(inchargeMobile ?? '').trim()) {
+      setTriedSubmit(true);
+      // Opens the first PO with something missing too; the view goes to the first red box, the in-charge here
+      goToIssue(problem ? problem.index : -1);
+      setErrorMsg(problem ? '' : `Enter the site in-charge's ${!(inchargeName ?? '').trim() ? 'name' : 'mobile'}.`);
+      return;
+    }
     if (problem) {
       setTriedSubmit(true);
-      setActive(problem.index);
-      setErrorMsg(problem.message);
+      goToIssue(problem.index);
+      // The summary at the top lists every one; this line is for a single thing missing
+      setErrorMsg(drafts.length > 1 ? '' : problem.message);
       return;
     }
     const repeated = repeatedParties(drafts, vendorName);
@@ -815,7 +874,26 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             <ZoomPanImage key={besideUrl} src={besideUrl} alt={`Requirement slip for ${activeRequirement.id}`} className="h-[38vh] lg:h-[calc(100vh-12rem)]" />
           </aside>
         )}
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs min-w-0">
+      {/* noValidate: the form itself names every missing box, on every PO of the set (client 15 Dec, item 8), where the
+          browser showed one bubble on the PO open at the time */}
+      <form onSubmit={handleSubmit} noValidate className="space-y-4 text-xs min-w-0" data-testid="po-create-form">
+        {summary.length > 0 && (
+          <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 space-y-1.5" data-testid="po-missing-summary">
+            <p className="font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {summary.length === 1 ? 'One thing is missing' : `${summary.length} things are missing`}: fix the boxes in red.
+            </p>
+            <ul className="space-y-0.5 pl-6 list-disc">
+              {summary.map((s, n) => (
+                <li key={n}>
+                  <button type="button" onClick={() => goToIssue(s.index)} className="text-left underline decoration-rose-400/50 hover:decoration-rose-300">
+                    {s.text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {errorMsg && (
           <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1033,7 +1111,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 type="text"
                 value={inchargeName}
                 onChange={(e) => setInchargeName(e.target.value)}
-                className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold"
+                data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
+                aria-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
+                className={`${sharedIssues.some((i) => i.key === 'inchargeName') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold`}
                 required
               />
             </div>
@@ -1043,7 +1123,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                 type="text"
                 value={inchargeMobile}
                 onChange={(e) => setInchargeMobile(e.target.value)}
-                className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-mono"
+                data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
+                aria-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
+                className={`${sharedIssues.some((i) => i.key === 'inchargeMobile') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-mono`}
                 required
               />
             </div>
@@ -1076,15 +1158,19 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
                   aria-selected={i === activeIndex}
                   onClick={() => setActive(i)}
                   data-testid={`po-party-tab-${i + 1}`}
+                  data-has-issues={(issuesByDraft[i]?.length ?? 0) > 0 || undefined}
                   className={`px-3 py-1.5 rounded-xl border text-left text-xs font-bold ${
                     i === activeIndex ? 'border-amber-400 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-slate-950 text-slate-300'
-                  }`}
+                  } ${(issuesByDraft[i]?.length ?? 0) > 0 ? '!border-rose-500 ring-2 ring-rose-500/60' : ''}`}
                 >
                   PO {i + 1}
                   <span className={`block font-semibold ${ready ? 'text-emerald-400' : 'text-slate-400'}`}>
                     {d.vendorId ? vendorName(d.vendorId) : 'party not picked'}
                     {ready ? ', ready' : ''}
                   </span>
+                  {(issuesByDraft[i]?.length ?? 0) > 0 && (
+                    <span className="block font-semibold text-rose-400">{issuesByDraft[i].length} missing</span>
+                  )}
                 </button>
               );
             })}
@@ -1107,14 +1193,17 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
           )}
 
           {poFlowMode === 'requirement' && (
-            <POMaterialPick
-              value={draft.material}
-              choices={materialChoices}
-              onChange={changeMaterial}
-              hint={person ? `${person.name}'s item heads, then ${miscellaneousOf(person.name)}` : 'No purchase person account: every material'}
-            />
+            <MissingRing issue={issueOf('material')}>
+              <POMaterialPick
+                value={draft.material}
+                choices={materialChoices}
+                onChange={changeMaterial}
+                hint={person ? `${person.name}'s item heads, then ${miscellaneousOf(person.name)}` : 'No purchase person account: every material'}
+              />
+            </MissingRing>
           )}
 
+          <MissingRing issue={issueOf('vendor')}>
           <POPartyPick
             vendorId={draft.vendorId}
             onPick={(id) => updateActive({ vendorId: id })}
@@ -1130,6 +1219,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             onToggle={() => updateActive({ showAllVendors: !draft.showAllVendors })}
             selected={selectedVendor}
           />
+          </MissingRing>
 
           {needsVehicleNumber && (
             <VehicleNumberField
@@ -1158,7 +1248,16 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
               onAdd={addLineItem}
               rateLabel={t('base_rate')}
               gstLabel={t('gst_percent')}
+              lineProblems={lineProblems}
             />
+            {(() => {
+              const other = activeIssues.find((i) => i.field === 'line' && i.line === undefined) ?? issueOf('charges');
+              return other ? (
+                <p role="alert" data-po-invalid className="text-xs font-bold text-rose-400">
+                  {other.message}
+                </p>
+              ) : null;
+            })()}
 
             {/* Freight and other charges under the lines, then the totals with the grand total last (Changes.pdf 2.6) */}
             <POChargesEditor rows={draft.charges} onChange={(charges) => updateActive({ charges })} gstPicked={gstPicked} onGstPicked={pickChargeGst} variant="cart" />
@@ -1200,7 +1299,16 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
             directors={directorList}
             ownDirectorKey={ownDirectorKey}
             siteName={activeRequirement?.site_name}
+            deliveryIssue={issueOf('deliveryDate')?.message}
           />
+          {['advance', 'quotes', 'other'].map((f) => {
+            const issue = issueOf(f as DraftIssue['field']);
+            return issue ? (
+              <p key={f} role="alert" data-po-invalid className="text-xs font-bold text-rose-400">
+                {issue.message}
+              </p>
+            ) : null;
+          })}
         </div>
 
         {repeatAsk && (

@@ -503,6 +503,27 @@ try {
   await head.type('input[aria-label="Line 1 item name"]', 'TMT Steel 16mm'); await sleep(200);
   await head.clickSel('[data-testid="po-party-tab-2"]'); await sleep(400);
   const po2Start = await head.ev(`({ party: document.querySelector('[data-testid="po-vendor-select"]')?.value, name: document.querySelector('input[aria-label="Line 1 item name"]')?.value, material: document.querySelector('[data-testid="po-material-select"]')?.value })`);
+  // Client 15 Dec, item 8: issuing with PO 2 still empty lists everything missing at the top, marks PO 2's tab and
+  // its boxes red, and opens PO 2 at the first one
+  await head.clickSel('[data-testid="po-party-tab-1"]'); await sleep(300);
+  await head.click('Issue 2 POs', 'button[type="submit"]'); await sleep(900);
+  const missingLook = await head.ev(`(() => {
+    const box = document.querySelector('[data-testid="po-missing-summary"]');
+    return {
+      items: box ? [...box.querySelectorAll('li')].map((li) => li.innerText.trim()) : null,
+      tab2Red: document.querySelector('[data-testid="po-party-tab-2"]')?.hasAttribute('data-has-issues'),
+      tab1Red: document.querySelector('[data-testid="po-party-tab-1"]')?.hasAttribute('data-has-issues'),
+      onTab2: document.querySelector('[data-testid="po-party-tab-2"]')?.getAttribute('aria-selected') === 'true',
+      redBoxes: document.querySelectorAll('[data-testid="po-create-form"] [data-po-invalid]').length,
+      lineMsg: document.querySelector('[data-testid="po-line-missing"]')?.innerText.trim() ?? null,
+    };
+  })()`);
+  await head.shot('9c2-head-multiple-po-missing');
+  const noPOsYet = ![...fake.db.entities.values()].some((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-005');
+  check('15 Dec, item 8: a refused Multiple PO lists every missing box at the top, marks PO 2 red and opens it, with its boxes red',
+    noPOsYet && missingLook.items && missingLook.items.includes('PO 2: vendor missing') && missingLook.items.some((t) => /^PO 2, line 1: .*missing/.test(t)) &&
+      missingLook.items.some((t) => /Site in-charge/.test(t)) && missingLook.tab2Red && !missingLook.tab1Red && missingLook.onTab2 && missingLook.redBoxes >= 2 && /^Line 1: enter the/.test(missingLook.lineMsg ?? ''),
+    JSON.stringify(missingLook));
   await fillPO('vendor-2', 'TMT Steel 20mm', '3', '51000');
   await head.clickSel('[data-testid="po-party-tab-1"]'); await sleep(400);
   const po1Kept = await head.ev(`document.querySelector('input[aria-label="Line 1 item name"]')?.value`);
@@ -1369,20 +1390,91 @@ try {
   await sleep(600);
   const issueOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent); b?.click(); return !!b; })()`);
   await sleep(800);
+  // Client 15 Dec, item 7: "+ Add item" at the bottom adds a row whose own box offers the items in hand, A to Z
+  await owner.clickSel('[data-testid="stock-add-item"]'); await sleep(400);
+  const addRowLook = await owner.ev(`(() => {
+    const rows = [...document.querySelectorAll('[data-testid="stock-add-row"]')];
+    const last = rows[rows.length - 1];
+    const lines = [...document.querySelectorAll('[data-testid^="stock-line-"]')];
+    return {
+      rows: rows.length,
+      focused: document.activeElement === last?.querySelector('input'),
+      belowLines: Boolean(last && lines.length && (lines[lines.length - 1].compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      underBox: (() => { const list = last?.querySelector('[data-testid="stock-item-suggestions"]'); const box = last?.querySelector('input'); return Boolean(list && box && list.getBoundingClientRect().top >= box.getBoundingClientRect().bottom - 1); })(),
+    };
+  })()`);
   const dialogLook = await owner.ev(`(() => {
     const d = document.querySelector('[data-testid="stock-issue-dialog"]');
     if (!d) return null;
     const text = d.innerText;
     return {
       width: Math.round(d.getBoundingClientRect().width), viewport: window.innerWidth,
-      pick: [...d.querySelectorAll('ul[aria-label="Items in hand"] button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
+      pick: [...d.querySelectorAll('[data-testid="stock-item-suggestions"] [role="option"]')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
       lines: [...d.querySelectorAll('[data-testid^="stock-line-"]')].map((l) => l.querySelector('input')?.value),
       charge: /Charge to site|Rate \\(/.test(text),
     };
   })()`);
+  check('15 Dec, item 7: "+ Add item" adds a row below the lines with the cursor in its own box, and its list opens right under it',
+    addRowLook.rows === 1 && addRowLook.focused && addRowLook.belowLines && addRowLook.underBox, JSON.stringify(addRowLook));
+  await owner.clickSel('button[aria-label="Remove empty item row 1"]'); await sleep(200);
   await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '5'); await sleep(300);
   const tyreAfter = await owner.ev(`document.querySelector('[data-testid="stock-after-qa tyre 1112"]')?.innerText.replace(/\\s+/g, ' ').trim()`);
   await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8821');
+  // Client 15 Dec, item 5: Escape and the X ask "Discard N lines?"; Keep editing keeps everything; a reload brings the
+  // lines back from the draft; the window fills a desktop screen too
+  const escKey = () => owner.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await escKey(); await sleep(400);
+  const escAsk = await owner.ev(`document.querySelector('[data-testid="discard-confirm"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  await owner.clickSel('[data-testid="discard-keep"]'); await sleep(300);
+  const keptOpen = await owner.ev(`!!document.querySelector('[data-testid="stock-issue-dialog"]') && !document.querySelector('[data-testid="discard-confirm"]')`);
+  await owner.clickSel('[data-testid="stock-issue-close"]'); await sleep(300);
+  const xAsk = await owner.ev(`!!document.querySelector('[data-testid="discard-confirm"]')`);
+  await escKey(); await sleep(300);
+  const escOnAskKeeps = await owner.ev(`!!document.querySelector('[data-testid="stock-issue-dialog"]') && !document.querySelector('[data-testid="discard-confirm"]')`);
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
+  await sleep(600);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
+  await sleep(800);
+  const restored = await owner.ev(`(() => {
+    const d = document.querySelector('[data-testid="stock-issue-dialog"]');
+    return d && {
+      note: !!d.querySelector('[data-testid="stock-issue-draft-restored"]'),
+      tyre: d.querySelector('input[aria-label="Quantity of QA Tyre 1112 to send"]')?.value,
+      vehicle: d.querySelector('input[placeholder="e.g. CG07LY4441"]')?.value,
+    };
+  })()`);
+  // A desktop-sized window below the wide-table breakpoint, so the same dialog stays mounted: it used to be a centred
+  // box from 640px up
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  const desktopLook = await owner.ev(`(() => { const r = document.querySelector('[data-testid="stock-issue-dialog"]').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), vw: document.documentElement.clientWidth, vh: window.innerHeight }; })()`);
+  await owner.shot('26b-issue-from-stock-desktop');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+  check('15 Dec, item 5: Escape and the X ask "Discard 2 lines?", Keep editing (or Escape again) keeps the window, a reload brings the lines back, and it fills a desktop screen',
+    /^Discard 2 lines\?/.test(escAsk ?? '') && keptOpen && xAsk && escOnAskKeeps &&
+      restored && restored.note && restored.tyre === '5' && restored.vehicle === 'CG04JB8821' &&
+      desktopLook.w === desktopLook.vw && desktopLook.h === desktopLook.vh,
+    JSON.stringify({ escAsk, keptOpen, xAsk, escOnAskKeeps, restored, desktopLook }));
+  // Client 15 Dec, item 6: in the stock search Down highlights an item and Enter adds it; Enter in the vehicle box
+  // moves on and saves nothing
+  const key = async (k, code, vk, text) => {
+    await owner.s('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) });
+    await owner.s('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
+  };
+  await owner.clickSel('[data-testid="stock-add-item"]'); await sleep(300);
+  await owner.type('[data-testid="stock-add-row"] input', 'bolt'); await sleep(300);
+  await key('ArrowDown', 'ArrowDown', 40); await sleep(200);
+  const highlightedPick = await owner.ev(`document.querySelector('[data-testid="stock-item-suggestions"] [aria-selected="true"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  await key('Enter', 'Enter', 13, '\r'); await sleep(300);
+  const boltAdded = await owner.ev(`!!document.querySelector('[data-testid="stock-line-bolt m16"]')`);
+  await owner.clickSel('button[aria-label="Remove Bolt M16"]'); await sleep(200);
+  await owner.ev(`document.querySelector('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]').focus(); true`);
+  await key('Enter', 'Enter', 13, '\r'); await sleep(800);
+  const afterEnter = await owner.ev(`({ saved: !!document.querySelector('[data-testid="stock-issue-saved"]'), open: !!document.querySelector('[data-testid="stock-issue-dialog"]'), focus: document.activeElement?.getAttribute('aria-label') || document.activeElement?.placeholder || document.activeElement?.tagName })`);
+  check('15 Dec, item 6: Down highlights the item found and Enter adds it; Enter in the vehicle box moves to the next box and saves nothing',
+    highlightedPick === 'Bolt M16 120 PC' && boltAdded && !afterEnter.saved && afterEnter.open && afterEnter.focus !== 'e.g. CG07LY4441',
+    JSON.stringify({ highlightedPick, boltAdded, afterEnter }));
   await owner.shot('26-issue-from-stock-phone');
   await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(2500);
   // The challan reaches the database with the next sync: wait up to 10 seconds for it
@@ -1494,6 +1586,51 @@ try {
   await owner.click('Separate', '[data-testid="stock-merged-names"] button'); await sleep(1200);
   const separated = await owner.ev(`Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]'))`);
   check('QA defect 27: Merged names separates the two items again', separated, JSON.stringify({ separated, alert: await owner.alert() }));
+
+  // Client 15 Dec, item 4: the Director turns on stock count update (banner), counts QA Tyre 1112 at 15 against 17 on
+  // the book, and the adjustment −2 is added with its reason; nothing earlier is changed
+  await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  await owner.clickSel('[data-testid="allow-stock-count-switch"]'); await sleep(1500);
+  const countBanner = await owner.ev(`document.querySelector('[data-testid="stock-count-banner"]')?.textContent ?? null`);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Back')?.click()`); await sleep(500);
+  await owner.ev(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Primary navigation"] button[aria-label="Head Office stock"]')].find((e) => e.offsetParent); b?.click(); return Boolean(b); })()`);
+  await sleep(1200);
+  if (!(await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`))) {
+    await owner.go('/'); await sleep(2500);
+    await owner.clickSel('[data-testid="view-stock"]'); await sleep(1500);
+  }
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Update stock count', '[role="menuitem"]'); await sleep(500);
+  await owner.set(`document.querySelector('[data-testid="stock-count-form"] input[role="combobox"]')`, 'qa tyre 1112'); await sleep(400);
+  await owner.ev(`document.querySelector('[data-testid="stock-count-suggestions"] [role="option"]')?.click(); true`); await sleep(400);
+  const countBook = await owner.ev(`document.querySelector('[data-testid="stock-count-book"]')?.textContent.trim() ?? null`);
+  await owner.set(`document.querySelector('[data-testid="stock-count-qty"]')`, '15'); await sleep(300);
+  const countDiff = await owner.ev(`document.querySelector('[data-testid="stock-count-diff"]')?.textContent.trim() ?? null`);
+  await owner.ev(`(() => { const s = document.querySelector('[data-testid="stock-count-reason"]'); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, 'Lost'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`); await sleep(200);
+  await owner.shot('32-stock-count');
+  await owner.clickSel('[data-testid="stock-count-save"]'); await sleep(2500);
+  const countStatus = await owner.ev(`document.querySelector('[data-testid="stock-page"] [role="status"]')?.innerText.trim() ?? null`);
+  const countTyre = await owner.ev(`(${line})(document.querySelector('[data-testid="stock-row-qa tyre 1112"]'))`);
+  const countRow = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_stock' && r.payload.item_category === 'Stock count')?.payload;
+  check('client 15 Dec, item 4: with the Director\'s switch on (banner shown), a count of 15 against 17 on the book adds an adjustment of −2 with its reason, saved to the server',
+    /^Stock count update is on/.test(countBanner ?? '') && countBook === '17 Nos' && /^[-−]2$/.test(countDiff ?? '') && /QA Tyre 1112 [-−]2 Nos/.test(countStatus ?? '') && /15 Nos$/.test(countTyre ?? '') &&
+      countRow?.adjustment_qty === -2 && countRow?.book_qty === 17 && countRow?.count_reason === 'Lost',
+    JSON.stringify({ countBanner, countBook, countDiff, countStatus, countTyre, countRow: countRow && { a: countRow.adjustment_qty, b: countRow.book_qty, r: countRow.count_reason } }));
+
+  // Client 15 Dec, item 3: the Director adds a vehicle to the fleet list on Stock > Manage > Vehicles; it reaches the server
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Vehicles (fleet list)', '[role="menuitem"]'); await sleep(500);
+  await owner.set(`document.querySelector('[data-testid="fleet-add-number"]')`, 'cg-07-ly-4441'); await sleep(200);
+  await owner.clickSel('[data-testid="fleet-add-save"]'); await sleep(2500);
+  const fleetMessage = await owner.ev(`document.querySelector('[data-testid="fleet-message"]')?.textContent.trim() ?? null`);
+  const fleetListed = await owner.ev(`[...document.querySelectorAll('[data-testid="fleet-vehicle"]')].map((b) => b.textContent.trim().slice(0, 10))`);
+  const fleetRow = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_vehicles')?.payload;
+  check('client 15 Dec, item 3: the Director adds CG07LY4441 to the fleet list, in one format, saved to the server',
+    fleetMessage === 'CG07LY4441 added to the fleet.' && (fleetListed ?? []).includes('CG07LY4441') && fleetRow?.number === 'CG07LY4441',
+    JSON.stringify({ fleetMessage, fleetListed, fleetRow: fleetRow && fleetRow.number }));
+  // Set it "Not in use" so the later stock issues on this run need no vehicle (an empty fleet leaves it optional)
+  await owner.ev(`[...document.querySelectorAll('[data-testid="fleet-list"] button')].find((b) => b.textContent.trim() === 'Not in use')?.click(); true`); await sleep(1500);
 
   // B2: on a tablet or desktop the Stock page is its own tab
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });

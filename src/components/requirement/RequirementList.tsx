@@ -38,7 +38,7 @@ import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
 import { posOfRequirement } from '@/lib/requirement-pos';
-import { isTDOwnRequirement } from '@/lib/transport-dept';
+import { hasFullRights, isTDOwnRequirement } from '@/lib/transport-dept';
 import { TransportRequirementPanel } from './TransportRequirementPanel';
 
 interface RequirementListProps {
@@ -145,7 +145,7 @@ export function RequirementList({
           : `Approved by Director ${director.name}, recorded by ${currentUser.name}`
         : `Approved by ${currentUser.name}, confirmed with Director ${director.name}`;
     try {
-      dbStore.updateRequirementStatus(req.id, 'Approved', note, currentUser.name, currentUser.role, { id: director.userId, name: director.name }, undefined, {
+      dbStore.updateRequirementStatus(req.id, 'Approved', note, currentUser.name, currentUser.role, { id: director.userId, name: director.name }, currentUser.id, {
         date: approvalDate.dateFor(),
       });
       setApprovingReqId(null);
@@ -274,7 +274,7 @@ export function RequirementList({
               )
             )}
             {/* A queried requirement can still be decided straight away (QA 1313) */}
-            {(req.status === 'Submitted' || req.status === 'Query') && (currentUser.role === 'purchase_head' || currentUser.role === 'director') && !isTDOwnRequirement(req, sites) && (
+            {(req.status === 'Submitted' || req.status === 'Query') && (currentUser.role === 'purchase_head' || currentUser.role === 'director' || hasFullRights(currentUser)) && !isTDOwnRequirement(req, sites) && (
               <>
                 {approvingReqId === req.id ? (
                   <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5">

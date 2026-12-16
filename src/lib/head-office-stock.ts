@@ -21,8 +21,13 @@ export const INHOUSE_STORE_VENDOR_ID = 'inhouse-central-store';
 export const HEAD_OFFICE_STOCK_VENDOR_ID = 'head-office-stock';
 /** A stock row holding the opening stock, as the first movement of its item. */
 export const OPENING_STOCK_CATEGORY = 'Opening stock';
+/** A stock row holding a count's adjustment (client 15 Dec, item 4). */
+export const STOCK_COUNT_CATEGORY = 'Stock count';
+/** Why a count differs from the book; "Other" needs a note. */
+export const STOCK_COUNT_REASONS = ['Count difference', 'Damaged', 'Lost', 'Found', 'Wrong entry earlier', 'Other'] as const;
 
-export type StockMovementKind = 'opening' | 'in' | 'kept' | 'out' | 'returned';
+/** `count`: a stock count's adjustment, its qty signed (−10 when 10 fewer were counted than the book held). */
+export type StockMovementKind = 'opening' | 'in' | 'kept' | 'out' | 'returned' | 'count';
 
 export interface StockMovement {
   date: string;
@@ -54,8 +59,16 @@ export interface HeadOfficeItem {
 /** The store an opening stock row is entered for: T.D's spare parts carry this group. */
 export const TD_STOCK_GROUP = 'T.D';
 
-/** Whether a movement adds to stock. */
+/** Whether a movement adds to stock (a count's signed qty is added as it is). */
 export const addsToStock = (kind: StockMovementKind) => kind !== 'out';
+
+/** What a movement does to the balance: + in, − out. */
+export const signedQty = (m: Pick<StockMovement, 'kind' | 'qty'>): number => (addsToStock(m.kind) ? m.qty : -m.qty);
+/** The In and Out columns of a movement: a count that lowers the stock shows under Out. */
+export const inOutOf = (m: Pick<StockMovement, 'kind' | 'qty'>): { in: number; out: number } => {
+  const q = signedQty(m);
+  return q >= 0 ? { in: q, out: 0 } : { in: 0, out: -q };
+};
 
 /** A movement's moment, as a number: a bare date ("2026-12-11") and a full time compare as times (QA 1312, D3). */
 const momentOf = (date: string) => {
@@ -89,6 +102,7 @@ export const MOVEMENT_LABEL: Record<StockMovementKind, string> = {
   kept: 'Kept from challan',
   out: 'Sent to site',
   returned: 'Back from site',
+  count: 'Count adjustment',
 };
 
 /** An item's movements, oldest first, each with the quantity in hand after it. */
@@ -207,6 +221,19 @@ export function headOfficeStock({
         .filter(Boolean)
         .join(', '),
       ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
+    });
+  }
+  // Stock counts (client 15 Dec, item 4): each adds its adjustment on the day counted
+  for (const row of stock) {
+    if (!hoIds.has(row.site_id) || row.item_category !== STOCK_COUNT_CATEGORY || !row.adjustment_qty) continue;
+    const item = itemFor(row.item_name, row.unit);
+    item.movements.push({
+      date: row.counted_at ?? row.updated_at,
+      kind: 'count',
+      qty: row.adjustment_qty,
+      ref: 'Stock count',
+      detail: stockCountDetail(row),
+      ...(row.counted_by_name ? { source: row.counted_by_name } : {}),
     });
   }
   const inHousePOs = new Map(pos.filter((p) => p.is_inhouse_store).map((p) => [p.id, p]));
@@ -429,4 +456,13 @@ export function overIssueMessage(over: { item: string; asked: number; inHand: nu
   return over.inHand > 0
     ? `Only ${fmt(over.inHand)}${unit} of ${over.item} in hand at Head Office: this sends ${fmt(over.asked)}.`
     : `${over.item} is not in hand at Head Office (0${unit}): this sends ${fmt(over.asked)}.`;
+}
+
+/** "counted 90, book 100: Damaged (box wet), by Karan" */
+export function stockCountDetail(
+  row: Pick<StockLedgerEntry, 'counted_qty' | 'book_qty' | 'count_reason' | 'count_note' | 'counted_by_name'>,
+  fmt: (n: number) => string = String
+): string {
+  const why = [row.count_reason, row.count_note ? `(${row.count_note})` : ''].filter(Boolean).join(' ');
+  return `counted ${fmt(row.counted_qty ?? 0)}, book ${fmt(row.book_qty ?? 0)}${why ? `: ${why}` : ''}${row.counted_by_name ? `, by ${row.counted_by_name}` : ''}`;
 }

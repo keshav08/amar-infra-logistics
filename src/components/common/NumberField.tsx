@@ -72,7 +72,7 @@ export function NumberField({ value, onValueChange, decimals = 2, min = 0, max, 
       data-number-field=""
       placeholder={placeholder}
       value={text}
-      aria-invalid={problem ? true : undefined}
+      aria-invalid={problem || rest['aria-invalid'] ? true : undefined}
       title={problem || rest.title}
       className={`${className} aria-[invalid=true]:border-red-500 aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-red-500`}
       onChange={(e) => {

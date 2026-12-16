@@ -31,6 +31,12 @@ export interface UserProfile {
   may_issue_from_stock?: boolean;
   approves_td_requirements?: boolean;
   may_enter_opening_stock?: boolean;
+  /**
+   * "Full rights: A to Z" (client 15 Dec, item 10), set by the Director per account, not per role: a Purchase
+   * Associate (or Head) who may also approve requirements (naming the Director who approved), receive goods (GRN) at
+   * any site, and date each step in the past while the Director's past-date switch is on. Off by default.
+   */
+  full_rights?: boolean;
   updated_at?: string;
   deleted_at?: string; // Set when the Director deletes the account
 }
@@ -627,6 +633,8 @@ export interface PaymentRecord {
    * The row waits for the vendor's next invoice, worth what the part bill left.
    */
   rest_of_bill?: string;
+  /** Billed by one vendor invoice for several POs (client 15 Dec, item 2): Payments shows the rows of one id as one bill. */
+  bill_group_id?: string;
   /**
    * Set when the Director deleted this row's chain after money was paid on it (QA 1112, J5; user's choice of 11 Dec):
    * the row stays in Payments, paid, and is no longer tied to the PO (po_id becomes CHAIN_DELETED_PO_ID). What was
@@ -659,7 +667,7 @@ export interface WaitsFor {
 
 export interface AuditLog {
   id: string;
-  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user';
+  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user' | 'vehicle';
   entity_id: string;
   action: string;
   from_status?: string;
@@ -757,6 +765,18 @@ export interface StockLedgerEntry {
   opening_correction_reason?: string;
   /** Which store's list an opening stock row belongs to: "T.D" for the Transport Department's spare parts. */
   stock_group?: string;
+  /**
+   * A stock count (client 15 Dec, item 4), on a row of category "Stock count": what was counted, what the book said,
+   * and the adjustment (counted − book) it adds. It never edits a past movement.
+   */
+  counted_qty?: number;
+  book_qty?: number;
+  adjustment_qty?: number;
+  count_reason?: string;
+  count_note?: string;
+  counted_by_id?: string;
+  counted_by_name?: string;
+  counted_at?: string;
   updated_at: string;
 }
 
@@ -806,8 +826,20 @@ export interface ChallanLine {
   short_choice?: ShortReceiptChoice;
   outstanding_qty: number;
   stock_qty: number;
+  /**
+   * On a T.D PO's challan (client 15 Dec, item 9): what the site needs, typed, which may be less than the PO bought.
+   * Outstanding is then what the site still needs, and what came beyond it is kept at Head Office, never both.
+   * Absent on older challans, which counted against the PO's quantity.
+   */
+  qty_site_needs?: number;
   /** On a challan issued from Head Office stock (case 1): the item's unit. */
   unit?: string;
+  /**
+   * The vehicle this line's material is for (client 15 Dec, item 3), picked from the fleet: its id and its number,
+   * copied so the paper still reads right if the vehicle is renamed. Not the truck that carries it (vehicle_number).
+   */
+  for_vehicle_id?: string;
+  for_vehicle_number?: string;
   /**
    * The rate a stock challan was charged at before client 11 Dec, item 2.1 took "Charge to site" back. Kept on old
    * records so nothing is lost; read by nothing. New challans never set it.
@@ -861,6 +893,13 @@ export interface Challan {
    * to count against): the requirement is then done, with no PO.
    */
   completes_requirement?: boolean;
+  /**
+   * A merged challan (client 15 Dec, item 1): one vendor's delivery of several POs to one site, saved as one challan
+   * record per PO, all with this id, the same number, vehicle and date. Unset on a challan of one PO.
+   */
+  challan_group_id?: string;
+  /** The POs of the merged challan, in order, so lists and the PDF name them all. */
+  group_po_numbers?: string[];
   created_by_id: string;
   created_by_name: string;
   created_at: string;
@@ -913,6 +952,14 @@ export interface Invoice {
   files: InvoiceFile[];
   uploaded_by_id: string;
   uploaded_by_name: string;
+  /**
+   * One vendor invoice for several POs (client 15 Dec, item 2): one invoice record per PO, all with this id, the same
+   * number, date and file; `amount` is this PO's share (by received value). Unset on an invoice of one PO.
+   */
+  bill_group_id?: string;
+  /** The POs of that invoice, in order, and the invoice's whole amount, so every record can show the bill. */
+  group_po_numbers?: string[];
+  group_amount?: number;
   created_at: string;
 }
 
@@ -1005,6 +1052,13 @@ export interface AppSettings {
    * 0: quotes are optional on every PO.
    */
   quotes_required_above?: number;
+  /**
+   * On: T.D (with stock rights) and the Director can enter a counted quantity, which adds an adjustment (client 15
+   * Dec, item 4). Off by default; every screen shows a banner while it is on.
+   */
+  allow_stock_count?: boolean;
+  stock_count_turned_on_by?: string;
+  stock_count_turned_on_at?: string;
   updated_by?: string;
   updated_at: string;
 }
@@ -1098,4 +1152,25 @@ export interface NotificationRecord {
   waits_for?: WaitsFor;
   /** Who acted: they are never told of what they just did, on the bell or by push (QA 1313). */
   actor_id?: string;
+}
+
+/** A vehicle of the client's fleet (client 15 Dec, item 3): what material is issued or bought for. */
+export interface Vehicle {
+  id: string;
+  /** Unique, in one format: CG07LY4441. */
+  number: string;
+  /** Tipper, Hyva, JCB, Grader, Car… free text. */
+  type?: string;
+  /** Where it usually works. */
+  site_id?: string;
+  site_name?: string;
+  /** Off hides it from pick lists; its history stays. */
+  active: boolean;
+  /** Added with "+ Add vehicle" while issuing, for the Director to check. */
+  added_from_issue?: boolean;
+  created_by_id?: string;
+  created_by_name?: string;
+  created_at: string;
+  updated_at?: string;
+  deleted_at?: string;
 }

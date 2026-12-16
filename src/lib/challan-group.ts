@@ -1,0 +1,70 @@
+import type { Challan } from '@/types';
+
+/**
+ * A merged challan (client 15 Dec, item 1): several POs of one vendor, to one site, on one vehicle, as one challan.
+ * Each PO keeps its own challan record; the records share challan_group_id, the number, vehicle and date.
+ */
+
+type GroupEntry = Pick<Challan, 'po_id' | 'po_number' | 'vendor_id' | 'site_to_id' | 'site_from_id' | 'site_from_name'> &
+  Partial<Pick<Challan, 'vehicle_number' | 'date' | 'stock_issue'>>;
+
+/** Why these challans cannot be one merged challan, or null. */
+export function challanGroupProblem(entries: readonly GroupEntry[], headOfficeIds: ReadonlySet<string> = new Set()): string | null {
+  if (entries.length < 2) return 'Pick at least two POs to merge into one challan.';
+  if (entries.some((e) => !e.po_id)) return 'A merged challan is made of POs only.';
+  if (new Set(entries.map((e) => e.po_id)).size !== entries.length) return 'A PO can be in a merged challan only once.';
+  if (entries.some((e) => e.stock_issue || headOfficeIds.has(e.site_from_id))) return 'A merged challan is a vendor’s delivery, not an issue from Head Office stock.';
+  if (new Set(entries.map((e) => e.vendor_id)).size > 1) return 'One challan is one vendor’s delivery to one site: these POs are from different vendors.';
+  if (new Set(entries.map((e) => e.site_to_id)).size > 1) return 'One challan is one vendor’s delivery to one site: these POs are for different sites.';
+  if (new Set(entries.map((e) => e.vehicle_number ?? '')).size > 1 || new Set(entries.map((e) => e.date ?? '')).size > 1) {
+    return 'The POs of a merged challan share one vehicle and one date.';
+  }
+  return null;
+}
+
+/** The next merged challan number of the year: CHAL/M/2026-0001, a series of its own. */
+export function nextMergedChallanNumber(existing: readonly string[], year: string): string {
+  const prefix = `CHAL/M/${year}-`;
+  const highest = existing.reduce((max, n) => {
+    if (!n.startsWith(prefix)) return max;
+    const seq = Number(n.slice(prefix.length));
+    return Number.isFinite(seq) ? Math.max(max, seq) : max;
+  }, 0);
+  return `${prefix}${String(highest + 1).padStart(4, '0')}`;
+}
+
+/** A merged challan's records, read off a list: one row per group, the first PO's record standing for it. */
+export function groupChallans<C extends Pick<Challan, 'id' | 'challan_group_id' | 'po_number' | 'group_po_numbers'>>(challans: readonly C[]): { lead: C; members: C[] }[] {
+  const groups = new Map<string, C[]>();
+  for (const c of challans) {
+    const key = c.challan_group_id ?? `one:${c.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  return [...groups.values()].map((members) => {
+    const order = members[0].group_po_numbers ?? [];
+    const sorted = order.length ? [...members].sort((a, b) => order.indexOf(a.po_number) - order.indexOf(b.po_number)) : members;
+    return { lead: sorted[0], members: sorted };
+  });
+}
+
+/** The PO numbers a challan row shows: all of a merged challan's, or its own. */
+export const challanPOText = (c: Pick<Challan, 'po_number' | 'group_po_numbers'>) => (c.group_po_numbers?.length ? c.group_po_numbers.join(', ') : c.po_number);
+
+/**
+ * The server's check of new merged-challan records sent together: each group's records must agree on vendor, site,
+ * number, vehicle and date, and be for different POs. Refused records by id, with why.
+ */
+export function mergedChallanRefusals(
+  records: readonly Pick<Challan, 'id' | 'challan_group_id' | 'po_id' | 'vendor_id' | 'site_to_id' | 'challan_number' | 'vehicle_number' | 'date'>[]
+): Map<string, string> {
+  const refused = new Map<string, string>();
+  const groups = new Map<string, typeof records[number][]>();
+  for (const r of records) if (r.challan_group_id) groups.set(r.challan_group_id, [...(groups.get(r.challan_group_id) ?? []), r]);
+  for (const members of groups.values()) {
+    const same = (pick: (r: (typeof members)[number]) => string) => new Set(members.map(pick)).size === 1;
+    const agree = same((r) => r.vendor_id) && same((r) => r.site_to_id) && same((r) => r.challan_number) && same((r) => r.vehicle_number) && same((r) => r.date);
+    const distinct = new Set(members.map((r) => r.po_id)).size === members.length;
+    if (!agree || !distinct) members.forEach((r) => refused.set(r.id, 'A merged challan is one vendor’s delivery of different POs to one site, with one number, vehicle and date.'));
+  }
+  return refused;
+}
