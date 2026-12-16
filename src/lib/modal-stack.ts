@@ -11,6 +11,72 @@ interface ModalEntry {
 }
 
 let modalStack: ModalEntry[] = [];
+
+/**
+ * Discard guards (client 15 Dec, item 5): a form that holds typing names its modal and says what would be lost
+ * ("Discard 3 lines?"). Escape, Back and the form's own X then ask before closing; a click outside never closes it.
+ */
+const guards = new Map<string, () => string | null>();
+
+export interface DiscardRequest {
+  message: string;
+  discard: () => void;
+  keep: () => void;
+}
+let pendingDiscard: DiscardRequest | null = null;
+const discardListeners = new Set<(r: DiscardRequest | null) => void>();
+const showDiscard = (r: DiscardRequest | null) => {
+  pendingDiscard = r;
+  discardListeners.forEach((l) => l(r));
+};
+
+/** The confirm "Discard …?" waiting for an answer, for the one host that shows it. */
+export function subscribeDiscard(listener: (r: DiscardRequest | null) => void): () => void {
+  discardListeners.add(listener);
+  listener(pendingDiscard);
+  return () => discardListeners.delete(listener);
+}
+
+/** Sets (or clears, with null) what closing this modal would lose. */
+export function setModalGuard(id: string, guard: (() => string | null) | null) {
+  if (guard) guards.set(id, guard);
+  else guards.delete(id);
+}
+
+/**
+ * Closes now when nothing would be lost; otherwise asks first. `fromBack`: the history entry is already gone, so
+ * "Keep editing" puts it back, and Back still works once more.
+ */
+export function closeWithGuard(id: string, close: () => void, fromBack = false) {
+  confirmDiscard(guards.get(id)?.() ?? null, close, fromBack ? id : undefined);
+}
+
+/**
+ * Asks `message` ("Discard 3 lines?") and closes only on "Discard"; no message closes at once. `backOf`: the modal
+ * whose history entry Back already took, put back on "Keep editing".
+ */
+export function confirmDiscard(message: string | null, close: () => void, backOf?: string) {
+  const id = backOf;
+  const fromBack = Boolean(backOf);
+  if (!message) return close();
+  showDiscard({
+    message,
+    discard: () => {
+      showDiscard(null);
+      close();
+    },
+    keep: () => {
+      showDiscard(null);
+      if (fromBack && typeof window !== 'undefined') {
+        try {
+          window.history.pushState({ modalId: id, ts: Date.now() }, '', window.location.href);
+        } catch {
+          // ignore
+        }
+      }
+    },
+  });
+}
 let isHandlingPopState = false;
 let ignoringPopStateCount = 0;
 let listenersInitialized = false;
@@ -24,12 +90,19 @@ function initGlobalListeners() {
     'keydown',
     (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) {
+        if (pendingDiscard) {
+          // Escape on "Discard …?" keeps the form
+          e.preventDefault();
+          e.stopPropagation();
+          pendingDiscard.keep();
+          return;
+        }
         if (modalStack.length > 0) {
           e.preventDefault();
           e.stopPropagation();
-          // Pop and dismiss the topmost modal
+          // Pop and dismiss the topmost modal, asking first when it holds typing
           const top = modalStack[modalStack.length - 1];
-          top.close();
+          closeWithGuard(top.id, top.close);
         }
       }
     },
@@ -43,11 +116,21 @@ function initGlobalListeners() {
       return;
     }
 
+    if (pendingDiscard) {
+      // Back while "Discard …?" is showing: keep the form, and put back the history entry Back just took
+      showDiscard(null);
+      try {
+        window.history.pushState({ modalId: modalStack[modalStack.length - 1]?.id, ts: Date.now() }, '', window.location.href);
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (modalStack.length > 0) {
       const top = modalStack[modalStack.length - 1];
       isHandlingPopState = true;
       try {
-        top.close();
+        closeWithGuard(top.id, top.close, true);
       } finally {
         isHandlingPopState = false;
       }
@@ -125,3 +208,23 @@ export function useModalDismiss({
   }, [isOpen, modalId, priority]);
 }
 
+
+/**
+ * A form's guard: `message` is what closing would lose ("Discard 3 lines?"), or null when nothing was entered.
+ * Returns `askThenClose`, for the form's own X and Cancel: it asks the same question before calling `close`.
+ */
+export function useDiscardGuard(modalId: string | string[], message: string | null) {
+  const messageRef = useRef(message);
+  useEffect(() => {
+    messageRef.current = message;
+  }, [message]);
+  // A form can sit in more than one registered layer (the page's and its own): each asks the same question
+  const ids = Array.isArray(modalId) ? modalId : [modalId];
+  const idsKey = ids.join('|');
+  useEffect(() => {
+    const list = idsKey.split('|');
+    list.forEach((id) => setModalGuard(id, () => messageRef.current));
+    return () => list.forEach((id) => setModalGuard(id, null));
+  }, [idsKey]);
+  return (close: () => void) => closeWithGuard(ids[0], close);
+}

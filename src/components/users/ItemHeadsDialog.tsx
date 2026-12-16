@@ -54,7 +54,7 @@ export function ItemHeadsDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60">
       <form
         role="dialog"
         aria-modal="true"

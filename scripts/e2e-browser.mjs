@@ -1383,6 +1383,42 @@ try {
   await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '5'); await sleep(300);
   const tyreAfter = await owner.ev(`document.querySelector('[data-testid="stock-after-qa tyre 1112"]')?.innerText.replace(/\\s+/g, ' ').trim()`);
   await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8821');
+  // Client 15 Dec, item 5: Escape and the X ask "Discard N lines?"; Keep editing keeps everything; a reload brings the
+  // lines back from the draft; the window fills a desktop screen too
+  const escKey = () => owner.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await escKey(); await sleep(400);
+  const escAsk = await owner.ev(`document.querySelector('[data-testid="discard-confirm"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  await owner.clickSel('[data-testid="discard-keep"]'); await sleep(300);
+  const keptOpen = await owner.ev(`!!document.querySelector('[data-testid="stock-issue-dialog"]') && !document.querySelector('[data-testid="discard-confirm"]')`);
+  await owner.clickSel('[data-testid="stock-issue-close"]'); await sleep(300);
+  const xAsk = await owner.ev(`!!document.querySelector('[data-testid="discard-confirm"]')`);
+  await escKey(); await sleep(300);
+  const escOnAskKeeps = await owner.ev(`!!document.querySelector('[data-testid="stock-issue-dialog"]') && !document.querySelector('[data-testid="discard-confirm"]')`);
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Requests'); await sleep(1200);
+  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
+  await sleep(600);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
+  await sleep(800);
+  const restored = await owner.ev(`(() => {
+    const d = document.querySelector('[data-testid="stock-issue-dialog"]');
+    return d && {
+      note: !!d.querySelector('[data-testid="stock-issue-draft-restored"]'),
+      tyre: d.querySelector('input[aria-label="Quantity of QA Tyre 1112 to send"]')?.value,
+      vehicle: d.querySelector('input[placeholder="e.g. CG07LY4441"]')?.value,
+    };
+  })()`);
+  // A desktop-sized window below the wide-table breakpoint, so the same dialog stays mounted: it used to be a centred
+  // box from 640px up
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  const desktopLook = await owner.ev(`(() => { const r = document.querySelector('[data-testid="stock-issue-dialog"]').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), vw: window.innerWidth, vh: window.innerHeight }; })()`);
+  await owner.shot('26b-issue-from-stock-desktop');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+  check('15 Dec, item 5: Escape and the X ask "Discard 2 lines?", Keep editing (or Escape again) keeps the window, a reload brings the lines back, and it fills a desktop screen',
+    /^Discard 2 lines\?/.test(escAsk ?? '') && keptOpen && xAsk && escOnAskKeeps &&
+      restored && restored.note && restored.tyre === '5' && restored.vehicle === 'CG04JB8821' &&
+      desktopLook.w === desktopLook.vw && desktopLook.h === desktopLook.vh,
+    JSON.stringify({ escAsk, keptOpen, xAsk, escOnAskKeeps, restored, desktopLook }));
   await owner.shot('26-issue-from-stock-phone');
   await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(2500);
   // The challan reaches the database with the next sync: wait up to 10 seconds for it

@@ -5,7 +5,7 @@ import { PurchaseOrder, POLineItem, POCharge } from '@/types';
 import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
-import { useModalDismiss } from '@/lib/modal-stack';
+import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
 import { poDateOf } from '@/lib/step-dates';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
@@ -66,6 +66,11 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const [addedGstPicked, setAddedGstPicked] = useState<ReadonlySet<string>>(() => new Set());
   // A line the revision may not take off, with why, shown under that line
   const [removeRefused, setRemoveRefused] = useState<{ lineId: string; message: string } | null>(null);
+  // Escape, Back, the X and Cancel ask before throwing away changes (client 15 Dec, item 5)
+  const [startedAs] = useState(() => JSON.stringify([po.delivery_date, po.remarks || '', po.vehicle_number || '', '', po.items, chargeRowsOf(po), []]));
+  const changed = JSON.stringify([deliveryDate, remarks, vehicleNumber, reason, items, chargeRows, addedLines]) !== startedAs;
+  const askThenClose = useDiscardGuard(`po-edit-modal-${po.id}`, isOpen && changed ? `Discard your changes to ${po.po_number}?` : null);
+  const requestClose = () => askThenClose(onClose);
 
   if (!isOpen) return null;
 
@@ -213,14 +218,14 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
             </button>
             <button
-              onClick={onClose}
+              onClick={requestClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               title="Close (Esc)"
             >
@@ -425,7 +430,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               Cancel

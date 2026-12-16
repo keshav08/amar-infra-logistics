@@ -3,6 +3,7 @@
 import { HEAD_OFFICE_FROM, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
 import { mayIssueFromStock } from '@/lib/transport-dept';
 import React, { useState } from 'react';
+import { useDiscardGuard } from '@/lib/modal-stack';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { sortAZ } from '@/lib/sort-az';
@@ -214,6 +215,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const initialLineState = activePO ? emptyQuantities(defaultChallanLines(activePO, deliveryMatrix)) : [];
 
   const [currentLines, setCurrentLines] = useState(initialLineState);
+  // Escape, Back and Cancel ask before throwing away a typed challan (client 15 Dec, item 5)
+  const typedSomething =
+    !savedChallan &&
+    Boolean(vehicleNumber.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
+  const askThenClose = useDiscardGuard('create-grn-subview', typedSomething ? 'Discard this challan?' : null);
 
   // Recalculate lines when PO or In-House Store Requirement changes
   React.useEffect(() => {
@@ -477,7 +483,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           {onCancel && (
             <button
               type="button"
-              onClick={onCancel}
+              onClick={() => askThenClose(onCancel)}
               className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white"
             >
               Cancel

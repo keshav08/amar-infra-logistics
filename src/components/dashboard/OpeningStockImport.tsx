@@ -93,7 +93,7 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
   const more = (n: number) => (n > SHOWN ? <li className="text-slate-500 dark:text-slate-400">and {n - SHOWN} more</li> : null);
   const box = 'rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 space-y-1';
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60">
       <div
         role="dialog"
         aria-modal="true"

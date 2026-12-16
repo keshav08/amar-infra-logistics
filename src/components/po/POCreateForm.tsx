@@ -4,6 +4,7 @@ import { POQuotesEditor } from './POQuotesEditor';
 import { chosenNotLowest, cleanQuotes, quotesNeeded, quotesThreshold } from '@/lib/po-quotes';
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { confirmDiscard } from '@/lib/modal-stack';
 import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforePO } from '@/lib/step-dates';
 import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
@@ -88,10 +89,14 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
   const formKey = requestedRequirement?.id ?? 'any';
   const [kept] = useState(() => keptPOFormFor(formKey));
   const [restored, setRestored] = useState(Boolean(kept));
+  // Cancel forgets what was typed, so it asks first (client 15 Dec, item 5); Escape and Back keep it (see keptPOForm)
   const onCancel = cancel
     ? () => {
-        keepPOForm(null);
-        cancel();
+        const typed = keptPOFormFor(formKey)?.drafts.filter(draftTyped).length ?? 0;
+        confirmDiscard(typed > 0 ? (typed === 1 ? 'Discard this PO?' : `Discard ${typed} POs?`) : null, () => {
+          keepPOForm(null);
+          cancel();
+        });
       }
     : undefined;
   const { currentUser } = useAuth();

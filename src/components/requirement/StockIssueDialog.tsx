@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileDown, FileSpreadsheet, PackageOpen, Plus, Trash2, Warehouse, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
@@ -12,7 +12,18 @@ import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
+import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
+import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
 import type { Challan, SiteRequirement } from '@/types';
+
+/** What the dialog keeps as a draft on this device (client 15 Dec, item 5). */
+interface IssueDraft {
+  lines: Line[];
+  sendsAll?: boolean;
+  vehicle: string;
+  date: string;
+  remarks: string;
+}
 
 interface Line {
   key: string;
@@ -29,6 +40,8 @@ const INPUT = 'w-full h-9 rounded-lg border border-slate-300 dark:border-slate-7
  * requirement's lines first, then every item in hand A to Z with a search, and each line to send with what is in
  * hand, what it sends and what stock is left after. Saving makes a challan from Head Office (H.O.) with no PO, and
  * stock falls at once; the saved screen offers "Raise PO for the rest" when the requirement is not served (item 2.3).
+ * Full screen on every screen (15 Dec, item 5). A click outside never closes it; Escape, Back, the X and Cancel ask
+ * "Discard N lines?" once anything was changed, and what was entered is kept as a draft until saved or discarded.
  */
 export function StockIssueDialog({
   req,
@@ -49,21 +62,64 @@ export function StockIssueDialog({
 
   const lineFor = (item: HeadOfficeItem, qty: number): Line => ({ key: item.key, itemName: item.item, unit: item.unit, qty });
   // What was asked and is in hand starts on the challan, up to what is left and what is in hand
-  const [lines, setLines] = useState<Line[]>(() =>
-    typedLines
+  const draftKey = `stock-issue:${req.id}`;
+  const [start] = useState<IssueDraft>(() => ({
+    lines: typedLines
       .map((l) => {
         const item = stock.find((i) => i.key === mergedItemKey(l.item, aliases) && i.inHand > 0);
         return item && l.left > 0 ? lineFor(item, Math.min(l.left, item.inHand)) : null;
       })
-      .filter((l): l is Line => Boolean(l))
-  );
+      .filter((l): l is Line => Boolean(l)),
+    sendsAll: undefined,
+    vehicle: '',
+    date: todayDateKey(),
+    remarks: '',
+  }));
+  // A draft left on this device for this requirement comes back, with only items Head Office still knows
+  const [kept] = useState(() => {
+    const draft = loadDraft<IssueDraft>(draftKey);
+    if (!draft || !Array.isArray(draft.value?.lines)) return null;
+    const value = { ...draft.value, lines: draft.value.lines.filter((l) => stock.some((i) => i.key === l.key)) };
+    return { ...draft, value };
+  });
+  const first = kept?.value ?? start;
+  const [lines, setLines] = useState<Line[]>(first.lines);
   const [query, setQuery] = useState('');
-  const [sendsAll, setSendsAll] = useState<boolean | undefined>(undefined);
-  const [vehicle, setVehicle] = useState('');
-  const [date, setDate] = useState(todayDateKey());
-  const [remarks, setRemarks] = useState('');
+  const [sendsAll, setSendsAll] = useState<boolean | undefined>(first.sendsAll);
+  const [vehicle, setVehicle] = useState(first.vehicle);
+  const [date, setDate] = useState(first.date || todayDateKey());
+  const [remarks, setRemarks] = useState(first.remarks);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan | null>(null);
+  const [restoredAt, setRestoredAt] = useState(kept?.at ?? '');
+
+  const current: IssueDraft = useMemo(() => ({ lines, sendsAll, vehicle, date, remarks }), [lines, sendsAll, vehicle, date, remarks]);
+  const changed = !saved && JSON.stringify(current) !== JSON.stringify(start);
+  // Keep the draft while anything differs from how the dialog opened; nothing changed, nothing kept
+  useEffect(() => {
+    if (saved) return;
+    if (changed) saveDraft(draftKey, current);
+    else clearDraft(draftKey);
+  }, [changed, current, draftKey, saved]);
+
+  // Escape and Back close it like the X: asking first when something was entered
+  const discardAndClose = () => {
+    clearDraft(draftKey);
+    onClose();
+  };
+  const modalId = `stock-issue-${req.id}`;
+  useModalDismiss({ isOpen: true, onDismiss: discardAndClose, modalId, priority: 30 });
+  const askThenClose = useDiscardGuard(modalId, changed ? discardQuestion(lines.length) : null);
+  const requestClose = () => askThenClose(discardAndClose);
+  const startAgain = () => {
+    setLines(start.lines);
+    setSendsAll(start.sendsAll);
+    setVehicle(start.vehicle);
+    setDate(start.date);
+    setRemarks(start.remarks);
+    setRestoredAt('');
+    clearDraft(draftKey);
+  };
 
   const pickList = stockPickList(stock, lines.map((l) => l.key), query);
   const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === key)?.left;
@@ -104,6 +160,7 @@ export function StockIssueDialog({
         },
         currentUser
       );
+      clearDraft(draftKey);
       setSaved(challan);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not issue from stock.');
@@ -111,15 +168,15 @@ export function StockIssueDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-stretch sm:items-center justify-center sm:p-4 bg-slate-950/60" onClick={onClose}>
+    // A click outside never closes it (15 Dec, item 5): there is no outside, it fills the screen
+    <div className="fixed inset-0 z-[80] flex items-stretch justify-center bg-slate-950/60">
       <form
         role="dialog"
         aria-modal="true"
         aria-label={`Issue ${req.id} from stock`}
         data-testid="stock-issue-dialog"
         onSubmit={save}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full h-full sm:h-auto sm:max-w-4xl sm:max-h-[92vh] overflow-y-auto sm:rounded-2xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-800 shadow-2xl p-4 space-y-4 text-slate-900 dark:text-slate-100 text-xs"
+        className="w-full h-full overflow-y-auto bg-white dark:bg-slate-900 shadow-2xl p-4 sm:px-8 space-y-4 text-slate-900 dark:text-slate-100 text-xs"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold flex items-center gap-2">
@@ -130,7 +187,7 @@ export function StockIssueDialog({
             <button type="button" onClick={viewStock} data-testid="stock-issue-view-stock" className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800">
               <Warehouse className="w-3.5 h-3.5" aria-hidden="true" /> View stock
             </button>
-            <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+            <button type="button" onClick={saved ? onClose : requestClose} aria-label="Close" data-testid="stock-issue-close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -188,6 +245,16 @@ export function StockIssueDialog({
           })()
         ) : (
           <>
+            {restoredAt && (
+              <p className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="stock-issue-draft-restored">
+                <span>
+                  Brought back what you entered before ({new Date(restoredAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}).
+                </span>
+                <button type="button" onClick={startAgain} className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-bold">
+                  Start again
+                </button>
+              </p>
+            )}
             <p className="text-slate-600 dark:text-slate-300">
               To {req.site_name}. A challan from Head Office (H.O.) with no PO, no invoice and nothing to pay.
             </p>
@@ -361,7 +428,7 @@ export function StockIssueDialog({
                 {lines.length} {lines.length === 1 ? 'line' : 'lines'}, {formatQty(sumQty(lines.map((l) => l.qty)))} in all
               </span>
               <div className="flex gap-2">
-                <button type="button" onClick={onClose} className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold">
+                <button type="button" onClick={requestClose} className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold">
                   Cancel
                 </button>
                 <button type="submit" disabled={lines.length === 0} className="px-3 py-2 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50" data-testid="stock-issue-save">

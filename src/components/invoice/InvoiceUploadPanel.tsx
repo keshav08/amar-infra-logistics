@@ -6,7 +6,7 @@ import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, Paymen
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
-import { useModalDismiss } from '@/lib/modal-stack';
+import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary, vendorOwesBackOnPO } from '@/lib/finance';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
@@ -177,6 +177,12 @@ export function InvoiceUploadPanel({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successBanner, setSuccessBanner] = useState('');
+  // Escape, Back, the X and Cancel ask before throwing away a typed invoice (client 15 Dec, item 5)
+  const typedSomething = Boolean(
+    invoiceNumber.trim() || invoiceAmount !== undefined || uploadedFiles.length > 0 || differenceNote.trim() || closeNote.trim()
+  );
+  const askThenClose = useDiscardGuard(['invoice-upload-modal', 'invoice-modal'], isModal && typedSomething ? 'Discard this invoice?' : null);
+  const requestClose = () => askThenClose(() => onClose?.());
 
   // The receipts a bill was matched to (see billDeliveriesWithInvoice)
   const grnIdsOfInvoice = (inv: Invoice) =>
@@ -414,7 +420,7 @@ export function InvoiceUploadPanel({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestClose}
                 className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all"
               >
                 <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -423,7 +429,7 @@ export function InvoiceUploadPanel({
               <button
                 type="button"
                 aria-label="Close invoice upload modal"
-                onClick={onClose}
+                onClick={requestClose}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
                 title="Close (Esc)"
               >
@@ -850,7 +856,7 @@ export function InvoiceUploadPanel({
               {isModal && onClose && (
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={requestClose}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   Cancel

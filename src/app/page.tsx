@@ -12,6 +12,7 @@ import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
 import { DeletingBanner } from '@/components/common/DeleteEntry';
 import { NotSavedBanner } from '@/components/common/NotSavedBanner';
+import { DiscardConfirmHost } from '@/components/common/DiscardConfirmHost';
 import { StorageFullBanner } from '@/components/common/StorageFullBanner';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { Navbar } from '@/components/layout/Navbar';
@@ -549,6 +550,8 @@ function AppContent() {
       {/* An entry the server refused is only on this device: every screen says so until dismissed (12 Dec) */}
       <NotSavedBanner />
       <StorageFullBanner />
+      {/* "Discard …?" before a form with typing closes (client 15 Dec, item 5) */}
+      <DiscardConfirmHost />
 
       {/* Offline Alert Banner */}
       {!isOnline && (

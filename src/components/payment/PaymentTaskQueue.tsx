@@ -1382,7 +1382,7 @@ export function PaymentTaskQueue({
 
       {/* Paying an approved advance */}
       {payingAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm" onClick={() => setPayingAdvance(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm">
           <div
             role="dialog"
             aria-modal="true"
