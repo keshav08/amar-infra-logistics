@@ -39,9 +39,11 @@ import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
+import { allocateBillPayment, billGroupOutstanding, billGroupProblem, billGroupRows, newBillGroupId, splitByReceivedValue } from './invoice-group';
 import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, deliveryValueOf, foldDeliveries, splitForPartBill } from './invoice-billing';
 import {
   CLOSING_REASONS,
+  differenceNeedsReason,
   differenceText,
   invoiceDifferenceProblem,
   paymentNeedsDirectorForDifference,
@@ -4335,16 +4337,7 @@ class DatabaseStore {
       if (differenceProblem) throw new Error(differenceProblem);
     }
     const id = `INV-${Date.now()}`;
-    const newInvoice: Invoice = {
-      id,
-      ...entry,
-      created_at: new Date().toISOString(),
-    };
-
-    this.invoices = [newInvoice, ...this.invoices];
-    this.save(STORAGE_KEYS.INVOICES, this.invoices);
-    const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
-    this.closeUnpaidAdvancesOnBill(newInvoice, actorName, actorRole);
+    const { invoice: newInvoice, billedPayment } = this.writeInvoice({ id, ...entry, created_at: new Date().toISOString() }, actorName, actorRole);
 
     this.logAudit({
       entity_type: 'payment',
@@ -4362,6 +4355,162 @@ class DatabaseStore {
 
     this.notify();
     return newInvoice;
+  }
+
+  /** Saves an invoice and bills the deliveries it covers: the part addInvoice and addInvoiceGroup share. */
+  private writeInvoice(newInvoice: Invoice, actorName: string, actorRole: UserRole): { invoice: Invoice; billedPayment?: PaymentRecord } {
+    this.invoices = [newInvoice, ...this.invoices];
+    this.save(STORAGE_KEYS.INVOICES, this.invoices);
+    const billedPayment = this.billDeliveriesWithInvoice(newInvoice);
+    this.closeUnpaidAdvancesOnBill(newInvoice, actorName, actorRole);
+    return { invoice: newInvoice, billedPayment };
+  }
+
+  /**
+   * One vendor invoice for several POs (client 15 Dec, item 2). Every PO is checked first, then each gets its own
+   * invoice record sharing bill_group_id, the number, date and file; the amount is split by what each PO received
+   * (see splitByReceivedValue) and the difference from the received value carries the one reason given.
+   */
+  public addInvoiceGroup(
+    common: Pick<Invoice, 'invoice_number' | 'date' | 'amount' | 'files' | 'uploaded_by_id' | 'uploaded_by_name'> &
+      Partial<Pick<Invoice, 'difference_reason' | 'difference_note'>>,
+    parts: { po_id: string; grn_ids: string[] }[],
+    actorName: string,
+    actorRole: UserRole
+  ): Invoice[] {
+    this.init();
+    if (actorRole === 'site_engineer') throw new Error('The purchase team logs vendor invoices.');
+    if (!common.invoice_number.trim()) throw new Error('Please specify the vendor invoice number.');
+    if (!(common.amount > 0)) throw new Error("Enter the invoice amount, as on the vendor's bill.");
+    const resolved = parts.map((part) => {
+      const po = this.pos.find((p) => p.id === part.po_id);
+      if (!po) throw new Error('PO not found');
+      const named = new Set(part.grn_ids);
+      const covered = deliveriesAwaitingInvoice(po.id, this.payments).filter((d) => (d.grn_ids ?? []).some((g) => named.has(g)));
+      return { po, grnIds: part.grn_ids, received: sumMoney(covered.map(deliveryValueOf)) };
+    });
+    const problem = billGroupProblem(resolved.map((r) => ({ po_id: r.po.id, vendor_id: r.po.vendor_id, vendor_name: r.po.vendor_name, received: r.received })));
+    if (problem) throw new Error(problem);
+    const first = resolved[0].po;
+    const bill = { vendor_id: first.vendor_id, vendor_name: first.vendor_name, invoice_number: common.invoice_number, date: common.date };
+    const earlier = findDuplicateInvoice(bill, loggedBills(this.invoices, this.payments));
+    if (earlier) throw new Error(duplicateInvoiceMessage(bill, earlier));
+    const receivedTotal = sumMoney(resolved.map((r) => r.received));
+    const groupDifference = subtractMoney(common.amount, receivedTotal);
+    const differenceProblem = invoiceDifferenceProblem({ difference: groupDifference, reason: common.difference_reason, note: common.difference_note });
+    if (differenceProblem) throw new Error(differenceProblem.replace('the PO amount', 'what the POs received'));
+    const withReason = differenceNeedsReason(groupDifference);
+
+    const shares = splitByReceivedValue(common.amount, resolved.map((r) => r.received));
+    const groupId = newBillGroupId(this.invoices);
+    const poNumbers = resolved.map((r) => r.po.po_number);
+    const stamp = Date.now();
+    const now = new Date().toISOString();
+    const written = resolved.map((r, i) => {
+      const { invoice, billedPayment } = this.writeInvoice(
+        {
+          id: `INV-${stamp}-${i + 1}`,
+          invoice_number: common.invoice_number.trim(),
+          po_id: r.po.id,
+          po_number: r.po.po_number,
+          site_id: r.po.site_id,
+          site_name: r.po.site_name,
+          vendor_id: r.po.vendor_id,
+          vendor_name: r.po.vendor_name,
+          date: common.date,
+          amount: shares[i],
+          po_amount: r.received,
+          difference: subtractMoney(shares[i], r.received),
+          ...(withReason && common.difference_reason ? { difference_reason: common.difference_reason } : {}),
+          ...(withReason && common.difference_note?.trim() ? { difference_note: common.difference_note.trim() } : {}),
+          status: 'Payment Ready',
+          grn_ids: r.grnIds,
+          files: common.files,
+          uploaded_by_id: common.uploaded_by_id,
+          uploaded_by_name: common.uploaded_by_name,
+          bill_group_id: groupId,
+          group_po_numbers: poNumbers,
+          group_amount: common.amount,
+          created_at: now,
+        },
+        actorName,
+        actorRole
+      );
+      if (billedPayment) {
+        const row = this.payments.find((p) => p.id === billedPayment.id);
+        if (row) row.bill_group_id = groupId;
+      }
+      return { invoice, billedPayment: billedPayment ? { ...billedPayment, bill_group_id: groupId } : undefined };
+    });
+    this.save(STORAGE_KEYS.PAYMENTS, this.payments);
+
+    this.logAudit({
+      entity_type: 'payment',
+      entity_id: written[0].invoice.id,
+      action: 'INVOICE_UPLOADED',
+      actor_id: common.uploaded_by_id,
+      actor_name: actorName,
+      actor_role: actorRole,
+      comment: `Vendor Invoice ${common.invoice_number.trim()} uploaded for ₹${common.amount.toLocaleString('en-IN')}, one bill for ${poNumbers.join(', ')}: ${written
+        .map((w) => `${w.invoice.po_number} ₹${w.invoice.amount.toLocaleString('en-IN')}`)
+        .join(', ')}${withReason ? `. ${differenceText({ ...written[0].invoice, difference: groupDifference, po_amount: receivedTotal })}` : ''}`,
+    });
+    // One notice for the bill, standing on its first PO's row
+    const lead = written[0];
+    this.notifyPaymentStage(
+      { ...lead.invoice, po_number: poNumbers.join(', '), amount: common.amount, difference: groupDifference, po_amount: receivedTotal },
+      lead.billedPayment && written.some((w) => !w.billedPayment || w.billedPayment.status === 'Pending') ? { ...lead.billedPayment, status: 'Pending' } : lead.billedPayment,
+      actorName
+    );
+    this.notify();
+    return written.map((w) => w.invoice);
+  }
+
+  /** The payment rows of one bill group, oldest PO first. */
+  public getBillGroupRows(groupId: string): PaymentRecord[] {
+    this.init();
+    const order = this.invoices.find((i) => i.bill_group_id === groupId)?.group_po_numbers ?? [];
+    return billGroupRows(groupId, this.payments, order);
+  }
+
+  /** Approves every row of a bill group waiting for approval. Payment approval is the Director's (Sunny, 16 Dec). */
+  public approveBillGroup(groupId: string, approvedByName: string, actorRole: UserRole): PaymentRecord[] {
+    this.init();
+    if (actorRole !== 'director') throw new Error('Only the Director approves payments.');
+    const pending = this.getBillGroupRows(groupId).filter((p) => p.status === 'Pending');
+    if (pending.length === 0) throw new Error('Nothing on this bill is waiting for approval.');
+    return pending.map((p) => this.approvePayment(p.id, approvedByName, actorRole)).filter((p): p is PaymentRecord => Boolean(p));
+  }
+
+  /**
+   * A payment on a whole bill group: split across its rows oldest PO first (see allocateBillPayment), each part
+   * recorded on its row with the same UTR, mode and date. Every row must be approved and the amount at most what the
+   * bill still owes.
+   */
+  public payBillGroup(
+    groupId: string,
+    amount: number,
+    mode: PaymentMode,
+    utr: string,
+    proofUrl: string,
+    paidBy: string,
+    remarks?: string,
+    options?: { date?: string; actorRole?: UserRole; actorId?: string }
+  ): PaymentRecord[] {
+    this.init();
+    const rows = this.getBillGroupRows(groupId);
+    if (rows.length === 0) throw new Error('Bill not found');
+    const owed = billGroupOutstanding(rows);
+    if (!(amount > 0)) throw new Error('Enter the amount paid.');
+    if (amount > owed + 1) throw new Error(`The bill owes ${formatINR(owed)}: the amount is more than that.`);
+    const parts = allocateBillPayment(Math.min(amount, owed), rows);
+    // Check every row before paying any, so the bill is never half paid by a refusal
+    parts.forEach((part) => this.assertPaymentApproved(part.row));
+    return parts
+      .map((part) =>
+        this.markPaymentPaid(part.row.id, part.amount, mode, utr, proofUrl, part.amount < outstandingAmountOf(part.row), paidBy, remarks, undefined, options)
+      )
+      .filter((p): p is PaymentRecord => Boolean(p));
   }
 
   /**
@@ -6118,6 +6267,18 @@ class DatabaseStore {
         if (refusal) throw new Error(`${m.po_number}: ${refusal}`);
       }
       const plans = members.map((m) => this.deleteOneEntry('challan', m.id, remark, actor));
+      return plans.find((p) => p.root.id === id) ?? plans[0];
+    }
+    // One invoice for several POs goes whole too (client 15 Dec, item 2)
+    const grouped = kind === 'invoice' ? this.invoices.find((i) => i.id === id && i.bill_group_id) : undefined;
+    if (grouped) {
+      if (!remark.replace(/\s+/g, ' ').trim()) throw new Error('Write a remark: why is this entry being deleted?');
+      const members = this.invoices.filter((i) => i.bill_group_id === grouped.bill_group_id);
+      for (const m of members) {
+        const refusal = this.deleteRefusal(this.planDeletion('invoice', m.id), actor);
+        if (refusal) throw new Error(`${m.po_number}: ${refusal}`);
+      }
+      const plans = members.map((m) => this.deleteOneEntry('invoice', m.id, remark, actor));
       return plans.find((p) => p.root.id === id) ?? plans[0];
     }
     return this.deleteOneEntry(kind, id, remark, actor);

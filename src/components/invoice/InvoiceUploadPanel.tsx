@@ -13,6 +13,7 @@ import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/li
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
 import { creditorOwnerOf } from '@/lib/invoice-queue-export';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
+import { BillGroupForm } from './BillGroupForm';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
@@ -178,7 +179,11 @@ export function InvoiceUploadPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [successBanner, setSuccessBanner] = useState('');
   // Escape, Back, the X and Cancel ask before throwing away a typed invoice (client 15 Dec, item 5)
+  // One invoice for several POs (client 15 Dec, item 2): its own form, in place of the one-PO form
+  const [severalPOs, setSeveralPOs] = useState(false);
+  const [groupTyped, setGroupTyped] = useState(false);
   const typedSomething = Boolean(
+    (severalPOs && groupTyped) ||
     invoiceNumber.trim() || invoiceAmount !== undefined || uploadedFiles.length > 0 || differenceNote.trim() || closeNote.trim()
   );
   const askThenClose = useDiscardGuard(['invoice-upload-modal', 'invoice-modal'], isModal && typedSomething ? 'Discard this invoice?' : null);
@@ -460,6 +465,45 @@ export function InvoiceUploadPanel({
 
         <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} />
 
+        {!severalPOs && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              data-testid="invoice-several-pos"
+              onClick={() => {
+                setSeveralPOs(true);
+                setSelectedPOId('');
+                setErrorMsg('');
+                setSuccessBanner('');
+              }}
+              className="px-3 py-1.5 rounded-lg border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 font-bold text-xs flex items-center gap-1"
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              One invoice for several POs
+            </button>
+          </div>
+        )}
+
+        {severalPOs ? (
+          <BillGroupForm
+            queue={queue}
+            onTypedChange={setGroupTyped}
+            onBack={() => askThenClose(() => {
+              setSeveralPOs(false);
+              setGroupTyped(false);
+            })}
+            onDone={(message) => {
+              setSeveralPOs(false);
+              setGroupTyped(false);
+              setSuccessBanner(message);
+              try {
+                confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
+              } catch {}
+              onSuccess?.();
+            }}
+          />
+        ) : (
+        <>
         {/* 2-Column Layout: Left = Upload Form, Right = Bundled PO & Challan Documents */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Fields */}
@@ -980,6 +1024,8 @@ export function InvoiceUploadPanel({
             </div>
           </div>
         </div>
+        </>
+        )}
       </div>
 
       {/* Uploaded Invoices Log (in Tab Mode) */}

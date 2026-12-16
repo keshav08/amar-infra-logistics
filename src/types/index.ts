@@ -633,6 +633,8 @@ export interface PaymentRecord {
    * The row waits for the vendor's next invoice, worth what the part bill left.
    */
   rest_of_bill?: string;
+  /** Billed by one vendor invoice for several POs (client 15 Dec, item 2): Payments shows the rows of one id as one bill. */
+  bill_group_id?: string;
   /**
    * Set when the Director deleted this row's chain after money was paid on it (QA 1112, J5; user's choice of 11 Dec):
    * the row stays in Payments, paid, and is no longer tied to the PO (po_id becomes CHAIN_DELETED_PO_ID). What was
@@ -944,6 +946,14 @@ export interface Invoice {
   files: InvoiceFile[];
   uploaded_by_id: string;
   uploaded_by_name: string;
+  /**
+   * One vendor invoice for several POs (client 15 Dec, item 2): one invoice record per PO, all with this id, the same
+   * number, date and file; `amount` is this PO's share (by received value). Unset on an invoice of one PO.
+   */
+  bill_group_id?: string;
+  /** The POs of that invoice, in order, and the invoice's whole amount, so every record can show the bill. */
+  group_po_numbers?: string[];
+  group_amount?: number;
   created_at: string;
 }
 

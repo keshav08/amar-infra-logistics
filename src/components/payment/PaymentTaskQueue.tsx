@@ -50,6 +50,7 @@ import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceModal } from './RecordAdvanceModal';
 import { CreditNoteModal } from './CreditNoteModal';
+import { BillGroupPanel } from './BillGroupPanel';
 import { BillCreditNotes } from './BillCreditNotes';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
@@ -992,6 +993,9 @@ export function PaymentTaskQueue({
 
       {filteredRows.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
 
+      {/* One invoice for several POs (client 15 Dec, item 2): approve and pay the bill whole */}
+      <BillGroupPanel payments={billsOf(ledgerRows)} />
+
       {/* Ledger Table: Date | Party Name | Invoice / PO | Bill | Advance | Credit note | Paid | Balance O/S | Status */}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
@@ -1108,6 +1112,11 @@ export function PaymentTaskQueue({
                           )}
                           <span className="hidden max-md:inline" aria-hidden="true"> • </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400">{p.po_number}</span>
+                          {p.bill_group_id && (
+                            <span className="block font-sans text-xs text-teal-700 dark:text-teal-300" data-testid={`bill-group-tag-${p.id}`}>
+                              One bill with {(dbStore.getInvoices().find((i) => i.bill_group_id === p.bill_group_id)?.group_po_numbers ?? []).filter((n) => n !== p.po_number).join(', ')}
+                            </span>
+                          )}
                           {debitNoteAgainstBill(p) > 0 && (
                             <span className="block font-sans text-xs text-rose-600 dark:text-rose-400" data-testid={`debit-note-${p.id}`}>
                               Returned: -{formatINR(debitNoteAgainstBill(p))}
