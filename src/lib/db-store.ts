@@ -35,6 +35,7 @@ import {
   AppSettings,
   WaitsFor,
 } from '@/types';
+import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
@@ -3462,6 +3463,25 @@ class DatabaseStore {
           `Cannot send more than is outstanding on ${orderPO.po_number}: "${over.itemName}" has ${formatQty(before[after.indexOf(over)].outstandingToSend)} ${over.unit} left to send.`
         );
       }
+    }
+
+    // A T.D PO's challan says what the site needs (client 15 Dec, item 9): its outstanding is what the site still
+    // needs and its stock what was kept at Head Office, worked out here so every device saves the same figures. The
+    // challan screen makes it compulsory; an entry without it (an older device) keeps the figures it came with
+    if (orderPO && this.isTDPO(orderPO)) {
+      entry = {
+        ...entry,
+        lines: entry.lines.map((l) => {
+          if (l.qty_site_needs === undefined) return l;
+          const figures = tdChallanFigures({
+            siteNeeds: l.qty_site_needs,
+            receivedShop: l.qty_received_shop,
+            sentSite: l.qty_sent_site,
+            sentToSiteBefore: sentToSiteBefore(this.challans, orderPO.id, l),
+          });
+          return { ...l, outstanding_qty: figures.outstanding, stock_qty: figures.keptAtHeadOffice };
+        }),
+      };
     }
 
     const id = `CHAL-${Date.now()}`;

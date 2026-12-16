@@ -806,6 +806,12 @@ export interface ChallanLine {
   short_choice?: ShortReceiptChoice;
   outstanding_qty: number;
   stock_qty: number;
+  /**
+   * On a T.D PO's challan (client 15 Dec, item 9): what the site needs, typed, which may be less than the PO bought.
+   * Outstanding is then what the site still needs, and what came beyond it is kept at Head Office, never both.
+   * Absent on older challans, which counted against the PO's quantity.
+   */
+  qty_site_needs?: number;
   /** On a challan issued from Head Office stock (case 1): the item's unit. */
   unit?: string;
   /**

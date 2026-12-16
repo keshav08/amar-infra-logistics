@@ -802,7 +802,9 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
     doc.text('#', 16, y + 5);
     doc.text('Item Description', 24, y + 5);
     doc.text('Unit', 96, y + 5);
-    doc.text('PO Qty', 128, y + 5, { align: 'right' });
+    // A T.D PO's challan counts against what the site needs, not what the PO bought (client 15 Dec, item 9)
+    const bySiteNeeds = challan.lines.some((l) => l.qty_site_needs !== undefined);
+    doc.text(bySiteNeeds ? 'Site needs' : 'PO Qty', 128, y + 5, { align: 'right' });
     doc.text('Sent', 150, y + 5, { align: 'right' });
     if (received) doc.text('Received', 172, y + 5, { align: 'right' });
     doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
@@ -821,7 +823,7 @@ export function generateDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder)
       doc.text(String(index + 1), 16, y + 6);
       doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
       doc.text(unitOf(line), 96, y + 6);
-      doc.text(formatQty(line.qty_required_po), 128, y + 6, { align: 'right' });
+      doc.text(formatQty(bySiteNeeds ? (line.qty_site_needs ?? line.qty_required_po) : line.qty_required_po), 128, y + 6, { align: 'right' });
       doc.setFont('helvetica', 'bold');
       doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
       doc.setFont('helvetica', 'normal');
