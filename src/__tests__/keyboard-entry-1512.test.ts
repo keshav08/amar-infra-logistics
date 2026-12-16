@@ -38,11 +38,12 @@ describe('client 15 Dec, item 6: keyboard entry', () => {
   });
 
   it('the stock search, the item picker and the party search answer the arrow keys', () => {
-    expect(src('src/components/requirement/StockIssueDialog.tsx')).toMatch(/onKeyDown=\{pickKeys\.onKeyDown\}/);
+    // Issue from stock's rows and the PO lines' item box share one box that does (15 Dec, item 7)
+    expect(src('src/components/requirement/StockIssueDialog.tsx')).toMatch(/<SuggestBox/);
+    expect(src('src/components/po/POLinesEditor.tsx')).toMatch(/<SuggestBox/);
+    expect(src('src/components/common/SuggestBox.tsx')).toMatch(/e\.key === 'ArrowDown' && shown\.length > 0/);
     expect(src('src/components/stock/StockPage.tsx')).toMatch(/onKeyDown=\{keys\.onKeyDown\}/);
     expect(src('src/components/po/POPartyPick.tsx')).toMatch(/e\.key === 'ArrowDown' \|\| e\.key === 'ArrowUp'/);
-    // The PO lines' item box already did (11 Dec, item 6)
-    expect(src('src/components/po/POLinesEditor.tsx')).toMatch(/e\.key === 'ArrowDown' && options\.length > 0/);
   });
 
   it('Escape in an open suggestion list closes only the list, not the form', () => {

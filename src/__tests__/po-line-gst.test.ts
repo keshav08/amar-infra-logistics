@@ -44,8 +44,9 @@ describe('the Issue PO line boxes', () => {
   const editor = readFileSync('src/components/po/POLinesEditor.tsx', 'utf8');
   it('use our own list under the name box, not the browser datalist, and picking fills the name only', () => {
     expect(editor).not.toContain('<datalist');
-    expect(editor).toContain('role="listbox"');
-    expect(editor).toMatch(/const pick = \(name: string\) => \{\s*onChange\(name\);/);
+    // The list is the shared SuggestBox (client 15 Dec, item 7); picking puts the name in, nothing else
+    expect(readFileSync('src/components/common/SuggestBox.tsx', 'utf8')).toContain('role="listbox"');
+    expect(editor).toMatch(/onPick=\{\(option\) => onChange\(option\.key\)\}/);
   });
 
   it('leave empty boxes to the form, which names the line, and start GST at "Select GST"', () => {

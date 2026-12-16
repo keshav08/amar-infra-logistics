@@ -811,9 +811,10 @@ function ItemPicker({
       {matches.length > 0 && (
         <ul className="mt-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 font-normal" data-testid={`${testId}-matches`}>
           {matches.map((o, n) => (
-            <li key={o.key} aria-selected={n === keys.active}>
+            <li key={o.key}>
               <button
                 type="button"
+                aria-current={n === keys.active || undefined}
                 onClick={() => onChange(o.key)}
                 className={`w-full text-left px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 ${n === keys.active ? 'bg-teal-500/15' : ''}`}
               >

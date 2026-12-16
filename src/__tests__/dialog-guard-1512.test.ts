@@ -106,3 +106,16 @@ describe('client 15 Dec, item 5: the Issue from stock window never loses what wa
     expect(src('src/app/page.tsx')).toContain('<DiscardConfirmHost />');
   });
 });
+
+describe('client 15 Dec, item 7: Issue from stock adds items in rows at the bottom, like the PO', () => {
+  it('"+ Add item" adds a row with its own box; the list of items in hand opens under it', () => {
+    const dialog = src('src/components/requirement/StockIssueDialog.tsx');
+    expect(dialog).toContain('data-testid="stock-add-item"');
+    expect(dialog).toContain('data-testid="stock-add-row"');
+    expect(dialog).toMatch(/listTestId="stock-item-suggestions"/);
+    // The old search at the top is gone: picking happens in the row
+    expect(dialog).not.toContain('aria-label="Search Head Office stock"');
+    // An empty challan starts with one row ready
+    expect(dialog).toMatch(/first\.lines\.length === 0 \? \[\{ id: 'add-1', query: '' \}\] : \[\]/);
+  });
+});

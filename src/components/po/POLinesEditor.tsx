@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useId, useState } from 'react';
+import React, { useState } from 'react';
+import { SuggestBox } from '@/components/common/SuggestBox';
 import { AlertCircle, Plus, Trash2 } from 'lucide-react';
 import type { ItemMaster, POLineItem, PurchaseOrder } from '@/types';
 import { ADD_OPTION_VALUE } from '@/lib/party-add';
@@ -87,9 +88,8 @@ const STYLES: Record<Variant, LineStyles> = {
 };
 
 /**
- * The item-name box with its own suggestion list (client 11 Dec, item 6). The list opens under the box, full width,
- * and takes its place in the line so the quantity, unit and rate move down instead of being covered. It closes when
- * an item is picked, on Escape, or when the box loses focus. Picking fills the name only, never the rate.
+ * The item-name box with its own suggestion list (client 11 Dec, item 6): the shared SuggestBox, which Issue from
+ * stock's rows use too (15 Dec, item 7). Picking fills the name only, never the rate.
  */
 function ItemNameBox({
   index,
@@ -106,77 +106,20 @@ function ItemNameBox({
   styles: LineStyles;
   invalid?: boolean;
 }) {
-  const listId = useId();
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
-  const options = open ? itemSuggestionsFor(value, names) : [];
-  const pick = (name: string) => {
-    onChange(name);
-    setOpen(false);
-    setActiveIndex(-1);
-  };
   return (
-    <div className="flex-1 min-w-0">
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-          setActiveIndex(-1);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            setOpen(false);
-          } else if (e.key === 'ArrowDown' && options.length > 0) {
-            e.preventDefault();
-            setActiveIndex((i) => (i + 1) % options.length);
-          } else if (e.key === 'ArrowUp' && options.length > 0) {
-            e.preventDefault();
-            setActiveIndex((i) => (i <= 0 ? options.length - 1 : i - 1));
-          } else if (e.key === 'Enter' && activeIndex >= 0 && options[activeIndex]) {
-            e.preventDefault();
-            pick(options[activeIndex]);
-          }
-        }}
-        role="combobox"
-        aria-expanded={options.length > 0}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
-        autoComplete="off"
-        placeholder="Type item name"
-        aria-label={`Line ${index + 1} item name`}
-        aria-invalid={invalid || undefined}
-        className={`${styles.name} ${invalid ? INVALID : ''}`}
-      />
-      {options.length > 0 && (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label={`Items for line ${index + 1}`}
-          data-testid="po-item-suggestions"
-          className={styles.list}
-        >
-          {options.map((name, i) => (
-            <li
-              key={name}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === activeIndex}
-              // Keeps the focus in the box, so picking is not lost to its blur
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(name)}
-              className={`${styles.option} ${i === activeIndex ? styles.optionActive : styles.optionIdle}`}
-            >
-              {name}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <SuggestBox
+      value={value}
+      onType={onChange}
+      options={itemSuggestionsFor(value, names).map((name) => ({ key: name, label: name }))}
+      onPick={(option) => onChange(option.key)}
+      ariaLabel={`Line ${index + 1} item name`}
+      listLabel={`Items for line ${index + 1}`}
+      placeholder="Type item name"
+      listTestId="po-item-suggestions"
+      invalid={invalid}
+      styles={{ input: styles.name, list: styles.list, option: styles.option, optionActive: styles.optionActive, optionIdle: styles.optionIdle }}
+      inputClassName={invalid ? INVALID : ''}
+    />
   );
 }
 

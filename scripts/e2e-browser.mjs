@@ -1390,17 +1390,33 @@ try {
   await sleep(600);
   const issueOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent); b?.click(); return !!b; })()`);
   await sleep(800);
+  // Client 15 Dec, item 7: "+ Add item" at the bottom adds a row whose own box offers the items in hand, A to Z
+  await owner.clickSel('[data-testid="stock-add-item"]'); await sleep(400);
+  const addRowLook = await owner.ev(`(() => {
+    const rows = [...document.querySelectorAll('[data-testid="stock-add-row"]')];
+    const last = rows[rows.length - 1];
+    const lines = [...document.querySelectorAll('[data-testid^="stock-line-"]')];
+    return {
+      rows: rows.length,
+      focused: document.activeElement === last?.querySelector('input'),
+      belowLines: Boolean(last && lines.length && (lines[lines.length - 1].compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      underBox: (() => { const list = last?.querySelector('[data-testid="stock-item-suggestions"]'); const box = last?.querySelector('input'); return Boolean(list && box && list.getBoundingClientRect().top >= box.getBoundingClientRect().bottom - 1); })(),
+    };
+  })()`);
   const dialogLook = await owner.ev(`(() => {
     const d = document.querySelector('[data-testid="stock-issue-dialog"]');
     if (!d) return null;
     const text = d.innerText;
     return {
       width: Math.round(d.getBoundingClientRect().width), viewport: window.innerWidth,
-      pick: [...d.querySelectorAll('ul[aria-label="Items in hand"] button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
+      pick: [...d.querySelectorAll('[data-testid="stock-item-suggestions"] [role="option"]')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
       lines: [...d.querySelectorAll('[data-testid^="stock-line-"]')].map((l) => l.querySelector('input')?.value),
       charge: /Charge to site|Rate \\(/.test(text),
     };
   })()`);
+  check('15 Dec, item 7: "+ Add item" adds a row below the lines with the cursor in its own box, and its list opens right under it',
+    addRowLook.rows === 1 && addRowLook.focused && addRowLook.belowLines && addRowLook.underBox, JSON.stringify(addRowLook));
+  await owner.clickSel('button[aria-label="Remove empty item row 1"]'); await sleep(200);
   await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '5'); await sleep(300);
   const tyreAfter = await owner.ev(`document.querySelector('[data-testid="stock-after-qa tyre 1112"]')?.innerText.replace(/\\s+/g, ' ').trim()`);
   await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8821');
@@ -1446,10 +1462,10 @@ try {
     await owner.s('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) });
     await owner.s('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
   };
-  await owner.ev(`document.querySelector('[data-testid="stock-issue-dialog"] input[type="search"]').focus(); true`);
-  await owner.type('[data-testid="stock-issue-dialog"] input[type="search"]', 'bolt'); await sleep(300);
+  await owner.clickSel('[data-testid="stock-add-item"]'); await sleep(300);
+  await owner.type('[data-testid="stock-add-row"] input', 'bolt'); await sleep(300);
   await key('ArrowDown', 'ArrowDown', 40); await sleep(200);
-  const highlightedPick = await owner.ev(`document.querySelector('#stock-pick-list li[aria-selected="true"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  const highlightedPick = await owner.ev(`document.querySelector('[data-testid="stock-item-suggestions"] [aria-selected="true"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
   await key('Enter', 'Enter', 13, '\r'); await sleep(300);
   const boltAdded = await owner.ev(`!!document.querySelector('[data-testid="stock-line-bolt m16"]')`);
   await owner.clickSel('button[aria-label="Remove Bolt M16"]'); await sleep(200);

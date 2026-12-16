@@ -14,7 +14,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
-import { useListKeys } from '@/lib/keyboard-entry';
+import { SuggestBox } from '@/components/common/SuggestBox';
 import type { Challan, SiteRequirement } from '@/types';
 
 /** What the dialog keeps as a draft on this device (client 15 Dec, item 5). */
@@ -85,7 +85,8 @@ export function StockIssueDialog({
   });
   const first = kept?.value ?? start;
   const [lines, setLines] = useState<Line[]>(first.lines);
-  const [query, setQuery] = useState('');
+  // Rows added with "+ Add item" whose item is still to pick, each with what is typed in its own box (15 Dec, item 7)
+  const [adding, setAdding] = useState<{ id: string; query: string }[]>(() => (first.lines.length === 0 ? [{ id: 'add-1', query: '' }] : []));
   const [sendsAll, setSendsAll] = useState<boolean | undefined>(first.sendsAll);
   const [vehicle, setVehicle] = useState(first.vehicle);
   const [date, setDate] = useState(first.date || todayDateKey());
@@ -122,16 +123,24 @@ export function StockIssueDialog({
     clearDraft(draftKey);
   };
 
-  const pickList = stockPickList(stock, lines.map((l) => l.key), query);
   const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === key)?.left;
 
   const setLine = (key: string, change: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)));
-  const addItem = (item: HeadOfficeItem) => {
+  // What a row's box offers: items in hand not on the challan yet, A to Z, those matching what is typed
+  const suggestionsFor = (query: string) =>
+    stockPickList(stock, lines.map((l) => l.key), query)
+      .slice(0, 60)
+      .map((i) => ({ key: i.key, label: i.item, hint: `${formatQty(i.inHand)} ${i.unit}`.trim() }));
+  const addRow = () => setAdding((prev) => [...prev, { id: `add-${Date.now()}`, query: '' }]);
+  const pickForRow = (rowId: string, key: string) => {
+    const item = stock.find((i) => i.key === key);
+    if (!item) return;
     setLines((prev) => [...prev, lineFor(item, 0)]);
-    setQuery('');
+    setAdding((prev) => prev.filter((r) => r.id !== rowId));
+    // The cursor goes to the new line's quantity
+    setTimeout(() => document.querySelector<HTMLInputElement>(`input[aria-label="Quantity of ${CSS.escape(item.item)} to send"]`)?.focus(), 0);
   };
-  // Down and Up move through the items in hand, Enter adds the highlighted one (15 Dec, item 6)
-  const pickKeys = useListKeys(pickList.length, (i) => addItem(pickList[i]), () => setQuery(''));
+  const inStock = stock.some((i) => i.inHand > 0);
 
   const over = overIssued(
     stock,
@@ -286,60 +295,10 @@ export function StockIssueDialog({
               </table>
             )}
 
-            <section className="space-y-1.5" aria-label="Head Office stock">
-              <h3 className="font-bold">Head Office stock, A to Z</h3>
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  pickKeys.setActive(-1);
-                }}
-                onKeyDown={pickKeys.onKeyDown}
-                role="combobox"
-                aria-expanded={query.trim() !== '' && pickList.length > 0}
-                aria-controls="stock-pick-list"
-                aria-activedescendant={pickKeys.active >= 0 ? `stock-pick-${pickKeys.active}` : undefined}
-                placeholder="Search stock: tyre, tube, bolt…"
-                aria-label="Search Head Office stock"
-                className={INPUT}
-              />
-              {pickList.length > 0 ? (
-                <ul id="stock-pick-list" className="max-h-48 sm:max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Items in hand">
-                  {pickList.map((i, n) => (
-                    <li key={i.key} id={`stock-pick-${n}`} aria-selected={n === pickKeys.active}>
-                      <button
-                        type="button"
-                        onClick={() => addItem(i)}
-                        ref={n === pickKeys.active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
-                        className={`w-full min-h-10 px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-teal-500/5 active:bg-teal-500/10 ${n === pickKeys.active ? 'bg-teal-500/15' : ''}`}
-                      >
-                        <span className="flex items-center gap-1.5 font-semibold min-w-0">
-                          <Plus className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-                          <span className="truncate">{i.item}</span>
-                        </span>
-                        <span className="font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                          {formatQty(i.inHand)} {i.unit}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-slate-500 dark:text-slate-400">
-                  {stock.some((i) => i.inHand > 0)
-                    ? query.trim()
-                      ? `No item in hand matches “${query}”.`
-                      : 'Everything in hand is on the challan.'
-                    : 'Head Office holds nothing yet.'}
-                </p>
-              )}
-            </section>
-
             <section className="space-y-1.5" aria-label="Items to send">
               <h3 className="font-bold">To send</h3>
               {lines.length === 0 ? (
-                <p className="text-slate-500 dark:text-slate-400">Tap an item above to add it.</p>
+                !inStock && <p className="text-slate-500 dark:text-slate-400">Head Office holds nothing yet.</p>
               ) : (
                 <div className="space-y-1.5">
                   <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_6rem_6rem_7.5rem_6rem_2.5rem] gap-2 px-2 text-slate-500 dark:text-slate-400 font-semibold" aria-hidden="true">
@@ -400,6 +359,47 @@ export function StockIssueDialog({
                     })}
                   </ul>
                 </div>
+              )}
+              {/* Each row picks its item in its own box, right where it is (15 Dec, item 7), like the PO's lines */}
+              {adding.map((row, n) => (
+                <div key={row.id} className="flex items-start gap-2 p-2 rounded-xl border border-dashed border-teal-500/50" data-testid="stock-add-row">
+                  <SuggestBox
+                    value={row.query}
+                    onType={(q) => setAdding((prev) => prev.map((r) => (r.id === row.id ? { ...r, query: q } : r)))}
+                    options={suggestionsFor(row.query)}
+                    onPick={(option) => pickForRow(row.id, option.key)}
+                    ariaLabel={`Item ${lines.length + n + 1}: type to find it in stock`}
+                    listLabel="Items in hand"
+                    placeholder="Type item: tyre, tube, bolt…"
+                    listTestId="stock-item-suggestions"
+                    autoFocus={row.id !== 'add-1'}
+                    styles={{
+                      input: INPUT,
+                      list: 'mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 py-1 shadow-lg',
+                      option: 'px-3 py-2 text-xs cursor-pointer font-semibold',
+                      optionActive: 'bg-teal-500/15',
+                      optionIdle: 'hover:bg-slate-50 dark:hover:bg-slate-800',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAdding((prev) => prev.filter((r) => r.id !== row.id))}
+                    aria-label={`Remove empty item row ${n + 1}`}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Trash2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+              {inStock && (
+                <button
+                  type="button"
+                  onClick={addRow}
+                  data-testid="stock-add-item"
+                  className="h-9 px-3 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add item
+                </button>
               )}
             </section>
 
