@@ -97,6 +97,9 @@ function initGlobalListeners() {
           pendingDiscard.keep();
           return;
         }
+        // Escape in a search box with its list open closes only the list (client 15 Dec, item 6)
+        const target = e.target as HTMLElement | null;
+        if (target?.getAttribute?.('aria-expanded') === 'true' && target.getAttribute('role') === 'combobox') return;
         if (modalStack.length > 0) {
           e.preventDefault();
           e.stopPropagation();

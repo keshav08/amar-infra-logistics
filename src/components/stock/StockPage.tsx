@@ -1,5 +1,6 @@
 'use client';
 
+import { useListKeys } from '@/lib/keyboard-entry';
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Warehouse } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
@@ -768,6 +769,8 @@ function ItemPicker({
     () => (typed.trim() ? options.filter((o) => matchesSearch({ item: o.name }, typed)).slice(0, 8) : []),
     [options, typed]
   );
+  // Down and Up move through the matches, Enter picks the highlighted one, Escape clears (client 15 Dec, item 6)
+  const keys = useListKeys(matches.length, (i) => onChange(matches[i].key), () => setTyped(''));
   if (chosen) {
     return (
       <div className="font-bold">
@@ -792,13 +795,28 @@ function ItemPicker({
     <div className="font-bold">
       <label>
         {label}
-        <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type part of the name" className={field} data-testid={testId} />
+        <input
+          type="search"
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            keys.setActive(-1);
+          }}
+          onKeyDown={keys.onKeyDown}
+          placeholder="Type part of the name"
+          className={field}
+          data-testid={testId}
+        />
       </label>
       {matches.length > 0 && (
         <ul className="mt-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 font-normal" data-testid={`${testId}-matches`}>
-          {matches.map((o) => (
-            <li key={o.key}>
-              <button type="button" onClick={() => onChange(o.key)} className="w-full text-left px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800">
+          {matches.map((o, n) => (
+            <li key={o.key} aria-selected={n === keys.active}>
+              <button
+                type="button"
+                onClick={() => onChange(o.key)}
+                className={`w-full text-left px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 ${n === keys.active ? 'bg-teal-500/15' : ''}`}
+              >
                 {o.label}
               </button>
             </li>

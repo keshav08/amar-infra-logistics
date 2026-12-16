@@ -1,5 +1,6 @@
 'use client';
 
+import { stepIndex } from '@/lib/keyboard-entry';
 import React from 'react';
 import { Search } from 'lucide-react';
 import type { VendorMaster } from '@/types';
@@ -102,6 +103,16 @@ export function POPartyPick({
           type="text"
           value={search}
           onChange={(e) => onSearch(e.target.value)}
+          // Down and Up pick the next or previous party in the list below; Enter stays (client 15 Dec, item 6)
+          onKeyDown={(e) => {
+            if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && listed.length > 0) {
+              e.preventDefault();
+              const at = listed.findIndex((v) => v.id === vendorId);
+              onPick(listed[stepIndex(at, listed.length, e.key === 'ArrowDown' ? 1 : -1)].id);
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+            }
+          }}
           placeholder="Search parties by name"
           aria-label="Search parties"
           className="w-full h-9 pl-8 pr-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-teal-500"

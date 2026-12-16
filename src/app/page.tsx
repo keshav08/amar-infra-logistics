@@ -13,6 +13,7 @@ import { LightboxProvider } from '@/context/LightboxContext';
 import { DeletingBanner } from '@/components/common/DeleteEntry';
 import { NotSavedBanner } from '@/components/common/NotSavedBanner';
 import { DiscardConfirmHost } from '@/components/common/DiscardConfirmHost';
+import { installEnterMovesOn } from '@/lib/keyboard-entry';
 import { StorageFullBanner } from '@/components/common/StorageFullBanner';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { Navbar } from '@/components/layout/Navbar';
@@ -257,6 +258,9 @@ function AppContent() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [auditTarget, setAuditTarget] = useState<{ type?: string; id?: string } | null>(null);
+
+  // Enter in a box moves to the next box and never submits: saving takes a click (client 15 Dec, item 6)
+  useEffect(() => installEnterMovesOn(), []);
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {

@@ -14,6 +14,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
+import { useListKeys } from '@/lib/keyboard-entry';
 import type { Challan, SiteRequirement } from '@/types';
 
 /** What the dialog keeps as a draft on this device (client 15 Dec, item 5). */
@@ -129,6 +130,8 @@ export function StockIssueDialog({
     setLines((prev) => [...prev, lineFor(item, 0)]);
     setQuery('');
   };
+  // Down and Up move through the items in hand, Enter adds the highlighted one (15 Dec, item 6)
+  const pickKeys = useListKeys(pickList.length, (i) => addItem(pickList[i]), () => setQuery(''));
 
   const over = overIssued(
     stock,
@@ -288,19 +291,28 @@ export function StockIssueDialog({
               <input
                 type="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  pickKeys.setActive(-1);
+                }}
+                onKeyDown={pickKeys.onKeyDown}
+                role="combobox"
+                aria-expanded={query.trim() !== '' && pickList.length > 0}
+                aria-controls="stock-pick-list"
+                aria-activedescendant={pickKeys.active >= 0 ? `stock-pick-${pickKeys.active}` : undefined}
                 placeholder="Search stock: tyre, tube, bolt…"
                 aria-label="Search Head Office stock"
                 className={INPUT}
               />
               {pickList.length > 0 ? (
-                <ul className="max-h-48 sm:max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Items in hand">
-                  {pickList.map((i) => (
-                    <li key={i.key}>
+                <ul id="stock-pick-list" className="max-h-48 sm:max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Items in hand">
+                  {pickList.map((i, n) => (
+                    <li key={i.key} id={`stock-pick-${n}`} aria-selected={n === pickKeys.active}>
                       <button
                         type="button"
                         onClick={() => addItem(i)}
-                        className="w-full min-h-10 px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-teal-500/5 active:bg-teal-500/10"
+                        ref={n === pickKeys.active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                        className={`w-full min-h-10 px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-teal-500/5 active:bg-teal-500/10 ${n === pickKeys.active ? 'bg-teal-500/15' : ''}`}
                       >
                         <span className="flex items-center gap-1.5 font-semibold min-w-0">
                           <Plus className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />

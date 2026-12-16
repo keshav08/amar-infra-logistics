@@ -1419,6 +1419,25 @@ try {
       restored && restored.note && restored.tyre === '5' && restored.vehicle === 'CG04JB8821' &&
       desktopLook.w === desktopLook.vw && desktopLook.h === desktopLook.vh,
     JSON.stringify({ escAsk, keptOpen, xAsk, escOnAskKeeps, restored, desktopLook }));
+  // Client 15 Dec, item 6: in the stock search Down highlights an item and Enter adds it; Enter in the vehicle box
+  // moves on and saves nothing
+  const key = async (k, code, vk, text) => {
+    await owner.s('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) });
+    await owner.s('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
+  };
+  await owner.ev(`document.querySelector('[data-testid="stock-issue-dialog"] input[type="search"]').focus(); true`);
+  await owner.type('[data-testid="stock-issue-dialog"] input[type="search"]', 'bolt'); await sleep(300);
+  await key('ArrowDown', 'ArrowDown', 40); await sleep(200);
+  const highlightedPick = await owner.ev(`document.querySelector('#stock-pick-list li[aria-selected="true"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+  await key('Enter', 'Enter', 13, '\r'); await sleep(300);
+  const boltAdded = await owner.ev(`!!document.querySelector('[data-testid="stock-line-bolt m16"]')`);
+  await owner.clickSel('button[aria-label="Remove Bolt M16"]'); await sleep(200);
+  await owner.ev(`document.querySelector('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]').focus(); true`);
+  await key('Enter', 'Enter', 13, '\r'); await sleep(800);
+  const afterEnter = await owner.ev(`({ saved: !!document.querySelector('[data-testid="stock-issue-saved"]'), open: !!document.querySelector('[data-testid="stock-issue-dialog"]'), focus: document.activeElement?.getAttribute('aria-label') || document.activeElement?.placeholder || document.activeElement?.tagName })`);
+  check('15 Dec, item 6: Down highlights the item found and Enter adds it; Enter in the vehicle box moves to the next box and saves nothing',
+    highlightedPick === 'Bolt M16 120 PC' && boltAdded && !afterEnter.saved && afterEnter.open && afterEnter.focus !== 'e.g. CG07LY4441',
+    JSON.stringify({ highlightedPick, boltAdded, afterEnter }));
   await owner.shot('26-issue-from-stock-phone');
   await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(2500);
   // The challan reaches the database with the next sync: wait up to 10 seconds for it
