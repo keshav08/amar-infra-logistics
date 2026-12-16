@@ -8,7 +8,8 @@ import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
 import { TD_STOCK_GROUP, mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
-import { isTransportAccount, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { StockCountForm, StockCountList } from './StockCountPanel';
 import { unitsFrom } from '@/lib/po-units';
 import {
   COMMON_UNITS,
@@ -44,7 +45,7 @@ import { OpeningStockCorrect } from '@/components/dashboard/OpeningStockCorrect'
 import type { StockLedgerEntry, UserProfile } from '@/types';
 import { raiseRequirementFor, restockPrefill } from '@/lib/restock';
 
-type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged';
+type Panel = 'opening' | 'import' | 'correct' | 'merge' | 'merged' | 'count' | 'counts';
 
 /** Who may raise a requirement from a low item (enhancement 4): the Director and T.D, who raise Transport Dept's own. */
 const mayRaiseRequirement = (u: UserProfile) => u.role === 'director' || isTransportAccount(u);
@@ -102,11 +103,13 @@ export function StockPage() {
       aliases: dbStore.stockAliases(),
       levels: dbStore.stockMinLevels(),
       openingRows: dbStore.getOpeningStock(),
+      countRows: dbStore.getStockCounts(),
+      countOn: dbStore.isStockCountOn(),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tick]
   );
-  const { items, aliases, levels, openingRows } = data;
+  const { items, aliases, levels, openingRows, countRows, countOn } = data;
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
   const hasTD = useMemo(() => items.some((i) => i.td), [items]);
   // T.D opens on its own spare parts; everyone else on all of Head Office
@@ -128,7 +131,10 @@ export function StockPage() {
   const shown = shownKey ? items.find((i) => i.key === shownKey) : undefined;
   const inHandCount = itemsInHand(storeItems);
 
+  const countsAllowed = countOn && mayCountStock(account);
   const choices: { id: Panel; label: string }[] = [
+    ...(countsAllowed ? [{ id: 'count' as const, label: 'Update stock count' }] : []),
+    ...(isDirector && countRows.length > 0 ? [{ id: 'counts' as const, label: 'Stock count adjustments' }] : []),
     ...(entersOpening
       ? [
           { id: 'opening' as const, label: 'Add opening stock' },
@@ -293,6 +299,10 @@ export function StockPage() {
       )}
 
       {panel === 'opening' && <OpeningStockForm actor={currentUser} units={unitsFrom([...items.map((i) => i.unit), ...COMMON_UNITS])} onCancel={() => setPanel(null)} onDone={done} />}
+      {panel === 'count' && (
+        <StockCountForm key={shownKey ?? 'all'} items={items} preselect={shown} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
+      )}
+      {panel === 'counts' && <StockCountList rows={countRows} actor={currentUser} onClose={() => setPanel(null)} />}
       {panel === 'import' && <OpeningStockImport actor={currentUser} onClose={() => setPanel(null)} onDone={done} />}
       {panel === 'correct' && (
         <CorrectOpening key={correctId} rows={openingRows} chosenId={correctId} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />

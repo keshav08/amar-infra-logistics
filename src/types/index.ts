@@ -763,6 +763,18 @@ export interface StockLedgerEntry {
   opening_correction_reason?: string;
   /** Which store's list an opening stock row belongs to: "T.D" for the Transport Department's spare parts. */
   stock_group?: string;
+  /**
+   * A stock count (client 15 Dec, item 4), on a row of category "Stock count": what was counted, what the book said,
+   * and the adjustment (counted − book) it adds. It never edits a past movement.
+   */
+  counted_qty?: number;
+  book_qty?: number;
+  adjustment_qty?: number;
+  count_reason?: string;
+  count_note?: string;
+  counted_by_id?: string;
+  counted_by_name?: string;
+  counted_at?: string;
   updated_at: string;
 }
 
@@ -1017,6 +1029,13 @@ export interface AppSettings {
    * 0: quotes are optional on every PO.
    */
   quotes_required_above?: number;
+  /**
+   * On: T.D (with stock rights) and the Director can enter a counted quantity, which adds an adjustment (client 15
+   * Dec, item 4). Off by default; every screen shows a banner while it is on.
+   */
+  allow_stock_count?: boolean;
+  stock_count_turned_on_by?: string;
+  stock_count_turned_on_at?: string;
   updated_by?: string;
   updated_at: string;
 }

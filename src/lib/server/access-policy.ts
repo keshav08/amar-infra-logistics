@@ -2,8 +2,8 @@ import type { NotificationRecord, UserProfile } from '@/types';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
-import { OPENING_STOCK_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
-import { hasFullRights, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { hasFullRights, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import type { PublicUser } from './login';
@@ -211,6 +211,8 @@ function insertOnly(existing: Rec | undefined): WriteDecision {
 export interface DeleteContext {
   deletingOn: boolean;
   rootCreators: Map<string, string>;
+  /** The Director's stock count switch (client 15 Dec, item 4), read when a write carries a stock count. */
+  stockCountOn?: boolean;
 }
 export const NO_DELETING: DeleteContext = { deletingOn: false, rootCreators: new Map() };
 
@@ -303,7 +305,7 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
     case C.CHALLANS:
       return challanWrite(user, item.record, existing);
     case C.STOCK:
-      return openingStockWrite(user, item.record, existing);
+      return stockCountWrite(user, item.record, existing, ctx) ?? openingStockWrite(user, item.record, existing);
     case C.PERMISSIONS:
       return DENY('Only the Director changes permissions.');
     case C.SETTINGS:
@@ -376,6 +378,19 @@ function challanWrite(user: PublicUser, record: Rec, existing: Rec | undefined):
  * Opening stock at Head Office (T.D note, decision G): entered by whom the Director allows, and corrected by the
  * Director only. Other stock rows are as before. The sync route refuses a second entry for an item.
  */
+/**
+ * A stock count (client 15 Dec, item 4) is added, never changed: only while the Director's switch is on, by T.D with
+ * stock rights. Deleting one is the Director's (deleteWrite). Null when the record is no count.
+ */
+function stockCountWrite(user: PublicUser, record: Rec, existing: Rec | undefined, ctx: DeleteContext): WriteDecision | null {
+  const count = (r: Rec | undefined) => r?.item_category === STOCK_COUNT_CATEGORY;
+  if (!count(record) && !count(existing)) return null;
+  if (existing) return DENY('A stock count cannot be changed. The Director can delete a wrong one.');
+  if (!ctx.stockCountOn) return DENY('Stock count update is off. The Director turns it on in Settings.');
+  if (!mayCountStock(user)) return DENY('Only the Director, or T.D with stock rights, updates a stock count.');
+  return ALLOW;
+}
+
 function openingStockWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
   const opening = (r: Rec | undefined) => r?.item_category === OPENING_STOCK_CATEGORY;
   if (!opening(record) && !opening(existing)) return ALLOW;

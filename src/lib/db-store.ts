@@ -108,6 +108,8 @@ import {
   HEAD_OFFICE_SITE_ID,
   HEAD_OFFICE_STOCK_VENDOR_ID,
   OPENING_STOCK_CATEGORY,
+  STOCK_COUNT_CATEGORY,
+  STOCK_COUNT_REASONS,
   challanLineReturn,
   headOfficeSiteIds,
   headOfficeStock,
@@ -117,6 +119,7 @@ import {
   openingTakenMessage,
   overIssueMessage,
   overIssued,
+  stockCountDetail,
   takesFromHeadOfficeStock,
   type HeadOfficeItem,
 } from './head-office-stock';
@@ -149,6 +152,7 @@ import {
   isTransportAccount,
   isTransportSite,
   mayApproveTDRequirement,
+  mayCountStock,
   mayEnterOpeningStock,
   mayIssueFromStock,
   receivesAtSite,
@@ -1739,6 +1743,20 @@ class DatabaseStore {
     );
   }
 
+  /** The Director's stock count switch (client 15 Dec, item 4): off by default, with a banner while on. */
+  public setAllowStockCount(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings(
+      allow
+        ? { allow_stock_count: true, stock_count_turned_on_by: actor.name, stock_count_turned_on_at: new Date().toISOString() }
+        : { allow_stock_count: false },
+      actor
+    );
+  }
+
+  public isStockCountOn(): boolean {
+    return Boolean(this.getAppSettings().allow_stock_count);
+  }
+
   /** The PO amount from which quotes from 3 parties are needed (enhancement 6); 0 or empty makes quotes optional. */
   public setQuotesRequiredAbove(amount: number | undefined, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
     if (amount !== undefined && !(amount >= 0)) throw new Error('The amount cannot be below 0.');
@@ -1764,6 +1782,9 @@ class DatabaseStore {
         | 'stock_item_aliases'
         | 'stock_min_levels'
         | 'quotes_required_above'
+        | 'allow_stock_count'
+        | 'stock_count_turned_on_by'
+        | 'stock_count_turned_on_at'
       >
     >,
     actor: Pick<UserProfile, 'name' | 'role'>
@@ -5612,6 +5633,111 @@ class DatabaseStore {
       ...(group ? { stock_group: group } : {}),
       updated_at: now,
     };
+  }
+
+  /**
+   * A stock count (client 15 Dec, item 4): for each item counted, an adjustment of counted − book, dated now. Past
+   * movements are never edited. Only while the Director's switch is on, by the Director or T.D with stock rights; a
+   * reason is compulsory ("Other" needs a note). An item counted as the book holds adds nothing.
+   */
+  public recordStockCount(
+    counts: Array<{ itemKey: string; counted: number }>,
+    why: { reason: string; note?: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): StockLedgerEntry[] {
+    this.init();
+    if (!this.isStockCountOn()) throw new Error('Stock count update is off. The Director turns it on in Settings.');
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
+    if (!mayCountStock({ ...account, id: actor.id })) throw new Error('Only the Director, or T.D with stock rights, updates a stock count.');
+    const reason = why.reason.trim();
+    const note = why.note?.replace(/\s+/g, ' ').trim();
+    if (!(STOCK_COUNT_REASONS as readonly string[]).includes(reason)) throw new Error('Pick why the count differs.');
+    if (reason === 'Other' && !note) throw new Error('Write a note for "Other".');
+    if (counts.length === 0) throw new Error('Enter the counted quantity of at least one item.');
+    const items = new Map(this.getHeadOfficeStock().map((i) => [i.key, i]));
+    const hoIds = headOfficeSiteIds(this.sites);
+    const site = this.sites.find((s) => hoIds.has(s.id));
+    const now = new Date().toISOString();
+    const rows: StockLedgerEntry[] = [];
+    for (const { itemKey, counted } of counts) {
+      const item = items.get(itemKey);
+      if (!item) throw new Error('That item is not in Head Office stock.');
+      if (!Number.isFinite(counted) || counted < 0) throw new Error(`${item.item}: the count cannot be below 0.`);
+      const countedQty = roundQty(counted);
+      const book = roundQty(item.inHand);
+      const adjustment = subtractQty(countedQty, book);
+      if (adjustment === 0) continue;
+      rows.push({
+        id: `HO-COUNT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
+        site_name: site?.name ?? 'Head Office',
+        item_category: STOCK_COUNT_CATEGORY,
+        item_name: item.item,
+        unit: item.unit,
+        opening_stock: 0,
+        received_qty: 0,
+        issued_qty: 0,
+        closing_stock: countedQty,
+        minimum_threshold: 0,
+        counted_qty: countedQty,
+        book_qty: book,
+        adjustment_qty: adjustment,
+        count_reason: reason,
+        ...(note ? { count_note: note } : {}),
+        counted_by_id: actor.id,
+        counted_by_name: actor.name,
+        counted_at: now,
+        ...(item.td ? { stock_group: 'T.D' } : {}),
+        updated_at: now,
+      });
+    }
+    if (rows.length === 0) return rows;
+    this.stockLedger = [...rows, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: rows[0].site_id,
+      action: 'STOCK_COUNT',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Stock count: ${rows
+        .map((r) => `${r.item_name} counted ${formatQty(r.counted_qty ?? 0)}, book ${formatQty(r.book_qty ?? 0)} (${(r.adjustment_qty ?? 0) > 0 ? '+' : ''}${formatQty(r.adjustment_qty ?? 0)} ${r.unit})`)
+        .join('; ')}. Reason: ${reason}${note ? ` (${note})` : ''}.`,
+    });
+    this.notify();
+    return rows;
+  }
+
+  /** Every stock count adjustment, newest first, for the Director's review. */
+  public getStockCounts(): StockLedgerEntry[] {
+    this.init();
+    return this.stockLedger
+      .filter((r) => r.item_category === STOCK_COUNT_CATEGORY)
+      .sort((a, b) => String(b.counted_at ?? b.updated_at).localeCompare(String(a.counted_at ?? a.updated_at)));
+  }
+
+  /** The Director deletes a wrong count adjustment, with deleting on: the book goes back to what it was without it. */
+  public deleteStockCount(id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): void {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director deletes a stock count.');
+    if (!this.isDeletingOn()) throw new Error('Turn on deleting in Settings first.');
+    if (!remark.trim()) throw new Error('Write why this count is deleted.');
+    const row = this.stockLedger.find((r) => r.id === id && r.item_category === STOCK_COUNT_CATEGORY);
+    if (!row) throw new Error('That stock count no longer exists.');
+    this.stockLedger = this.stockLedger.filter((r) => r.id !== id);
+    this.removeRecords(STORAGE_KEYS.STOCK, [row]);
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: row.site_id,
+      action: 'STOCK_COUNT_DELETED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Deleted the stock count of ${row.item_name} (${stockCountDetail(row, formatQty)}). Remark: ${remark.trim()}.`,
+    });
+    this.notify();
   }
 
   /** What a file of opening stock would add (decision G): nothing is written until importOpeningStock. */

@@ -47,6 +47,15 @@ export function mayEnterOpeningStock(u: Account | undefined | null): boolean {
   return u.role === 'director' || (takesTDSettings(u) && Boolean(u.may_enter_opening_stock));
 }
 
+/**
+ * Enter a stock count (client 15 Dec, item 4), while the Director's switch is on: the Director, or a T.D account with
+ * stock rights (issues from stock, or enters opening stock).
+ */
+export function mayCountStock(u: Account | undefined | null): boolean {
+  if (!u) return false;
+  return u.role === 'director' || mayIssueFromStock(u) || (isTransportAccount(u) && mayEnterOpeningStock(u));
+}
+
 /** Who sees Head Office stock (decision F): everyone but Site Engineers. */
 export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): boolean {
   return Boolean(u && u.role !== 'site_engineer');

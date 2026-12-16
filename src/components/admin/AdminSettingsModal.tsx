@@ -101,6 +101,19 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     }
   };
 
+  // Stock count update (client 15 Dec, item 4): off by default, a banner while on
+  const stockCountOn = Boolean(pastDatesSetting.allow_stock_count);
+  const toggleStockCount = () => {
+    try {
+      dbStore.setAllowStockCount(!stockCountOn, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!stockCountOn ? 'Stock count update is on. Turn it off when the count is done.' : 'Stock count update is off.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
   const photosRequired = grnPhotosRequired(pastDatesSetting);
   const togglePhotosRequired = () => {
     try {
@@ -820,6 +833,48 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Deleted entries</span>
               <DeletedEntriesList />
               <p className="text-xs text-slate-500 dark:text-slate-400">Tap a row for its remark and full list.</p>
+            </div>
+          </div>
+        )}
+
+        {/* Stock count update (client 15 Dec, item 4): the switch (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" data-testid="stock-count-setting">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <span id="allow-stock-count-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                  Allow stock count update
+                </span>
+                <p id="allow-stock-count-help" className="text-xs text-slate-500 dark:text-slate-400">
+                  While this is on, T.D (with stock rights) and you can enter what was counted on the Stock page. Each difference is added as an
+                  adjustment with its reason; nothing already entered is changed.
+                </p>
+                {stockCountOn && (
+                  <p className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                    Stock count update is on
+                    {pastDatesSetting.stock_count_turned_on_by
+                      ? ` (turned on by ${pastDatesSetting.stock_count_turned_on_by}, ${formatDate(pastDatesSetting.stock_count_turned_on_at ?? pastDatesSetting.updated_at)})`
+                      : ''}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={stockCountOn}
+                aria-labelledby="allow-stock-count-label"
+                aria-describedby="allow-stock-count-help"
+                data-testid="allow-stock-count-switch"
+                onClick={toggleStockCount}
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                  stockCountOn ? 'bg-amber-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${stockCountOn ? 'translate-x-5' : ''}`}
+                />
+              </button>
             </div>
           </div>
         )}

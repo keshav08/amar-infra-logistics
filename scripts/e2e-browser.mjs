@@ -1587,6 +1587,37 @@ try {
   const separated = await owner.ev(`Boolean(document.querySelector('[data-testid="stock-row-qa tube 1112"]'))`);
   check('QA defect 27: Merged names separates the two items again', separated, JSON.stringify({ separated, alert: await owner.alert() }));
 
+  // Client 15 Dec, item 4: the Director turns on stock count update (banner), counts QA Tyre 1112 at 15 against 17 on
+  // the book, and the adjustment −2 is added with its reason; nothing earlier is changed
+  await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  await owner.clickSel('[data-testid="allow-stock-count-switch"]'); await sleep(1500);
+  const countBanner = await owner.ev(`document.querySelector('[data-testid="stock-count-banner"]')?.textContent ?? null`);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Back')?.click()`); await sleep(500);
+  await owner.ev(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Primary navigation"] button[aria-label="Head Office stock"]')].find((e) => e.offsetParent); b?.click(); return Boolean(b); })()`);
+  await sleep(1200);
+  if (!(await owner.ev(`Boolean([...document.querySelectorAll('[data-testid="stock-page"]')].find((e) => e.offsetParent))`))) {
+    await owner.go('/'); await sleep(2500);
+    await owner.clickSel('[data-testid="view-stock"]'); await sleep(1500);
+  }
+  await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
+  await owner.click('Update stock count', '[role="menuitem"]'); await sleep(500);
+  await owner.set(`document.querySelector('[data-testid="stock-count-form"] input[role="combobox"]')`, 'qa tyre 1112'); await sleep(400);
+  await owner.ev(`document.querySelector('[data-testid="stock-count-suggestions"] [role="option"]')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); true`); await sleep(400);
+  const countBook = await owner.ev(`document.querySelector('[data-testid="stock-count-book"]')?.textContent.trim() ?? null`);
+  await owner.set(`document.querySelector('[data-testid="stock-count-qty"]')`, '15'); await sleep(300);
+  const countDiff = await owner.ev(`document.querySelector('[data-testid="stock-count-diff"]')?.textContent.trim() ?? null`);
+  await owner.ev(`(() => { const s = document.querySelector('[data-testid="stock-count-reason"]'); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, 'Lost'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`); await sleep(200);
+  await owner.shot('32-stock-count');
+  await owner.clickSel('[data-testid="stock-count-save"]'); await sleep(2500);
+  const countStatus = await owner.ev(`document.querySelector('[data-testid="stock-page"] [role="status"]')?.innerText.trim() ?? null`);
+  const countTyre = await owner.ev(`(${line})(document.querySelector('[data-testid="stock-row-qa tyre 1112"]'))`);
+  const countRow = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_stock' && r.payload.item_category === 'Stock count')?.payload;
+  check('client 15 Dec, item 4: with the Director\'s switch on (banner shown), a count of 15 against 17 on the book adds an adjustment of −2 with its reason, saved to the server',
+    /^Stock count update is on/.test(countBanner ?? '') && countBook === '17 Nos' && /^[-−]2$/.test(countDiff ?? '') && /QA Tyre 1112 [-−]2 Nos/.test(countStatus ?? '') && /15 Nos$/.test(countTyre ?? '') &&
+      countRow?.adjustment_qty === -2 && countRow?.book_qty === 17 && countRow?.count_reason === 'Lost',
+    JSON.stringify({ countBanner, countBook, countDiff, countStatus, countTyre, countRow: countRow && { a: countRow.adjustment_qty, b: countRow.book_qty, r: countRow.count_reason } }));
+
   // B2: on a tablet or desktop the Stock page is its own tab
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
   await owner.go('/'); await sleep(2500);

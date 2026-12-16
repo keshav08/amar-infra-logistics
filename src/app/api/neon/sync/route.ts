@@ -15,6 +15,7 @@ import {
 } from '@/lib/server/access-policy';
 import { DELETABLE_COLLECTION, entryCreatorId, type DeletableKind } from '@/lib/entry-delete';
 import { APP_SETTINGS_ID } from '@/lib/requirement-date';
+import { STOCK_COUNT_CATEGORY } from '@/lib/head-office-stock';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
@@ -270,6 +271,11 @@ export async function POST(request: Request) {
     }
 
     const deleting = await deleteContext(sql, items);
+    // A stock count is taken only while the Director's switch is on (client 15 Dec, item 4)
+    if (items.some((i) => i.collection === C.STOCK && i.record.item_category === STOCK_COUNT_CATEGORY)) {
+      const settings = (await storedRecords(sql, C.SETTINGS, [APP_SETTINGS_ID])).get(APP_SETTINGS_ID);
+      deleting.stockCountOn = Boolean(settings?.allow_stock_count);
+    }
     // A new challan out of Head Office stock cannot send more than is in hand (T.D note), checked on the stored records
     const stockChallans = items
       .filter((i) => isNewStockChallan(i.collection, i.record, existing.get(`${i.collection}|${String(i.record.id)}`), C.CHALLANS))

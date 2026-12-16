@@ -10,7 +10,7 @@ import { CompanyProvider } from '@/context/CompanyContext';
 import { PeriodFilterProvider } from '@/context/PeriodFilterContext';
 import { ToastProvider, useToast } from '@/context/ToastContext';
 import { LightboxProvider } from '@/context/LightboxContext';
-import { DeletingBanner } from '@/components/common/DeleteEntry';
+import { DeletingBanner, StockCountBanner } from '@/components/common/DeleteEntry';
 import { NotSavedBanner } from '@/components/common/NotSavedBanner';
 import { DiscardConfirmHost } from '@/components/common/DiscardConfirmHost';
 import { installEnterMovesOn } from '@/lib/keyboard-entry';
@@ -550,6 +550,7 @@ function AppContent() {
 
       {/* While the Director allows deleting (Changes.pdf 3.1), every screen says so */}
       <DeletingBanner />
+      <StockCountBanner />
 
       {/* An entry the server refused is only on this device: every screen says so until dismissed (12 Dec) */}
       <NotSavedBanner />

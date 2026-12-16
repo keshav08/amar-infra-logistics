@@ -32,6 +32,19 @@ export function DeletingBanner() {
   );
 }
 
+/** The amber banner on every screen while stock count update is on (client 15 Dec, item 4). */
+export function StockCountBanner() {
+  const settings = dbStore.getAppSettings();
+  if (!settings.allow_stock_count) return null;
+  const by = settings.stock_count_turned_on_by;
+  return (
+    <div role="status" data-testid="stock-count-banner" className="w-full bg-amber-600 text-white text-xs font-bold px-3 py-2 text-center">
+      Stock count update is on{by ? ` (turned on by ${by}, ${when(settings.stock_count_turned_on_at)})` : ''}. T.D and the Director can
+      enter counted quantities on the Stock page.
+    </div>
+  );
+}
+
 /** "Delete" on an entry: only while deleting is on, and only for whoever made it and the Director. */
 export function DeleteEntryButton({
   kind,
