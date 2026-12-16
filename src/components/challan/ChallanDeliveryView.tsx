@@ -83,7 +83,12 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   );
   const [mergePOsMode, setMergePOsMode] = useState(false);
   const [mergedPOIds, setMergedPOIds] = useState<string[]>(() => (preselectedPO?.id ? [preselectedPO.id] : []));
-  const mergedPOs = mergePOsMode ? allPOs.filter((p) => mergedPOIds.includes(p.id)) : [];
+  const mergedPOKey = mergedPOIds.join(',');
+  const mergedPOs = React.useMemo(
+    () => (mergePOsMode ? allPOs.filter((p) => mergedPOIds.includes(p.id)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mergePOsMode, mergedPOKey, allPOs.length]
+  );
 
   const isInHouseReqSelection = selectedPOId.startsWith('req:');
   const approvedInHouseReqs = dbStore
@@ -283,7 +288,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     }, 0);
     return () => clearTimeout(t);
   // sentKey changes only when quantities already sent change, so typed quantities are not reset on re-render
-  }, [activePO, activeInHouseReq, sentKey, mergePOsMode, mergedPOIds.join(',')]);
+  }, [activePO, activeInHouseReq, sentKey, mergePOsMode, mergedPOs]);
 
   const handleLineChange = (index: number, field: 'qty_received_shop' | 'qty_sent_site' | 'qty_required_po', val: number) => {
     setCurrentLines((prev) => {

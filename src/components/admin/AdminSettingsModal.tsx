@@ -67,7 +67,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [declineReason, setDeclineReason] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [newDirectorName, setNewDirectorName] = useState('');
-  const [fleetText, setFleetText] = useState(() => (pastDatesSetting.fleet_vehicles ?? []).map((v) => v.vehicle_number).join('\n'));
+  const [fleetText, setFleetText] = useState(() => (dbStore.getAppSettings().fleet_vehicles ?? []).map((v) => v.vehicle_number).join('\n'));
 
   if (!isOpen) return null;
 
