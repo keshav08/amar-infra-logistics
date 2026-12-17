@@ -1,3 +1,4 @@
+import { auditToKeep, MAX_DEVICE_AUDIT, packRecords, unpackRecords, type PackedRecords } from './device-storage';
 import {
   SiteMaster,
   ItemMaster,
@@ -240,6 +241,12 @@ const sample = <T,>(records: T[]): T[] => (SAMPLE_DATA ? records : []);
 /** The account whose data this device holds; another account signing in starts from an empty store. */
 const DEVICE_OWNER_KEY = 'siteprocure_device_owner';
 
+/**
+ * The stock rows Neon holds, packed (see device-storage.ts), with the account they are for. Rows it does not hold yet
+ * stay as plain records under STORAGE_KEYS.STOCK, where an older version of the app finds them too.
+ */
+const STOCK_PACKED_KEY = 'siteprocure_stock_packed';
+
 /** Newest notifications kept on a device; older ones stay in Neon but are not loaded. */
 const MAX_NOTIFICATIONS = 150;
 
@@ -323,6 +330,8 @@ class DatabaseStore {
   private unkeptLocally = new Set<string>();
   /** The copy of each record Neon is known to hold (JSON by id, per collection); only records that differ are pushed. */
   private syncedJson: Record<string, Map<string, string>> = {};
+  /** Stock rows loaded from this device's packed copy: Neon held them, though this session has not downloaded them yet. */
+  private packedStockJson = new Map<string, string>();
   /** The version of a record Neon refused for good (JSON by id, per collection): not sent again unless changed. */
   private refusedJson: Record<string, Map<string, string>> = {};
   /** Collections holding a notice or history line that waits for a record Neon does not hold yet (see waits-for.ts). */
@@ -353,7 +362,7 @@ class DatabaseStore {
         this.notSaved = this.load(NOT_SAVED_KEY, []);
         this.notSavedDismissed = this.load(NOT_SAVED_DISMISSED_KEY, []);
         this.advancePayments = this.load(STORAGE_KEYS.ADVANCE, sample(INITIAL_ADVANCE_PAYMENTS));
-        this.stockLedger = this.load(STORAGE_KEYS.STOCK, sample(INITIAL_STOCK_LEDGER));
+        this.stockLedger = this.loadStock();
         this.dieselLogs = this.load(STORAGE_KEYS.DIESEL, sample(INITIAL_DIESEL_LOGS));
         this.auditLogs = this.load(STORAGE_KEYS.AUDIT, sample(INITIAL_AUDIT_LOGS));
         this.challans = this.load(STORAGE_KEYS.CHALLANS, sample(INITIAL_CHALLANS));
@@ -506,6 +515,68 @@ class DatabaseStore {
     }
   }
 
+  /** The stock list as this device keeps it: the packed rows, with the ones Neon does not hold back in their places. */
+  private loadStock(): StockLedgerEntry[] {
+    this.packedStockJson.clear();
+    let packed: (PackedRecords & { owner?: string | null; at?: Array<[string, number]> }) | null = null;
+    let rows: StockLedgerEntry[] = [];
+    try {
+      packed = JSON.parse(localStorage.getItem(STOCK_PACKED_KEY) || 'null');
+      // Another account's rows are never shown (an older version of the app clears only its own keys)
+      if (packed?.v !== 1 || (packed.owner ?? null) !== localStorage.getItem(DEVICE_OWNER_KEY)) packed = null;
+      if (packed) rows = unpackRecords<StockLedgerEntry>(packed);
+    } catch {
+      packed = null;
+      rows = [];
+    }
+    if (!packed) return this.load(STORAGE_KEYS.STOCK, sample(INITIAL_STOCK_LEDGER));
+    for (const row of rows) this.packedStockJson.set(row.id, JSON.stringify(row));
+    const plain = this.load<StockLedgerEntry[]>(STORAGE_KEYS.STOCK, []);
+    const placeOf = new Map(packed.at ?? []);
+    const heldAt = new Map(rows.map((r, i) => [r.id, i]));
+    const added: StockLedgerEntry[] = [];
+    for (const row of plain) {
+      const held = heldAt.get(row.id);
+      if (held === undefined) added.push(row);
+      // An older version of the app wrote its whole list here: the newer copy of each row is the one kept
+      else if ((row.updated_at ?? '') >= (rows[held].updated_at ?? '')) rows[held] = row;
+    }
+    added.sort((a, b) => (placeOf.get(a.id) ?? 0) - (placeOf.get(b.id) ?? 0));
+    for (const row of added) rows.splice(placeOf.get(row.id) ?? 0, 0, row);
+    return rows;
+  }
+
+  /** Whether Neon is known to hold this very version of a record. */
+  private savedOnServer(key: string, record: { id?: unknown }): boolean {
+    const id = String(record.id ?? '');
+    const json = JSON.stringify(record);
+    return this.syncedJson[key]?.get(id) === json || (key === STORAGE_KEYS.STOCK && this.packedStockJson.get(id) === json);
+  }
+
+  /** Writes a collection to this device's storage: the stock list packed, and of the history its newest lines. */
+  private store(key: string, data: unknown): void {
+    if (key === STORAGE_KEYS.AUDIT && Array.isArray(data)) {
+      data = auditToKeep(data as AuditLog[], (log) => this.savedOnServer(key, log));
+    }
+    if (key !== STORAGE_KEYS.STOCK || !Array.isArray(data)) {
+      localStorage.setItem(key, JSON.stringify(data));
+      return;
+    }
+    const saved: StockLedgerEntry[] = [];
+    const unsaved: StockLedgerEntry[] = [];
+    const at: Array<[string, number]> = [];
+    (data as StockLedgerEntry[]).forEach((row, i) => {
+      if (this.savedOnServer(key, row)) saved.push(row);
+      else {
+        unsaved.push(row);
+        at.push([row.id, i]);
+      }
+    });
+    // The unsaved rows first: they are nowhere else
+    localStorage.setItem(key, JSON.stringify(unsaved));
+    localStorage.setItem(STOCK_PACKED_KEY, JSON.stringify({ ...packRecords(saved), owner: localStorage.getItem(DEVICE_OWNER_KEY), at }));
+  }
+
   private save(key: string, data: unknown) {
     this.headOfficeCache = undefined;
     if (typeof window !== 'undefined') {
@@ -525,7 +596,7 @@ class DatabaseStore {
    */
   private writeLocal(key: string, data: unknown): boolean {
     try {
-      localStorage.setItem(key, JSON.stringify(data));
+      this.store(key, data);
       if (this.unkeptLocally.delete(key)) this.notify();
       return true;
     } catch (err) {
@@ -856,6 +927,7 @@ class DatabaseStore {
     this.notifications = [];
     this.appSettings = [];
     this.syncedJson = {};
+    this.packedStockJson.clear();
     this.refusedJson = {};
     this.waitingCollections.clear();
     this.lastHydratedAt = null;
@@ -1125,7 +1197,10 @@ class DatabaseStore {
           this.writeLocal(STORAGE_KEYS.DIESEL, this.dieselLogs);
         }
         if (collections[STORAGE_KEYS.AUDIT]) {
-          this.auditLogs = mergeById(this.auditLogs, collections[STORAGE_KEYS.AUDIT] as AuditLog[]);
+          // Newest first: the older lines, not kept on the device, come back with the download
+          this.auditLogs = mergeById(this.auditLogs, collections[STORAGE_KEYS.AUDIT] as AuditLog[]).sort((a, b) =>
+            (b.created_at ?? '').localeCompare(a.created_at ?? '')
+          );
           this.writeLocal(STORAGE_KEYS.AUDIT, this.auditLogs);
         }
         if (collections[STORAGE_KEYS.RETURNS]) {
@@ -1210,6 +1285,8 @@ class DatabaseStore {
     this.notSavedDismissed = [];
 
     if (typeof window !== 'undefined') {
+      this.packedStockJson.clear();
+      localStorage.removeItem(STOCK_PACKED_KEY);
       localStorage.setItem(PENDING_REMOVALS_KEY, JSON.stringify(this.pendingRemovals));
       localStorage.setItem(NOT_SAVED_KEY, '[]');
       localStorage.setItem(NOT_SAVED_DISMISSED_KEY, '[]');
@@ -1500,6 +1577,12 @@ class DatabaseStore {
     this.auditLogs = [newLog, ...this.auditLogs];
     this.save(STORAGE_KEYS.AUDIT, this.auditLogs);
     return newLog;
+  }
+
+  /** The history shown is only what this device keeps: older lines come with this session's first download. */
+  public olderHistoryToCome(): boolean {
+    this.init();
+    return !this.lastHydratedAt && this.auditLogs.length >= MAX_DEVICE_AUDIT;
   }
 
   public getAuditLogs(entityType?: string, entityId?: string): AuditLog[] {

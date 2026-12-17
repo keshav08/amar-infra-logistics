@@ -702,7 +702,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 About {pct}% used ({chars(use.total)} of about 5 million characters)
-                {biggest ? `; the largest is ${biggest[0].replace('siteprocure_', '')} at ${chars(biggest[1])}` : ''}. Past 100%, this phone stops keeping a copy
+                {biggest ? `; the largest is ${biggest[0].replace('siteprocure_', '').replace('_packed', '')} at ${chars(biggest[1])}` : ''}. Past 100%, this phone stops keeping a copy
                 and needs signal to work.
               </p>
             </div>

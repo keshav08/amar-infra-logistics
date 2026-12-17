@@ -776,3 +776,137 @@ describe('devices syncing through the API', () => {
     });
   });
 });
+
+describe('What a device keeps in its storage (storage fix, 18 Dec)', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const part = (n: number, over: Record<string, unknown> = {}) => ({
+    id: `HO-OPEN-${n}`, site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: `PART ${n} ASSY`, unit: 'Nos',
+    opening_stock: n, received_qty: 0, issued_qty: 0, closing_stock: n, minimum_threshold: 0, opening_rate: n * 2, opening_date: '2026-04-01T00:00:00.000Z',
+    opening_entered_by: 'Karan', stock_group: 'T.D', updated_at: at, ...over,
+  });
+  const history = (n: number) => ({
+    id: `aud-old-${String(n).padStart(4, '0')}`, entity_type: 'site', entity_id: 'site-head-office', action: n === 0 ? 'ENTRY_DELETED' : 'OPENING_STOCK_SET',
+    actor_id: 'user-karan', actor_name: 'Karan', actor_role: 'director', comment: `Line ${n}`, created_at: new Date(Date.parse(at) + n * 1000).toISOString(),
+  });
+  const plainStock = (d: Device) => JSON.parse(d.storage.get('siteprocure_stock') ?? '[]') as Array<{ id: string }>;
+  const kept = (d: Device) => JSON.parse(d.storage.get('siteprocure_audit') ?? '[]') as Array<{ id: string; action: string }>;
+  const stockRow = (d: Device, id: string) => {
+    device.storage = d.storage;
+    return (d.store as unknown as { stockLedger: Array<{ id: string; opening_stock: number }> }).stockLedger.find((r) => r.id === id);
+  };
+  const correct = (d: Device, id: string, qty: number) =>
+    on(d, (s) => {
+      const inner = s as unknown as { stockLedger: Array<Record<string, unknown>>; save(key: string, data: unknown): void };
+      inner.stockLedger = inner.stockLedger.map((r) => (r.id === id ? { ...r, opening_stock: qty, closing_stock: qty, updated_at: new Date().toISOString() } : r));
+      inner.save('siteprocure_stock', inner.stockLedger);
+    });
+
+  it('keeps saved stock rows packed, and opens offline with every row the same', async () => {
+    for (let n = 1; n <= 300; n++) server.db.put('siteprocure_stock', part(n, n % 7 === 0 ? { opening_rate: undefined } : {}));
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    const before = owner.store.getOpeningStock();
+    expect(before.length).toBeGreaterThanOrEqual(300);
+    expect(plainStock(owner)).toEqual([]);
+    expect(owner.storage.get('siteprocure_stock_packed')!.length).toBeLessThan(JSON.stringify(before).length / 2);
+
+    server.offline = true;
+    const again = await openApp('user-karan', owner.storage);
+    expect(JSON.stringify(again.store.getOpeningStock())).toBe(JSON.stringify(before));
+    server.offline = false;
+    const rejected = server.rejected;
+    await on(again, (s) => s.hydrateFromNeon());
+    expect(JSON.stringify(again.store.getOpeningStock())).toBe(JSON.stringify(before));
+    expect(server.rejected).toBe(rejected);
+  });
+
+  it('a stock row changed offline stays on the device as a plain record through a restart, then reaches the server', async () => {
+    for (let n = 1; n <= 20; n++) server.db.put('siteprocure_stock', part(n));
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    const order = owner.store.getOpeningStock().map((r) => r.id);
+    server.offline = true;
+    await correct(owner, 'HO-OPEN-5', 55);
+    expect(plainStock(owner).map((r) => r.id)).toEqual(['HO-OPEN-5']);
+
+    // Restarted twice while still offline, with another save between
+    const second = await openApp('user-karan', owner.storage);
+    expect(stockRow(second, 'HO-OPEN-5')?.opening_stock).toBe(55);
+    expect(second.store.getOpeningStock().map((r) => r.id)).toEqual(order);
+    await correct(second, 'HO-OPEN-6', 66);
+    expect(plainStock(second).map((r) => r.id).sort()).toEqual(['HO-OPEN-5', 'HO-OPEN-6']);
+    const third = await openApp('user-karan', second.storage);
+    expect([stockRow(third, 'HO-OPEN-5')?.opening_stock, stockRow(third, 'HO-OPEN-6')?.opening_stock]).toEqual([55, 66]);
+
+    server.offline = false;
+    await on(third, (s) => s.hydrateFromNeon());
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-5')?.opening_stock).toBe(55);
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-6')?.opening_stock).toBe(66);
+  });
+
+  it('a list kept by the older version, with a change it had not saved, is taken over without losing the change', async () => {
+    for (let n = 1; n <= 5; n++) server.db.put('siteprocure_stock', part(n));
+    const storage = new Map<string, string>([
+      ['siteprocure_device_owner', 'user-karan'],
+      ['siteprocure_stock', JSON.stringify([1, 2, 3, 4, 5].map((n) => part(n, n === 3 ? { opening_stock: 33, updated_at: '2026-12-03T08:30:00.000Z' } : {})))],
+    ]);
+    const owner = await openApp('user-karan', storage);
+    expect(stockRow(owner, 'HO-OPEN-3')?.opening_stock).toBe(33);
+    await on(owner, (s) => s.hydrateFromNeon());
+    expect(server.db.payload('siteprocure_stock', 'HO-OPEN-3')?.opening_stock).toBe(33);
+  });
+
+  it('when the storage has no room for the packed list, the unsaved rows are still kept', async () => {
+    for (let n = 1; n <= 20; n++) server.db.put('siteprocure_stock', part(n));
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    server.offline = true;
+    const real = localStorage.setItem;
+    localStorage.setItem = (k: string, v: string) => {
+      if (k === 'siteprocure_stock_packed') throw new Error('QuotaExceededError');
+      real(k, v);
+    };
+    try {
+      await correct(owner, 'HO-OPEN-5', 55);
+    } finally {
+      localStorage.setItem = real;
+    }
+    expect(owner.store.storageFullCollections()).toEqual(['siteprocure_stock']);
+    const again = await openApp('user-karan', owner.storage);
+    expect(stockRow(again, 'HO-OPEN-5')?.opening_stock).toBe(55);
+  });
+
+  it("never shows one account's packed rows to another", async () => {
+    server.db.put('siteprocure_stock', part(1));
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    owner.storage.set('siteprocure_device_owner', 'user-engineer');
+    const other = await openApp('user-engineer', owner.storage);
+    expect(stockRow(other, 'HO-OPEN-1')).toBeUndefined();
+  });
+
+  it('keeps the newest 500 history lines and every unsaved one; the rest come back from the server', async () => {
+    for (let n = 0; n < 700; n++) server.db.put('siteprocure_audit', history(n));
+    const owner = await openApp('user-karan');
+    await on(owner, (s) => s.hydrateFromNeon());
+    expect(owner.store.getAuditLogs().length).toBeGreaterThanOrEqual(700);
+    expect(kept(owner)).toHaveLength(500);
+    expect(owner.store.getDeletedEntries().map((l) => l.id)).toContain('aud-old-0000');
+
+    // Written offline, and dated before everything kept: still never dropped
+    server.offline = true;
+    vi.setSystemTime(new Date('2026-11-01T00:00:00Z'));
+    const line = await on(owner, (s) => s.logAudit({ entity_type: 'site', entity_id: 'site-odi', action: 'OFFLINE_LINE', actor_id: 'user-karan', actor_name: 'Karan', actor_role: 'director' }));
+    expect(kept(owner)).toHaveLength(501);
+    const again = await openApp('user-karan', owner.storage);
+    expect(again.store.olderHistoryToCome()).toBe(true);
+    expect(again.store.getAuditLogs().map((l) => l.id)).toContain(line.id);
+    server.offline = false;
+    await on(again, (s) => s.hydrateFromNeon());
+    expect(again.store.olderHistoryToCome()).toBe(false);
+    expect(again.store.getAuditLogs().length).toBeGreaterThanOrEqual(701);
+    const dates = again.store.getAuditLogs().map((l) => l.created_at);
+    expect(dates).toEqual([...dates].sort().reverse());
+    expect(server.db.payload('siteprocure_audit', line.id)).toBeDefined();
+  });
+});
