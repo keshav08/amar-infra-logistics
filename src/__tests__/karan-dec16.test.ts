@@ -39,6 +39,13 @@ describe('Karan 14-17 Dec: Piyush Sir\'s store, and records from the 17 Dec inte
   it('Non-TD Purchase Head with may_issue_from_stock can issue from store', () => {
     expect(mayIssueFromStock(PIYUSH)).toBe(true);
     expect(mayIssueFromStock({ id: 'u2', role: 'purchase_head', may_issue_from_stock: false })).toBe(false);
+
+    // The Director's tick is saved for an account outside T.D, so the store can really use it
+    const piyush = dbStore.getUsers().find((u) => u.role === 'purchase_head' && !u.transport_department)!;
+    dbStore.setTransportSettings([{ userId: piyush.id, transport_department: false, may_issue_from_stock: true }], DIRECTOR);
+    const saved = dbStore.getUsers().find((u) => u.id === piyush.id)!;
+    expect(saved.may_issue_from_stock).toBe(true);
+    expect(mayIssueFromStock(saved)).toBe(true);
   });
 
   it('Merged Challan updates delivery matrix and GRN receipt across multiple POs', () => {

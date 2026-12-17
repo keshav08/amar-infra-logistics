@@ -5399,7 +5399,7 @@ class DatabaseStore {
 
   /**
    * The Director's Transport Department settings (decision B), for every account at once: who is in T.D, which T.D
-   * accounts may issue from Head Office stock (off by default, and only for T.D), who approves T.D's own
+   * accounts may issue from Head Office stock (off by default; any account, for a store like Piyush Sir's), who approves T.D's own
    * requirements, and who may enter opening stock. Each change is in the audit log; old records keep their names.
    */
   public setTransportSettings(
@@ -5423,8 +5423,8 @@ class DatabaseStore {
       const inTD = Boolean(change.transport_department);
       const next: TDFlags = {
         transport_department: inTD,
-        // Issuing is offered only on T.D accounts
-        may_issue_from_stock: inTD && Boolean(change.may_issue_from_stock),
+        // Not only T.D: Piyush Sir's store issues from stock too (client 14 Dec)
+        may_issue_from_stock: Boolean(change.may_issue_from_stock),
         approves_td_requirements: Boolean(change.approves_td_requirements),
         may_enter_opening_stock: Boolean(change.may_enter_opening_stock),
         full_rights: Boolean(change.full_rights),
