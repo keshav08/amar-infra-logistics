@@ -25,6 +25,7 @@ import { mayIssueFromStock, receivesAtSite } from '@/lib/transport-dept';
 import { fleetChoices, parseFleetBulkText } from '@/lib/fleet';
 import { poDeliveryMatrix } from '@/lib/finance';
 import { deliveriesCoveredBy } from '@/lib/invoice-billing';
+import { posAwaitingInvoice } from '@/lib/invoice-queue';
 
 const DIRECTOR = { id: 'user-director', name: 'Karan', role: 'director' as const };
 const PIYUSH = { id: 'user-piyush', name: 'Piyush Sir', role: 'purchase_head' as const, may_issue_from_stock: true };
@@ -146,7 +147,7 @@ describe('Karan Dec 11-16 enhancements (Phases 1-5)', () => {
     expect(m2.find((r) => r.lineId === line2.id)?.inTransit).toBe(1);
   });
 
-  it('Phase 4: Bulk Invoice covers deliveries across multiple POs', () => {
+  it('Phase 4: Bulk Invoice covers deliveries across multiple POs and clears both POs from awaiting queue', () => {
     const payments = [
       { id: 'p1', po_id: 'po-a', grn_ids: ['g1'], amount_to_pay: 1000, created_at: '2026-12-10T00:00:00Z' },
       { id: 'p2', po_id: 'po-b', grn_ids: ['g2'], amount_to_pay: 2000, created_at: '2026-12-11T00:00:00Z' },
@@ -154,6 +155,35 @@ describe('Karan Dec 11-16 enhancements (Phases 1-5)', () => {
 
     const covered = deliveriesCoveredBy({ po_id: 'po-a', po_ids: ['po-a', 'po-b'], grn_ids: ['g1', 'g2'] }, payments);
     expect(covered.map((p) => p.id)).toEqual(['p1', 'p2']);
+
+    const pos = [
+      {
+        id: 'po-a',
+        po_number: 'PO-A',
+        status: 'Received',
+        grand_total: 1000,
+        items: [{ id: 'l1', item_name: 'Bolt', quantity: 10, unit: 'Nos', rate: 100, gst_percent: 0, amount: 1000 }],
+      },
+      {
+        id: 'po-b',
+        po_number: 'PO-B',
+        status: 'Received',
+        grand_total: 2000,
+        items: [{ id: 'l2', item_name: 'Nut', quantity: 20, unit: 'Nos', rate: 100, gst_percent: 0, amount: 2000 }],
+      },
+    ] as Parameters<typeof posAwaitingInvoice>[0];
+    const grns = [
+      { id: 'g1', po_id: 'po-a', item_name: 'Bolt', unit: 'Nos', qty_received: 10, created_at: '2026-12-10T00:00:00Z' },
+      { id: 'g2', po_id: 'po-b', item_name: 'Nut', unit: 'Nos', qty_received: 20, created_at: '2026-12-11T00:00:00Z' },
+    ];
+    expect(posAwaitingInvoice(pos, { grns, returns: [], invoices: [] }).map((r) => r.po.id)).toEqual(['po-a', 'po-b']);
+    expect(
+      posAwaitingInvoice(pos, {
+        grns,
+        returns: [],
+        invoices: [{ po_id: 'po-a', po_ids: ['po-a', 'po-b'], amount: 3000, po_amount: 3000, difference: 0 }],
+      })
+    ).toEqual([]);
   });
 
   it('Phase 5: Purchase Associate with full_access_entry can receive at any site', () => {

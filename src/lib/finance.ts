@@ -1248,10 +1248,10 @@ export function defaultChallanLines(
  */
 export function poSettlementSummary(
   po: Pick<PurchaseOrder, 'id' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'invoicing_closures' | 'short_closures'>>,
-  invoices: ({ po_id: string; invoice_number: string; amount: number } & Partial<Pick<Invoice, 'po_amount' | 'difference' | 'difference_reason'>>)[],
+  invoices: ({ po_id: string; invoice_number: string; amount: number } & Partial<Pick<Invoice, 'po_ids' | 'po_amount' | 'difference' | 'difference_reason'>>)[],
   payments: Parameters<typeof invoiceSettlement>[1]
 ): { poValue: number; invoiced: number; settled: number; invoiceBalance: number; yetToInvoice: number } {
-  const poInvoices = invoices.filter((inv) => inv.po_id === po.id);
+  const poInvoices = invoices.filter((inv) => inv.po_id === po.id || inv.po_ids?.includes(po.id));
   const settlements = poInvoices.map((inv) => invoiceSettlement(inv, payments));
   const invoiced = sumMoney(poInvoices.map((inv) => inv.amount));
   return {

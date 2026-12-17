@@ -4116,12 +4116,13 @@ class DatabaseStore {
 
   /** Re-derives Payment Ready / Partially Paid / Paid for every invoice of a PO from its payments. */
   private syncInvoiceSettlement(poId: string): void {
-    const poPayments = this.payments.filter((p) => p.po_id === poId);
     let changed = false;
     this.invoices
-      .filter((inv) => inv.po_id === poId)
+      .filter((inv) => inv.po_id === poId || inv.po_ids?.includes(poId))
       .forEach((inv) => {
-        const { status } = invoiceSettlement(inv, poPayments);
+        const invPoIds = new Set(inv.po_ids && inv.po_ids.length > 0 ? inv.po_ids : [inv.po_id]);
+        const invPayments = this.payments.filter((p) => invPoIds.has(p.po_id));
+        const { status } = invoiceSettlement(inv, invPayments);
         if (inv.status !== status) {
           inv.status = status;
           changed = true;
