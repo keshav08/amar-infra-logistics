@@ -10,13 +10,16 @@ import { toLocalDateKey } from './utils';
  * - approved requirements still waiting for a PO after 2 days;
  * - POs past their delivery date with goods still to come;
  * - bills overdue or due this week, by the parties' credit days;
- * - Head Office stock items at or below their minimum level.
+ * - Head Office stock items at or below their minimum level;
+ * - POs whose goods came in 3 or more days ago with no vendor invoice uploaded yet (Karan, 8 Dec voice note).
  */
 
 /** An approval waits "too long" after this many days. */
 export const APPROVAL_WAIT_DAYS = 1;
 /** An approved requirement with no PO is stuck after this many days. */
 export const ORDER_WAIT_DAYS = 2;
+/** Goods received with no vendor invoice uploaded are stuck after this many days. */
+export const INVOICE_WAIT_DAYS = 3;
 
 export interface StuckLine {
   /** Stable id, so a screen and a test can find it. */
@@ -29,7 +32,8 @@ export interface StuckLine {
     | 'late_deliveries'
     | 'bills_overdue'
     | 'bills_due_week'
-    | 'stock_low';
+    | 'stock_low'
+    | 'invoices_not_uploaded';
   count: number;
   /** Rupees, where the line is about money. */
   amount?: number;
@@ -124,6 +128,16 @@ export function stuckWork(data: StuckWorkInputs, today: string = indiaDayKey()):
     .map((p) => daysSince(p.delivery_date, today));
   add({ id: 'late_deliveries', count: late.length, oldestDays: oldest(late), tab: 'pos', audience: 'purchase' });
 
+  // One per PO: its oldest delivery still waiting for the vendor's invoice
+  const livePOs = new Set(data.pos.filter((p) => p.status !== 'Cancelled').map((p) => p.id));
+  const invoiceWait = new Map<string, number>();
+  for (const p of data.payments) {
+    if (!livePOs.has(p.po_id) || !isAwaitingInvoice(p)) continue;
+    const days = daysSince(p.created_at, today);
+    if (days >= INVOICE_WAIT_DAYS) invoiceWait.set(p.po_id, Math.max(invoiceWait.get(p.po_id) ?? 0, days));
+  }
+  add({ id: 'invoices_not_uploaded', count: invoiceWait.size, oldestDays: oldest([...invoiceWait.values()]), tab: 'payments', audience: 'purchase' });
+
   add({ id: 'stock_low', count: data.lowStockCount ?? 0, tab: 'stock', audience: 'purchase' });
 
   return lines;
@@ -164,6 +178,8 @@ export function stuckLineText(line: StuckLine): string {
       return `${plural(line.count, 'PO', 'POs')} past the delivery date${waited}`;
     case 'stock_low':
       return `${plural(line.count, 'stock item', 'stock items')} at or below the minimum level`;
+    case 'invoices_not_uploaded':
+      return `${plural(line.count, 'PO', 'POs')} with goods received ${INVOICE_WAIT_DAYS}+ days ago and no invoice uploaded${waited}`;
   }
 }
 

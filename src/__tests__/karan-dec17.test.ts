@@ -157,3 +157,35 @@ describe('Karan 16-17 Dec: the PO\'s expected delivery date is optional', () => 
     expect(draftProblem(newDraft('po-1', { ...base, deliveryDate: dateKeyDaysFromToday(-2) }), opts)).toMatch(/on or after the PO date/);
   });
 });
+
+describe('Karan review, 17 Dec: smaller gaps', () => {
+  it('the morning summary names POs whose goods came 3+ days ago with no invoice uploaded', async () => {
+    const { stuckWork, stuckLineText } = await import('@/lib/stuck-work');
+    const pos = [
+      { id: 'po-1', status: 'Received' },
+      { id: 'po-2', status: 'Partially Received' },
+      { id: 'po-3', status: 'Cancelled' },
+    ] as unknown as PurchaseOrder[];
+    const payments = [
+      { id: 'p1', po_id: 'po-1', bill_amount: 0, created_at: '2026-12-10T10:00:00Z' },
+      { id: 'p2', po_id: 'po-1', bill_amount: 0, created_at: '2026-12-12T10:00:00Z' },
+      { id: 'p3', po_id: 'po-2', bill_amount: 0, created_at: '2026-12-16T10:00:00Z' },
+      { id: 'p4', po_id: 'po-3', bill_amount: 0, created_at: '2026-12-01T10:00:00Z' },
+      { id: 'p5', po_id: 'po-2', bill_amount: 500, created_at: '2026-12-01T10:00:00Z', status: 'Paid' },
+    ] as never[];
+    const lines = stuckWork({ requirements: [], pos, payments, advances: [], vendors: [], awaitsOrder: () => false }, '2026-12-17');
+    const line = lines.find((l) => l.id === 'invoices_not_uploaded')!;
+    expect(line).toMatchObject({ count: 1, oldestDays: 7, audience: 'purchase', tab: 'payments' });
+    expect(stuckLineText(line)).toBe('1 PO with goods received 3+ days ago and no invoice uploaded (oldest 7 days)');
+  });
+
+  it('one invoice for several POs shows the advance; a purchase return updates the invoice status; long stock challans break pages', () => {
+    expect(src('src/components/invoice/BillGroupForm.tsx')).toContain('data-testid="bill-group-advance"');
+    const store = src('src/lib/db-store.ts');
+    const addReturn = store.slice(store.indexOf('public addPurchaseReturn('));
+    expect(addReturn.slice(0, addReturn.indexOf('return newReturn;'))).toContain('this.syncInvoiceSettlement(entry.po_id);');
+    const pdf = src('src/lib/pdf-generator.ts');
+    const stockRows = pdf.slice(pdf.indexOf('challan.lines.forEach((line, index) => {'));
+    expect(stockRows.slice(0, 200)).toContain('doc.addPage()');
+  });
+});

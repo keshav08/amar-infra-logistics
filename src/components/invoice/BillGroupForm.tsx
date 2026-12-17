@@ -9,6 +9,7 @@ import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { billGroupProblem, splitByReceivedValue } from '@/lib/invoice-group';
 import { INVOICE_DIFFERENCE_REASONS, differenceNeedsReason, invoiceDifferenceProblem } from '@/lib/invoice-difference';
 import { subtractMoney, sumMoney } from '@/lib/amounts';
+import { billAdvance, billNetPayable } from '@/lib/invoice-advance';
 import { sortAZ } from '@/lib/sort-az';
 import type { InvoiceQueueRow } from '@/lib/invoice-queue';
 import type { InvoiceDifferenceReason, InvoiceFile } from '@/types';
@@ -78,6 +79,13 @@ export function BillGroupForm({
   const difference = amountEntered ? subtractMoney(amount, receivedTotal) : 0;
   const needsReason = amountEntered && differenceNeedsReason(difference);
   const shares = amountEntered ? splitByReceivedValue(amount, parts.map((p) => p.received)) : [];
+  // The advance each PO carries on the deliveries ticked, and what the bill leaves to pay (as on a one-PO invoice)
+  const advances = parts.map((p, i) =>
+    billAdvance(p.ticked, dbStore.getAdvancesForPO(p.row.po.id), { partBill: reason === 'part_bill', billedValue: shares[i] ?? p.received })
+  );
+  const advanceTotal = sumMoney(advances.map((a) => a.advance));
+  const unpaidAdvances = advances.flatMap((a) => a.unpaid);
+  const net = amountEntered ? billNetPayable({ amount: amount!, advance: advanceTotal }) : null;
 
   const togglePO = (id: string) => setPicked((prev) => {
     const next = new Set(prev);
@@ -296,6 +304,33 @@ export function BillGroupForm({
               placeholder={reason === 'other' ? 'Say why the invoice differs' : 'Optional'}
             />
           </div>
+        </div>
+      )}
+
+      {(advanceTotal > 0 || unpaidAdvances.length > 0) && (
+        <div className="p-2.5 rounded-xl bg-sky-500/5 border border-sky-500/30 text-xs space-y-1 tabular-nums" data-testid="bill-group-advance">
+          {advanceTotal > 0 && (
+            <div className="flex justify-between gap-2">
+              <span>Advance paid on these POs</span>
+              <span className="font-bold font-mono whitespace-nowrap" data-testid="bill-group-advance-amount" data-value={advanceTotal}>
+                −{formatINR(advanceTotal)}
+              </span>
+            </div>
+          )}
+          {advanceTotal > 0 && net && (
+            <div className="flex justify-between gap-2 font-bold">
+              <span>Left to pay on this bill</span>
+              <span className="font-mono whitespace-nowrap" data-testid="bill-group-net">{formatINR(net.net)}</span>
+            </div>
+          )}
+          {net && net.owesBack > 0 && advanceTotal > 0 && (
+            <p className="text-amber-600 dark:text-amber-400 font-bold">The advance is more than this bill: the vendor owes back {formatINR(net.owesBack)}.</p>
+          )}
+          {unpaidAdvances.map((a) => (
+            <p key={a.id} className="text-slate-500 dark:text-slate-400">
+              Advance {a.id} of {formatINR(a.amount)} on {a.po_number} is not paid yet: it closes when this bill is logged, and the bill is owed in full.
+            </p>
+          ))}
         </div>
       )}
 

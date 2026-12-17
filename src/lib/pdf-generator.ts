@@ -783,6 +783,11 @@ export function generateDeliveryChallanPDF(
     y += 7;
     doc.setFontSize(8);
     challan.lines.forEach((line, index) => {
+      // A long stock challan runs on to the next page (Karan's T.D challans can hold many parts)
+      if (y > 270) {
+        doc.addPage();
+        y = 20;
+      }
       if (index % 2 === 0) {
         doc.setFillColor(248, 250, 252);
         doc.rect(14, y, pageWidth - 28, 9, 'F');
@@ -866,6 +871,10 @@ export function generateDeliveryChallanPDF(
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
     const remark = doc.splitTextToSize(challan.remarks.trim(), pageWidth - 36);
+    if (y + 10 + remark.length * 4 > 280) {
+      doc.addPage();
+      y = 20;
+    }
     doc.roundedRect(14, y, pageWidth - 28, 10 + remark.length * 4, 2, 2, 'FD');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
@@ -878,8 +887,12 @@ export function generateDeliveryChallanPDF(
     y += 10 + remark.length * 4;
   }
 
-  // Signatures
+  // Signatures, on a new page when the lines ran too far down
   y = Math.max(y + 24, 200);
+  if (y > 270) {
+    doc.addPage();
+    y = 40;
+  }
   doc.setDrawColor(148, 163, 184);
   doc.line(18, y, 75, y);
   doc.line(pageWidth - 75, y, pageWidth - 18, y);

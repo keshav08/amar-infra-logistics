@@ -4876,6 +4876,8 @@ class DatabaseStore {
       comment: `Purchase Return ${newReturn.return_number} raised with Debit Note ${debitNoteNumber} for ₹${entry.debit_note_amount.toLocaleString('en-IN')}`,
     });
 
+    // The debit note lowered what is owed: the invoice's paid status follows (Karan's review, 17 Dec)
+    this.syncInvoiceSettlement(entry.po_id);
     this.notify();
     return newReturn;
   }
