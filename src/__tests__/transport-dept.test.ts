@@ -100,8 +100,8 @@ describe("the Director's Transport Department settings", () => {
     );
     expect(changed.map((u) => u.name)).toEqual(['Sandeep', 'Manoj']);
     expect(fresh(sandeep)).toMatchObject({ transport_department: true, may_issue_from_stock: true });
-    // Issuing is offered only on T.D accounts
-    expect(fresh(tdAssociate)).toMatchObject({ transport_department: false, may_issue_from_stock: false, approves_td_requirements: true });
+    // Issuing is not only for T.D: a store like Piyush Sir's issues from stock too (client 14 Dec), and the tick is kept
+    expect(fresh(tdAssociate)).toMatchObject({ transport_department: false, may_issue_from_stock: true, approves_td_requirements: true });
     const audit = dbStore.getAuditLogs().filter((l) => l.action === 'TRANSPORT_SETTINGS_SET');
     expect(audit.map((l) => l.comment)).toContain('Transport Department settings of Sandeep: in T.D, issues from stock (were none).');
     // Saving the same again changes nothing and logs nothing

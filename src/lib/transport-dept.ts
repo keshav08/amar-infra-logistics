@@ -141,7 +141,7 @@ export const TD_PERSON: UserProfile = { id: TD_PERSON_ID, name: TD_PERSON_NAME, 
 export function tdBadges(u: Account): string[] {
   if (!takesTDSettings(u)) return [];
   return [
-    u.transport_department ? (u.may_issue_from_stock ? 'T.D, issues from stock' : 'T.D') : '',
+    u.transport_department ? (u.may_issue_from_stock ? 'T.D, issues from stock' : 'T.D') : u.may_issue_from_stock ? 'Issues from stock' : '',
     u.approves_td_requirements ? "Approves T.D's requirements" : '',
     u.may_enter_opening_stock ? 'Enters opening stock' : '',
   ].filter(Boolean);
