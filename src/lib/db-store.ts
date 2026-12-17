@@ -5287,7 +5287,9 @@ class DatabaseStore {
     }
     const req = this.requirements.find((r) => r.id === input.requirementId);
     if (!req) throw new Error('Requirement not found.');
-    if (!this.isForTD(req)) throw new Error('Only a requirement sent to the Transport Department is issued from stock.');
+    if (!this.isForTD(req) && !mayIssueFromStock(account)) {
+      throw new Error('Only the Transport Department, as the Director allows, or the Director issues from stock.');
+    }
     if (req.status !== 'Approved') throw new Error('Approve the requirement before issuing it from stock.');
     if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
     const lines = input.lines.filter((l) => l.itemName.trim());

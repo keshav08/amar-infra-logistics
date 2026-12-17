@@ -43,7 +43,9 @@ describe('Karan Dec 11-16 enhancements (Phases 1-5)', () => {
 
     const stockDialog = fs.readFileSync(path.resolve(process.cwd(), 'src/components/requirement/StockIssueDialog.tsx'), 'utf8');
     expect(stockDialog).not.toContain('bg-slate-950/60" onClick={onClose}');
-    expect(stockDialog).toContain('Add another item from stock');
+    expect(stockDialog).toContain('stock-add-item-row');
+    expect(stockDialog).toContain('multi-vehicle-stock-toggle');
+    expect(stockDialog).toContain('ZoomPanImage');
 
     const challanView = fs.readFileSync(path.resolve(process.cwd(), 'src/components/challan/ChallanDeliveryView.tsx'), 'utf8');
     expect(challanView).toContain("'qty_required_po'");
