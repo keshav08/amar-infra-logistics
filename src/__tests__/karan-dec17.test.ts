@@ -175,7 +175,7 @@ describe('Karan review, 17 Dec: smaller gaps', () => {
     ] as never[];
     const lines = stuckWork({ requirements: [], pos, payments, advances: [], vendors: [], awaitsOrder: () => false }, '2026-12-17');
     const line = lines.find((l) => l.id === 'invoices_not_uploaded')!;
-    expect(line).toMatchObject({ count: 1, oldestDays: 7, audience: 'purchase', tab: 'payments' });
+    expect(line).toMatchObject({ count: 1, oldestDays: 7, audience: 'purchase', tab: 'invoice' });
     expect(stuckLineText(line)).toBe('1 PO with goods received 3+ days ago and no invoice uploaded (oldest 7 days)');
   });
 

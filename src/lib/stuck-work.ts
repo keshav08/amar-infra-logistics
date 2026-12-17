@@ -40,7 +40,7 @@ export interface StuckLine {
   /** Days the oldest one has waited, where it matters. */
   oldestDays?: number;
   /** The tab that shows them. */
-  tab: 'requirements' | 'pos' | 'payments' | 'stock';
+  tab: 'requirements' | 'pos' | 'payments' | 'stock' | 'invoice';
   /** Who acts on it. */
   audience: 'director' | 'purchase';
 }
@@ -136,7 +136,7 @@ export function stuckWork(data: StuckWorkInputs, today: string = indiaDayKey()):
     const days = daysSince(p.created_at, today);
     if (days >= INVOICE_WAIT_DAYS) invoiceWait.set(p.po_id, Math.max(invoiceWait.get(p.po_id) ?? 0, days));
   }
-  add({ id: 'invoices_not_uploaded', count: invoiceWait.size, oldestDays: oldest([...invoiceWait.values()]), tab: 'payments', audience: 'purchase' });
+  add({ id: 'invoices_not_uploaded', count: invoiceWait.size, oldestDays: oldest([...invoiceWait.values()]), tab: 'invoice', audience: 'purchase' });
 
   add({ id: 'stock_low', count: data.lowStockCount ?? 0, tab: 'stock', audience: 'purchase' });
 
