@@ -79,6 +79,11 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
         </div>
 
         {logs.length > 0 && <SortMenu sort={sort} />}
+        {dbStore.olderHistoryToCome() && (
+          <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="older-history">
+            Only recent history is kept on this device. Older entries show once it has loaded from the server.
+          </p>
+        )}
 
         {/* Timeline Log List */}
         <div className="flex-1 overflow-y-auto space-y-4 pr-1">
