@@ -38,7 +38,8 @@ export function isTransportAccount(u: Account | undefined | null): boolean {
 /** Issue from Head Office stock (decision C): the Director, or a T.D account the Director allowed. */
 export function mayIssueFromStock(u: Account | undefined | null): boolean {
   if (!u) return false;
-  return u.role === 'director' || (isTransportAccount(u) && Boolean(u.may_issue_from_stock));
+  // Not only T.D: Piyush Sir's store issues from stock too (client 14 Dec), when the Director allows the account
+  return u.role === 'director' || (takesTDSettings(u) && Boolean(u.may_issue_from_stock));
 }
 
 /** Enter opening stock (decision G): the Director, or an account the Director allowed. */

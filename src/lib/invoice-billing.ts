@@ -29,8 +29,9 @@ export function deliveriesAwaitingInvoice(poId: string, payments: PaymentRecord[
  * The deliveries an invoice covers: those it names, else (an invoice logged without a choice, or before this
  * existed) every delivery on its PO still waiting for one.
  */
-export function deliveriesCoveredBy(invoice: Pick<Invoice, 'po_id'> & Partial<Pick<Invoice, 'grn_ids'>>, payments: PaymentRecord[]): PaymentRecord[] {
-  const waiting = deliveriesAwaitingInvoice(invoice.po_id, payments);
+export function deliveriesCoveredBy(invoice: Pick<Invoice, 'po_id'> & Partial<Pick<Invoice, 'grn_ids' | 'po_ids'>>, payments: PaymentRecord[]): PaymentRecord[] {
+  const poIds = invoice.po_ids && invoice.po_ids.length > 0 ? invoice.po_ids : [invoice.po_id];
+  const waiting = poIds.flatMap((id) => deliveriesAwaitingInvoice(id, payments));
   if (!invoice.grn_ids) return waiting;
   const named = new Set(invoice.grn_ids);
   return waiting.filter((p) => (p.grn_ids ?? []).some((id) => named.has(id)));

@@ -11,7 +11,7 @@ const ROLE_LABEL: Partial<Record<UserProfile['role'], string>> = { purchase_head
 
 const COLUMNS: { key: keyof TDFlags; label: string; help: string }[] = [
   { key: 'transport_department', label: 'In T.D', help: 'Sees and serves the requirements sent to the Transport Department' },
-  { key: 'may_issue_from_stock', label: 'Issues from stock', help: 'May issue from Head Office stock (T.D accounts only)' },
+  { key: 'may_issue_from_stock', label: 'Issues from stock', help: 'May issue from Head Office stock: T.D, or a store such as Piyush Sir\'s' },
   { key: 'approves_td_requirements', label: "Approves T.D's requirements", help: 'Approves what T.D buys for itself, at Transport Dept' },
   { key: 'may_enter_opening_stock', label: 'Enters opening stock', help: 'May enter the opening stock at Head Office' },
   {
@@ -53,8 +53,6 @@ export function TransportSettingsDialog({
   const toggle = (userId: string, key: keyof TDFlags) =>
     setFlags((prev) => {
       const next = { ...prev[userId], [key]: !prev[userId][key] };
-      // Issuing goes with T.D: taking someone out of T.D takes it away
-      if (key === 'transport_department' && !next.transport_department) next.may_issue_from_stock = false;
       return { ...prev, [userId]: next };
     });
 
@@ -119,16 +117,14 @@ export function TransportSettingsDialog({
                       <span className="block text-slate-500 dark:text-slate-400">{ROLE_LABEL[u.role]}</span>
                     </td>
                     {COLUMNS.map((c) => {
-                      const off = c.key === 'may_issue_from_stock' && !flags[u.id].transport_department;
                       return (
                         <td key={c.key} className="py-2 px-1 text-center">
                           <input
                             type="checkbox"
                             checked={Boolean(flags[u.id][c.key])}
-                            disabled={off}
                             onChange={() => toggle(u.id, c.key)}
                             aria-label={`${c.label}: ${u.name}`}
-                            title={off ? 'Tick In T.D first' : c.help}
+                            title={c.help}
                             className="w-4 h-4 accent-teal-600 disabled:opacity-40"
                           />
                         </td>

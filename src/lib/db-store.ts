@@ -3975,12 +3975,14 @@ class DatabaseStore {
       else delete line.short_choice;
       if (qtyReceived <= 0) return;
 
-      // The challan line names its PO line; older challans are matched by the item's name
-      const poLine = po ? po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name) : undefined;
-      const matrixLine = po ? poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
+      // The challan line names its PO line; older challans are matched by the item's name. A challan from the 17 Dec
+      // interim build may hold several POs on one record, each line naming its own PO
+      const linePO = line.po_id ? this.pos.find((p) => p.id === line.po_id) ?? po : po;
+      const poLine = linePO ? linePO.items.find((it) => it.id === line.po_line_id) ?? findPOLine(linePO.items, line.item_name) : undefined;
+      const matrixLine = linePO ? poDeliveryMatrix(linePO, this.challans, this.grns).find((row) => row.lineId === poLine?.id) : undefined;
       const ordered = poLine?.quantity ?? line.qty_required_po;
       const receivedBefore = matrixLine?.received ?? 0;
-      const poRef = challan.po_id || (challan.stock_issue ? 'FROM-STOCK' : 'IN-HOUSE-STORE');
+      const poRef = linePO?.id || challan.po_id || (challan.stock_issue ? 'FROM-STOCK' : 'IN-HOUSE-STORE');
       const lotNumber = this.grns.filter((g) => g.po_id === poRef && (poLine && g.po_line_id ? g.po_line_id === poLine.id : g.item_name === line.item_name)).length + 1;
       const difference = subtractQty(qtyReceived, line.qty_sent_site);
       const flag: GRNDiscrepancy = Math.abs(difference) < 0.001 ? 'exact' : difference < 0 ? 'short' : 'excess';
@@ -3989,7 +3991,7 @@ class DatabaseStore {
         this.createGRN(
           {
             po_id: poRef,
-            po_number: challan.po_number || poRef,
+            po_number: line.po_number || linePO?.po_number || challan.po_number || poRef,
             requirement_id: challan.requirement_id,
             site_id: challan.site_to_id,
             site_name: challan.site_to_name,
@@ -4039,15 +4041,16 @@ class DatabaseStore {
 
     // "Short: will not come" on a PO's challan closes the PO line at what arrived (item 10b). On a stock challan the
     // shortfall is back in Head Office stock either way, and the requirement line closes at what arrived
-    if (po) {
-      for (const line of challan.lines.filter((l) => l.short_choice === 'will_not_come')) {
+    const touchedPOs = challan.po_ids && challan.po_ids.length > 0 ? challan.po_ids.map((id) => this.pos.find((p) => p.id === id)).filter((p): p is PurchaseOrder => Boolean(p)) : po ? [po] : [];
+    for (const po of touchedPOs) {
+      for (const line of challan.lines.filter((l) => l.short_choice === 'will_not_come' && (!l.po_id || l.po_id === po.id))) {
         const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
         this.closePOLineShort(po, {
           lineId: poLine?.id,
           itemName: line.item_name,
           unit: poLine?.unit ?? line.unit ?? '',
           qty: shortBy(line.qty_sent_site, line.qty_received_site ?? 0),
-          grnId: grns.find((g) => g.challan_id === challan.id && g.item_name === line.item_name)?.id,
+          grnId: grns.find((g) => g.challan_id === challan.id && g.po_id === po.id && g.item_name === line.item_name)?.id,
           challanId: challan.id,
           remark: input.remarks ?? '',
           byName: input.receivedByName,
@@ -4563,12 +4566,13 @@ class DatabaseStore {
 
   /** Re-derives Payment Ready / Partially Paid / Paid for every invoice of a PO from its payments. */
   private syncInvoiceSettlement(poId: string): void {
-    const poPayments = this.payments.filter((p) => p.po_id === poId);
     let changed = false;
     this.invoices
-      .filter((inv) => inv.po_id === poId)
+      .filter((inv) => inv.po_id === poId || inv.po_ids?.includes(poId))
       .forEach((inv) => {
-        const { status } = invoiceSettlement(inv, poPayments);
+        // An invoice from the 17 Dec interim build may cover several POs on one record
+        const ids = new Set(inv.po_ids && inv.po_ids.length > 0 ? inv.po_ids : [inv.po_id]);
+        const { status } = invoiceSettlement(inv, this.payments.filter((p) => ids.has(p.po_id)));
         if (inv.status !== status) {
           inv.status = status;
           changed = true;
@@ -4646,7 +4650,7 @@ class DatabaseStore {
     ];
     this.removeRecords(STORAGE_KEYS.PAYMENTS, folded);
     this.save(STORAGE_KEYS.PAYMENTS, this.payments);
-    this.syncInvoiceSettlement(invoice.po_id);
+    for (const id of invoice.po_ids && invoice.po_ids.length > 0 ? invoice.po_ids : [invoice.po_id]) this.syncInvoiceSettlement(id);
     return payment;
   }
 
@@ -5408,7 +5412,7 @@ class DatabaseStore {
     const changed: UserProfile[] = [];
     const describe = (f: TDFlags) =>
       [
-        f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : '',
+        f.transport_department ? (f.may_issue_from_stock ? 'in T.D, issues from stock' : 'in T.D') : f.may_issue_from_stock ? 'issues from stock' : '',
         f.approves_td_requirements ? "approves T.D's requirements" : '',
         f.may_enter_opening_stock ? 'enters opening stock' : '',
         f.full_rights ? 'full rights A to Z' : '',
@@ -5924,7 +5928,7 @@ class DatabaseStore {
     }
     const req = this.requirements.find((r) => r.id === input.requirementId);
     if (!req) throw new Error('Requirement not found.');
-    if (!this.isForTD(req)) throw new Error('Only a requirement sent to the Transport Department is issued from stock.');
+    // Not only T.D's requirements: an account allowed to issue from stock (Piyush Sir's store, client 14 Dec) serves any approved requirement from stock
     if (req.status !== 'Approved') throw new Error('Approve the requirement before issuing it from stock.');
     if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
     const lines = input.lines.filter((l) => l.itemName.trim());

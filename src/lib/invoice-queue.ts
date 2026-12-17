@@ -31,7 +31,7 @@ export interface InvoiceQueueRow {
 interface QueueData {
   grns: (Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'> & Partial<Pick<GoodsReceiptNote, 'received_date'>>)[];
   returns: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
-  invoices: (Pick<Invoice, 'po_id' | 'amount'> & Partial<Pick<Invoice, 'invoice_number' | 'po_amount' | 'difference' | 'difference_reason'>>)[];
+  invoices: (Pick<Invoice, 'po_id' | 'amount'> & Partial<Pick<Invoice, 'po_ids' | 'invoice_number' | 'po_amount' | 'difference' | 'difference_reason'>>)[];
 }
 
 /**
@@ -47,7 +47,7 @@ export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): Invoi
     .map((po): InvoiceQueueRow => {
       const grns = data.grns.filter((g) => g.po_id === po.id);
       const receivedValue = deliveredValueOfPO(po, grns, data.returns);
-      const poInvoices = data.invoices.filter((inv) => inv.po_id === po.id);
+      const poInvoices = data.invoices.filter((inv) => inv.po_id === po.id || inv.po_ids?.includes(po.id));
       const invoicedSoFar = sumMoney(poInvoices.map((inv) => inv.amount));
       const covered = sumMoney([...poInvoices.map(invoiceCovers), closedForInvoicing(po)]);
       const totals = new Map<string, { qty: number; unit: string; name: string }>();
