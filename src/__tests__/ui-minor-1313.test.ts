@@ -23,10 +23,12 @@ describe('screen fixes from QA 1312/1313', () => {
     expect(modal).toMatch(/Pick the reason for the return\./);
   });
 
-  it('an empty Expected Delivery Date gets the app\'s message, not the browser\'s', () => {
+  it('the Expected Delivery Date is optional (Karan, 16-17 Dec): no browser "required", no message', () => {
     expect(source('src/components/po/POPartyTerms.tsx')).not.toMatch(/id="po-delivery-date"[^\n]* required[ />]/);
+    expect(source('src/components/po/POPartyTerms.tsx')).not.toMatch(/aria-required="true"/);
     const edit = source('src/components/po/POEditModal.tsx');
-    expect(edit).toMatch(/Enter the expected delivery date\./);
+    expect(edit).not.toMatch(/Enter the expected delivery date\./);
+    expect(edit).toMatch(/\(optional\)/);
   });
 
   it('the requirement form starts Normal, on no "+ Add a new site", and its help names the purchase person', () => {

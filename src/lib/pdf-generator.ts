@@ -299,7 +299,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
   doc.text(`Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})`, 14 + colWidth + 10, y + 17);
-  doc.text(`Expected Delivery: ${formatDate(po.delivery_date)}`, 14 + colWidth + 10, y + 22);
+  doc.text(`Expected Delivery: ${po.delivery_date ? formatDate(po.delivery_date) : 'Not set'}`, 14 + colWidth + 10, y + 22);
   // A diesel PO fuels one vehicle: its number sits with the delivery details, where the pump reads it
   const destinationY = po.vehicle_number ? y + 32 : y + 27;
   if (po.vehicle_number) {

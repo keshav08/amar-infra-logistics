@@ -45,7 +45,7 @@ export function POPartyTerms({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div data-po-invalid={deliveryIssue ? true : undefined}>
           <label htmlFor="po-delivery-date" className="block text-slate-400 mb-1">
-            {labels.deliveryDate} *
+            {labels.deliveryDate} <span className="text-slate-500 font-normal">(optional)</span>
           </label>
           <DateField
             id="po-delivery-date"
@@ -53,7 +53,6 @@ export function POPartyTerms({
             onChange={(v) => update({ deliveryDate: v })}
             min={poDate}
             className={`${box} ${deliveryIssue ? '!border-rose-500 ring-2 ring-rose-500/60' : ''}`}
-            aria-required="true"
             aria-invalid={deliveryIssue ? true : undefined}
           />
           {deliveryIssue && (

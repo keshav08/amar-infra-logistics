@@ -115,7 +115,7 @@ describe('client 15 Dec, item 7: Issue from stock adds items in rows at the bott
     expect(dialog).toMatch(/listTestId="stock-item-suggestions"/);
     // The old search at the top is gone: picking happens in the row
     expect(dialog).not.toContain('aria-label="Search Head Office stock"');
-    // An empty challan starts with one row ready
-    expect(dialog).toMatch(/first\.lines\.length === 0 \? \[\{ id: 'add-1', query: '' \}\] : \[\]/);
+    // An empty challan (each vehicle tab) starts with one row ready
+    expect(dialog).toMatch(/t\.lines\.length === 0 \? \[\{ id: 'add-1', query: '' \}\] : \[\]/);
   });
 });

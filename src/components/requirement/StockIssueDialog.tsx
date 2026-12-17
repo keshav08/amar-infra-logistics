@@ -1,7 +1,8 @@
 'use client';
 
+import type { VehicleRestLine } from '@/lib/stock-issue';
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, FileDown, FileSpreadsheet, Maximize2, PackageOpen, Plus, Trash2, Warehouse, X } from 'lucide-react';
+import { CheckCircle2, FileDown, FileSpreadsheet, Maximize2, PackageOpen, Plus, Trash2, Truck, Warehouse, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLightbox } from '@/context/LightboxContext';
@@ -11,7 +12,7 @@ import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from '@/lib/head-office-stock';
-import { stillToFind, stockPickList } from '@/lib/stock-issue';
+import { stillToFind, stockPickList, vehicleRest } from '@/lib/stock-issue';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
@@ -22,14 +23,28 @@ import { SuggestBox } from '@/components/common/SuggestBox';
 import { VehiclePicker } from '@/components/stock/VehiclePicker';
 import type { Challan, SiteRequirement } from '@/types';
 
+/**
+ * One vehicle's tab (Karan, 17 Dec): like Multiple PO, each vehicle the material is for has its own tab with its own
+ * items, saved as its own challan, with "Raise PO for the rest" for that vehicle. Before the fleet list has vehicles
+ * there is one tab, for no vehicle in particular.
+ */
+interface VehicleTab {
+  id: string;
+  vehicleId: string;
+  vehicleText: string;
+  lines: Line[];
+  /** Set once this tab's challan is saved: the tab is then read only. */
+  challanId?: string;
+  challanNumber?: string;
+}
+
 /** What the dialog keeps as a draft on this device (client 15 Dec, item 5). */
 interface IssueDraft {
-  lines: Line[];
+  tabs: VehicleTab[];
+  activeTab: number;
+  /** Drafts from before the vehicle tabs (16-17 Dec) held one list of lines, each with its own vehicle. */
+  lines?: Line[];
   sendsAll?: boolean;
-  /** Who the material is for (client 15 Dec, item 3): one vehicle for every line, or a vehicle per line. */
-  forMode?: 'single' | 'multiple';
-  forVehicleId?: string;
-  forVehicleText?: string;
   /** The truck that carries it is the vehicle it is for. */
   sameVehicle?: boolean;
   vehicle: string;
@@ -45,6 +60,23 @@ interface Line {
   /** Multiple: the fleet vehicle this line is for, and what is typed in its box. */
   vehicleId?: string;
   vehicleText?: string;
+}
+
+/**
+ * The tabs a list of lines starts in: one per vehicle the lines name, in the order they first appear, with lines that
+ * name none in the first tab; one tab when no line names a vehicle.
+ */
+function tabsOf(lines: Line[]): VehicleTab[] {
+  const tabs: VehicleTab[] = [];
+  for (const l of lines) {
+    const at = l.vehicleId ? tabs.findIndex((t) => t.vehicleId === l.vehicleId) : -1;
+    const clean: Line = { key: l.key, itemName: l.itemName, unit: l.unit, qty: l.qty };
+    if (at >= 0) tabs[at].lines.push(clean);
+    else if (l.vehicleId) tabs.push({ id: `veh-${l.vehicleId}`, vehicleId: l.vehicleId, vehicleText: l.vehicleText ?? '', lines: [clean] });
+    else if (tabs[0] && !tabs[0].vehicleId) tabs[0].lines.push(clean);
+    else tabs.unshift({ id: 'veh-1', vehicleId: '', vehicleText: '', lines: [clean] });
+  }
+  return tabs.length > 0 ? tabs : [{ id: 'veh-1', vehicleId: '', vehicleText: '', lines: [] }];
 }
 
 const INPUT = 'w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs';
@@ -66,7 +98,7 @@ export function StockIssueDialog({
   req: SiteRequirement;
   onClose: () => void;
   /** Opens Issue PO on this requirement, with each line at what is left: given only to whoever may raise one. */
-  onRaisePO?: (req: SiteRequirement) => void;
+  onRaisePO?: (req: SiteRequirement, vehicleRest?: VehicleRestLine[]) => void;
 }) {
   const { currentUser } = useAuth();
   const { openLightbox } = useLightbox();
@@ -93,14 +125,10 @@ export function StockIssueDialog({
         return { ...lineFor(item, Math.min(l.left, item.inHand)), ...(named ? { vehicleId: named.for_vehicle_id, vehicleText: named.for_vehicle_number } : {}) };
       })
       .filter((l): l is Line => Boolean(l));
-    const named = [...new Set(startLines.map((l) => l.vehicleId).filter(Boolean))];
-    const one = named.length === 1 && startLines.every((l) => l.vehicleId === named[0]) ? startLines[0] : undefined;
     return {
-    lines: startLines,
+    tabs: tabsOf(startLines),
+    activeTab: 0,
     sendsAll: undefined,
-    forMode: named.length > 0 && !one ? 'multiple' : 'single',
-    forVehicleId: one?.vehicleId ?? '',
-    forVehicleText: one?.vehicleText ?? '',
     sameVehicle: false,
     vehicle: '',
     date: todayDateKey(),
@@ -110,38 +138,60 @@ export function StockIssueDialog({
   // A draft left on this device for this requirement comes back, with only items Head Office still knows
   const [kept] = useState(() => {
     const draft = loadDraft<IssueDraft>(draftKey);
-    if (!draft || !Array.isArray(draft.value?.lines)) return null;
-    const value = { ...draft.value, lines: draft.value.lines.filter((l) => stock.some((i) => i.key === l.key)) };
+    if (!draft) return null;
+    // A draft from before the tabs comes back as tabs, its lines grouped by the vehicle each named
+    const tabs = Array.isArray(draft.value?.tabs) ? draft.value.tabs : Array.isArray(draft.value?.lines) ? tabsOf(draft.value.lines) : null;
+    if (!tabs || tabs.length === 0) return null;
+    const known = (l: Line) => stock.some((i) => i.key === l.key);
+    const value: IssueDraft = {
+      ...draft.value,
+      tabs: tabs.map((t) => (t.challanId ? t : { ...t, lines: t.lines.filter(known) })),
+      activeTab: Math.min(Math.max(0, draft.value.activeTab ?? 0), tabs.length - 1),
+    };
+    delete value.lines;
     return { ...draft, value };
   });
   const first = kept?.value ?? start;
-  const [lines, setLines] = useState<Line[]>(first.lines);
-  // Rows added with "+ Add item" whose item is still to pick, each with what is typed in its own box (15 Dec, item 7)
-  const [adding, setAdding] = useState<{ id: string; query: string }[]>(() => (first.lines.length === 0 ? [{ id: 'add-1', query: '' }] : []));
+  const [tabs, setTabs] = useState<VehicleTab[]>(first.tabs);
+  const [activeTab, setActiveTab] = useState(first.activeTab);
+  const tab = tabs[activeTab] ?? tabs[0];
+  // The lines on screen are the open tab's; the rest of the dialog reads them as before
+  const lines = tab.lines;
+  const setLines = (change: (prev: Line[]) => Line[]) =>
+    setTabs((prev) => prev.map((t, i) => (i === activeTab ? { ...t, lines: change(t.lines) } : t)));
+  const setTab = (change: Partial<VehicleTab>) => setTabs((prev) => prev.map((t, i) => (i === activeTab ? { ...t, ...change } : t)));
+  // Rows added with "+ Add item" whose item is still to pick, each with what is typed in its own box (15 Dec, item 7),
+  // per tab
+  const [addingByTab, setAddingByTab] = useState<Record<string, { id: string; query: string }[]>>(() =>
+    Object.fromEntries(first.tabs.map((t) => [t.id, !t.challanId && t.lines.length === 0 ? [{ id: 'add-1', query: '' }] : []]))
+  );
+  const adding = addingByTab[tab.id] ?? [];
+  const setAdding = (change: (prev: { id: string; query: string }[]) => { id: string; query: string }[]) =>
+    setAddingByTab((prev) => ({ ...prev, [tab.id]: change(prev[tab.id] ?? []) }));
   const [sendsAll, setSendsAll] = useState<boolean | undefined>(first.sendsAll);
   const [vehicle, setVehicle] = useState(first.vehicle);
-  const [forMode, setForMode] = useState<'single' | 'multiple'>(first.forMode ?? 'single');
-  const [forVehicleId, setForVehicleId] = useState(first.forVehicleId ?? '');
-  const [forVehicleText, setForVehicleText] = useState(first.forVehicleText ?? '');
   const [sameVehicle, setSameVehicle] = useState(Boolean(first.sameVehicle));
   const fleetHasVehicles = dbStore.getVehicles({ activeOnly: true }).length > 0;
   const [date, setDate] = useState(first.date || todayDateKey());
   const [remarks, setRemarks] = useState(first.remarks);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan | null>(null);
+  const [savedNote, setSavedNote] = useState('');
   const [restoredAt, setRestoredAt] = useState(kept?.at ?? '');
 
   const current: IssueDraft = useMemo(
-    () => ({ lines, sendsAll, forMode, forVehicleId, forVehicleText, sameVehicle, vehicle, date, remarks }),
-    [lines, sendsAll, forMode, forVehicleId, forVehicleText, sameVehicle, vehicle, date, remarks]
+    () => ({ tabs, activeTab, sendsAll, sameVehicle, vehicle, date, remarks }),
+    [tabs, activeTab, sendsAll, sameVehicle, vehicle, date, remarks]
   );
-  const changed = !saved && JSON.stringify(current) !== JSON.stringify(start);
+  // Every tab saved: nothing is left to keep
+  const allSaved = tabs.every((t) => t.challanId);
+  const changed = !saved && !allSaved && JSON.stringify(current) !== JSON.stringify(start);
   // Keep the draft while anything differs from how the dialog opened; nothing changed, nothing kept
   useEffect(() => {
-    if (saved) return;
+    if (saved || allSaved) return;
     if (changed) saveDraft(draftKey, current);
     else clearDraft(draftKey);
-  }, [changed, current, draftKey, saved]);
+  }, [allSaved, changed, current, draftKey, saved]);
 
   // Escape and Back close it like the X: asking first when something was entered
   const discardAndClose = () => {
@@ -153,11 +203,10 @@ export function StockIssueDialog({
   const askThenClose = useDiscardGuard(modalId, changed ? discardQuestion(lines.length) : null);
   const requestClose = () => askThenClose(discardAndClose);
   const startAgain = () => {
-    setLines(start.lines);
+    setTabs(start.tabs);
+    setActiveTab(0);
+    setAddingByTab(Object.fromEntries(start.tabs.map((t) => [t.id, t.lines.length === 0 ? [{ id: 'add-1', query: '' }] : []])));
     setSendsAll(start.sendsAll);
-    setForMode(start.forMode ?? 'single');
-    setForVehicleId(start.forVehicleId ?? '');
-    setForVehicleText(start.forVehicleText ?? '');
     setSameVehicle(false);
     setVehicle(start.vehicle);
     setDate(start.date);
@@ -169,6 +218,10 @@ export function StockIssueDialog({
   const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === key)?.left;
 
   const setLine = (key: string, change: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)));
+  // What other tabs not yet saved will take of an item: this tab can send only what is left of it
+  const takenElsewhere = (key: string) =>
+    sumQty(tabs.filter((t, i) => i !== activeTab && !t.challanId).flatMap((t) => t.lines.filter((l) => l.key === key).map((l) => l.qty)));
+  const heldFor = (key: string) => Math.max(0, subtractQty(inHand(key), takenElsewhere(key)));
   // What a row's box offers: items in hand not on the challan yet, A to Z, those matching what is typed
   const suggestionsFor = (query: string) =>
     stockPickList(stock, lines.map((l) => l.key), query)
@@ -178,22 +231,43 @@ export function StockIssueDialog({
   const pickForRow = (rowId: string, key: string) => {
     const item = stock.find((i) => i.key === key);
     if (!item) return;
-    // Multiple: a new line is for the vehicle of the line above until changed
-    setLines((prev) => {
-      const above = prev[prev.length - 1];
-      return [...prev, { ...lineFor(item, 0), ...(above?.vehicleId ? { vehicleId: above.vehicleId, vehicleText: above.vehicleText } : {}) }];
-    });
+    setLines((prev) => [...prev, lineFor(item, 0)]);
     setAdding((prev) => prev.filter((r) => r.id !== rowId));
     // The cursor goes to the new line's quantity
     setTimeout(() => document.querySelector<HTMLInputElement>(`input[aria-label="Quantity of ${CSS.escape(item.item)} to send"]`)?.focus(), 0);
   };
   const inStock = stock.some((i) => i.inHand > 0);
 
+  // Every tab not yet saved counts together against what is in hand
   const over = overIssued(
     stock,
-    lines.map((l) => ({ item_name: l.itemName, qty_sent_site: l.qty })),
+    tabs.filter((t) => !t.challanId).flatMap((t) => t.lines.map((l) => ({ item_name: l.itemName, qty_sent_site: l.qty }))),
     aliases
   );
+  const tabLabel = (t: VehicleTab, i: number) => t.vehicleText.trim() || (fleetHasVehicles ? `Vehicle ${i + 1}` : 'Items');
+  const addTab = () => {
+    const id = `veh-${Date.now()}`;
+    setTabs((prev) => [...prev, { id, vehicleId: '', vehicleText: '', lines: [] }]);
+    setAddingByTab((prev) => ({ ...prev, [id]: [{ id: 'add-1', query: '' }] }));
+    setActiveTab(tabs.length);
+    setError('');
+  };
+  const removeTab = (i: number) => {
+    setTabs((prev) => prev.filter((_, n) => n !== i));
+    setActiveTab((a) => (a >= i && a > 0 ? a - 1 : a));
+    setError('');
+  };
+  // What this tab's vehicle still needs once its stock is sent, for its own "Raise PO for the rest" (Karan, 17 Dec)
+  const restFor = (t: VehicleTab): VehicleRestLine[] => {
+    if (!t.vehicleId) return [];
+    const now = dbStore.getRequirementById(req.id) ?? req;
+    return vehicleRest(now, dbStore.getServing(now), { id: t.vehicleId, number: t.vehicleText }, aliases);
+  };
+  const raiseRestFor = (t: VehicleTab) => {
+    const now = dbStore.getRequirementById(req.id) ?? req;
+    onClose();
+    onRaisePO?.(now, restFor(t));
+  };
 
   // The Stock page (item 2.5): this dialog closes and the page opens on the Stock tab
   const viewStock = () => {
@@ -204,13 +278,12 @@ export function StockIssueDialog({
     e.preventDefault();
     setError('');
     if (over) return setError(overIssueMessage(over, formatQty));
-    // Who it is for, from the fleet: once the fleet list has vehicles, every line names one
-    if (fleetHasVehicles && forMode === 'single' && !forVehicleId) return setError('Pick the vehicle this is for from the fleet list.');
-    if (fleetHasVehicles && forMode === 'multiple') {
-      const missing = lines.find((l) => !l.vehicleId);
-      if (missing) return setError(`${missing.itemName}: pick the vehicle it is for.`);
+    // Who it is for, from the fleet: once the fleet list has vehicles, each tab names one, and no two tabs the same
+    if (fleetHasVehicles && !tab.vehicleId) return setError(`${tabLabel(tab, activeTab)}: pick the vehicle this is for from the fleet list.`);
+    if (tab.vehicleId && tabs.some((t, i) => i !== activeTab && t.vehicleId === tab.vehicleId)) {
+      return setError(`${tab.vehicleText} has two tabs: put its items in one.`);
     }
-    const carried = sameVehicle && forMode === 'single' && forVehicleId ? (dbStore.getVehicleById(forVehicleId)?.number ?? vehicle) : vehicle;
+    const carried = sameVehicle && tab.vehicleId ? (dbStore.getVehicleById(tab.vehicleId)?.number ?? vehicle) : vehicle;
     const vehicleIssue = vehicleNumberProblem(carried);
     if (vehicleIssue) return setError(vehicleIssue);
     if (typedLines.length === 0 && sendsAll === undefined) return setError('Say whether this sends everything the requirement asked for.');
@@ -222,7 +295,7 @@ export function StockIssueDialog({
             itemName: l.itemName,
             unit: l.unit,
             qty: l.qty,
-            ...((forMode === 'single' ? forVehicleId : l.vehicleId) ? { forVehicleId: forMode === 'single' ? forVehicleId : l.vehicleId } : {}),
+            ...(tab.vehicleId ? { forVehicleId: tab.vehicleId } : {}),
           })),
           sendsAll,
           vehicleNumber: carried,
@@ -231,8 +304,17 @@ export function StockIssueDialog({
         },
         currentUser
       );
-      clearDraft(draftKey);
-      setSaved(challan);
+      const rest = tabs.map((t, i) => (i === activeTab ? { ...t, challanId: challan.id, challanNumber: challan.challan_number } : t));
+      const next = rest.findIndex((t) => !t.challanId);
+      // One tab: the saved screen, as before. Several: this tab shows its challan, and the next vehicle opens
+      if (tabs.length === 1) {
+        clearDraft(draftKey);
+        setSaved(challan);
+        return;
+      }
+      if (next < 0) clearDraft(draftKey);
+      setTabs(rest);
+      setSavedNote(`${challan.challan_number} saved for ${tabLabel(tab, activeTab)}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not issue from stock.');
     }
@@ -400,36 +482,60 @@ export function StockIssueDialog({
               </table>
             )}
 
-            {/* Who the material is for, from the fleet list (client 15 Dec, item 3) */}
+            {/* Who the material is for (client 15 Dec, item 3): a tab per vehicle, like Multiple PO (Karan, 17 Dec) */}
             <fieldset className="space-y-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800" data-testid="stock-issue-for">
               <legend className="font-bold px-1">For{fleetHasVehicles ? ' *' : ''}</legend>
-              <div className="flex flex-wrap items-center gap-3">
-                {(['single', 'multiple'] as const).map((m) => (
-                  <label key={m} className="flex items-center gap-1.5 font-semibold">
-                    <input
-                      type="radio"
-                      name="issue-for"
-                      checked={forMode === m}
-                      onChange={() => setForMode(m)}
-                      data-testid={`stock-issue-for-${m}`}
-                      className="accent-teal-600"
-                    />
-                    {m === 'single' ? 'Single vehicle' : 'Multiple vehicles (one per line)'}
-                  </label>
-                ))}
-              </div>
-              {forMode === 'single' && (
+              {(fleetHasVehicles || tabs.length > 1) && (
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Vehicles" data-testid="stock-issue-tabs">
+                  {tabs.map((t, i) => (
+                    <span key={t.id} className="inline-flex items-center">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={i === activeTab}
+                        onClick={() => {
+                          setActiveTab(i);
+                          setError('');
+                          setSavedNote('');
+                        }}
+                        data-testid={`stock-issue-tab-${i + 1}`}
+                        className={`h-8 px-3 rounded-lg font-bold border flex items-center gap-1 ${
+                          i === activeTab
+                            ? 'bg-teal-600 text-white border-teal-600'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {t.challanId && <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                        {tabLabel(t, i)} ({t.lines.length})
+                      </button>
+                      {tabs.length > 1 && !t.challanId && (
+                        <button type="button" onClick={() => removeTab(i)} aria-label={`Remove ${tabLabel(t, i)}`} className="p-1 text-slate-400 hover:text-rose-500">
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  {fleetHasVehicles && (
+                    <button
+                      type="button"
+                      onClick={addTab}
+                      data-testid="stock-issue-add-vehicle"
+                      className="h-8 px-2.5 rounded-lg border border-dashed border-teal-500/60 text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1"
+                    >
+                      <Truck className="w-3.5 h-3.5" aria-hidden="true" /> + Another vehicle
+                    </button>
+                  )}
+                </div>
+              )}
+              {tab.challanId ? null : (
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="w-64 max-w-full">
                     <VehiclePicker
-                      value={forVehicleText}
-                      onType={(t) => {
-                        setForVehicleText(t);
-                        setForVehicleId('');
-                      }}
+                      key={tab.id}
+                      value={tab.vehicleText}
+                      onType={(t) => setTab({ vehicleText: t, vehicleId: '' })}
                       onPick={(v) => {
-                        setForVehicleId(v.id);
-                        setForVehicleText(v.number);
+                        setTab({ vehicleId: v.id, vehicleText: v.number });
                         setError('');
                       }}
                       onError={setError}
@@ -443,6 +549,16 @@ export function StockIssueDialog({
                     <input type="checkbox" checked={sameVehicle} onChange={(e) => setSameVehicle(e.target.checked)} data-testid="stock-issue-same-vehicle" className="accent-teal-600" />
                     Carried in the same vehicle
                   </label>
+                  {onRaisePO && tab.vehicleId && restFor(tab).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => raiseRestFor(tab)}
+                      data-testid="stock-issue-vehicle-po"
+                      className="h-8 px-2.5 rounded-lg border border-amber-500/50 text-amber-800 dark:text-amber-300 font-bold flex items-center gap-1"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" /> PO for {tab.vehicleText} (nothing from stock)
+                    </button>
+                  )}
                 </div>
               )}
               {!fleetHasVehicles && (
@@ -450,6 +566,63 @@ export function StockIssueDialog({
               )}
             </fieldset>
 
+            {tab.challanId && (
+              <div className="space-y-2 p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5" data-testid="stock-issue-tab-saved">
+                <p className="flex items-start gap-2 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    {tab.challanNumber} saved for {tabLabel(tab, activeTab)}:{' '}
+                    {tab.lines.map((l) => `${formatQty(l.qty)} ${l.unit} ${l.itemName}`.replace(/\s+/g, ' ')).join(', ')}.
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onRaisePO && restFor(tab).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => raiseRestFor(tab)}
+                      data-testid="stock-issue-vehicle-raise-po"
+                      className="h-9 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black flex items-center gap-1.5"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" /> Raise PO for the rest of {tabLabel(tab, activeTab)}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = tab.challanId ? dbStore.getChallanById(tab.challanId) : undefined;
+                      if (c) downloadDeliveryChallanPDF(c);
+                    }}
+                    className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5"
+                  >
+                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" /> Download challan PDF
+                  </button>
+                  {tabs.findIndex((t) => !t.challanId) >= 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(tabs.findIndex((t) => !t.challanId));
+                        setSavedNote('');
+                      }}
+                      className="h-9 px-3 rounded-xl bg-teal-600 text-white font-bold"
+                    >
+                      Next vehicle
+                    </button>
+                  ) : (
+                    <button type="button" onClick={onClose} className="h-9 px-3 rounded-xl bg-teal-600 text-white font-bold" data-testid="stock-issue-all-done">
+                      Done
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {savedNote && (
+              <p className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 font-semibold" role="status">
+                {savedNote}
+              </p>
+            )}
+            {!tab.challanId && (
+            <>
             <section className="space-y-1.5" aria-label="Items to send">
               <h3 className="font-bold">To send</h3>
               {lines.length === 0 ? (
@@ -466,7 +639,7 @@ export function StockIssueDialog({
                   </div>
                   <ul className="space-y-1.5">
                     {lines.map((l) => {
-                      const held = inHand(l.key);
+                      const held = heldFor(l.key);
                       const wanted = wantedOf(l.key);
                       const left = subtractQty(held, l.qty);
                       return (
@@ -477,22 +650,6 @@ export function StockIssueDialog({
                         >
                           <span className="col-span-5 sm:col-span-1 font-semibold truncate">
                             {l.itemName}
-                            {forMode === 'multiple' && (
-                              <span className="block mt-1 font-normal" data-testid={`stock-line-vehicle-${l.key}`}>
-                                <VehiclePicker
-                                  value={l.vehicleText ?? ''}
-                                  onType={(t) => setLine(l.key, { vehicleText: t, vehicleId: undefined })}
-                                  onPick={(v) => {
-                                    setLine(l.key, { vehicleId: v.id, vehicleText: v.number });
-                                    setError('');
-                                  }}
-                                  onError={setError}
-                                  actor={currentUser}
-                                  ariaLabel={`Vehicle ${l.itemName} is for`}
-                                  inputClassName={`${INPUT} uppercase`}
-                                />
-                              </span>
-                            )}
                           </span>
                           <span className="sm:text-right font-mono">
                             <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">Wanted</span>
@@ -513,6 +670,12 @@ export function StockIssueDialog({
                             refuseAboveMax
                             onRefused={() => setError(`Only ${formatQty(held)} ${l.unit} of ${l.itemName} in hand: you cannot send more.`)}
                             aria-label={`Quantity of ${l.itemName} to send`}
+                            onKeyDown={(e) => {
+                              // Like the PO (Karan, 17 Dec): Enter on the last quantity opens the next item box
+                              if (e.key !== 'Enter' || l.key !== lines[lines.length - 1]?.key || adding.length > 0 || !inStock) return;
+                              e.preventDefault();
+                              addRow();
+                            }}
                             className={INPUT}
                           />
                           <span className={`sm:text-right font-mono ${left < 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`} data-testid={`stock-after-${l.key}`}>
@@ -592,9 +755,9 @@ export function StockIssueDialog({
               <label className="font-bold">
                 Vehicle carrying it *
                 <input
-                  value={sameVehicle && forMode === 'single' ? forVehicleText : vehicle}
+                  value={sameVehicle && tab.vehicleId ? tab.vehicleText : vehicle}
                   onChange={(e) => setVehicle(e.target.value)}
-                  disabled={sameVehicle && forMode === 'single'}
+                  disabled={sameVehicle && Boolean(tab.vehicleId)}
                   placeholder="e.g. CG07LY4441"
                   data-testid="stock-issue-carrying"
                   className={`mt-1 ${INPUT} uppercase disabled:opacity-70`}
@@ -624,10 +787,12 @@ export function StockIssueDialog({
                   Cancel
                 </button>
                 <button type="submit" disabled={lines.length === 0} className="px-3 py-2 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50" data-testid="stock-issue-save">
-                  Save challan
+                  {tabs.length > 1 ? `Save challan for ${tabLabel(tab, activeTab)}` : 'Save challan'}
                 </button>
               </div>
             </div>
+            </>
+            )}
             </div>
           </div>
         )}

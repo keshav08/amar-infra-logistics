@@ -1,5 +1,6 @@
 'use client';
 
+import type { VehicleRestLine } from '@/lib/stock-issue';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
 import { SiteRequirement, PurchaseOrder } from '@/types';
@@ -43,7 +44,7 @@ import { TransportRequirementPanel } from './TransportRequirementPanel';
 
 interface RequirementListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
-  onCreatePO?: (req: SiteRequirement) => void;
+  onCreatePO?: (req: SiteRequirement, vehicleRest?: VehicleRestLine[]) => void;
   onSelectPOForGRN?: (po: PurchaseOrder) => void;
   onNavigateToPO?: (poId: string) => void;
   onOpenInvoiceUpload?: (poId?: string) => void;
@@ -181,9 +182,10 @@ export function RequirementList({
     .getRequirements(selectedSiteId)
     .filter((req) => isRequirementVisibleToUser(req, currentUser, allUsers));
 
-  // A requirement T.D served from stock shows that until a PO says more (T.D note, cases 1 and 3)
+  // A requirement served from stock (T.D, or a store such as Piyush's) shows that until a PO says more (T.D note,
+  // cases 1 and 3; Karan, 17 Dec)
   const rowStage = (req: SiteRequirement) =>
-    (req.status === 'Approved' && dbStore.isForTD(req) ? servedStage(dbStore.getServing(req)) : undefined) ??
+    (req.status === 'Approved' ? servedStage(dbStore.getServing(req)) : undefined) ??
     requirementStage(req, posOfRequirement(req, stagePOs)[0], lifecycleRecords);
 
   // `layout` keeps element ids unique, because the table and the phone cards are both in the DOM.

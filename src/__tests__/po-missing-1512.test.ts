@@ -34,8 +34,8 @@ describe('client 15 Dec, item 8: Multiple PO shows everything missing, where it 
       ['vendor', undefined, 'vendor missing'],
       ['line', 0, 'line 1: rate missing'],
       ['line', 1, 'line 2: item name, quantity, unit, rate and GST missing'],
-      ['deliveryDate', undefined, 'delivery date missing'],
     ]);
+    // The delivery date is optional (Karan, 16-17 Dec): an empty one is not missing
     expect(issues[2].lineFields).toEqual(['name', 'qty', 'unit', 'rate', 'gst']);
   });
 

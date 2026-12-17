@@ -127,7 +127,7 @@ export interface DraftCheckOptions {
 export function draftProblem(draft: PODraft, opts: DraftCheckOptions): string | null {
   if (opts.needsMaterial && !draft.material) return 'pick the material.';
   if (!draft.vendorId || !opts.vendorExists(draft.vendorId)) return 'pick the party.';
-  if (!draft.deliveryDate) return 'enter the delivery date.';
+  // The delivery date is optional (Karan, 16-17 Dec): checked only when entered
   const dateProblem = opts.poDate ? deliveryDateProblem(draft.deliveryDate, opts.poDate) : null;
   if (dateProblem) return dateProblem.charAt(0).toLowerCase() + dateProblem.slice(1);
   if (draft.lineItems.length === 0) return 'add at least one line.';
@@ -267,8 +267,7 @@ export function draftIssues(draft: PODraft, opts: DraftCheckOptions): DraftIssue
   if (charges) issues.push({ field: 'charges', message: charges });
   const vehicle = poVehicleNumberProblem({ items: withMaterial(draft.lineItems, draft.material), vehicle_number: draft.vehicleNumber });
   if (vehicle) issues.push({ field: 'vehicle', message: vehicle });
-  if (!draft.deliveryDate) issues.push({ field: 'deliveryDate', message: 'delivery date missing' });
-  else {
+  if (draft.deliveryDate) {
     const dateProblem = opts.poDate ? deliveryDateProblem(draft.deliveryDate, opts.poDate) : null;
     if (dateProblem) issues.push({ field: 'deliveryDate', message: dateProblem });
   }

@@ -93,7 +93,9 @@ describe('the POs typed for one submit', () => {
     drafts[1] = complete('po-2', 'vendor-b');
     expect(firstDraftProblem(drafts, opts)).toBeNull();
     // A single PO names no number
-    expect(firstDraftProblem([complete('po-1', 'vendor-a', { deliveryDate: '' })], opts)?.message).toBe('Enter the delivery date.');
+    expect(firstDraftProblem([complete('po-1', 'vendor-a', { material: '' })], opts)?.message).toBe('Pick the material.');
+    // The delivery date is optional (Karan, 16-17 Dec)
+    expect(firstDraftProblem([complete('po-1', 'vendor-a', { deliveryDate: '' })], opts)).toBeNull();
   });
 
   it('ask before the same party gets two POs', () => {

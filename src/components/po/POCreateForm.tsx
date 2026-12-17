@@ -1,5 +1,6 @@
 'use client';
 
+import type { VehicleRestLine } from '@/lib/stock-issue';
 import { POQuotesEditor } from './POQuotesEditor';
 import { chosenNotLowest, cleanQuotes, quotesNeeded, quotesThreshold } from '@/lib/po-quotes';
 import React, { useEffect, useState } from 'react';
@@ -59,6 +60,8 @@ const FALLBACK_CHOICES = [...SHEET_HEADS, { value: 'Miscellaneous', label: 'Misc
 
 interface POCreateFormProps {
   sourceRequirement?: SiteRequirement | null;
+  /** "Raise PO for the rest" of one vehicle (Karan, 17 Dec): the PO starts with that vehicle's lines only. */
+  vehicleRest?: { requirementId: string; lines: VehicleRestLine[] } | null;
   /** The POs just raised: issued, or waiting for approval, as the store decided. */
   onSuccess?: (created: PurchaseOrder[]) => void;
   onCancel?: () => void;
@@ -101,8 +104,9 @@ function MissingRing({ issue, children }: { issue?: DraftIssue; children: React.
   );
 }
 
-export function POCreateForm({ sourceRequirement: requestedRequirement, onSuccess, onCancel: cancel }: POCreateFormProps) {
-  const formKey = requestedRequirement?.id ?? 'any';
+export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleRest, onSuccess, onCancel: cancel }: POCreateFormProps) {
+  // A vehicle's rest is its own form: a PO kept for the whole requirement does not come back over it
+  const formKey = `${requestedRequirement?.id ?? 'any'}${vehicleRest?.lines[0] ? `:${vehicleRest.lines[0].for_vehicle_id}` : ''}`;
   const [kept] = useState(() => keptPOFormFor(formKey));
   const [restored, setRestored] = useState(Boolean(kept));
   // Cancel forgets what was typed, so it asks first (client 15 Dec, item 5); Escape and Back keep it (see keptPOForm)
@@ -217,8 +221,26 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, onSucces
    * A T.D requirement already part sent from stock or ordered asks only for what is left of each line (T.D case 3).
    */
   const buildLineItemsForReq = (req: SiteRequirement, material: string): POLineItem[] => {
-    const serving = dbStore.isForTD(req) ? dbStore.getServing(req) : undefined;
-    const partServed = Boolean(serving && (serving.stockChallans.length > 0 || serving.pos.length > 0));
+    // One vehicle's rest, from its tab in Issue from stock: only its lines, each for that vehicle
+    if (vehicleRest && vehicleRest.requirementId === req.id && vehicleRest.lines.length > 0) {
+      return withMaterial(
+        vehicleRest.lines.map((l, idx) => ({
+          ...emptyPOLine(`item-${idx + 1}`),
+          item_name: l.item_name,
+          quantity: l.quantity,
+          unit: l.unit,
+          for_vehicle_id: l.for_vehicle_id,
+          for_vehicle_number: l.for_vehicle_number,
+        })),
+        material
+      );
+    }
+    // T.D, or a store such as Piyush's that sent part of it from stock: the PO is for what is still wanted (Karan, 17 Dec)
+    const forTD = dbStore.isForTD(req);
+    const serving = dbStore.getServing(req);
+    const partServed = forTD
+      ? serving.stockChallans.length > 0 || serving.pos.length > 0
+      : serving.stockChallans.some((c) => c.status !== 'Rejected');
     const leftOf = (name: string | undefined) => (partServed ? serving!.lines.find((l) => l.key === stockItemKey(name ?? ''))?.left : undefined);
     const stillWanted = (req.items ?? []).filter((it) => (leftOf(it.item_name) ?? 1) > 0);
     const reqItems = partServed && stillWanted.length > 0 ? stillWanted : req.items;
