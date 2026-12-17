@@ -1,5 +1,5 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
-import { subtractQty, sumQty } from './amounts';
+import { roundQty, subtractQty, sumQty } from './amounts';
 import { TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
 
 /**
@@ -23,6 +23,11 @@ export const HEAD_OFFICE_STOCK_VENDOR_ID = 'head-office-stock';
 export const OPENING_STOCK_CATEGORY = 'Opening stock';
 /** A stock row holding a count's adjustment (client 15 Dec, item 4). */
 export const STOCK_COUNT_CATEGORY = 'Stock count';
+/**
+ * A physical-count row written by the 17 Dec interim build (feat/karan-dec16-enhancements), which the demo ran for a
+ * few hours: read as a count adjustment so nothing entered then is lost. New counts use STOCK_COUNT_CATEGORY.
+ */
+export const LEGACY_STOCK_ADJUSTMENT_CATEGORY = 'Stock adjustment';
 /** Why a count differs from the book; "Other" needs a note. */
 export const STOCK_COUNT_REASONS = ['Count difference', 'Damaged', 'Lost', 'Found', 'Wrong entry earlier', 'Other'] as const;
 
@@ -234,6 +239,22 @@ export function headOfficeStock({
       ref: 'Stock count',
       detail: stockCountDetail(row),
       ...(row.counted_by_name ? { source: row.counted_by_name } : {}),
+    });
+  }
+  for (const row of stock) {
+    if (!hoIds.has(row.site_id) || row.item_category !== LEGACY_STOCK_ADJUSTMENT_CATEGORY) continue;
+    const delta = roundQty((row.received_qty || 0) - (row.issued_qty || 0));
+    if (!delta) continue;
+    const item = itemFor(row.item_name, row.unit);
+    item.movements.push({
+      date: row.opening_date ?? row.updated_at,
+      kind: 'count',
+      qty: delta,
+      ref: 'Stock count',
+      detail: [row.opening_corrected_by ? `Director approved: ${row.opening_corrected_by}` : '', row.opening_entered_by ? `by ${row.opening_entered_by}` : '', row.opening_correction_reason ?? '']
+        .filter(Boolean)
+        .join(', '),
+      ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
     });
   }
   const inHousePOs = new Map(pos.filter((p) => p.is_inhouse_store).map((p) => [p.id, p]));

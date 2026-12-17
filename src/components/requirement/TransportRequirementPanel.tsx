@@ -66,8 +66,11 @@ export function TransportRequirementPanel({
   const [issuing, setIssuing] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [note, setNote] = useState('');
-  if (!currentUser || !dbStore.isForTD(req)) return null;
   const users = dbStore.getUsers();
+  const me = users.find((u) => u.id === currentUser?.id) ?? currentUser;
+  const isTD = Boolean(currentUser && dbStore.isForTD(req));
+  const canIssueStore = Boolean(currentUser && req.status === 'Approved' && mayIssueFromStock(me));
+  if (!currentUser || (!isTD && !canIssueStore)) return null;
   const tdOwn = isTDOwnRequirement(req, dbStore.getSites());
   const serving = req.status === 'Approved' ? dbStore.getServing(req) : null;
   const purchaseSide = currentUser.role !== 'site_engineer';

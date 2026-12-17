@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, FileDown, FileSpreadsheet, PackageOpen, Plus, Trash2, Warehouse, X } from 'lucide-react';
+import { CheckCircle2, FileDown, FileSpreadsheet, Maximize2, PackageOpen, Plus, Trash2, Warehouse, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
+import { useLightbox } from '@/context/LightboxContext';
+import { requirementReference } from '@/lib/requirement-reference';
+import { requirementSubject } from '@/lib/purchase-person';
+import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from '@/lib/head-office-stock';
@@ -65,6 +69,10 @@ export function StockIssueDialog({
   onRaisePO?: (req: SiteRequirement) => void;
 }) {
   const { currentUser } = useAuth();
+  const { openLightbox } = useLightbox();
+  // The requirement's slip photo beside the form (client 17 Dec), as on Create PO, so it is read while issuing
+  const photoUrl = requirementReference(req)?.photoUrl;
+  const [showPhoto, setShowPhoto] = useState(Boolean(photoUrl));
   const stock = dbStore.getHeadOfficeStock();
   const aliases = dbStore.stockAliases();
   const serving = dbStore.getServing(req);
@@ -247,6 +255,16 @@ export function StockIssueDialog({
             Issue from Head Office stock: {req.id}
           </h2>
           <div className="flex items-center gap-1 shrink-0">
+            {photoUrl && !saved && (
+              <button
+                type="button"
+                onClick={() => setShowPhoto((v) => !v)}
+                data-testid="stock-issue-toggle-photo"
+                className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {showPhoto ? 'Hide slip photo' : 'Show slip photo'}
+              </button>
+            )}
             <button type="button" onClick={viewStock} data-testid="stock-issue-view-stock" className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800">
               <Warehouse className="w-3.5 h-3.5" aria-hidden="true" /> View stock
             </button>
@@ -307,7 +325,43 @@ export function StockIssueDialog({
             );
           })()
         ) : (
-          <>
+          <div className={showPhoto && photoUrl ? 'lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start' : undefined}>
+            {showPhoto && photoUrl && (
+              <aside
+                aria-label="Requirement photo beside the form"
+                data-testid="stock-issue-photo"
+                className="sticky top-0 z-30 mb-4 lg:mb-0 bg-slate-950 border border-slate-700 rounded-2xl overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800">
+                  <span className="text-xs font-bold text-slate-200 truncate">
+                    {req.id}: {requirementSubject(req)}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openLightbox({
+                          url: photoUrl,
+                          title: `Requirement photo: ${req.id}`,
+                          subtitle: `${requirementSubject(req)} at ${req.site_name}, from ${req.requested_by_name}`,
+                          timestamp: req.created_at,
+                        })
+                      }
+                      className="px-2 py-1 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Full screen
+                    </button>
+                    <button type="button" onClick={() => setShowPhoto(false)} className="px-2 py-1 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 flex items-center gap-1">
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      Hide
+                    </button>
+                  </div>
+                </div>
+                <ZoomPanImage key={photoUrl} src={photoUrl} alt={`Requirement slip for ${req.id}`} className="h-[38vh] lg:h-[calc(100vh-11rem)]" />
+              </aside>
+            )}
+            <div className="space-y-4 min-w-0">
             {restoredAt && (
               <p className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="stock-issue-draft-restored">
                 <span>
@@ -574,7 +628,8 @@ export function StockIssueDialog({
                 </button>
               </div>
             </div>
-          </>
+            </div>
+          </div>
         )}
       </form>
     </div>

@@ -821,6 +821,9 @@ export interface ChallanLine {
   id: string;
   challan_id: string;
   po_line_id: string;
+  /** Only on challans from the 17 Dec interim build, which put several POs on one record; new ones use challan_group_id. */
+  po_id?: string;
+  po_number?: string;
   item_name: string;
   qty_received_shop: number;
   qty_required_po: number;
@@ -871,6 +874,9 @@ export interface Challan {
   rejected_at?: string;
   po_id: string;
   po_number: string;
+  /** Only on challans from the 17 Dec interim build (one record for several POs); new ones use challan_group_id. */
+  po_ids?: string[];
+  po_numbers?: string[];
   requirement_id?: string;
   vendor_id: string;
   vendor_name: string;
@@ -930,6 +936,9 @@ export interface Invoice {
   invoice_number: string;
   po_id: string;
   po_number: string;
+  /** Only on invoices from the 17 Dec interim build (one record for several POs); new ones use bill_group_id. */
+  po_ids?: string[];
+  po_numbers?: string[];
   challan_id?: string;
   site_id: string;
   site_name: string;

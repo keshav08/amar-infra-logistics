@@ -67,6 +67,8 @@ ui-debug.log
 /docs/qa/**/exports/
 /docs/qa/**/shots/
 /docs/qa/**/files/
+# local Karan folder
+/Karan/
 
 # keys and credential files
 *.key

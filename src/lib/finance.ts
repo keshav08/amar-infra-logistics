@@ -1127,8 +1127,9 @@ export function poDeliveryMatrix(
   po: Pick<PurchaseOrder, 'id' | 'items'> & Partial<Pick<PurchaseOrder, 'short_closures'>>,
   challans: {
     po_id: string;
+    po_ids?: string[];
     status?: string;
-    lines: { po_line_id?: string; item_name: string; qty_sent_site: number; qty_received_site?: number; short_choice?: ShortReceiptChoice }[];
+    lines: { po_id?: string; po_line_id?: string; item_name: string; qty_sent_site: number; qty_received_site?: number; short_choice?: ShortReceiptChoice }[];
   }[],
   grns: (Pick<GoodsReceiptNote, 'po_id' | 'item_name' | 'qty_received'> & Partial<Pick<GoodsReceiptNote, 'po_line_id' | 'kept_from_challan_id'>>)[]
 ): DeliveryMatrixLine[] {
@@ -1152,9 +1153,11 @@ export function poDeliveryMatrix(
 
   challans
     // A rejected challan was refused at site, so its quantity is outstanding again
-    .filter((challan) => challan.po_id === po.id && challan.status !== 'Rejected')
+    .filter((challan) => (challan.po_id === po.id || challan.po_ids?.includes(po.id)) && challan.status !== 'Rejected')
     .forEach((challan) =>
-      challan.lines.forEach((line) => {
+      challan.lines
+        .filter((line) => !line.po_id || line.po_id === po.id)
+        .forEach((line) => {
         const row = rowFor(line.po_line_id, line.item_name);
         if (!row) return;
         // Received short, with the site's word on the rest (item 10b): only what arrived counts as sent. The rest is
@@ -1245,10 +1248,10 @@ export function defaultChallanLines(
  */
 export function poSettlementSummary(
   po: Pick<PurchaseOrder, 'id' | 'grand_total'> & Partial<Pick<PurchaseOrder, 'invoicing_closures' | 'short_closures'>>,
-  invoices: ({ po_id: string; invoice_number: string; amount: number } & Partial<Pick<Invoice, 'po_amount' | 'difference' | 'difference_reason'>>)[],
+  invoices: ({ po_id: string; invoice_number: string; amount: number } & Partial<Pick<Invoice, 'po_ids' | 'po_amount' | 'difference' | 'difference_reason'>>)[],
   payments: Parameters<typeof invoiceSettlement>[1]
 ): { poValue: number; invoiced: number; settled: number; invoiceBalance: number; yetToInvoice: number } {
-  const poInvoices = invoices.filter((inv) => inv.po_id === po.id);
+  const poInvoices = invoices.filter((inv) => inv.po_id === po.id || inv.po_ids?.includes(po.id));
   const settlements = poInvoices.map((inv) => invoiceSettlement(inv, payments));
   const invoiced = sumMoney(poInvoices.map((inv) => inv.amount));
   return {
