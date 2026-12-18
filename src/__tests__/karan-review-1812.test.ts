@@ -64,3 +64,10 @@ describe("Karan's folder review, 18 Dec: the fixes that needed no answer from hi
     expect(src('src/components/payment/FinalChecklistModal.tsx')).toContain('data-testid="checklist-needs-invoice"');
   });
 });
+
+describe('an older bill entered on its payment row', () => {
+  it('still counts as the invoice for the payment checklist', () => {
+    const store = src('src/lib/db-store.ts');
+    expect(store).toContain("this.payments.some((p) => p.po_id === poId && (p.bill_amount || 0) > 0 && Boolean(p.invoice_number || p.bill_number))");
+  });
+});

@@ -5242,7 +5242,8 @@ class DatabaseStore {
     const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
     const hasChallan = po?.challan_required === false || challans.length > 0;
-    const hasInvoice = invoices.length > 0;
+    // A bill entered on its payment row before invoice records existed counts as the invoice
+    const hasInvoice = invoices.length > 0 || this.payments.some((p) => p.po_id === poId && (p.bill_amount || 0) > 0 && Boolean(p.invoice_number || p.bill_number));
     const isAllPassed = hasRequirement && hasApproval && hasPO && hasChallan && hasInvoice;
 
     return {
