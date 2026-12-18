@@ -294,8 +294,13 @@ export function DeleteEntryDialog({
 export function DeletedEntriesList() {
   const logs = dbStore.getDeletedEntries();
   const [openId, setOpenId] = useState<string | null>(null);
-  if (logs.length === 0) return <p className="text-xs text-slate-500 dark:text-slate-400">Nothing has been deleted.</p>;
+  const older = dbStore.olderHistoryToCome() && (
+    <p className="text-xs text-slate-500 dark:text-slate-400">Older deletes show once this device has loaded from the server.</p>
+  );
+  if (logs.length === 0) return older || <p className="text-xs text-slate-500 dark:text-slate-400">Nothing has been deleted.</p>;
   return (
+    <>
+    {older}
     <ul className="divide-y divide-slate-200 dark:divide-slate-800 text-xs" data-testid="deleted-entries">
       {logs.map((log) => {
         const meta = (log.metadata ?? {}) as { root?: { label?: string }; entries?: Array<{ label: string; detail?: string; amount?: number }>; remark?: string; paid?: number };
@@ -339,5 +344,6 @@ export function DeletedEntriesList() {
         );
       })}
     </ul>
+    </>
   );
 }
