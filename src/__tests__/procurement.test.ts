@@ -599,7 +599,6 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     ]);
     expect(ROLE_VISIBLE_TABS.site_engineer).toEqual([
       'requirements',
-      'pos',
       'grn',
     ]);
     expect(ROLE_VISIBLE_TABS.purchase_head).toEqual([

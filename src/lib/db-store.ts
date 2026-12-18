@@ -1907,7 +1907,12 @@ class DatabaseStore {
   ): SiteRequirement {
     // The day it is for: today unless chosen, within what the Director allows; required-by on or after it
     const requirementDate = reqData.requirement_date || todayDateKey();
-    const dateProblem = requirementDateProblem(requirementDate, this.getAppSettings().allow_past_requirement_dates);
+    // Past dates only for whoever may back-date (the Director, or full rights), even with the switch on (Karan, 7 Dec)
+    const raiser = this.users.find((u) => u.id === reqData.requested_by_id);
+    const dateProblem = requirementDateProblem(
+      requirementDate,
+      mayBackDate(actorRole, this.getAppSettings()) || (raiser ? mayBackDate(raiser, this.getAppSettings()) : false)
+    );
     if (dateProblem) throw new Error(dateProblem);
     const requiredByIssue = reqData.status === 'Draft' ? null : requiredByProblem(reqData.required_by_date, requirementDate);
     if (requiredByIssue) throw new Error(requiredByIssue);
@@ -5230,14 +5235,15 @@ class DatabaseStore {
     const po = this.pos.find((p) => p.id === poId);
     const req = po ? this.requirements.find((r) => r.id === po.requirement_id) : undefined;
     const challans = this.challans.filter((c) => c.po_id === poId);
-    const invoices = this.invoices.filter((i) => i.po_id === poId);
+    const invoices = this.invoices.filter((i) => i.po_id === poId || i.po_ids?.includes(poId));
     const override = this.checklistOverrides[poId];
 
     const hasRequirement = Boolean(req || po?.requirement_id);
     const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
     const hasChallan = po?.challan_required === false || challans.length > 0;
-    const hasInvoice = invoices.length > 0;
+    // A bill entered on its payment row before invoice records existed counts as the invoice
+    const hasInvoice = invoices.length > 0 || this.payments.some((p) => p.po_id === poId && (p.bill_amount || 0) > 0 && Boolean(p.invoice_number || p.bill_number));
     const isAllPassed = hasRequirement && hasApproval && hasPO && hasChallan && hasInvoice;
 
     return {
@@ -5248,7 +5254,8 @@ class DatabaseStore {
       has_po: hasPO,
       has_challan: hasChallan,
       has_invoice: hasInvoice,
-      is_all_passed: isAllPassed || Boolean(override),
+      // Never paid without the vendor's invoice, not even by the Director's override (Karan, 7 Dec voice note)
+      is_all_passed: isAllPassed || (Boolean(override) && hasInvoice),
       is_director_override: Boolean(override),
       director_override_reason: override?.reason,
       director_override_by: override?.by,

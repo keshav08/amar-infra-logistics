@@ -101,7 +101,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const exportCsv = () =>
     downloadCsv(
       `purchases-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Purchase', 'Raised', 'Site', 'Material', 'Vendor', 'PO', 'Stage', 'Ordered', 'Of Which Freight & Charges', 'Received', 'Invoiced', 'Paid', 'Outstanding', 'Vendor Owes Back', 'Invoice Differences'],
+      ['Purchase', 'Raised', 'Site', 'Material', 'Vendor', 'PO', 'Stage', 'Ordered', 'Of Which Freight & Charges', 'Received', 'Invoiced', 'Paid', 'Outstanding', 'Vendor Owes Back', 'Invoice Differences', 'Missing Documents'],
       rows.map((r) => [
         r.id,
         r.raisedAt.slice(0, 10),
@@ -118,6 +118,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
         r.outstanding,
         r.owedBack,
         r.invoiceDifferences.join('; '),
+        r.missingDocs.join('; '),
       ])
     );
 
@@ -370,6 +371,12 @@ function PurchaseList({
                   {row.stockChallans.length > 0 &&
                     `${row.vendorNames.length > 0 ? ' + ' : ', '}from Head Office stock, nothing owed`}
                 </span>
+                {/* Documents still missing (Karan, 3 Dec) */}
+                {row.missingDocs.length > 0 && (
+                  <span className="block text-xs font-semibold text-rose-600 dark:text-rose-400 truncate" data-testid={`purchase-missing-${row.id}`} title={row.missingDocs.join('; ')}>
+                    Missing: {row.missingDocs.join(', ')}
+                  </span>
+                )}
               </span>
               <span className="hidden md:block">
                 <StageBadge stage={row.stage} />

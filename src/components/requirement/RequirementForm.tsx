@@ -5,6 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
+import { mayBackDate } from '@/lib/step-dates';
 import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { compressAndWatermarkImage, formatDate, playChime, todayDateKey } from '@/lib/utils';
@@ -532,7 +533,8 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
   const [priority, setPriority] = useState<PriorityLevel>('normal');
   // The day the requirement is for: today, or an earlier day within what the Director allows
   const [requirementDate, setRequirementDate] = useState<string>(() => todayDateKey());
-  const allowPastDates = dbStore.getAppSettings().allow_past_requirement_dates;
+  // Past dates are the Director's (or a full-rights account's), even with the switch on (Karan, 7 Dec video)
+  const allowPastDates = mayBackDate(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser, dbStore.getAppSettings());
   const dateWindow = requirementDateWindow(allowPastDates);
   // "Required By" is off the form (Changes.pdf 1.2): it is saved as a week after the requirement date, so the screens
   // and records that read it keep working. REQUIRED_BY_DAYS is where to change that.
@@ -599,9 +601,33 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
     }
   };
 
+  // The box that stopped the save turns red and takes the focus (Karan, 15 Dec: as on Create PO)
+  const [invalidField, setInvalidField] = useState<string | null>(null);
+  const fail = (message: string, field?: string) => {
+    setErrorMsg(message);
+    setInvalidField(field ?? null);
+    setWatched([]);
+    if (field && typeof document !== 'undefined') {
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(`[data-field="${field}"]`);
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el?.focus({ preventScroll: true });
+      });
+    }
+  };
+  // Editing takes the red off again
+  const [watched, setWatched] = useState<unknown[]>([]);
+  const now = [lineItems, siteId, requirementDate, purchasePersonId];
+  if (invalidField && now.some((v, i) => v !== watched[i])) {
+    if (watched.length) setInvalidField(null);
+    setWatched(now);
+  }
+  const invalidProps = (field: string) => ({ 'data-field': field, 'aria-invalid': invalidField === field ? true : undefined });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setInvalidField(null);
 
     const hasPhoto = Boolean(mediaUrl);
     const populatedItems = photoOnly
@@ -610,7 +636,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
     const effectiveItems = hasPhoto ? populatedItems : lineItems;
 
     if (!purchasePerson) {
-      setErrorMsg(persons.length === 0 ? 'No purchase person has an account yet: ask the Director to add the Purchase Heads.' : 'Please select the purchase person.');
+      fail(persons.length === 0 ? 'No purchase person has an account yet: ask the Director to add the Purchase Heads.' : 'Please select the purchase person.', 'person');
       return;
     }
 
@@ -621,7 +647,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
 
     const dateIssue = requirementDateProblem(requirementDate, allowPastDates);
     if (dateIssue) {
-      setErrorMsg(dateIssue);
+      fail(dateIssue, 'date');
       return;
     }
 
@@ -640,15 +666,29 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
       for (let i = 0; i < lineItems.length; i++) {
         const it = lineItems[i];
         if (!it.item_name.trim()) {
-          setErrorMsg(`Please specify a material name / grade for item #${i + 1}.`);
+          fail(`Please specify a material name / grade for item #${i + 1}.`, `name-${it.id}`);
           return;
         }
         const qty = it.quantity;
         if (qty <= 0) {
-          setErrorMsg(`Please specify a valid quantity for item #${i + 1} (${it.item_name}).`);
+          fail(`Please specify a valid quantity for item #${i + 1} (${it.item_name}).`, `qty-${it.id}`);
           return;
         }
       }
+    }
+
+    // Anything else the boxes themselves refuse (a half-typed date, an empty unit): the first one turns red and says why
+    const form = e.currentTarget as HTMLFormElement;
+    const badBox = Array.from(form.elements).find(
+      (el): el is HTMLInputElement => el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? !el.checkValidity() : false
+    );
+    if (badBox) {
+      badBox.setAttribute('aria-invalid', 'true');
+      badBox.addEventListener('input', () => badBox.removeAttribute('aria-invalid'), { once: true });
+      setErrorMsg(badBox.validationMessage || 'Fill in the box marked red.');
+      badBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      badBox.focus({ preventScroll: true });
+      return;
     }
 
     let finalSiteId = siteId;
@@ -692,7 +732,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
       );
     } else {
       if (!siteId) {
-        setErrorMsg('Please select a site.');
+        fail('Please select a site.', 'site');
         return;
       }
 
@@ -811,6 +851,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
       </label>
       <select
         id="requirement-purchase-person"
+        {...invalidProps('person')}
         value={purchasePersonId}
         disabled={forTransportDept}
         title={forTransportDept ? 'A requirement at Transport Dept goes to the Transport Department' : undefined}
@@ -905,7 +946,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
         <WorkflowStepper currentStep="requirement" compact={true} />
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         {errorMsg && (
           <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1050,6 +1091,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                 className="w-full h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500"
                 required={!isNewSiteMode}
                 data-testid="requirement-site-select"
+                {...invalidProps('site')}
               >
                 {!siteIsPicked && (
                   <option value="" disabled>
@@ -1118,6 +1160,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
               </label>
               <DateField
                 id="requirement-date"
+                {...invalidProps('date')}
                 value={requirementDate}
                 min={dateWindow.min}
                 max={dateWindow.max}
@@ -1282,6 +1325,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                                 value={item.item_name}
                                 onChange={(e) => handleUpdateLineItem(item.id, { item_name: e.target.value })}
                                 placeholder="e.g. TMT 16mm, TMT 12mm"
+                                {...invalidProps(`name-${item.id}`)}
                                 list={`steel-sizes-${item.id}`}
                                 className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500 transition-colors"
                                 required
@@ -1315,6 +1359,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                               value={item.item_name}
                               onChange={(e) => handleUpdateLineItem(item.id, { item_name: e.target.value })}
                               placeholder="e.g. OPC 53 Grade, Aggregate 20mm"
+                              {...invalidProps(`name-${item.id}`)}
                               className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500 placeholder-slate-400 dark:placeholder-slate-500 transition-colors"
                               required
                             />
@@ -1328,6 +1373,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                             value={item.quantity}
                             onValueChange={(v) => handleUpdateLineItem(item.id, { quantity: v ?? 0 })}
                             aria-label={`${item.item_name || 'Item'} quantity`}
+                            {...invalidProps(`qty-${item.id}`)}
                             placeholder="0.00"
                             className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs font-bold text-slate-900 dark:text-slate-100 text-right focus:outline-none focus:border-teal-500 placeholder-slate-400 dark:placeholder-slate-600 transition-colors"
                             required

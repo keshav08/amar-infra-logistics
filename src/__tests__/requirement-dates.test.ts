@@ -46,7 +46,11 @@ const LONG_AGO = addDaysToDateKey(MONTH_START, -200);
 const TOMORROW = addDaysToDateKey(TODAY, 1);
 const DIRECTOR = { name: 'Karan', role: 'director' as const };
 
-function raise(requirementDate: string | undefined, requiredBy = addDaysToDateKey(requirementDate ?? TODAY, 7)): SiteRequirement {
+function raise(
+  requirementDate: string | undefined,
+  requiredBy = addDaysToDateKey(requirementDate ?? TODAY, 7),
+  by: 'director' | 'site_engineer' = 'director'
+): SiteRequirement {
   return dbStore.createRequirement({
     site_id: 'site-odi',
     site_name: 'OD-01 Narbhangpur Odisha',
@@ -60,7 +64,7 @@ function raise(requirementDate: string | undefined, requiredBy = addDaysToDateKe
     requested_by_name: 'Ramesh Mohanty',
     requested_by_phone: '9826100099',
     status: 'Submitted',
-  });
+  }, by);
 }
 
 beforeEach(() => {
@@ -122,6 +126,10 @@ describe("the Director's switch for past requirement dates", () => {
     expect(backdated.required_by_date).toBe(addDaysToDateKey(LONG_AGO, 3));
     expect(() => raise(LONG_AGO, addDaysToDateKey(LONG_AGO, -1))).toThrow(/before the requirement date/);
     expect(() => raise(TOMORROW)).toThrow(/after today/);
+
+    // Only the Director back-dates, even with the switch on (Karan, 7 Dec): a site engineer stays in this month
+    expect(() => raise(LONG_AGO, addDaysToDateKey(LONG_AGO, 3), 'site_engineer')).toThrow(/current month/);
+    expect(raise(MONTH_START, undefined, 'site_engineer').requirement_date).toBe(MONTH_START);
 
     // Turned off again, earlier months are refused again
     dbStore.setAllowPastRequirementDates(false, DIRECTOR);

@@ -35,8 +35,8 @@ describe('phone bottom bar', () => {
     expect(reachable).toEqual([...ROLE_VISIBLE_TABS.director].sort());
   });
 
-  it('keeps a lone tab as its own button: the Site Engineer sees POs, not Orders', () => {
-    expect(keys(ROLE_VISIBLE_TABS.site_engineer)).toEqual(['requirements', 'pos', 'grn']);
+  it('a site login sees only Requirement and GRN (Karan, 30 Nov), never Orders', () => {
+    expect(keys(ROLE_VISIBLE_TABS.site_engineer)).toEqual(['requirements', 'grn']);
     expect(phoneGroupOf('pos', ROLE_VISIBLE_TABS.site_engineer)).toBeUndefined();
     expect(phoneGroupOf('payments', ROLE_VISIBLE_TABS.purchaser)?.tabs).toEqual(['invoice', 'payments']);
   });

@@ -493,3 +493,11 @@ html:not(.dark) .bg-purple-500\/15 {
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+/* A box that stopped a save shows red, on every form (Karan, 15 Dec: as Create PO does) */
+input[aria-invalid='true'],
+select[aria-invalid='true'],
+textarea[aria-invalid='true'] {
+  border-color: rgb(244 63 94) !important;
+  box-shadow: 0 0 0 2px rgb(244 63 94 / 0.6);
+}

@@ -29,7 +29,8 @@ export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn'
 // not get it (see tabsForAccount), and a site engineer never does.
 export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
   director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
-  site_engineer: ['requirements', 'pos', 'grn'],
+  // A site login sees only Requirement and GRN (Karan, 30 Nov voice note): POs are received on the GRN tab
+  site_engineer: ['requirements', 'grn'],
   purchase_head: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
 };

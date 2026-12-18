@@ -18,6 +18,9 @@ interface DateFieldProps {
   className?: string;
   'aria-label'?: string;
   'data-testid'?: string;
+  /** Set by a form whose save stopped at this box: it shows red (Karan, 15 Dec). */
+  'aria-invalid'?: boolean;
+  'data-field'?: string;
 }
 
 /**
@@ -94,7 +97,7 @@ export function DateField({ value, onChange, id, min, max, required, disabled, c
           onBlur={() => setShowProblem(Boolean(problem))}
           required={required}
           disabled={disabled}
-          aria-invalid={showProblem && problem ? true : undefined}
+          aria-invalid={(showProblem && problem) || rest['aria-invalid'] ? true : undefined}
           aria-describedby={showProblem && problem ? `${boxId}-problem` : undefined}
           data-date-value={value}
           data-min={min}
@@ -102,6 +105,7 @@ export function DateField({ value, onChange, id, min, max, required, disabled, c
           className={`${className} pr-9`}
           aria-label={rest['aria-label']}
           data-testid={rest['data-testid']}
+          data-field={rest['data-field']}
         />
         <button
           type="button"

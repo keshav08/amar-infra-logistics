@@ -100,6 +100,7 @@ export function InvoiceUploadPanel({
   const allVendors = dbStore.getVendors();
   const ownerOfQueueRow = (row: InvoiceQueueRow) => creditorOwnerOf(allVendors, row.po.vendor_id, row.po.vendor_name);
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
+  const [openBillGroups, setOpenBillGroups] = useState<ReadonlySet<string>>(new Set());
   const activePO = allPOs.find((p) => p.id === selectedPOId);
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
   // An invoice can be tied to one of the challans that has been received at site
@@ -218,6 +219,19 @@ export function InvoiceUploadPanel({
   const newestInvoiceOfPO = new Map<string, string>();
   for (const inv of [...allInvoices].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
     if (!newestInvoiceOfPO.has(inv.po_id)) newestInvoiceOfPO.set(inv.po_id, inv.id);
+  }
+  // The log lists one vendor bill for several POs once (Karan, 16 Dec): its members keep their sort position
+  const invoiceLogRows: ({ kind: 'one'; inv: Invoice } | { kind: 'group'; id: string; members: Invoice[] })[] = [];
+  const seenGroups = new Set<string>();
+  for (const inv of sortedInvoices) {
+    if (!inv.bill_group_id) {
+      invoiceLogRows.push({ kind: 'one', inv });
+      continue;
+    }
+    if (seenGroups.has(inv.bill_group_id)) continue;
+    seenGroups.add(inv.bill_group_id);
+    const members = sortedInvoices.filter((i) => i.bill_group_id === inv.bill_group_id);
+    invoiceLogRows.push(members.length > 1 ? { kind: 'group', id: inv.bill_group_id, members } : { kind: 'one', inv });
   }
 
   if (isModal && !isOpen) return null;
@@ -385,6 +399,123 @@ export function InvoiceUploadPanel({
       setErrorMsg(err instanceof Error ? err.message : 'Failed to record vendor invoice.');
       setIsSubmitting(false);
     }
+  };
+
+  // One logged invoice as a row of the log (a bill of several POs shows its members when opened)
+  const renderInvoiceRow = (inv: Invoice, member = false) => {
+                    const settlement = invoiceSettlement(inv, allPayments);
+                    return (
+                    <tr key={inv.id} className={`hover:bg-slate-50/60 dark:hover:bg-elevated/40 ${member ? 'bg-slate-50/60 dark:bg-slate-900/40' : ''}`} data-testid={member ? `invoice-group-member-${inv.id}` : undefined}>
+                      <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100">
+                        {inv.invoice_number}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">
+                        {inv.po_number}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
+                        {/* The receipts this bill was matched to (see billDeliveriesWithInvoice) */}
+                        {grnIdsOfInvoice(inv) || '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
+                        {inv.vendor_name}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
+                        {inv.site_name}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
+                        {formatDate(inv.date)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                        {formatINR(inv.amount)}
+                        {differenceText(inv) && (
+                          <span className="block text-xs font-normal text-slate-500 dark:text-slate-400 max-w-56 ml-auto" data-testid={`invoice-difference-${inv.id}`}>
+                            {differenceText(inv)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {formatINR(settlement.settled)}
+                        {(() => {
+                          // Goods sent back count towards settling the bill: say how much of it they are
+                          const returned = allPayments
+                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+                            .reduce((sum, p) => sum + debitNoteAgainstBill(p), 0);
+                          return returned > 0 ? (
+                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400">incl. {formatINR(returned)} returned</span>
+                          ) : null;
+                        })()}
+                        {(() => {
+                          // The vendor's credit notes on this bill (item 11)
+                          const credited = allPayments
+                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+                            .reduce((sum, p) => sum + (p.credit_note_adjusted ?? 0), 0);
+                          return credited !== 0 ? (
+                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400" data-testid={`invoice-credit-note-${inv.id}`}>
+                              incl. {formatINR(credited)} credit note
+                            </span>
+                          ) : null;
+                        })()}
+                      </td>
+                      <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
+                        {formatINR(settlement.balance)}
+                        {(() => {
+                          if (newestInvoiceOfPO.get(inv.po_id) !== inv.id) return null;
+                          const owed = vendorOwesBackOnPO(inv.po_id, allReturns, allPayments);
+                          return owed.amount > 0 ? (
+                            <span className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`invoice-owed-back-${inv.id}`}>
+                              Vendor owes back {formatINR(owed.amount)}
+                              {owed.debitNotes.length ? ` (${owed.debitNotes.join(', ')})` : ''}
+                            </span>
+                          ) : null;
+                        })()}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-xs font-bold whitespace-nowrap ${
+                            settlement.status === 'Paid'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                              : settlement.status === 'Partially Paid'
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                          }`}
+                        >
+                          {settlement.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-3 text-right">
+                        {inv.files && inv.files.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openLightbox({
+                                url: inv.files[0].file_url,
+                                title: `${inv.invoice_number} (${inv.vendor_name})`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 font-semibold"
+                          >
+                            <Eye className="w-3 h-3" aria-hidden="true" />
+                            <span>View ({inv.files.length})</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                        {mayUploadCreditNote && billRowOf(inv) && (
+                          <button
+                            type="button"
+                            onClick={() => setCreditNoteFor(billRowOf(inv) ?? null)}
+                            data-testid={`invoice-upload-credit-note-${inv.id}`}
+                            className="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line text-teal-700 dark:text-teal-300 font-semibold whitespace-nowrap"
+                          >
+                            Upload credit note
+                          </button>
+                        )}
+                        <div className="mt-1 flex justify-end">
+                          <DeleteEntryButton kind="invoice" record={inv as unknown as { id: string } & Record<string, unknown>} />
+                        </div>
+                      </td>
+                    </tr>
+                    );
   };
 
   const panelContent = (
@@ -1065,119 +1196,61 @@ export function InvoiceUploadPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-line/50">
-                  {sortedInvoices.map((inv) => {
-                    const settlement = invoiceSettlement(inv, allPayments);
+                  {invoiceLogRows.map((entry) => {
+                    if (entry.kind === 'one') return renderInvoiceRow(entry.inv);
+                    // One vendor bill for several POs (client 15 Dec, item 2; Karan, 16 Dec): one row, its POs on opening it
+                    const { id, members } = entry;
+                    const first = members[0];
+                    const settlements = members.map((m) => invoiceSettlement(m, allPayments));
+                    const settled = sumMoney(settlements.map((x) => x.settled));
+                    const balance = sumMoney(settlements.map((x) => x.balance));
+                    const status = settlements.every((x) => x.status === 'Paid') ? 'Paid' : settled > 0 ? 'Partially Paid' : settlements[0].status;
+                    const open = openBillGroups.has(id);
                     return (
-                    <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-elevated/40">
-                      <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100">
-                        {inv.invoice_number}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">
-                        {inv.po_number}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
-                        {/* The receipts this bill was matched to (see billDeliveriesWithInvoice) */}
-                        {grnIdsOfInvoice(inv) || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
-                        {inv.vendor_name}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
-                        {inv.site_name}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
-                        {formatDate(inv.date)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                        {formatINR(inv.amount)}
-                        {differenceText(inv) && (
-                          <span className="block text-xs font-normal text-slate-500 dark:text-slate-400 max-w-56 ml-auto" data-testid={`invoice-difference-${inv.id}`}>
-                            {differenceText(inv)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {formatINR(settlement.settled)}
-                        {(() => {
-                          // Goods sent back count towards settling the bill: say how much of it they are
-                          const returned = allPayments
-                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
-                            .reduce((sum, p) => sum + debitNoteAgainstBill(p), 0);
-                          return returned > 0 ? (
-                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400">incl. {formatINR(returned)} returned</span>
-                          ) : null;
-                        })()}
-                        {(() => {
-                          // The vendor's credit notes on this bill (item 11)
-                          const credited = allPayments
-                            .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
-                            .reduce((sum, p) => sum + (p.credit_note_adjusted ?? 0), 0);
-                          return credited !== 0 ? (
-                            <span className="block text-xs font-normal text-rose-600 dark:text-rose-400" data-testid={`invoice-credit-note-${inv.id}`}>
-                              incl. {formatINR(credited)} credit note
+                      <React.Fragment key={`group-${id}`}>
+                        <tr className="hover:bg-slate-50/60 dark:hover:bg-elevated/40" data-testid={`invoice-group-${id}`}>
+                          <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {first.invoice_number}
+                            <button
+                              type="button"
+                              onClick={() => setOpenBillGroups((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; })}
+                              aria-expanded={open}
+                              data-testid={`invoice-group-toggle-${id}`}
+                              className="block mt-0.5 font-sans text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline"
+                            >
+                              {open ? 'Hide' : 'Show'} the {members.length} POs
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">{members.map((m) => m.po_number).join(', ')}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{members.map((m) => grnIdsOfInvoice(m)).filter(Boolean).join(', ') || '—'}</td>
+                          <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{first.vendor_name}</td>
+                          <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{[...new Set(members.map((m) => m.site_name))].join(', ')}</td>
+                          <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{formatDate(first.date)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">{formatINR(sumMoney(members.map((m) => m.amount)))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">{formatINR(settled)}</td>
+                          <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>{formatINR(balance)}</td>
+                          <td className="py-2.5 px-3">
+                            <span className={`px-2 py-0.5 rounded-full border text-xs font-bold whitespace-nowrap ${status === 'Paid' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' : status === 'Partially Paid' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30' : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'}`}>
+                              {status}
                             </span>
-                          ) : null;
-                        })()}
-                      </td>
-                      <td className={`py-2.5 px-3 text-right font-bold tabular-nums ${settlement.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
-                        {formatINR(settlement.balance)}
-                        {(() => {
-                          if (newestInvoiceOfPO.get(inv.po_id) !== inv.id) return null;
-                          const owed = vendorOwesBackOnPO(inv.po_id, allReturns, allPayments);
-                          return owed.amount > 0 ? (
-                            <span className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`invoice-owed-back-${inv.id}`}>
-                              Vendor owes back {formatINR(owed.amount)}
-                              {owed.debitNotes.length ? ` (${owed.debitNotes.join(', ')})` : ''}
-                            </span>
-                          ) : null;
-                        })()}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full border text-xs font-bold whitespace-nowrap ${
-                            settlement.status === 'Paid'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                              : settlement.status === 'Partially Paid'
-                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                                : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
-                          }`}
-                        >
-                          {settlement.status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pl-3 text-right">
-                        {inv.files && inv.files.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openLightbox({
-                                url: inv.files[0].file_url,
-                                title: `${inv.invoice_number} (${inv.vendor_name})`,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 font-semibold"
-                          >
-                            <Eye className="w-3 h-3" aria-hidden="true" />
-                            <span>View ({inv.files.length})</span>
-                          </button>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                        {mayUploadCreditNote && billRowOf(inv) && (
-                          <button
-                            type="button"
-                            onClick={() => setCreditNoteFor(billRowOf(inv) ?? null)}
-                            data-testid={`invoice-upload-credit-note-${inv.id}`}
-                            className="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line text-teal-700 dark:text-teal-300 font-semibold whitespace-nowrap"
-                          >
-                            Upload credit note
-                          </button>
-                        )}
-                        <div className="mt-1 flex justify-end">
-                          <DeleteEntryButton kind="invoice" record={inv as unknown as { id: string } & Record<string, unknown>} />
-                        </div>
-                      </td>
-                    </tr>
+                          </td>
+                          <td className="py-2.5 pl-3 text-right">
+                            {first.files && first.files.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => openLightbox({ url: first.files[0].file_url, title: `${first.invoice_number} (${first.vendor_name})` })}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 font-semibold"
+                              >
+                                <Eye className="w-3 h-3" aria-hidden="true" />
+                                <span>View ({first.files.length})</span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                        {open && members.map((m) => renderInvoiceRow(m, true))}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>

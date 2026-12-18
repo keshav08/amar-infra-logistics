@@ -207,7 +207,7 @@ describe('which purchases the Owner sees for a period', () => {
       requested_by_name: 'Ramesh Mohanty',
       requested_by_phone: '9826100099',
       status: 'Submitted',
-    });
+    }, 'director');
     const thisMonth = (date: string) => date.slice(0, 10) >= monthStartOf(todayDateKey());
 
     let shown = purchaseRowsForPeriod(buildPurchaseRows(allData()), thisMonth);
