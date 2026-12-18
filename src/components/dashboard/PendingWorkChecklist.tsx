@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ChevronRight, FileWarning, Wallet } from 'lucide-react';
+import { ChevronRight, Download, FileWarning, Wallet } from 'lucide-react';
+import { downloadCsv } from '@/lib/csv-export';
+import { todayDateKey } from '@/lib/utils';
 import { formatINR } from '@/lib/utils';
 import {
   PENDING_PERIODS,
   WAIT_BUCKETS,
+  pendingWorkCsv,
   type PendingList,
   type PendingPeriod,
   type PendingWork,
@@ -31,7 +34,12 @@ export function PendingWorkChecklist({
   onOpenPayment: (paymentId: string) => void;
 }) {
   const [period, setPeriod] = useState<PendingPeriod>('all');
-  const { invoices, payments } = work(period);
+  const current = work(period);
+  const { invoices, payments } = current;
+  const exportList = () => {
+    const { headers, rows } = pendingWorkCsv(current);
+    downloadCsv(`pending-work-${period}-${todayDateKey()}.csv`, headers, rows);
+  };
 
   return (
     <section aria-labelledby="pending-work-heading" className="bg-surface border border-line rounded-3xl shadow-xs overflow-hidden" data-testid="pending-work">
@@ -39,6 +47,17 @@ export function PendingWorkChecklist({
         <h2 id="pending-work-heading" className="text-sm font-black text-slate-900 dark:text-slate-100">
           Pending work
         </h2>
+        <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={exportList}
+          disabled={invoices.count + payments.count === 0}
+          data-testid="pending-work-export"
+          className="px-2.5 py-1 rounded-xl border border-line text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+        >
+          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+          Export
+        </button>
         <div role="group" aria-label="Became pending" className="flex rounded-xl border border-line p-0.5 bg-surface-muted">
           {PENDING_PERIODS.map((p) => (
             <button
@@ -53,6 +72,7 @@ export function PendingWorkChecklist({
               {p.label}
             </button>
           ))}
+        </div>
         </div>
       </div>
 

@@ -222,7 +222,9 @@ describe('Amar Infra SiteProcure — Business Rules, Governance & Edge Cases', (
     expect(dbStore.getFinalChecklistStatus(freshPO.id).is_all_passed).toBe(false);
     dbStore.overrideFinalChecklist(freshPO.id, 'Emergency breakdown release', 'Amar Singhania');
     const overridden = dbStore.getFinalChecklistStatus(freshPO.id);
-    expect(overridden.is_all_passed).toBe(true);
+    // The override never stands in for the vendor's invoice (Karan, 7 Dec voice note)
+    expect(overridden.has_invoice).toBe(false);
+    expect(overridden.is_all_passed).toBe(false);
     expect(overridden.is_director_override).toBe(true);
     expect(overridden.director_override_by).toBe('Amar Singhania');
   });

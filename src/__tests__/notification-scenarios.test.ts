@@ -461,13 +461,13 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
     expect(now.head.alerts).toEqual([]);
   });
 
-  it('an issued PO pops up for the site\'s engineer and opens the POs tab', () => {
+  it('an issued PO pops up for the site\'s engineer and opens GRN, where it is received (no POs tab for a site login)', () => {
     const look = phones();
     raisePO('Issued');
     const now = look();
     const poAlert = now.engineer.alerts.findIndex((title) => title.startsWith('PO issued for'));
     expect(poAlert).toBeGreaterThanOrEqual(0);
-    expect(now.engineer.tabs[poAlert]).toBe('pos');
+    expect(now.engineer.tabs[poAlert]).toBe('grn');
   });
 
   it('a PO waiting for approval pops up for the Director and the Purchase Head, on the POs tab', () => {
@@ -598,7 +598,7 @@ describe('the whole chain, one transition at a time: who is told, and where tapp
     const s = step(() => raisePO('Issued', true));
     expect(s.toFor('PO issued for')).toEqual(['engA']);
     expect(s.toFor('Receive at site')).toEqual([]);
-    expect(notificationTab(s.notes.find((n) => n.title.startsWith('PO issued for'))!, 'site_engineer')).toBe('pos');
+    expect(notificationTab(s.notes.find((n) => n.title.startsWith('PO issued for'))!, 'site_engineer')).toBe('grn');
   });
 
   it('3b. PO issued, no challan → the site\'s engineer is told to receive it, and tapping opens the GRN tab', () => {

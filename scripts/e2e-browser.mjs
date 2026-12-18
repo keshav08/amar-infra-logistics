@@ -603,8 +603,9 @@ try {
   await site.click('New request'); await sleep(1200);
   const widerField = await site.ev(`(() => { const el = document.getElementById('requirement-date'); return el && { min: el.dataset.min ?? '', max: el.dataset.max, hint: el.closest('div:has(> label)')?.innerText }; })()`);
   await site.shot('9b-site-requirement-date');
-  check("with the Director's switch on, the engineer's phone allows any past requirement date, never a future one",
-    widerField && widerField.min === '' && widerField.max === todayKey() && /Any day up to today/.test(widerField.hint ?? ''), JSON.stringify(widerField));
+  // Only the Director back-dates, even with the switch on (Karan, 7 Dec): the engineer's phone keeps this month
+  check("with the Director's switch on, the engineer's phone still allows only this month up to today (only the Director back-dates)",
+    widerField && widerField.min === `${todayKey().slice(0, 7)}-01` && widerField.max === todayKey(), JSON.stringify(widerField));
   await site.go('/'); await sleep(1500);
   const receiveNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'RECEIVE_AT_SITE' && r.payload.entity_id === poId);
   check('the site engineer is told to receive it at site', receiveNote?.payload.targetRoles?.includes('site_engineer'), receiveNote?.payload.title ?? `notices in the database: ${[...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_app_notifications').map((r) => r.payload.type).join(', ')}`);

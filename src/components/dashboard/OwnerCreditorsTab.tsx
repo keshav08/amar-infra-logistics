@@ -9,7 +9,6 @@ import { creditorBillStatus, creditorTotals, creditorsCsv, creditorsPdf } from '
 import { PAYMENT_STATUS_FILTERS, paymentStatusFilterLabel } from '@/lib/payment-ledger';
 import { downloadCsv } from '@/lib/csv-export';
 import { compareAZ } from '@/lib/sort-az';
-import { generatePaymentAdvicePDF } from '@/lib/pdf-generator';
 import { PaymentRecord, PurchaseOrder, VendorMaster, CompanySettings } from '@/types';
 import { ActiveTab } from '../layout/BottomNav';
 import { Search, ChevronRight, ChevronDown, Download, FileText } from 'lucide-react';
@@ -92,7 +91,7 @@ export function OwnerCreditorsTab({
   allPayments,
   allVendors,
   allPOs,
-  company,
+  company: _company,
   presetLabel,
   totalOutstandingPayables,
   creditors,
@@ -731,7 +730,7 @@ export function OwnerCreditorsTab({
                 Settled Vendor Payments in {presetLabel}
               </h3>
               <p className="text-xs text-slate-500">
-                Download verified Payment Advice PDFs with Amar branding
+                Vendor bills paid in this period
               </p>
             </div>
             <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-bold">
@@ -748,13 +747,12 @@ export function OwnerCreditorsTab({
                   <SortableTh sort={paidBillSort} column="site" className="p-3.5" />
                   <SortableTh sort={paidBillSort} column="amount" className="p-3.5" />
                   <SortableTh sort={paidBillSort} column="mode" className="p-3.5" />
-                  <th className="p-3.5 font-bold text-right">Payment Advice</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-line/40">
                 {paidBillsInPeriod.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-slate-500">
+                    <td colSpan={6} className="p-8 text-center text-slate-500">
                       No payments settled in the selected period ({presetLabel}).
                     </td>
                   </tr>
@@ -771,7 +769,7 @@ export function OwnerCreditorsTab({
                         {pay.vendor_name}
                       </td>
                       <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">
-                        {pay.po_number || 'PO-2026-GEN'}
+                        {pay.po_number || '—'}
                       </td>
                       <td className="p-3.5 text-slate-700 dark:text-slate-300">
                         {pay.site_name}
@@ -784,21 +782,8 @@ export function OwnerCreditorsTab({
                           {pay.payment_mode || 'NEFT'}
                         </div>
                         <div className="text-xs text-slate-400 font-mono">
-                          Ref: {pay.reference_number || 'UTR-2026-9988'}
+                          Ref: {pay.reference_number || pay.utr_number || '—'}
                         </div>
-                      </td>
-                      <td className="p-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const dummyPO = allPOs.find((p) => p.id === pay.po_id) || allPOs[0];
-                            generatePaymentAdvicePDF(pay, dummyPO, company);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400 font-bold text-xs flex items-center gap-1 ml-auto"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>PDF</span>
-                        </button>
                       </td>
                     </tr>
                   ))

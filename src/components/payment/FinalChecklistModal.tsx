@@ -279,8 +279,15 @@ export function FinalChecklistModal({
           </div>
         )}
 
-        {/* Director Override Form Toggle (Available to Director Role) */}
-        {!status.is_all_passed && currentUser.role === 'director' && (
+        {/* No payment without the vendor's invoice, override or not (Karan, 7 Dec voice note) */}
+        {!status.has_invoice && (
+          <p className="mt-3 text-xs font-bold text-rose-600 dark:text-rose-400" data-testid="checklist-needs-invoice">
+            Upload the vendor&apos;s invoice first: no payment is released without it.
+          </p>
+        )}
+
+        {/* Director Override Form Toggle (Available to Director Role): for the other gates, never a missing invoice */}
+        {!status.is_all_passed && status.has_invoice && currentUser.role === 'director' && (
           <div className="mt-3 pt-3 border-t border-line">
             {!showOverrideForm ? (
               <button

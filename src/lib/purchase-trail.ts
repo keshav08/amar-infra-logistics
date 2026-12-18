@@ -42,6 +42,11 @@ export interface PurchaseRow {
   /** What the vendors owe back: goods returned after the bills were paid (Changes.pdf 3.2). */
   owedBack: number;
   /**
+   * Documents still missing (Karan, 3 Dec voice note): "PO-12: invoice", "PO-12: invoice file", "PO-12: challan",
+   * "PO-12: payment proof".
+   */
+  missingDocs: string[];
+  /**
    * Sent from Head Office stock for it (T.D note, cases 1 and 3): quantities only, nothing is owed or charged on these
    * (client 11 Dec, item 2.1).
    */
@@ -112,7 +117,24 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
     invoiceDifferences: data.invoices
       .filter((inv) => ids.has(inv.po_id) && differenceText(inv))
       .map((inv) => `${inv.invoice_number}: ${differenceText(inv)}`),
+    missingDocs: missingDocsOf(pos, data),
   };
+}
+
+/** The documents a purchase's POs still lack: each received PO's invoice and its file, its challan, and payment proofs. */
+export function missingDocsOf(pos: PurchaseOrder[], data: Pick<PurchaseData, 'grns' | 'invoices' | 'challans' | 'payments'>): string[] {
+  const missing: string[] = [];
+  for (const po of pos) {
+    if (po.status === 'Cancelled') continue;
+    const received = data.grns.some((g) => g.po_id === po.id);
+    const invoices = data.invoices.filter((inv) => inv.po_id === po.id || inv.po_ids?.includes(po.id));
+    if (received && invoices.length === 0) missing.push(`${po.po_number}: invoice`);
+    if (invoices.some((inv) => !inv.files || inv.files.length === 0)) missing.push(`${po.po_number}: invoice file`);
+    const hasChallan = data.challans.some((c) => c.po_id === po.id || c.po_ids?.includes(po.id) || c.lines.some((l) => l.po_id === po.id));
+    if (received && po.challan_required === true && !hasChallan) missing.push(`${po.po_number}: challan`);
+    if (data.payments.some((p) => p.po_id === po.id && paidAmountOf(p) > 0 && !p.chain_deleted && !p.payment_proof_url && !(p.payment_parts ?? []).some((part) => part.proof_url))) missing.push(`${po.po_number}: payment proof`);
+  }
+  return missing;
 }
 
 const FINISHED_PO_STAGES: ReadonlySet<PoStage> = new Set(['Settled', 'Cancelled']);

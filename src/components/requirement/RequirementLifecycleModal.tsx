@@ -13,9 +13,9 @@ import { typedSpecification } from '@/lib/po-lines';
 import { paidAmountOf, poBalancePayable } from '@/lib/finance';
 import {
   generatePOPDF,
-  generatePaymentAdvicePDF,
   generateSanctionCertificatePDF,
   generateChallanGRNPDF,
+  downloadDeliveryChallanPDF,
 } from '@/lib/pdf-generator';
 import { useLightbox } from '@/context/LightboxContext';
 import { useAuth } from '@/context/AuthContext';
@@ -177,8 +177,10 @@ export function RequirementLifecycleModal({
     : [];
 
   const linkedInvoices: Invoice[] = linkedPO
-    ? allInvoices.filter((i) => i.po_id === linkedPO.id)
+    ? allInvoices.filter((i) => i.po_id === linkedPO.id || i.po_ids?.includes(linkedPO.id))
     : [];
+  // Challans sent from Head Office stock for this requirement (no PO behind them)
+  const stockChallans: Challan[] = allChallans.filter((c) => c.stock_issue && c.requirement_id === activeReq.id);
 
   const linkedPayments: PaymentRecord[] = linkedPO
     ? allPayments.filter((p) => p.po_id === linkedPO.id)
@@ -344,15 +346,6 @@ export function RequirementLifecycleModal({
       `Official computer-generated order by Amar Infrastructure & Logistics.`
     );
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
-  };
-
-  const handleDownloadPaymentAdvice = (pay: PaymentRecord, po?: PurchaseOrder) => {
-    try {
-      const doc = generatePaymentAdvicePDF(pay, po);
-      doc.save(`Payment_Advice_${pay.utr_number || pay.id}.pdf`);
-    } catch (e) {
-      console.error(e);
-    }
   };
 
   const handleCopySummary = () => {
@@ -1361,6 +1354,32 @@ export function RequirementLifecycleModal({
               </div>
             )}
 
+            {/* Sent from Head Office stock, with no PO (Karan, 11 Dec: the one-click view shows every movement) */}
+            {stockChallans.length > 0 && (
+              <div className="p-3 rounded-xl bg-teal-500/5 border border-teal-500/30 space-y-1.5 text-xs" data-testid="lifecycle-stock-challans">
+                <span className="font-bold text-slate-800 dark:text-slate-200 block">Sent from Head Office stock</span>
+                {stockChallans.map((c) => (
+                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0">
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{c.challan_number}</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {' '}
+                        {formatDate(c.challan_date || c.date)} • {c.lines.map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' ')).join(', ')} • {c.status}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => downloadDeliveryChallanPDF(c)}
+                      className="px-2 py-1 rounded-lg border border-line font-semibold flex items-center gap-1"
+                    >
+                      <Download className="w-3 h-3" aria-hidden="true" />
+                      Challan PDF
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {expandedStages[4] && (
               <div className="space-y-3 pt-1 animate-in fade-in duration-150 text-xs">
                 {linkedChallans.length > 0 ? (
@@ -1580,7 +1599,20 @@ export function RequirementLifecycleModal({
                           <span className="font-black text-amber-600 dark:text-amber-400 block">
                             {formatINR(inv.amount)}
                           </span>
-                          <span className="text-xs font-bold text-emerald-500">Matched with Gate GRN</span>
+                          {/* The vendor's bill itself, one tap away (Karan, 11 Dec) */}
+                          {inv.files?.length ? (
+                            <button
+                              type="button"
+                              onClick={() => openLightbox({ url: inv.files[0].file_url, title: `${inv.invoice_number} (${inv.vendor_name})` })}
+                              data-testid={`lifecycle-invoice-file-${inv.id}`}
+                              className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold"
+                            >
+                              <Eye className="w-3 h-3" aria-hidden="true" />
+                              View invoice{inv.files.length > 1 ? ` (${inv.files.length})` : ''}
+                            </button>
+                          ) : (
+                            <span className="text-xs text-rose-500 block">No invoice file attached</span>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1761,15 +1793,6 @@ export function RequirementLifecycleModal({
                           <span className="font-black text-sm text-emerald-500">
                             {formatINR(pay.amount_paid || pay.net_payable)}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadPaymentAdvice(pay, linkedPO)}
-                            className="p-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors flex items-center gap-1 font-semibold text-xs"
-                            title="Download Official Payment Advice PDF"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Advice PDF</span>
-                          </button>
                         </div>
                       </div>
                     ))}

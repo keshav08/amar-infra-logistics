@@ -67,7 +67,7 @@ describe('who a push goes to, and what it says', () => {
 
   it('opens the tab where its reader acts on it, and replaces an earlier alert for the same notification', () => {
     const po = note({ id: 'N-2', type: 'PO_ISSUED', title: 'PO issued for OD-01: PO-2026-0057', message: 'Vendor: Shree' });
-    expect(pushMessageFor(po, engineer)).toEqual({ title: po.title, body: 'Vendor: Shree', url: '/?tab=pos', tag: 'N-2' });
+    expect(pushMessageFor(po, engineer)).toEqual({ title: po.title, body: 'Vendor: Shree', url: '/?tab=grn', tag: 'N-2' });
     expect(pushMessageFor(note({}), yogesh).url).toBe('/?tab=requirements');
   });
 });

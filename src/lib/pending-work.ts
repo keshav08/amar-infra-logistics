@@ -125,3 +125,14 @@ export function pendingWork(data: PendingWorkData, period: PendingPeriod, now: D
     payments: { ...listOf(payments), amount: payments.reduce((sum, p) => sum + p.amount, 0) },
   };
 }
+
+/** The pending-work list as rows for a CSV (Karan, 8 Dec voice note): invoices not uploaded, then payments pending. */
+export function pendingWorkCsv(work: PendingWork): { headers: string[]; rows: (string | number)[][] } {
+  return {
+    headers: ['Pending', 'PO', 'Party', 'Site', 'Amount (Rs)', 'Days waiting'],
+    rows: [
+      ...work.invoices.rows.map((r) => ['Invoice not uploaded', r.poNumber, r.vendorName, r.siteName, r.value, r.days]),
+      ...work.payments.rows.map((r) => ['Payment pending', r.poNumber, r.vendorName, r.siteName, r.amount, r.days]),
+    ],
+  };
+}

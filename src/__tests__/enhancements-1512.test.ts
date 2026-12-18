@@ -243,6 +243,26 @@ describe('2. Stuck work and the morning alert', () => {
     expect(neon.payload('siteprocure_app_notifications', 'daily-summary-2026-12-15-director')).toBeTruthy();
     expect(await maybeSendDailyDigest(neon.sql as never, new Date('2026-12-15T05:00:00Z'))).toEqual([]);
   });
+
+  it('from 6 PM an end-of-day report lists the invoices and payments still pending, once (Karan, 8 Dec)', async () => {
+    const neon = fakeNeon({ dailyDigest: true });
+    neon.put('siteprocure_users', { id: 'user-karan', name: 'Karan', role: 'director', account_status: 'Approved' });
+    neon.put('siteprocure_requirements', { id: 'r1', status: 'Submitted', created_at: '2026-12-10T05:00:00Z', site_id: 's', site_name: 'S' });
+    neon.put('siteprocure_pos', { id: 'po1', po_number: 'PO-1', status: 'Received', site_id: 's' });
+    neon.put('siteprocure_payments', { id: 'p1', po_id: 'po1', bill_amount: 0, created_at: '2026-12-12T05:00:00Z' });
+    const morning = await maybeSendDailyDigest(neon.sql as never, new Date('2026-12-16T03:00:00Z'));
+    expect(morning.map((n) => n.id)).toEqual(['daily-summary-2026-12-16-director', 'daily-summary-2026-12-16-purchase']);
+    expect(await maybeSendDailyDigest(neon.sql as never, new Date('2026-12-16T12:00:00Z'))).toEqual([]);
+    const evening = await maybeSendDailyDigest(neon.sql as never, new Date('2026-12-16T12:31:00Z'));
+    expect(evening.map((n) => [n.id, n.title])).toEqual([
+      ['evening-summary-2026-12-16-director', 'End of day: invoices and payments pending'],
+      ['evening-summary-2026-12-16-purchase', 'End of day: invoices pending'],
+    ]);
+    expect(evening[0].message).not.toContain('requirement');
+    expect(evening[0].message).toContain('no invoice uploaded');
+    expect(notificationTab(evening[1], 'purchaser')).toBe('invoice');
+    expect(await maybeSendDailyDigest(neon.sql as never, new Date('2026-12-16T14:00:00Z'))).toEqual([]);
+  });
 });
 
 describe('4. Raise a requirement from a low stock item', () => {

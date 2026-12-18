@@ -15,7 +15,8 @@ export function notificationTab(
     case 'PO_SUBMITTED':
     case 'PO_APPROVED':
     case 'PO_ISSUED':
-      return 'pos';
+      // A site login has no POs tab (Karan, 30 Nov): it follows the PO on GRN, where it is received
+      return role === 'site_engineer' ? 'grn' : 'pos';
     case 'RECEIVE_AT_SITE':
       // Only whoever receives it hears: the site, the Director where it has no engineer, T.D at Transport Dept
       return 'grn';
@@ -59,6 +60,8 @@ export function notificationTab(
     case 'STOCK_LOW':
       return 'stock';
     case 'DAILY_SUMMARY':
+      // The end-of-day report is about invoices and payments (Karan, 8 Dec)
+      if (notification.title.startsWith('End of day')) return role === 'director' ? 'payments' : 'invoice';
       // The Director's summary sits on the home screen's "Today" card; the purchase team's work starts on Requirements
       return role === 'director' ? 'dashboard' : 'requirements';
     case 'NEW_SITE_PROPOSAL':

@@ -24,11 +24,16 @@ import type {
  * The daily alert of stuck work (enhancement 2, 15 Dec). The app has no scheduler, so the first sync after 8 AM India
  * time each day sends it: one row per day in siteprocure_daily_runs makes sure only one request does, however many
  * phones sync at once. The Director gets every line; the purchase team gets the lines they act on (approved
- * requirements with no PO, late deliveries, low stock). Each is a notice in the bell and a push alert.
+ * requirements with no PO, late deliveries, low stock). Each is a notice in the bell and a push alert. From 6 PM a
+ * second, end-of-day report repeats what is pending on invoices and payments (Karan, 8 Dec voice note).
  */
 
 /** India time from which the day's alert goes. */
 export const DIGEST_HOUR_IST = 8;
+/** India time from which the end-of-day report of invoices and payments goes (Karan, 8 Dec voice note). */
+export const EVENING_HOUR_IST = 18;
+/** The lines the end-of-day report carries: invoices still to come in, bills to approve, overdue and due bills. */
+export const EVENING_LINE_IDS: readonly StuckLine['id'][] = ['invoices_not_uploaded', 'bills_to_approve', 'bills_overdue', 'bills_due_week'];
 
 const DAILY_RUNS_DDL = `
 CREATE TABLE IF NOT EXISTS public.siteprocure_daily_runs (
@@ -75,6 +80,16 @@ export function digestNotices(lines: readonly StuckLine[], day: string, nowIso: 
     });
   }
   return notices;
+}
+
+/** The end-of-day notices: invoices and payments still pending, for the Director and the purchase team. */
+export function eveningNotices(lines: readonly StuckLine[], day: string, nowIso: string): NotificationRecord[] {
+  const money = lines.filter((l) => EVENING_LINE_IDS.includes(l.id));
+  return digestNotices(money, day, nowIso).map((n) => ({
+    ...n,
+    id: n.id.replace('daily-summary-', 'evening-summary-'),
+    title: n.targetRoles?.includes('director') ? 'End of day: invoices and payments pending' : 'End of day: invoices pending',
+  }));
 }
 
 type Sql = ReturnType<typeof getNeonSql>;
@@ -128,29 +143,39 @@ export async function stuckWorkFromDb(sql: Sql, day: string): Promise<StuckLine[
  */
 export async function maybeSendDailyDigest(sql: Sql, now: Date = new Date()): Promise<NotificationRecord[]> {
   try {
-    if (indiaHour(now) < DIGEST_HOUR_IST) return [];
+    const hour = indiaHour(now);
+    if (hour < DIGEST_HOUR_IST) return [];
     const day = indiaDayKey(now);
-    if (settledDay === day) return [];
+    const due = hour >= EVENING_HOUR_IST ? `${day}-evening` : day;
+    if (settledDay === due) return [];
     await sql.query(DAILY_RUNS_DDL);
-    const claimed = (await sql`
-      INSERT INTO public.siteprocure_daily_runs (run_key) VALUES (${`digest-${day}`})
-      ON CONFLICT (run_key) DO NOTHING
-      RETURNING run_key
-    `) as Array<{ run_key: string }>;
-    settledDay = day;
-    if (claimed.length === 0) return [];
-
-    const lines = await stuckWorkFromDb(sql, day);
-    const notices = digestNotices(lines, day, now.toISOString());
-    for (const n of notices) {
-      await sql`
-        INSERT INTO public.siteprocure_entities (collection, record_id, site_id, payload, updated_at)
-        VALUES (${NOTIFICATIONS}, ${n.id}, ${null}, ${JSON.stringify(n)}::jsonb, NOW())
-        ON CONFLICT (collection, record_id) DO NOTHING
-      `;
+    const runs: { key: string; notices: (lines: StuckLine[]) => NotificationRecord[] }[] = [
+      { key: `digest-${day}`, notices: (lines) => digestNotices(lines, day, now.toISOString()) },
+    ];
+    if (hour >= EVENING_HOUR_IST) runs.push({ key: `evening-${day}`, notices: (lines) => eveningNotices(lines, day, now.toISOString()) });
+    const sent: NotificationRecord[] = [];
+    let lines: StuckLine[] | null = null;
+    for (const run of runs) {
+      const claimed = (await sql`
+        INSERT INTO public.siteprocure_daily_runs (run_key) VALUES (${run.key})
+        ON CONFLICT (run_key) DO NOTHING
+        RETURNING run_key
+      `) as Array<{ run_key: string }>;
+      if (claimed.length === 0) continue;
+      lines ??= await stuckWorkFromDb(sql, day);
+      const notices = run.notices(lines);
+      for (const n of notices) {
+        await sql`
+          INSERT INTO public.siteprocure_entities (collection, record_id, site_id, payload, updated_at)
+          VALUES (${NOTIFICATIONS}, ${n.id}, ${null}, ${JSON.stringify(n)}::jsonb, NOW())
+          ON CONFLICT (collection, record_id) DO NOTHING
+        `;
+      }
+      sent.push(...notices);
     }
-    if (notices.length) await sendPushForNotifications(notices, 'system');
-    return notices;
+    settledDay = due;
+    if (sent.length) await sendPushForNotifications(sent, 'system');
+    return sent;
   } catch (error) {
     console.error('[daily-digest]', error instanceof Error ? error.message : error);
     return [];
