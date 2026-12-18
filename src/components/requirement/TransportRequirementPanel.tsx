@@ -1,5 +1,6 @@
 'use client';
 
+import type { VehicleRestLine } from '@/lib/stock-issue';
 import React, { useState } from 'react';
 import { CheckCircle2, PackageOpen, XCircle } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
@@ -59,7 +60,7 @@ export function TransportRequirementPanel({
 }: {
   req: SiteRequirement;
   /** Issue PO on this requirement, offered after a stock challan that leaves some still to find (client 11 Dec, item 2.3). */
-  onRaisePO?: (req: SiteRequirement) => void;
+  onRaisePO?: (req: SiteRequirement, vehicleRest?: VehicleRestLine[]) => void;
 }) {
   const { currentUser } = useAuth();
   const { showToast } = useToast();

@@ -1,5 +1,6 @@
 'use client';
 
+import type { VehicleRestLine } from '@/lib/stock-issue';
 import React, { useState, useEffect, useSyncExternalStore, useRef, useCallback, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
@@ -240,6 +241,8 @@ function AppContent() {
 
   // Cross-reference source selections
   const [sourceRequirementForPO, setSourceRequirementForPO] = useState<SiteRequirement | null>(null);
+  // "Raise PO for the rest" of one vehicle in Issue from stock (Karan, 17 Dec): that vehicle's lines only
+  const [vehicleRestForPO, setVehicleRestForPO] = useState<{ requirementId: string; lines: VehicleRestLine[] } | null>(null);
   const [preselectedPOForGRN, setPreselectedPOForGRN] = useState<PurchaseOrder | null>(null);
 
   // Invoice & Purchase Return Modals
@@ -405,8 +408,9 @@ function AppContent() {
   }, [isLoggedIn, currentUser.role, currentUser.site_id, navigateToTab]);
 
   // Handlers
-  const handleOpenCreatePO = (req?: SiteRequirement) => {
+  const handleOpenCreatePO = (req?: SiteRequirement, vehicleRest?: VehicleRestLine[]) => {
     setSourceRequirementForPO(req || null);
+    setVehicleRestForPO(req && vehicleRest && vehicleRest.length > 0 ? { requirementId: req.id, lines: vehicleRest } : null);
     setIsCreatingPO(true);
     navigateToTab('pos');
   };
@@ -753,6 +757,7 @@ function AppContent() {
             {isCreatingPO ? (
               <POCreateForm
                 sourceRequirement={sourceRequirementForPO}
+                vehicleRest={vehicleRestForPO}
                 onSuccess={(created) => {
                   setIsCreatingPO(false);
                   showToast(poRaisedToast(created), 'success');

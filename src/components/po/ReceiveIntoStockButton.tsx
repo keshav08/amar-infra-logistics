@@ -6,7 +6,6 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { formatQty } from '@/lib/amounts';
-import { isTransportAccount } from '@/lib/transport-dept';
 import { NumberField } from '@/components/common/NumberField';
 import type { PurchaseOrder } from '@/types';
 
@@ -22,8 +21,7 @@ export function ReceiveIntoStockButton({ po }: { po: PurchaseOrder }) {
   const [error, setError] = useState('');
   if (!currentUser) return null;
   const account = dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser;
-  const allowed = currentUser.role === 'director' || isTransportAccount(account);
-  if (!allowed || !dbStore.isTDPO(po) || (po.status !== 'Issued' && po.status !== 'Partially Received')) return null;
+  if (!dbStore.mayReceiveIntoStock(po, account) || (po.status !== 'Issued' && po.status !== 'Partially Received')) return null;
   const lines = dbStore.getDirectReceiptLines(po.id).filter((l) => l.toReceive > 0);
   if (lines.length === 0) return null;
 

@@ -113,7 +113,7 @@ export function requirementServing(
 
 /**
  * Whether an approved requirement still waits for a PO (the "PO pending" lists and badges). A requirement for T.D
- * waits until it is served (case 3); any other, until it has a PO, as before.
+ * waits until it is served (case 3); any other, until it has a PO, or until stock sent from a store covers it.
  */
 export function awaitsOrder(
   req: SiteRequirement,
@@ -122,6 +122,61 @@ export function awaitsOrder(
   aliases: Record<string, string> = {}
 ): boolean {
   if (req.status !== 'Approved') return false;
-  if (!isForTD) return !req.po_id;
+  if (!isForTD) {
+    if (req.po_id) return false;
+    // A store outside T.D (Piyush, the mess) that sent it from stock: done once the stock covers it (Karan, 17 Dec)
+    if (!records.challans.some((c) => c.stock_issue && c.requirement_id === req.id)) return true;
+    return !requirementServing(req, records, aliases).complete;
+  }
   return !requirementServing(req, records, aliases).complete;
+}
+
+/** One line of the PO raised for what one vehicle still needs (Karan, 17 Dec voice note 2). */
+export interface VehicleRestLine {
+  item_name: string;
+  unit: string;
+  quantity: number;
+  for_vehicle_id: string;
+  for_vehicle_number: string;
+}
+
+/**
+ * What one vehicle still needs on a requirement, for "Raise PO for the rest" in that vehicle's tab (Karan, 17 Dec):
+ * "go into one vehicle, give what the store has, make the PO for the rest; then the second vehicle".
+ * - Lines the requirement named for this vehicle: what was asked for it, less what was sent from stock or ordered for
+ *   it, and never more than the line still wants as a whole.
+ * - A requirement that names no vehicle on its lines: every line still wanted, all for this vehicle (the purchaser
+ *   trims the quantities on the PO).
+ */
+export function vehicleRest(
+  req: Pick<SiteRequirement, 'items'>,
+  serving: Pick<Serving, 'lines' | 'stockChallans' | 'pos'>,
+  vehicle: { id: string; number: string },
+  aliases: Record<string, string> = {}
+): VehicleRestLine[] {
+  const leftOf = (name: string) => serving.lines.find((l) => sameItem(l.item, name, aliases))?.left ?? 0;
+  const tagged = (req.items ?? []).filter((it) => it.for_vehicle_id === vehicle.id && it.item_name?.trim() && it.quantity > 0);
+  const named = (req.items ?? []).some((it) => it.for_vehicle_id);
+  const line = (item_name: string, unit: string, quantity: number): VehicleRestLine => ({
+    item_name,
+    unit,
+    quantity,
+    for_vehicle_id: vehicle.id,
+    for_vehicle_number: vehicle.number,
+  });
+  if (!named) return serving.lines.filter((l) => l.left > 0).map((l) => line(l.item, l.unit, l.left));
+  return tagged
+    .map((it) => {
+      const sent = sumQty(
+        serving.stockChallans
+          .filter((c) => c.status !== 'Rejected')
+          .flatMap((c) => c.lines.filter((cl) => cl.for_vehicle_id === vehicle.id && sameItem(cl.item_name, it.item_name, aliases)).map((cl) => acceptedQty(c, cl)))
+      );
+      const ordered = sumQty(
+        serving.pos.flatMap((po) => po.items.filter((pl) => pl.for_vehicle_id === vehicle.id && sameItem(pl.item_name, it.item_name, aliases)).map((pl) => pl.quantity))
+      );
+      const rest = Math.min(leftOf(it.item_name), Math.max(0, subtractQty(it.quantity, sumQty([sent, ordered]))));
+      return line(it.item_name, it.unit, rest);
+    })
+    .filter((l) => l.quantity > 0);
 }

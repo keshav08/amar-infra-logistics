@@ -4876,6 +4876,8 @@ class DatabaseStore {
       comment: `Purchase Return ${newReturn.return_number} raised with Debit Note ${debitNoteNumber} for ₹${entry.debit_note_amount.toLocaleString('en-IN')}`,
     });
 
+    // The debit note lowered what is owed: the invoice's paid status follows (Karan's review, 17 Dec)
+    this.syncInvoiceSettlement(entry.po_id);
     this.notify();
     return newReturn;
   }
@@ -5104,8 +5106,8 @@ class DatabaseStore {
 
     // Detect field changes for diff
     const changes: { field: string; old_value: unknown; new_value: unknown }[] = [];
-    if (updatedPO.delivery_date && updatedPO.delivery_date !== oldPO.delivery_date) {
-      changes.push({ field: 'Delivery Date', old_value: oldPO.delivery_date, new_value: updatedPO.delivery_date });
+    if (updatedPO.delivery_date !== undefined && (updatedPO.delivery_date || '') !== (oldPO.delivery_date || '')) {
+      changes.push({ field: 'Delivery Date', old_value: oldPO.delivery_date || 'Not set', new_value: updatedPO.delivery_date || 'Not set' });
     }
     if (updatedPO.grand_total && updatedPO.grand_total !== oldPO.grand_total) {
       changes.push({ field: 'Grand Total', old_value: oldPO.grand_total, new_value: updatedPO.grand_total });
@@ -5727,9 +5729,14 @@ class DatabaseStore {
     this.init();
     const po = this.pos.find((p) => p.id === poId);
     if (!po) throw new Error('Purchase order not found.');
-    if (!this.isTDPO(po)) throw new Error('Only a PO for the Transport Department is received into Head Office stock.');
     const account = this.users.find((u) => u.id === actor.id) ?? actor;
-    if (actor.role !== 'director' && !isTransportAccount(account)) throw new Error('The Transport Department, or the Director, receives into Head Office stock.');
+    if (!this.mayReceiveIntoStock(po, account)) {
+      throw new Error(
+        this.isTDPO(po)
+          ? 'The Transport Department, or the Director, receives into Head Office stock.'
+          : 'Only the Director, or an account that issues from stock, receives this PO into Head Office stock.'
+      );
+    }
     if (po.status !== 'Issued' && po.status !== 'Partially Received') {
       throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
     }
@@ -5768,7 +5775,7 @@ class DatabaseStore {
             attachments: {},
             attachment_timestamps: {},
             receipt_proof: 'none',
-            no_photo_reason: 'Received into Head Office stock by the Transport Department',
+            no_photo_reason: `Received into Head Office stock by ${this.isTDPO(po) ? 'the Transport Department' : actor.name}`,
             remarks: input.remarks,
             received_by_name: actor.name,
             received_by_id: actor.id,
@@ -5793,6 +5800,20 @@ class DatabaseStore {
     this.notifyInvoiceDue(po, `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into Head Office stock by ${actor.name}.`, this.purchaseHeadForPO(po));
     this.notify();
     return grns;
+  }
+
+  /**
+   * Who may receive a PO into Head Office stock: the Director; T.D for a T.D PO (case 2); and, for any other PO, an
+   * account that issues from stock, such as Piyush's in-house store, when the PO delivers to Head Office (Karan, 17 Dec).
+   */
+  public mayReceiveIntoStock(
+    po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'>,
+    account: Pick<UserProfile, 'id' | 'role'> & Partial<UserProfile>
+  ): boolean {
+    if (account.role === 'director') return true;
+    if (this.isTDPO(po)) return isTransportAccount(account as UserProfile);
+    // Only a PO delivering to a Head Office site (the in-house stores), so a site's own PO is not taken into stock
+    return mayIssueFromStock(account as UserProfile) && headOfficeSiteIds(this.sites).has(po.site_id);
   }
 
   /** Whether T.D serves this requirement: sent to the Transport Department or a T.D account, or T.D's own. */
@@ -6022,6 +6043,8 @@ class DatabaseStore {
     }
     const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
     if (vehicleProblem) throw new Error(vehicleProblem);
+    // A store outside T.D (Piyush's) issues in its own name, not the Transport Department's (Karan, 17 Dec)
+    const byTD = isTransportAccount(account as UserProfile) || this.isForTD(req);
     const forVehicle = (id?: string) => {
       if (!id) return undefined;
       const vehicle = this.vehicles.find((v) => v.id === id && !v.deleted_at);
@@ -6073,7 +6096,7 @@ class DatabaseStore {
         attachments: {},
         remarks: input.remarks?.trim() || `Issued from Head Office stock for ${req.id}`,
         stock_issue: true,
-        issued_by_department: TD_PERSON_NAME,
+        issued_by_department: byTD ? TD_PERSON_NAME : actor.name,
         ...(covered ? { completes_requirement: true } : {}),
         created_by_id: actor.id,
         created_by_name: actor.name,
@@ -6088,7 +6111,7 @@ class DatabaseStore {
       actor_id: actor.id,
       actor_name: actor.name,
       actor_role: actor.role,
-      comment: `Issued from Head Office stock on ${challan.challan_number} by the Transport Department (${actor.name}): ${challanLines
+      comment: `Issued from Head Office stock on ${challan.challan_number} by ${byTD ? `the Transport Department (${actor.name})` : actor.name}: ${challanLines
         .map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' '))
         .join(', ')}. Quantity only.`,
       waits_for: { collection: STORAGE_KEYS.CHALLANS, id: challan.id },
