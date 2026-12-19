@@ -120,7 +120,8 @@ describe('the trail of one purchase', () => {
       'Alok',
       'purchaser'
     );
-    const task = dbStore.getPayments().find((p) => p.po_id === po.id)!;
+    // The invoiced steel bill (the cement row, received with no invoice yet, owes ₹4,72,000 and is not paid here)
+    const task = dbStore.getPayments().find((p) => p.po_id === po.id && p.bill_number === 'JSPL/9')!;
     dbStore.approvePayment(task.id, 'Karan', 'director');
     dbStore.markPaymentPaid(task.id, 708000, 'NEFT/RTGS', 'UTR-TRAIL', '', false, 'Alok');
 
