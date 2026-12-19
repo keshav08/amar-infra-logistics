@@ -11,6 +11,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { dueInfo, dueLabel, dueSummary, isDueThisWeek } from '@/lib/payment-due';
 import { PartyCreditDays } from './PartyCreditDays';
+import { PartyBankDetails } from './PartyBankDetails';
 import { TallyExportDialog } from './TallyExportDialog';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
@@ -563,7 +564,7 @@ export function PaymentTaskQueue({
       batch.notApproved.length > 0 &&
         `${batch.notApproved.length} not approved by the Director yet: ${names(batch.notApproved)}`,
       batch.noBankDetails.length > 0 &&
-        `${batch.noBankDetails.length} with no bank account or IFSC saved for the party (add them in Parties): ${names(batch.noBankDetails)}`,
+        `${batch.noBankDetails.length} with no bank account or IFSC for the party (the Director adds them on the party's row in the Party Wise Ledger): ${names(batch.noBankDetails)}`,
     ].filter((line): line is string => Boolean(line));
     if (batch.lines.length === 0) {
       setBankFileNote({
@@ -1745,6 +1746,9 @@ function PartyLedgerRow({
         {open && vendor && (
           <span className="block pl-5.5 mt-1">
             <PartyCreditDays vendor={vendor} />
+            <span className="block mt-1">
+              <PartyBankDetails vendor={vendor} />
+            </span>
           </span>
         )}
       </td>

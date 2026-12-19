@@ -144,6 +144,7 @@ import {
   shortReceiptsForCreditNote,
   type CreditNoteInput,
 } from './credit-notes';
+import { bankDetailsProblem, mayEditPartyBank, tidyBankDetails, type PartyBankDetails } from './party-bank';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { creditDaysProblem } from './payment-due';
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
@@ -1789,6 +1790,25 @@ class DatabaseStore {
     const updated: VendorMaster = { ...vendor };
     if (days === undefined) delete updated.credit_days;
     else updated.credit_days = days;
+    this.vendors = this.vendors.map((v) => (v.id === vendorId ? updated : v));
+    this.save(STORAGE_KEYS.VENDORS, this.vendors);
+    this.notify();
+    return updated;
+  }
+
+  /**
+   * Sets where a party's money goes: bank name, account number and IFSC (QA 1812). The Director only (Sunny, 19 Dec).
+   * All three empty takes them off.
+   */
+  public setPartyBankDetails(vendorId: string, details: PartyBankDetails, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): VendorMaster {
+    this.init();
+    if (!mayEditPartyBank(actor)) throw new Error("Only the Director enters or changes a party's bank details.");
+    const problem = bankDetailsProblem(details);
+    if (problem) throw new Error(problem);
+    const vendor = this.vendors.find((v) => v.id === vendorId);
+    if (!vendor) throw new Error('This party is not on this phone.');
+    const tidy = tidyBankDetails(details);
+    const updated: VendorMaster = { ...vendor, ...tidy };
     this.vendors = this.vendors.map((v) => (v.id === vendorId ? updated : v));
     this.save(STORAGE_KEYS.VENDORS, this.vendors);
     this.notify();

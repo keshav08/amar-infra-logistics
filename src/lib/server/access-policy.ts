@@ -328,9 +328,24 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return creditNoteWrite(item.record, existing, false);
     case C.VEHICLES:
       return vehicleWrite(user, item.record, existing);
+    case C.VENDORS:
+      return vendorWrite(item.record, existing);
     default:
       return ALLOW;
   }
+}
+
+const BANK_FIELDS = ['bank_name', 'account_number', 'ifsc'] as const;
+
+/**
+ * Where a party's money goes is the Director's (Sunny, 19 Dec): the purchase team add parties and set credit days, but
+ * a new party comes with no bank details, and a party's bank name, account number and IFSC never change from here.
+ */
+export function vendorWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : v === undefined || v === null ? '' : String(v));
+  const changed = BANK_FIELDS.some((k) => text(record[k]) !== text(existing?.[k]));
+  if (changed) return DENY("Only the Director enters or changes a party's bank details.");
+  return ALLOW;
 }
 
 /**

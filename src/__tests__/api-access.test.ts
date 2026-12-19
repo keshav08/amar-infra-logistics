@@ -233,6 +233,14 @@ describe('the purchase team and the Director', () => {
     expect((await save('alok', 'siteprocure_users', { ...people.alok, role: 'director' })).rejected).toHaveLength(1);
   });
 
+  it("lets only the Director change a party's bank details (Sunny, 19 Dec)", async () => {
+    const stored = neon.current.payload('siteprocure_vendors', vendor.id)!;
+    expect((await save('alok', 'siteprocure_vendors', { ...stored, account_number: '999988887777', ifsc: 'HDFC0000001', updated_at: '2026-12-09T00:00:01Z' })).rejected).toHaveLength(1);
+    expect((await save('alok', 'siteprocure_vendors', { ...stored, credit_days: 30, updated_at: '2026-12-09T00:00:02Z' })).syncedCount).toBe(1);
+    const now = neon.current.payload('siteprocure_vendors', vendor.id)!;
+    expect((await save('karan', 'siteprocure_vendors', { ...now, account_number: '999988887777', ifsc: 'HDFC0000001', updated_at: '2026-12-09T00:00:03Z' })).syncedCount).toBe(1);
+  });
+
   it('refuses money recorded on a bill above what it still owes, TDS and retention included (QA 1812)', async () => {
     expect((await save('karan', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', amount_to_pay: 9000, amount_paid: 0, status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
     const pay = (fields: Record<string, unknown>, at: string) =>
