@@ -2,10 +2,18 @@
 
 import { saveOfflineMedia, listOfflineMediaKeys, getOfflineMedia, deleteOfflineMedia } from './idb-storage';
 import { apiFetch } from './api-client';
+import { MAX_KEPT_OFFLINE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, dataUrlBytes } from './upload-limit';
+
+/** A file that was not uploaded and cannot wait on the phone. Its message is written to be shown to the person. */
+export class UploadError extends Error {}
+
+/** What to show when attaching a file fails: why it was refused, or `fallback` for anything unforeseen. */
+export const uploadProblem = (err: unknown, fallback: string): string => (err instanceof UploadError ? err.message : fallback);
 
 /**
  * Uploads compressed data URLs (site indent slips, weighbridge parchi, tax invoices)
  * to Neon Object Storage via /api/neon/upload when online, persisting offline blobs in IndexedDB.
+ * Throws an UploadError for a file above the limit, and for a large one that could not be sent now.
  */
 export async function uploadDocumentToCloud(
   dataUrl: string,
@@ -18,9 +26,18 @@ export async function uploadDocumentToCloud(
   const fileName = options?.fileName || `doc-${Date.now()}.jpg`;
   const folder = options?.folder || 'site-evidence';
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  const size = dataUrlBytes(dataUrl);
+  if (size > MAX_UPLOAD_BYTES) throw new UploadError(`This file is larger than ${MAX_UPLOAD_MB} MB. Choose a smaller one.`);
+  const keepForLater = async () => {
+    if (size > MAX_KEPT_OFFLINE_BYTES) {
+      throw new UploadError('This large file could not be uploaded. Check the internet connection and attach it again.');
+    }
     await saveOfflineMedia(`pending-${Date.now()}-${fileName}`, JSON.stringify({ dataUrl, fileName, folder }));
     return dataUrl;
+  };
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return keepForLater();
   }
 
   try {
@@ -34,15 +51,12 @@ export async function uploadDocumentToCloud(
       }),
     });
 
-    if (!res.ok) {
-      await saveOfflineMedia(`pending-${Date.now()}-${fileName}`, JSON.stringify({ dataUrl, fileName, folder }));
-      return dataUrl;
-    }
+    if (!res.ok) return await keepForLater();
     const json = await res.json();
     return typeof json.url === 'string' && json.url.length > 0 ? json.url : dataUrl;
-  } catch {
-    await saveOfflineMedia(`pending-${Date.now()}-${fileName}`, JSON.stringify({ dataUrl, fileName, folder }));
-    return dataUrl;
+  } catch (err) {
+    if (err instanceof UploadError) throw err;
+    return keepForLater();
   }
 }
 

@@ -7,6 +7,7 @@ import type { AdvancePaymentRecord, PaymentMode, UserRole } from '@/types';
 import { Loader2 } from 'lucide-react';
 import { ADVANCE_PAYMENT_MODES, paidOnProblem } from '@/lib/advance-record';
 import { DateField } from '@/components/common/DateField';
+import { uploadProblem } from '@/lib/upload-helper';
 import { uploadAdvanceSlip } from './advance-slip';
 
 const inputClass =
@@ -44,8 +45,8 @@ export function AdvancePayForm({
     setIsUploading(true);
     try {
       setProofUrl(await uploadAdvanceSlip(file, { siteName: advance.site_name, label: advance.po_number ?? advance.id }));
-    } catch {
-      setError('Could not read the payment slip. Please try again.');
+    } catch (err) {
+      setError(uploadProblem(err, 'Could not read the payment slip. Please try again.'));
     } finally {
       setIsUploading(false);
     }

@@ -69,7 +69,8 @@ export function seesStockCard(u: Account | undefined | null): boolean {
 
 /**
  * Who receives material at a site: its Site Engineer and the Director, as before, and at Transport Dept a T.D
- * account too (case 4: T.D receives what it bought for itself).
+ * account too (case 4: T.D receives what it bought for itself). For now a Purchase Head also verifies and receives,
+ * at every site but Transport Dept (Karan, 19 Dec: "filhaal ke liye").
  */
 export function receivesAtSite(
   user: Account,
@@ -79,6 +80,7 @@ export function receivesAtSite(
   if (user.role === 'site_engineer' || user.role === 'director') return true;
   // A purchase account with full rights receives too (client 15 Dec, item 10)
   if (hasFullRights(user)) return true;
+  if (user.role === 'purchase_head' && !isTransportSite(siteId, sites)) return true;
   return isTransportAccount(user) && isTransportSite(siteId, sites);
 }
 

@@ -21,6 +21,7 @@ import { formatINR, playChime, todayDateKey } from '@/lib/utils';
 import type { CreditNoteReason, PaymentRecord } from '@/types';
 import { DateField } from '@/components/common/DateField';
 import { NumberField } from '@/components/common/NumberField';
+import { uploadProblem } from '@/lib/upload-helper';
 import { uploadCreditNoteFile } from './credit-note-file';
 
 const inputClass =
@@ -63,8 +64,8 @@ export function CreditNoteModal({ payment, onClose, onSaved }: { payment: Paymen
     setError('');
     try {
       setFileUrl(await uploadCreditNoteFile(file, { siteName: payment.site_name, label: number || bill || payment.id }));
-    } catch {
-      setError('Could not read the credit note file. Please try again.');
+    } catch (err) {
+      setError(uploadProblem(err, 'Could not read the credit note file. Please try again.'));
     } finally {
       setIsUploading(false);
     }

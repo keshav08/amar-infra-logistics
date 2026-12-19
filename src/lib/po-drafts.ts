@@ -47,8 +47,11 @@ export interface PODraft {
   quoteReason: string;
 }
 
+/** The terms every new PO starts with, in the client's own words (Karan, 19 Dec). */
 export const DEFAULT_TERMS =
-  '1. Material must conform to IS specifications.\n2. GST Invoice, Weighbridge kata slip and Mill Test Certificate mandatory with delivery.\n3. Payment release 30 days after site GRN verification.';
+  '1. Material must conform to IS specifications.\n' +
+  '2. Please send your bill along with our Purchase Order, receipted Delivery Challan, Weighbridge Slip and Mill Test Certificate (MTC).\n' +
+  '3. Payment will be released 30 days after site GRN verification.';
 
 export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
   const material = init.material ?? '';

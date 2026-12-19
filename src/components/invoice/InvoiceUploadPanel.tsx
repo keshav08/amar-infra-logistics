@@ -15,7 +15,7 @@ import { creditorOwnerOf } from '@/lib/invoice-queue-export';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
 import { BillGroupForm } from './BillGroupForm';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
-import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import { uploadDocumentToCloud, uploadProblem } from '@/lib/upload-helper';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortableTh } from '@/components/common/SortControls';
@@ -239,6 +239,7 @@ export function InvoiceUploadPanel({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
     setIsUploadingFile(true);
+    setErrorMsg('');
     try {
       const filesArr = Array.from(e.target.files);
       for (const file of filesArr) {
@@ -266,6 +267,8 @@ export function InvoiceUploadPanel({
           { name: file.name, url: cloudUrl, size: file.size },
         ]);
       }
+    } catch (err) {
+      setErrorMsg(uploadProblem(err, 'Could not read the file. Please try again.'));
     } finally {
       setIsUploadingFile(false);
     }

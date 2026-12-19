@@ -3850,18 +3850,18 @@ class DatabaseStore {
     if (td.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: td, actorId });
   }
 
-  /** Only the Site Engineer of the destination site (or the Director) may receive or reject a challan. */
+  /** Only the Site Engineer of the destination site, a Purchase Head or the Director may receive or reject a challan. */
   private assertCanReceiveAtSite(challan: Challan, userId: string): void {
     this.assertCanReceiveAt(challan.site_to_id, challan.site_to_name, userId);
   }
 
-  /** Only the Site Engineer of the site (or the Director) receives material there; at Transport Dept, T.D too. */
+  /** Who receives material at a site: see receivesAtSite. A Site Engineer only at the sites they are assigned to. */
   private assertCanReceiveAt(siteId: string, siteName: string, userId: string): void {
     const user = this.users.find((u) => u.id === userId);
     if (!user || user.role === 'director') return;
     if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites)) return;
     if (user.role !== 'site_engineer') {
-      throw new Error('Only the Site Engineer of the destination site can receive material.');
+      throw new Error('Only the Site Engineer of the destination site or a Purchase Head can receive material.');
     }
     if (!isSiteVisibleToUser(siteId, user)) {
       throw new Error(`You are not assigned to this site (${siteName}), so you cannot receive material for it.`);
@@ -5159,6 +5159,14 @@ class DatabaseStore {
       if (deliveryProblem) throw new Error(deliveryProblem);
     }
 
+    // Challan required or not can change until it would mix the two ways of receiving (Karan, 19 Dec)
+    const challanChanged =
+      updatedPO.challan_required !== undefined && (updatedPO.challan_required !== false) !== (oldPO.challan_required !== false);
+    if (challanChanged) {
+      const challanProblem = this.challanRequiredChangeProblem(oldPO);
+      if (challanProblem) throw new Error(challanProblem);
+    }
+
     // Detect field changes for diff
     const changes: { field: string; old_value: unknown; new_value: unknown }[] = [];
     if (updatedPO.delivery_date !== undefined && (updatedPO.delivery_date || '') !== (oldPO.delivery_date || '')) {
@@ -5169,6 +5177,13 @@ class DatabaseStore {
     }
     if (updatedPO.remarks && updatedPO.remarks !== oldPO.remarks) {
       changes.push({ field: 'Remarks', old_value: oldPO.remarks, new_value: updatedPO.remarks });
+    }
+    if (updatedPO.terms_and_conditions !== undefined && updatedPO.terms_and_conditions !== oldPO.terms_and_conditions) {
+      changes.push({ field: 'Terms', old_value: oldPO.terms_and_conditions, new_value: updatedPO.terms_and_conditions });
+    }
+    if (challanChanged) {
+      const text = (required: boolean | undefined) => (required === false ? 'Not required' : 'Required');
+      changes.push({ field: 'Delivery challan', old_value: text(oldPO.challan_required), new_value: text(updatedPO.challan_required) });
     }
     if (updatedPO.items) changes.push(...lineChanges(oldPO.items, updatedPO.items));
     if (updatedPO.charges !== undefined) {
@@ -5243,8 +5258,29 @@ class DatabaseStore {
       }`,
     });
 
+    // Whoever acts next changes with it: the site receives straight away, or the purchase team enters a challan
+    if (challanChanged && (mergedPO.status === 'Issued' || mergedPO.status === 'Partially Received')) this.notifyPOIssued(mergedPO);
+
     this.notify();
     return mergedPO;
+  }
+
+  /**
+   * Why a PO's "Challan Required / Not Required" can no longer change, or null. A challan on its way must be received or
+   * rejected first, or its goods could be received twice; and once goods came in without a challan the rest do too,
+   * as challans do not count what was received that way.
+   */
+  public challanRequiredChangeProblem(po: PurchaseOrder): string | null {
+    this.init();
+    if (po.is_inhouse_store) return 'An in-house store PO takes no challan.';
+    if (po.status === 'Received' || po.status === 'Cancelled') return `This PO is ${po.status}.`;
+    if (po.challan_required === false) {
+      return this.grns.some((g) => g.po_id === po.id && !g.challan_id && !g.kept_from_challan_id)
+        ? 'Material has already been received on this PO without a challan, so the rest is received the same way.'
+        : null;
+    }
+    const onTheWay = this.challans.find((c) => (c.po_id === po.id || c.po_ids?.includes(po.id)) && c.status === 'Dispatched');
+    return onTheWay ? `Challan ${onTheWay.challan_number} is on its way: receive or reject it first.` : null;
   }
 
   public reapproveRevisedPO(

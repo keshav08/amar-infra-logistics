@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, Layers, Paperclip, Upload, X } from 'lucide-r
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
-import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import { uploadDocumentToCloud, uploadProblem } from '@/lib/upload-helper';
 import { billGroupProblem, splitByReceivedValue } from '@/lib/invoice-group';
 import { INVOICE_DIFFERENCE_REASONS, differenceNeedsReason, invoiceDifferenceProblem } from '@/lib/invoice-difference';
 import { subtractMoney, sumMoney } from '@/lib/amounts';
@@ -103,6 +103,7 @@ export function BillGroupForm({
   const handleFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
     setUploading(true);
+    setError('');
     try {
       for (const file of Array.from(e.target.files)) {
         const dataUrl = file.type.startsWith('image/')
@@ -117,6 +118,8 @@ export function BillGroupForm({
         setFiles((prev) => [...prev, { name: file.name, url, size: file.size }]);
         typed({ files: files.length + 1 });
       }
+    } catch (err) {
+      setError(uploadProblem(err, 'Could not read the file. Please try again.'));
     } finally {
       setUploading(false);
     }

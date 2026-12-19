@@ -8,6 +8,7 @@ import { todayDateKey } from '@/lib/utils';
 import type { PaymentMode } from '@/types';
 import { DateField } from '@/components/common/DateField';
 import { DirectorSelect } from '@/components/requirement/DirectorSelect';
+import { uploadProblem } from '@/lib/upload-helper';
 import { uploadAdvanceSlip } from './advance-slip';
 
 const TONES = {
@@ -64,8 +65,8 @@ export function AdvanceDetailsFields({
     setSlipError('');
     try {
       onChange({ proofUrl: await uploadAdvanceSlip(file, { siteName, label: slipLabel }) });
-    } catch {
-      setSlipError('Could not read the payment slip. Please try again.');
+    } catch (err) {
+      setSlipError(uploadProblem(err, 'Could not read the payment slip. Please try again.'));
     } finally {
       setUploading(false);
     }

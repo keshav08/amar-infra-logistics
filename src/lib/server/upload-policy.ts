@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
+import { MAX_UPLOAD_BYTES } from '@/lib/upload-limit';
 
 /** Largest file accepted, after decoding. Photos are compressed on the phone well below this. */
-export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+export { MAX_UPLOAD_BYTES };
 /** Largest request body: the file as base64 (4/3 larger) plus the JSON around it. */
 export const MAX_UPLOAD_REQUEST_BYTES = Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 64 * 1024;
 
