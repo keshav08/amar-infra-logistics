@@ -11,7 +11,8 @@ import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforeReceipt } from '@/lib/step-dates';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, vehicleNumberProblem } from '@/lib/utils';
-import { uploadDocumentToCloud } from '@/lib/upload-helper';
+import { uploadDocumentToCloud, uploadProblem } from '@/lib/upload-helper';
+import { MAX_UPLOAD_MB } from '@/lib/upload-limit';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { useLightbox } from '@/context/LightboxContext';
@@ -23,7 +24,6 @@ import { NumberField } from '@/components/common/NumberField';
 import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
 import { SHORT_CHOICE_HINT, SHORT_CHOICE_LABEL, STOCK_SHORT_CHOICE_HINT, shortBy, shortReceiptProblem, shortStatusText } from '@/lib/short-receipt';
 
-/** Only the Site Engineer (and the Director) receive goods at site. */
 /** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
 function DieselVehicleNote({ poId }: { poId?: string }) {
   const vehicle = poId ? dbStore.getPOs().find((p) => p.id === poId)?.vehicle_number : undefined;
@@ -35,7 +35,7 @@ function DieselVehicleNote({ poId }: { poId?: string }) {
   );
 }
 
-/** The Site Engineer and the Director receive; at Transport Dept a T.D account too (T.D case 4). */
+/** The Site Engineer, a Purchase Head and the Director receive; at Transport Dept a T.D account too (T.D case 4). */
 function canReceiveAtSite(user: UserProfile, siteId: string): boolean {
   return receivesAtSite(user, siteId, dbStore.getSites());
 }
@@ -81,15 +81,15 @@ function useReceiptDocuments(siteName: string) {
         reader.readAsDataURL(file);
       });
       if (isTooBigToUpload(dataUrl)) {
-        setPhotoError('This PDF is larger than 8 MB. Choose a smaller one, or take photos instead.');
+        setPhotoError(`This PDF is larger than ${MAX_UPLOAD_MB} MB. Choose a smaller one, or take photos instead.`);
         return;
       }
       // Stored as a file, with only its link on the GRN; offline it stays on the phone until it can be uploaded
       const url = await uploadDocumentToCloud(dataUrl, { fileName: `grn-documents-${Date.now()}.pdf`, folder: 'grn-evidence' });
       setPdf({ url, name: file.name });
       setPages([]);
-    } catch {
-      setPhotoError('Failed to read the PDF. Please try again.');
+    } catch (err) {
+      setPhotoError(uploadProblem(err, 'Failed to read the PDF. Please try again.'));
     } finally {
       setBusy('');
     }
@@ -136,7 +136,7 @@ function useReceiptDocuments(siteName: string) {
     if (proof !== 'one_file') return { proof, noPhotoReason };
     if (pdf || pages.length === 0) return { proof, documentsFile: pdf?.url };
     const dataUrl = await photosToPdf(pages);
-    if (isTooBigToUpload(dataUrl)) throw new Error('These photos make a PDF larger than 8 MB. Remove some and try again.');
+    if (isTooBigToUpload(dataUrl)) throw new Error(`These photos make a PDF larger than ${MAX_UPLOAD_MB} MB. Remove some and try again.`);
     const url = await uploadDocumentToCloud(dataUrl, { fileName: `grn-documents-${Date.now()}.pdf`, folder: 'grn-evidence' });
     // Kept as the uploaded PDF, so trying again does not upload it twice
     setPdf({ url, name: `${pages.length} ${pages.length === 1 ? 'photo' : 'photos'} as one PDF` });

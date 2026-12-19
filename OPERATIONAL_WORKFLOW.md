@@ -105,7 +105,7 @@ flowchart TD
   - A challan cannot send more than is outstanding on its PO (the Director may override). Dispatching changes nothing at site yet: no stock, no PO status change.
   - The Site Engineers of the destination site are alerted.
 - **Receipt** - Site Engineer, *GRN tab*, "Challans awaiting receipt at site":
-  - Only the Site Engineer assigned to the destination site (or the Director) can receive a challan.
+  - The Site Engineer assigned to the destination site, a Purchase Head (for now, except at Transport Dept) or the Director can receive a challan.
   - For each line the engineer checks the sent quantity and enters the quantity actually received. A difference is flagged as short or excess.
   - **Three photos are mandatory**: GRN site slip, vendor bill / challan, and vehicle front with the number plate. Three more are optional (vehicle back, weighbridge slip, receipt register). Photos can be taken or uploaded from the gallery.
   - **Mark as received** creates one GRN per line, adds the quantity to the site stock ledger, updates the PO status line by line (Partially Received until every line has arrived in full) and raises the payment tasks. A quantity difference marks the challan *Received - Discrepancy*.

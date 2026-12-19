@@ -1,12 +1,11 @@
+import { MAX_UPLOAD_BYTES, dataUrlBytes } from './upload-limit';
+
 /** A photo of the receipt documents, compressed on the phone, with its size in pixels. */
 export interface ReceiptPage {
   dataUrl: string;
   width: number;
   height: number;
 }
-
-/** The largest file the server accepts (MAX_UPLOAD_BYTES in server/upload-policy, which the phone cannot import). */
-export const MAX_RECEIPT_FILE_BYTES = 8 * 1024 * 1024;
 
 /** More photos than this make a PDF too big to upload, and are more than one delivery needs. */
 export const MAX_RECEIPT_PAGES = 12;
@@ -23,8 +22,7 @@ export function imageSize(dataUrl: string): Promise<{ width: number; height: num
 
 /** Whether a data URL holds more than the server accepts for one file. */
 export function isTooBigToUpload(dataUrl: string): boolean {
-  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-  return (base64.length * 3) / 4 > MAX_RECEIPT_FILE_BYTES;
+  return dataUrlBytes(dataUrl) > MAX_UPLOAD_BYTES;
 }
 
 /** Joins the photos of the receipt documents into one PDF, a page per photo sized to it, as a data URL. */

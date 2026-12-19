@@ -17,6 +17,7 @@ import { chargeRowsOf } from './po-charges';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 import { requirementSubject } from './purchase-person';
 import { poDateOf } from './step-dates';
+import { DEFAULT_TERMS } from './po-drafts';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
 const pdfMoney = (amount: number | undefined | null): string =>
@@ -29,7 +30,7 @@ function formatPdfINR(amount: number | undefined | null): string {
 type RGB = [number, number, number];
 
 /**
- * The letterhead every PDF shares: the Amar Infrastructure Ltd. logo on a white panel in the navy band, and the
+ * The letterhead every PDF but the PO shares: the Amar Infrastructure Ltd. logo on a white panel in the navy band, and the
  * document's title, number and date on the right. It prints no address, GSTIN or tagline: those are to come from
  * the client's own letterhead (Changes.pdf 3.4), and the ones printed before were not his.
  */
@@ -67,6 +68,27 @@ function drawLetterhead(
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(148, 163, 184);
   doc.text(dateLine, pageWidth - 14, 23, { align: 'right' });
+}
+
+/** The thin lines of a document made to be printed. */
+const PRINT_LINE: RGB = [148, 163, 184];
+
+/** The letterhead of a document that is printed on paper: no dark band, so it takes little ink. */
+function drawPlainLetterhead(doc: jsPDF, { title, number, dateLine }: { title: string; number: string; dateLine: string }): void {
+  const right = doc.internal.pageSize.getWidth() - 14;
+  const logoHeight = 18;
+  doc.addImage(AMAR_LOGO_PNG, 'PNG', 14, 7, logoHeight * AMAR_LOGO_ASPECT, logoHeight);
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.text(title, right, 13, { align: 'right' });
+  doc.setFontSize(14);
+  doc.text(number, right, 20, { align: 'right' });
+  doc.setFontSize(11);
+  doc.text(dateLine, right, 26, { align: 'right' });
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.5);
+  doc.line(14, 30, right, 30);
 }
 
 /** A column of a printed list. Widths are shares of the table's width. */
@@ -241,6 +263,9 @@ export const listPdfMoney = (amount: number | undefined | null): string => pdfMo
 /**
  * The PO as a PDF. The Director who approved its requirement is printed under the signatory line: the PO's own
  * record of it, else `directorName` (for a PO raised before POs kept it).
+ *
+ * It is printed and sent on paper, so it has no filled blocks: the logo, dark text and thin lines only, with the PO
+ * number and date large (Karan's video and voice note, 19 Dec).
  */
 export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorName?: string } = {}): jsPDF {
   const doc = new jsPDF({
@@ -250,10 +275,17 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   });
 
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageBottom = doc.internal.pageSize.getHeight() - 14;
   let y = 14;
+  // A long PO goes on to another page
+  const room = (height: number) => {
+    if (y + height <= pageBottom) return;
+    doc.addPage();
+    y = 18;
+  };
 
   const revText = po.revision_number ? ` (Rev. ${po.revision_number})` : '';
-  drawLetterhead(doc, { title: 'PURCHASE ORDER', number: `${po.po_number}${revText}`, dateLine: `Date: ${formatDate(poDateOf(po))}` });
+  drawPlainLetterhead(doc, { title: 'PURCHASE ORDER', number: `${po.po_number}${revText}`, dateLine: `Date: ${formatDate(poDateOf(po))}` });
 
   y = 36;
 
@@ -261,9 +293,9 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   const colWidth = (pageWidth - 34) / 2;
 
   // Left Box: Vendor Info
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(14, y, colWidth, 38, 2, 2, 'FD');
+  doc.setDrawColor(...PRINT_LINE);
+  doc.setLineWidth(0.2);
+  doc.roundedRect(14, y, colWidth, 38, 2, 2, 'S');
 
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
@@ -276,15 +308,14 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(30, 41, 59);
   doc.text(`GSTIN: ${po.vendor_gstin}`, 18, y + 17);
   doc.text(`Phone: ${po.vendor_phone}`, 18, y + 22);
   const vendorAddressLines = doc.splitTextToSize(po.vendor_address, colWidth - 8);
   doc.text(vendorAddressLines, 18, y + 27);
 
   // Right Box: Delivery & Site Incharge Info
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14 + colWidth + 6, y, colWidth, 38, 2, 2, 'FD');
+  doc.roundedRect(14 + colWidth + 6, y, colWidth, 38, 2, 2, 'S');
 
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
@@ -297,7 +328,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(30, 41, 59);
   doc.text(`Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})`, 14 + colWidth + 10, y + 17);
   doc.text(`Expected Delivery: ${po.delivery_date ? formatDate(po.delivery_date) : 'Not set'}`, 14 + colWidth + 10, y + 22);
   // A diesel PO fuels one vehicle: its number sits with the delivery details, where the pump reads it
@@ -307,7 +338,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
     doc.setTextColor(15, 23, 42);
     doc.text(`Vehicle No.: ${po.vehicle_number}`, 14 + colWidth + 10, y + 27);
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(71, 85, 105);
+    doc.setTextColor(30, 41, 59);
   }
   if (po.site_address?.trim()) {
     const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address.trim()}`, colWidth - 8);
@@ -317,12 +348,15 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   y += 44;
 
   // Items Table Header
-  doc.setFillColor(30, 41, 59); // slate-800
-  doc.rect(14, y, pageWidth - 28, 7, 'F');
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.4);
+  doc.line(14, y, pageWidth - 14, y);
+  doc.line(14, y + 7, pageWidth - 14, y + 7);
+  doc.setLineWidth(0.2);
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
+  doc.setTextColor(15, 23, 42);
   doc.text('#', 16, y + 5);
   doc.text('Item Description & Specs', 24, y + 5);
   doc.text('Qty', 96, y + 5, { align: 'right' });
@@ -338,12 +372,8 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.setFontSize(8);
 
   po.items.forEach((item, index) => {
-    const isEven = index % 2 === 0;
-    if (isEven) {
-      doc.setFillColor(248, 250, 252);
-      doc.rect(14, y, pageWidth - 28, 9, 'F');
-    }
-    doc.setDrawColor(226, 232, 240);
+    room(9);
+    doc.setDrawColor(...PRINT_LINE);
     doc.line(14, y + 9, pageWidth - 14, y + 9);
 
     doc.setTextColor(15, 23, 42);
@@ -365,12 +395,14 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   });
 
   y += 4;
+  // The totals stay together, the advance lines included
+  room(50);
 
   // Summary Totals on Right
   const totalsX = pageWidth - 82;
   const totalsRightX = pageWidth - 16;
   doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(30, 41, 59);
 
   // Changes.pdf 2.6: items value, GST on items, freight, other charges, GST on charges, the grand total last. An old
   // PO's line freights print as its freight.
@@ -394,20 +426,21 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   y += 1;
 
   // Grand Total Highlight (spans cleanly to right table margin)
-  doc.setFillColor(254, 243, 199); // amber-100
-  doc.rect(totalsX - 3, y - 4, pageWidth - 14 - (totalsX - 3), 8, 'F');
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.4);
+  doc.rect(totalsX - 3, y - 4, pageWidth - 14 - (totalsX - 3), 8, 'S');
+  doc.setLineWidth(0.2);
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.text('Grand Total:', totalsX, y + 1.5);
-  doc.setTextColor(180, 83, 9); // amber-700
   doc.text(formatPdfINR(po.grand_total), totalsRightX, y + 1.5, { align: 'right' });
 
   if (po.advance_amount_paid > 0) {
     y += 9;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.setTextColor(71, 85, 105);
+    doc.setTextColor(30, 41, 59);
     doc.text('Less Advance Paid:', totalsX, y);
     doc.setTextColor(22, 101, 52); // green-700
     doc.text(`-${formatPdfINR(po.advance_amount_paid)}`, totalsRightX, y, { align: 'right' });
@@ -419,30 +452,28 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
     doc.text(formatPdfINR(po.balance_payable), totalsRightX, y, { align: 'right' });
   }
 
-  // Terms and Conditions Box
-  y = Math.max(y + 10, 180);
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(14, y, pageWidth - 28, 30, 2, 2, 'FD');
+  // Terms and Conditions Box, as tall as its text
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  const splitTerms = doc.splitTextToSize(po.terms_and_conditions || DEFAULT_TERMS, pageWidth - 36) as string[];
+  const termsHeight = Math.max(30, 15 + splitTerms.length * 4);
+  y += 10;
+  // The box and the signatures under it go on one page
+  room(termsHeight + 20);
+  if (doc.getNumberOfPages() === 1 && y < 180 && 180 + termsHeight + 20 <= pageBottom) y = 180;
+  doc.setDrawColor(...PRINT_LINE);
+  doc.roundedRect(14, y, pageWidth - 28, termsHeight, 2, 2, 'S');
 
+  doc.setTextColor(30, 41, 59);
+  doc.text(splitTerms, 18, y + 12, { lineHeightFactor: 4 / (8 * 0.3528) });
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('TERMS & CONDITIONS & NOTES:', 18, y + 6);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
-  const termsText = po.terms_and_conditions || 
-    '1. Material must conform strictly to IS standards and project test specs.\n' +
-    '2. Delivery with GST Invoice, Weighbridge Kata Slip, and Mill Test Certificate mandatory.\n' +
-    '3. Site Engineer inspection & GRN approval required prior to release of final payment.\n' +
-    '4. Any rejected lot will be removed from site at vendor’s own risk and cost within 48 hours.';
-  const splitTerms = doc.splitTextToSize(termsText, pageWidth - 36);
-  doc.text(splitTerms, 18, y + 12);
+  doc.text('TERMS, CONDITIONS & NOTES', 18, y + 6);
 
   // Signatures
-  y += 40;
+  y += termsHeight + 10;
+  doc.setDrawColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
@@ -451,7 +482,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.text('Prepared by (Purchaser)', 18, y + 4);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(30, 41, 59);
   doc.text(po.created_by_name, 18, y + 8);
 
   doc.line(pageWidth - 75, y, pageWidth - 18, y);
@@ -461,7 +492,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   doc.text('Authorised Signatory / Director', pageWidth - 75, y + 4);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(30, 41, 59);
   // T.D's own requirement was approved by its T.D approver, not a Director (client's note, case 4)
   const approvingDirector = po.td_approver_name ? `${po.td_approver_name} (Transport Dept)` : po.approving_director_name || directorName;
   if (approvingDirector) doc.text(`Approved by ${approvingDirector}`, pageWidth - 75, y + 8);

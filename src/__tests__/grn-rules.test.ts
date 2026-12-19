@@ -84,9 +84,8 @@ describe('receiptProofProblem', () => {
 
 describe('the PDF made on the phone from photos', () => {
   it('stays within what the server accepts for one file', async () => {
-    const { MAX_RECEIPT_FILE_BYTES, isTooBigToUpload } = await import('@/lib/receipt-pdf');
+    const { isTooBigToUpload } = await import('@/lib/receipt-pdf');
     const { MAX_UPLOAD_BYTES } = await import('@/lib/server/upload-policy');
-    expect(MAX_RECEIPT_FILE_BYTES).toBe(MAX_UPLOAD_BYTES);
     const base64Of = (bytes: number) => 'A'.repeat(Math.ceil((bytes * 4) / 3));
     expect(isTooBigToUpload(`data:application/pdf;base64,${base64Of(MAX_UPLOAD_BYTES - 1024)}`)).toBe(false);
     expect(isTooBigToUpload(`data:application/pdf;base64,${base64Of(MAX_UPLOAD_BYTES + 1024)}`)).toBe(true);

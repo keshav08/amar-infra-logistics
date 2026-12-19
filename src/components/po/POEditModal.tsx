@@ -14,7 +14,7 @@ import { lineAmount, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { emptyPOLine, linesGstProblem, poLinesProblem, typedSpecification } from '@/lib/po-lines';
-import { withMaterial } from '@/lib/po-drafts';
+import { DEFAULT_TERMS, withMaterial } from '@/lib/po-drafts';
 import { lineRemovalProblem } from '@/lib/po-revision';
 import { POLinesEditor } from './POLinesEditor';
 import { NumberField } from '@/components/common/NumberField';
@@ -49,6 +49,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const [deliveryDate, setDeliveryDate] = useState(po.delivery_date);
   const [remarks, setRemarks] = useState(po.remarks || '');
   const [vehicleNumber, setVehicleNumber] = useState(po.vehicle_number || '');
+  const [terms, setTerms] = useState(po.terms_and_conditions || '');
+  // Challan Required / Not Required (Karan, 19 Dec), until goods are on their way or received the other way
+  const [challanRequired, setChallanRequired] = useState(po.challan_required !== false);
   const [triedSave, setTriedSave] = useState(false);
   const [reason, setReason] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -67,8 +70,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   // A line the revision may not take off, with why, shown under that line
   const [removeRefused, setRemoveRefused] = useState<{ lineId: string; message: string } | null>(null);
   // Escape, Back, the X and Cancel ask before throwing away changes (client 15 Dec, item 5)
-  const [startedAs] = useState(() => JSON.stringify([po.delivery_date, po.remarks || '', po.vehicle_number || '', '', po.items, chargeRowsOf(po), []]));
-  const changed = JSON.stringify([deliveryDate, remarks, vehicleNumber, reason, items, chargeRows, addedLines]) !== startedAs;
+  const [startedAs] = useState(() => JSON.stringify([po.delivery_date, po.remarks || '', po.vehicle_number || '', '', po.items, chargeRowsOf(po), [], po.terms_and_conditions || '', po.challan_required !== false]));
+  const changed = JSON.stringify([deliveryDate, remarks, vehicleNumber, reason, items, chargeRows, addedLines, terms, challanRequired]) !== startedAs;
   const askThenClose = useDiscardGuard(`po-edit-modal-${po.id}`, isOpen && changed ? `Discard your changes to ${po.po_number}?` : null);
   const requestClose = () => askThenClose(onClose);
 
@@ -78,6 +81,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const material = po.items.find((line) => line.category)?.category ?? '';
   const allItems = [...items, ...withMaterial(addedLines, material)];
   const matrix = dbStore.getPODeliveryMatrix(po.id);
+  const challanLocked = dbStore.challanRequiredChangeProblem(po);
 
   const removeLine = (index: number) => {
     const line = items[index];
@@ -172,6 +176,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
           balance_payable: newBalancePayable,
           delivery_date: deliveryDate,
           remarks,
+          ...(terms.trim() !== (po.terms_and_conditions || '') ? { terms_and_conditions: terms.trim() } : {}),
+          ...(challanRequired !== (po.challan_required !== false) ? { challan_required: challanRequired } : {}),
           ...(needsVehicle ? { vehicle_number: vehicleNumber } : {}),
         },
         reason.trim(),
@@ -350,16 +356,67 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Terms / Remarks
+                Remarks / Dispatch Notes
               </label>
               <input
                 type="text"
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
-                placeholder="Optional delivery terms update"
+                placeholder="Optional"
               />
             </div>
+          </div>
+
+          {!po.is_inhouse_store && (
+            <div className="p-3 rounded-xl bg-surface-muted border border-line text-xs space-y-1.5" data-testid="po-edit-challan">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span id="po-edit-challan-label" className="font-bold text-slate-700 dark:text-slate-300">Delivery challan for this PO</span>
+                <div role="radiogroup" aria-labelledby="po-edit-challan-label" className="flex gap-2 shrink-0">
+                  {([[true, 'Required'], [false, 'Not Required']] as const).map(([value, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      role="radio"
+                      aria-checked={challanRequired === value}
+                      disabled={Boolean(challanLocked)}
+                      onClick={() => setChallanRequired(value)}
+                      className={`px-3 py-1.5 rounded-xl border font-bold disabled:cursor-not-allowed ${
+                        challanRequired === value
+                          ? 'bg-teal-600 text-white border-teal-500'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 disabled:opacity-50'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-slate-500 dark:text-slate-400">
+                {challanLocked ??
+                  (challanRequired
+                    ? 'The purchase team enters the challan, then the material is received against it.'
+                    : 'No challan: the material is received straight against the PO on the GRN tab.')}
+              </p>
+            </div>
+          )}
+
+          <div className="text-xs">
+            <label htmlFor="po-edit-terms" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Terms, conditions &amp; notes <span className="font-normal text-slate-500">(printed on the PO)</span>
+            </label>
+            <textarea
+              id="po-edit-terms"
+              value={terms}
+              onChange={(e) => setTerms(e.target.value)}
+              rows={4}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+            />
+            {terms.trim() !== DEFAULT_TERMS && (
+              <button type="button" onClick={() => setTerms(DEFAULT_TERMS)} className="mt-1 font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+                Use the standard terms
+              </button>
+            )}
           </div>
 
           {poNeedsVehicleNumber({ items: allItems }) && (

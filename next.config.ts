@@ -17,6 +17,10 @@ const nextConfig: NextConfig = {
   // There is no static export; a static copy would have no server to check who is asking.
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: {
+    // A request passing src/proxy.ts is cut at 10 MB by default; a 20 MB file is about 27 MB as sent (lib/upload-limit.ts)
+    proxyClientMaxBodySize: "28mb",
+  },
   turbopack: {
     rules: {
       "*.css": {
