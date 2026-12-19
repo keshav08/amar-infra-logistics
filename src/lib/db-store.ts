@@ -146,6 +146,7 @@ import {
 } from './credit-notes';
 import { canAddParty, findSameParty, tidyPartyName } from './party-add';
 import { creditDaysProblem } from './payment-due';
+import { bankDetailsChanged, bankDetailsProblem, canEditBankDetails, hasBankDetails, maskAccount, tidyBankDetails, type PartyBankDetails } from './party-bank';
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
 import { recordKey, waitingOn, waitsToSend } from './waits-for';
 import { purchasePersons, requirementSubject } from './purchase-person';
@@ -1791,6 +1792,43 @@ class DatabaseStore {
     else updated.credit_days = days;
     this.vendors = this.vendors.map((v) => (v.id === vendorId ? updated : v));
     this.save(STORAGE_KEYS.VENDORS, this.vendors);
+    this.notify();
+    return updated;
+  }
+
+  /**
+   * Saves a party's bank details, the account the bank file pays into (19 Dec): the Director's alone. All three blank
+   * takes them off. The change is written to the history with the old and new account's last 4 digits.
+   */
+  public setPartyBankDetails(
+    vendorId: string,
+    details: PartyBankDetails,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): VendorMaster {
+    this.init();
+    if (!canEditBankDetails(actor)) throw new Error('Only the Director enters or changes bank details.');
+    const problem = bankDetailsProblem(details);
+    if (problem) throw new Error(problem);
+    const vendor = this.vendors.find((v) => v.id === vendorId);
+    if (!vendor) throw new Error('This party is not on this phone.');
+    const next = tidyBankDetails(details);
+    if (!bankDetailsChanged(vendor, next)) return vendor;
+    const updated: VendorMaster = { ...vendor, ...next };
+    this.vendors = this.vendors.map((v) => (v.id === vendorId ? updated : v));
+    this.save(STORAGE_KEYS.VENDORS, this.vendors);
+    const had = hasBankDetails(vendor);
+    const action = !next.account_number ? 'Bank details removed' : had ? 'Bank details changed' : 'Bank details added';
+    this.logAudit({
+      entity_type: 'vendor',
+      entity_id: vendorId,
+      action,
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${vendor.name}: ${action.toLowerCase()}${had ? `, was A/c ${maskAccount(vendor.account_number)} ${vendor.ifsc}` : ''}${
+        next.account_number ? `, now A/c ${maskAccount(next.account_number)} ${next.ifsc}` : ''
+      }`,
+    });
     this.notify();
     return updated;
   }
