@@ -11,6 +11,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { dueInfo, dueLabel, dueSummary, isDueThisWeek } from '@/lib/payment-due';
 import { PartyCreditDays } from './PartyCreditDays';
+import { PartyBankDetailsModal } from './PartyBankDetails';
 import { TallyExportDialog } from './TallyExportDialog';
 import { PeriodEmptyState } from '@/components/common/PeriodEmptyState';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
@@ -553,7 +554,9 @@ export function PaymentTaskQueue({
   };
 
   // The bank file holds only bills the Director approved, for parties with a bank account and IFSC (QA 1812)
-  const [bankFileNote, setBankFileNote] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+  const [bankFileNote, setBankFileNote] = useState<{ tone: 'ok' | 'warn'; text: string; noBankDetails?: number } | null>(null);
+  const [showBankDetails, setShowBankDetails] = useState(false);
+  const isDirector = currentUser.role === 'director';
   const handleExportBankNEFT = () => {
     const batch = buildBankBatch(filteredPayments, filteredAdvances, getVendorMeta);
     const names = (list: { vendor: string; reference: string }[]) =>
@@ -563,12 +566,15 @@ export function PaymentTaskQueue({
       batch.notApproved.length > 0 &&
         `${batch.notApproved.length} not approved by the Director yet: ${names(batch.notApproved)}`,
       batch.noBankDetails.length > 0 &&
-        `${batch.noBankDetails.length} with no bank account or IFSC saved for the party (add them in Parties): ${names(batch.noBankDetails)}`,
+        `${batch.noBankDetails.length} with no bank account or IFSC saved for the party (${
+          isDirector ? 'add them in Party bank details' : 'the Director adds them in Party bank details'
+        }): ${names(batch.noBankDetails)}`,
     ].filter((line): line is string => Boolean(line));
     if (batch.lines.length === 0) {
       setBankFileNote({
         tone: 'warn',
         text: `No bank file made: nothing in this list is approved and ready to pay.${leftOut.length ? ` Left out: ${leftOut.join('. ')}.` : ''}`,
+        noBankDetails: batch.noBankDetails.length,
       });
       return;
     }
@@ -584,6 +590,7 @@ export function PaymentTaskQueue({
       text: `Bank file made: ${batch.lines.length} payment${batch.lines.length === 1 ? '' : 's'}, ${formatINR(batch.total)}.${
         leftOut.length ? ` Left out: ${leftOut.join('. ')}.` : ''
       }`,
+      noBankDetails: batch.noBankDetails.length,
     });
   };
 
@@ -920,11 +927,18 @@ export function PaymentTaskQueue({
           >
             <Banknote className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span className="flex-1">{bankFileNote.text}</span>
+            {isDirector && (bankFileNote.noBankDetails ?? 0) > 0 && (
+              <button type="button" onClick={() => setShowBankDetails(true)} className="font-bold underline shrink-0" data-testid="bank-file-add-details">
+                Add bank details
+              </button>
+            )}
             <button type="button" onClick={() => setBankFileNote(null)} className="font-bold underline shrink-0">
               Dismiss
             </button>
           </div>
         )}
+
+        <PartyBankDetailsModal isOpen={showBankDetails} onClose={() => setShowBankDetails(false)} />
 
         {/* The filters: always shown on wider screens, opened with "Filters" on a phone */}
         <div id="payment-filters" className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs`}>

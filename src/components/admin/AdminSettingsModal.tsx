@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NumberField } from '@/components/common/NumberField';
+import { PartyBankDetailsModal } from '@/components/payment/PartyBankDetails';
+import { hasBankDetails } from '@/lib/party-bank';
 
 interface AdminSettingsModalProps {
   isOpen: boolean;
@@ -67,6 +69,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [newDirectorName, setNewDirectorName] = useState('');
   const [quotesAbove, setQuotesAbove] = useState<string | null>(null);
+  const [showBankDetails, setShowBankDetails] = useState(false);
 
   if (!isOpen) return null;
 
@@ -923,6 +926,31 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             </form>
           </div>
         )}
+
+        {/* Party bank details (19 Dec): the accounts the bank file pays into, the Director's alone */}
+        {(() => {
+          const vendors = dbStore.getVendors();
+          const saved = vendors.filter((v) => hasBankDetails(v)).length;
+          return (
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">Party bank details</span>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {saved} of {vendors.length} parties have an account and IFSC. The bank file pays only these, and only you can change them.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBankDetails(true)}
+                className="h-9 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shrink-0"
+                data-testid="open-party-bank-details"
+              >
+                Open
+              </button>
+            </div>
+          );
+        })()}
+        <PartyBankDetailsModal isOpen={showBankDetails} onClose={() => setShowBankDetails(false)} />
 
         {/* SECTION 2: SLA THRESHOLD */}
         <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">

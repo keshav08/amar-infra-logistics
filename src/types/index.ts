@@ -675,7 +675,7 @@ export interface WaitsFor {
 
 export interface AuditLog {
   id: string;
-  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user' | 'vehicle';
+  entity_type: 'requirement' | 'po' | 'grn' | 'payment' | 'advance_payment' | 'site' | 'user' | 'vehicle' | 'vendor';
   entity_id: string;
   action: string;
   from_status?: string;

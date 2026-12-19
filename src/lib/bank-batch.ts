@@ -38,8 +38,9 @@ const known = (value: string) => value !== '' && !/^(na|n\/a|nil|none|-+)$/i.tes
 
 /**
  * The bank file holds only what the bank may pay now: bills the Director has approved (or part paid) with money still
- * owed, and advances approved and not paid yet. A line needs the party's account number and IFSC: the payment row's
- * own, else the party master's. Everything else that is owed is left out and named, so the person can see why.
+ * owed, and advances approved and not paid yet. A line needs the party's account number and IFSC: the party master's,
+ * which only the Director sets (Party bank details), else the copy on the payment row from when it was made. The
+ * master comes first so that a Director's correction is what the bank pays into. Everything else that is owed is left out and named, so the person can see why.
  */
 export function buildBankBatch(payments: PaymentRecord[], advances: AdvancePaymentRecord[], vendorOf: VendorOf): BankBatch {
   const lines: string[] = [];
@@ -78,10 +79,8 @@ export function buildBankBatch(payments: PaymentRecord[], advances: AdvancePayme
       continue;
     }
     const vendor = vendorOf(p);
-    add(entry, {
-      account: known(clean(p.vendor_bank_account)) ? clean(p.vendor_bank_account) : clean(vendor?.account_number),
-      ifsc: known(clean(p.vendor_ifsc)) ? clean(p.vendor_ifsc) : clean(vendor?.ifsc),
-    });
+    const master = { account: clean(vendor?.account_number), ifsc: clean(vendor?.ifsc) };
+    add(entry, known(master.account) && known(master.ifsc) ? master : { account: clean(p.vendor_bank_account), ifsc: clean(p.vendor_ifsc) });
   }
 
   for (const a of advances) {

@@ -6,6 +6,8 @@ import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, takesF
 import { hasFullRights, isTransportAccount, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
+import { BANK_FIELDS, bankDetailsChanged, knownBankValue } from '@/lib/party-bank';
+import { INITIAL_VENDORS } from '@/lib/seed-data';
 import type { PublicUser } from './login';
 
 /** Every collection the app syncs. Anything else is refused. */
@@ -328,9 +330,27 @@ function purchaseTeamWrite(user: PublicUser, item: WriteItem, existing: Rec | un
       return creditNoteWrite(item.record, existing, false);
     case C.VEHICLES:
       return vehicleWrite(user, item.record, existing);
+    case C.VENDORS:
+      return vendorWrite(item.record, existing);
     default:
       return ALLOW;
   }
+}
+
+/**
+ * A party's bank details are the Director's alone (19 Dec): the purchase team adds parties and changes their other
+ * details, but never the bank name, account number or IFSC. A new party from them comes with none, unless it is one
+ * of the app's own starting parties, saved as the app ships it.
+ */
+export function vendorWrite(record: Rec, existing: Rec | undefined): WriteDecision {
+  const bank = (r: Rec | undefined) => Object.fromEntries(BANK_FIELDS.map((f) => [f, str(r?.[f]) ?? '']));
+  if (existing) {
+    return bankDetailsChanged(bank(existing), bank(record)) ? DENY('Only the Director enters or changes bank details.') : ALLOW;
+  }
+  if (!BANK_FIELDS.some((f) => knownBankValue(str(record[f])))) return ALLOW;
+  const seed = INITIAL_VENDORS.find((v) => v.id === record.id) as unknown as Rec | undefined;
+  if (seed && !bankDetailsChanged(bank(seed), bank(record))) return ALLOW;
+  return DENY('Only the Director enters or changes bank details.');
 }
 
 /**
