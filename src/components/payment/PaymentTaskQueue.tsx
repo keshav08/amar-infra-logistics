@@ -54,12 +54,12 @@ import { BillGroupPanel } from './BillGroupPanel';
 import { BillCreditNotes } from './BillCreditNotes';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
+import { BANK_BATCH_HEADERS, buildBankBatch } from '@/lib/bank-batch';
 import {
   advanceInPaymentsLedger,
   advanceLedgerDate,
   advanceShownInPeriod,
   billInPaymentsLedger,
-  isAdvancePaid,
   ledgerRowAmounts,
   ledgerTotals,
   partyKeyOf,
@@ -434,6 +434,12 @@ export function PaymentTaskQueue({
     return left > 1 ? left : 0;
   };
 
+  /** The payment, with TDS and retention, comes to more than the bill still owes (₹1 rounding aside) (QA 1812). */
+  const payExceedsOwed = (payment: PaymentRecord) => {
+    const tds = tdsRate > 0 ? roundMoney((payAmount * tdsRate) / 100) : 0;
+    return sumMoney([payAmount, tds, Math.max(0, retentionAmount)]) > outstandingAmountOf(payment) + 1;
+  };
+
   const handleDisbursePayment = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -445,6 +451,14 @@ export function PaymentTaskQueue({
     }
     if (payAmount <= 0) {
       setErrorMsg('Please specify a positive disbursement amount.');
+      return;
+    }
+    if (payExceedsOwed(activePaymentForModal)) {
+      setErrorMsg(
+        `This bill owes ${formatINR(outstandingAmountOf(activePaymentForModal))}. Pay at most that${
+          tdsRate > 0 || retentionAmount > 0 ? ', TDS and retention included' : ''
+        }.`
+      );
       return;
     }
     if (!utrNumber.trim()) {
@@ -538,52 +552,39 @@ export function PaymentTaskQueue({
     }
   };
 
+  // The bank file holds only bills the Director approved, for parties with a bank account and IFSC (QA 1812)
+  const [bankFileNote, setBankFileNote] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
   const handleExportBankNEFT = () => {
-    const dueRows = filteredPayments.filter(
-      (p) => outstandingAmountOf(p) > 0
-    );
-    const advancesDue = filteredAdvances.filter((a) => !isAdvancePaid(a));
-    if (dueRows.length === 0 && advancesDue.length === 0) return;
-    const headers = [
-      'Transaction Type',
-      'Beneficiary Account',
-      'Beneficiary IFSC',
-      'Beneficiary Name',
-      'Payable Amount',
-      'Currency',
-      'Payment Reference',
-    ];
-    const lines = dueRows.map((p) => {
-      const payable = outstandingAmountOf(p);
-      return [
-        payable >= 200000 ? 'RTGS' : 'NEFT',
-        p.vendor_bank_account || 'NA',
-        p.vendor_ifsc || 'NA',
-        `"${p.vendor_name}"`,
-        payable.toFixed(2),
-        'INR',
-        `"${[p.po_number, billRefOf(p)].filter(Boolean).join(' ')}"`,
-      ].join(',');
-    });
-    const advanceLines = advancesDue.map((a) => {
-      const vendor = getVendorMeta(a);
-      return [
-        a.amount >= 200000 ? 'RTGS' : 'NEFT',
-        vendor?.account_number || 'NA',
-        vendor?.ifsc || 'NA',
-        `"${a.vendor_name ?? ''}"`,
-        a.amount.toFixed(2),
-        'INR',
-        `"${[a.po_number, 'Advance'].filter(Boolean).join(' ')}"`,
-      ].join(',');
-    });
-    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...lines, ...advanceLines].join('\n'));
+    const batch = buildBankBatch(filteredPayments, filteredAdvances, getVendorMeta);
+    const names = (list: { vendor: string; reference: string }[]) =>
+      list.slice(0, 5).map((e) => `${e.vendor || 'Unnamed party'}${e.reference ? ` (${e.reference})` : ''}`).join('; ') +
+      (list.length > 5 ? ` and ${list.length - 5} more` : '');
+    const leftOut = [
+      batch.notApproved.length > 0 &&
+        `${batch.notApproved.length} not approved by the Director yet: ${names(batch.notApproved)}`,
+      batch.noBankDetails.length > 0 &&
+        `${batch.noBankDetails.length} with no bank account or IFSC saved for the party (add them in Parties): ${names(batch.noBankDetails)}`,
+    ].filter((line): line is string => Boolean(line));
+    if (batch.lines.length === 0) {
+      setBankFileNote({
+        tone: 'warn',
+        text: `No bank file made: nothing in this list is approved and ready to pay.${leftOut.length ? ` Left out: ${leftOut.join('. ')}.` : ''}`,
+      });
+      return;
+    }
+    const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent([BANK_BATCH_HEADERS.join(','), ...batch.lines].join('\n'));
     const link = document.createElement('a');
     link.href = csv;
     link.download = `AmarInfra_H2H_NEFT_Batch_${new Date().toISOString().split('T')[0]}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setBankFileNote({
+      tone: leftOut.length ? 'warn' : 'ok',
+      text: `Bank file made: ${batch.lines.length} payment${batch.lines.length === 1 ? '' : 's'}, ${formatINR(batch.total)}.${
+        leftOut.length ? ` Left out: ${leftOut.join('. ')}.` : ''
+      }`,
+    });
   };
 
   // Tally vouchers (enhancement 8): the dialog asks the dates and ledger names, over the bills the filters show
@@ -906,6 +907,24 @@ export function PaymentTaskQueue({
             )}
           </div>
         </div>
+
+        {bankFileNote && (
+          <div
+            role="status"
+            data-testid="bank-file-note"
+            className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+              bankFileNote.tone === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            <Banknote className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="flex-1">{bankFileNote.text}</span>
+            <button type="button" onClick={() => setBankFileNote(null)} className="font-bold underline shrink-0">
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* The filters: always shown on wider screens, opened with "Filters" on a phone */}
         <div id="payment-filters" className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs`}>
@@ -1485,9 +1504,22 @@ export function PaymentTaskQueue({
                     value={payAmount}
                     onValueChange={(v) => setPayAmount(v ?? 0)}
                     aria-label="Disbursal amount in rupees"
+                    aria-invalid={payExceedsOwed(activePaymentForModal) || undefined}
+                    aria-describedby="pay-owed-hint"
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                     required
                   />
+                  <p
+                    id="pay-owed-hint"
+                    data-testid="pay-owed-hint"
+                    className={`mt-1 text-[11px] font-semibold ${
+                      payExceedsOwed(activePaymentForModal) ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {payExceedsOwed(activePaymentForModal)
+                      ? `More than the bill owes (${formatINR(outstandingAmountOf(activePaymentForModal))})`
+                      : `Owed on this bill: ${formatINR(outstandingAmountOf(activePaymentForModal))}`}
+                  </p>
                 </div>
 
                 <div>

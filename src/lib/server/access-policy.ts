@@ -432,10 +432,37 @@ function paymentWrite(record: Rec, existing: Rec | undefined): WriteDecision {
   if (after === 'Approved' && billChanged && overPOAmount(record)) {
     return DENY('An invoice above the PO amount by more than 2% needs the Director to approve its payment.');
   }
+  const overpaid = overpaymentProblem(record, existing);
+  if (overpaid) return overpaid;
   if (after === before) return ALLOW;
   if (after === 'Approved') return DENY('Only the Director approves a payment.');
   if (released(after) && before !== 'Approved' && !released(before)) return DENY('A payment is released only once the Director has approved it.');
   return ALLOW;
+}
+
+const money = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+/** Cash paid, TDS deducted and retention held on a payment row: what counts towards its bill. */
+const settledOn = (r: Rec) => money(r.amount_paid) + money(r.tds_amount) + money(r.retention_amount);
+
+/**
+ * Money recorded on a bill never comes to more than the bill still owed before it (₹1 rounding aside) (QA 1812): the
+ * change in cash, TDS and retention is held against the row's open balance. A row kept from a deleted chain is the
+ * Director's (paymentWrite above), and its figures are not new money.
+ */
+function overpaymentProblem(record: Rec, existing: Rec | undefined): WriteDecision | null {
+  if (record.chain_deleted) return null;
+  const added = settledOn(record) - (existing ? settledOn(existing) : 0);
+  if (added <= 0.005) return null;
+  const owed = existing
+    ? money(existing.balance_outstanding ?? money(existing.amount_to_pay) - money(existing.amount_paid))
+    : money(record.amount_to_pay);
+  if (added > Math.max(0, owed) + 1) {
+    return DENY(`This bill owes ₹${Math.max(0, owed).toLocaleString('en-IN')}: the payment comes to more than that.`);
+  }
+  return null;
 }
 
 /** The row's invoice is above the PO amount it was compared with, beyond the 3-way-match tolerance. */

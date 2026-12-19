@@ -3358,6 +3358,14 @@ class DatabaseStore {
     const tdsAmount = tdsRate > 0 ? roundMoney((amount * tdsRate) / 100) : 0;
     const retentionAmount = Math.max(0, deductions?.retentionAmount ?? 0);
     const settledCredit = sumMoney([amount, tdsAmount, retentionAmount]);
+    // Never more than the bill still owes, TDS and retention included (₹1 rounding aside) (QA 1812)
+    const owedNow = outstandingAmountOf(payment);
+    if (!(amount > 0)) throw new Error('Enter the amount paid.');
+    if (settledCredit > owedNow + 1) {
+      throw new Error(
+        `This bill owes ${formatINR(owedNow)}. The payment${tdsAmount || retentionAmount ? ' with TDS and retention' : ''} comes to ${formatINR(settledCredit)}, which is more than that.`
+      );
+    }
     const paidOn = this.stepDate(options?.date, 'payment date', options?.actorRole, stepBeforePayment(payment, this.grns, linkedPO), options?.actorId);
     const now = new Date().toISOString();
     // Every part keeps its own details: the fields below hold only the latest (QA 1112, E6)
@@ -3458,6 +3466,10 @@ class DatabaseStore {
     const payment = this.payments.find((p) => p.id === id);
     if (!payment) return undefined;
     this.assertPaymentApproved(payment);
+    const owedNow = outstandingAmountOf(payment);
+    if (details.amountPaid > owedNow + 1) {
+      throw new Error(`This bill owes ${formatINR(owedNow)}: ${formatINR(details.amountPaid)} is more than that.`);
+    }
 
     payment.status = 'Paid';
     payment.amount_paid = details.amountPaid;

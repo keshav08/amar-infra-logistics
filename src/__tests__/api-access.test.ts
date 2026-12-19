@@ -233,6 +233,17 @@ describe('the purchase team and the Director', () => {
     expect((await save('alok', 'siteprocure_users', { ...people.alok, role: 'director' })).rejected).toHaveLength(1);
   });
 
+  it('refuses money recorded on a bill above what it still owes, TDS and retention included (QA 1812)', async () => {
+    expect((await save('karan', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', amount_to_pay: 9000, amount_paid: 0, status: 'Approved', approved_by: 'Karan', updated_at: '2026-12-09T00:00:00Z' })).syncedCount).toBe(1);
+    const pay = (fields: Record<string, unknown>, at: string) =>
+      save('alok', 'siteprocure_payments', { id: 'PAY-1', po_id: 'PO-ODI', site_id: 'site-odi', amount_to_pay: 9000, updated_at: at, ...fields });
+    expect((await pay({ status: 'Paid', amount_paid: 12000, balance_outstanding: 0 }, '2026-12-09T00:00:01Z')).rejected).toHaveLength(1);
+    expect((await pay({ status: 'Paid', amount_paid: 8900, tds_amount: 178, balance_outstanding: 0 }, '2026-12-09T00:00:02Z')).rejected).toHaveLength(1);
+    expect((await pay({ status: 'Partially Paid', amount_paid: 5000, balance_outstanding: 4000 }, '2026-12-09T00:00:03Z')).syncedCount).toBe(1);
+    expect((await pay({ status: 'Paid', amount_paid: 9500, balance_outstanding: 0 }, '2026-12-09T00:00:04Z')).rejected).toHaveLength(1);
+    expect((await pay({ status: 'Paid', amount_paid: 9000, balance_outstanding: 0 }, '2026-12-09T00:00:05Z')).syncedCount).toBe(1);
+  });
+
   it('a payment task, once billed by an invoice, is not unbilled by a device that had not seen the invoice yet', async () => {
     const unbilled = neon.current.payload('siteprocure_payments', 'PAY-1')!;
     const billing = { bill_number: 'SCT/77', invoice_number: 'SCT/77', bill_amount: 23600, three_way_match: { bill_amount: 23600 } };
