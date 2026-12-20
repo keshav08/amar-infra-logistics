@@ -796,7 +796,6 @@ export function generateDeliveryChallanPDF(
 
   y += 44;
   const blocks = members && members.length > 1 ? members : [{ challan, po }];
-  const received = blocks.some((b) => b.challan.lines.some((l) => l.qty_received_site != null));
   // A stock challan's lines carry their unit; a PO challan's come from its PO line
   const unitOf = (line: ChallanLine) => line.unit || po?.items.find((it) => it.id === line.po_line_id)?.unit || '';
 
@@ -836,7 +835,8 @@ export function generateDeliveryChallanPDF(
       y += 9;
     });
   } else {
-    // Columns: # | Item | Unit | PO Qty | Sent | (Received) | Outstanding
+    // Columns: # | Item | Unit | PO Qty | Sent | Outstanding. What the site received is not printed (Sunny, 20 Dec):
+    // the challan is the dispatch paper, and the receipt is on the GRN
     doc.setFillColor(30, 41, 59);
     doc.rect(14, y, pageWidth - 28, 7, 'F');
     doc.setFontSize(8.5);
@@ -848,8 +848,7 @@ export function generateDeliveryChallanPDF(
     // A T.D PO's challan counts against what the site needs, not what the PO bought (client 15 Dec, item 9)
     const bySiteNeeds = blocks.some((b) => b.challan.lines.some((l) => l.qty_site_needs !== undefined));
     doc.text(bySiteNeeds ? 'Site needs' : 'PO Qty', 128, y + 5, { align: 'right' });
-    doc.text('Sent', 150, y + 5, { align: 'right' });
-    if (received) doc.text('Received', 172, y + 5, { align: 'right' });
+    doc.text('Sent', 160, y + 5, { align: 'right' });
     doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
     y += 7;
 
@@ -888,9 +887,8 @@ export function generateDeliveryChallanPDF(
         doc.text(blockUnit(line), 96, y + 6);
         doc.text(formatQty(bySiteNeeds ? (line.qty_site_needs ?? line.qty_required_po) : line.qty_required_po), 128, y + 6, { align: 'right' });
         doc.setFont('helvetica', 'bold');
-        doc.text(formatQty(line.qty_sent_site), 150, y + 6, { align: 'right' });
+        doc.text(formatQty(line.qty_sent_site), 160, y + 6, { align: 'right' });
         doc.setFont('helvetica', 'normal');
-        if (received) doc.text(line.qty_received_site != null ? formatQty(line.qty_received_site) : '', 172, y + 6, { align: 'right' });
         doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
         y += 9;
       }
@@ -936,9 +934,7 @@ export function generateDeliveryChallanPDF(
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
   doc.text(challan.created_by_name, 18, y + 8);
-  if (challan.received_by_name) {
-    doc.text(`${challan.received_by_name}${challan.received_at ? `, ${formatDate(challan.received_at)}` : ''}`, pageWidth - 75, y + 8);
-  }
+  // The site signs on paper; who received it in the app is not printed (Sunny, 20 Dec)
   return doc;
 }
 

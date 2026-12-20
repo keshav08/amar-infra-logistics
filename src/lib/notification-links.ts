@@ -59,6 +59,12 @@ export function notificationTab(
       return role === 'site_engineer' ? 'requirements' : 'payments';
     case 'STOCK_LOW':
       return 'stock';
+    case 'CHALLAN_EDIT_REQUESTED':
+      // The Director approves a challan change on the Challan tab (Sunny, 20 Dec)
+      return 'challan';
+    case 'CHALLAN_EDIT_DECIDED':
+      // The site follows the changed challan where it receives it
+      return role === 'site_engineer' || (role === 'director' && notification.title.startsWith('Challan changed')) ? 'grn' : 'challan';
     case 'DAILY_SUMMARY':
       // The end-of-day report is about invoices and payments (Karan, 8 Dec)
       if (notification.title.startsWith('End of day')) return role === 'director' ? 'payments' : 'invoice';

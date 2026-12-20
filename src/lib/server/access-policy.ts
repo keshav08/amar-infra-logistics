@@ -1,4 +1,5 @@
 import type { NotificationRecord, UserProfile } from '@/types';
+import { changesLockedChallanFields } from '@/lib/challan-edit';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
@@ -239,6 +240,8 @@ function deleteWrite(user: PublicUser, item: WriteItem, existing: Rec | undefine
     const open = str(existing.status) !== 'Paid' && str(existing.status) !== 'Partially Paid';
     if (unbilled && open) return ALLOW;
   }
+  // A challan still on its way, cancelled or taken off a merged challan by a change the Director approved (Sunny, 20 Dec)
+  if (item.collection === C.CHALLANS && user.role === 'director' && item.record.cancelled_by_edit === true && str(existing.status) === 'Dispatched') return ALLOW;
   if (!ctx.deletingOn) return DENY('Deleting is off. The Director turns it on in Settings.');
   if (user.role === 'director') return ALLOW;
   const root = item.record.delete_root as { kind?: unknown; id?: unknown } | undefined;
@@ -270,6 +273,7 @@ function engineerWrite(user: PublicUser, item: WriteItem, existing: Rec | undefi
       // Engineers receive or reject what was dispatched to their site; they do not create challans
       if (!existing) return DENY('Dispatches are recorded by the purchase team.');
       if (!sites.has(str(existing.site_to_id) ?? '') || existing.site_to_id !== item.record.site_to_id) return outside;
+      if (changesLockedChallanFields(existing, item.record)) return DENY(CHALLAN_LOCKED);
       return ALLOW;
     case C.POS:
       // Receiving goods moves the PO's status, a delivery refused on a PO with no challan is added to it (client 11 Dec,
@@ -401,8 +405,11 @@ export function creditNoteWrite(record: Rec, existing: Rec | undefined, isDirect
  * to issue (decision C). The Director's own are allowed before this is reached; the quantity in hand is checked by
  * the sync route against the stored records.
  */
+const CHALLAN_LOCKED = 'A saved challan is changed only with the Director’s approval: ask for the change on the Challan tab.';
+
 function challanWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
-  if (existing) return ALLOW;
+  // A saved challan changes only with the Director's approval (Sunny, 20 Dec): others may receive it, refuse it, or ask
+  if (existing) return changesLockedChallanFields(existing, record) ? DENY(CHALLAN_LOCKED) : ALLOW;
   const fromStock = takesFromHeadOfficeStock(
     { site_from_id: str(record.site_from_id) ?? '', site_from_name: str(record.site_from_name) ?? '', vendor_id: str(record.vendor_id) ?? '' },
     headOfficeSiteIds([])
