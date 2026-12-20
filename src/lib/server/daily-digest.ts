@@ -96,7 +96,8 @@ type Sql = ReturnType<typeof getNeonSql>;
 
 async function load<T>(sql: Sql, collection: string): Promise<T[]> {
   const rows = (await sql`SELECT payload FROM public.siteprocure_entities WHERE collection = ${collection}`) as Array<{ payload: T }>;
-  return rows.map((r) => r.payload);
+  // A deleted entry stays in the table marked deleted_at: the summary must not count it (QA 1812)
+  return rows.map((r) => r.payload).filter((p) => !(p as { deleted_at?: string }).deleted_at);
 }
 
 /** Works out today's stuck work from the database. */

@@ -579,8 +579,8 @@ export function POList({
                                             <RotateCcw className="w-3.5 h-3.5" /><span>Return to vendor</span>
                                           </button>
                                         )}
-                                        {po.requires_director_reapproval && (currentUser.role === 'director' || currentUser.role === 'purchase_head') && (
-                                          <button onClick={() => { playChime('approve'); dbStore.reapproveRevisedPO(po.id, currentUser.name); }} className="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95">
+                                        {po.requires_director_reapproval && currentUser.role === 'director' && (
+                                          <button onClick={() => { playChime('approve'); dbStore.reapproveRevisedPO(po.id, currentUser.name, undefined, currentUser.role); }} className="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95">
                                             <CheckCircle2 className="w-3.5 h-3.5" /><span>Approve Revision</span>
                                           </button>
                                         )}

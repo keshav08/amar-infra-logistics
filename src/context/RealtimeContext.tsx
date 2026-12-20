@@ -107,7 +107,11 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
 
   // Notifications live in the store and sync through Neon, so they reach the recipient on any device.
   const visibleRecords = hydrated
-    ? dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser))
+    ? (() => {
+        // A notice about an entry deleted since leaves the bell: it would open a record that is gone
+        const deleted = dbStore.deletedRecordIds();
+        return dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser) && !dbStore.isAboutDeletedRecord(n, deleted));
+      })()
     : [];
 
   const [popupsMuted, setPopupsMutedState] = useState(false);
