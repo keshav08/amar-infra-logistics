@@ -17,6 +17,7 @@ import { formatINR, formatDate, validateIndianGSTIN, playChime } from '@/lib/uti
 import { typedSpecification } from '@/lib/po-lines';
 import { generatePOPDF } from '@/lib/pdf-generator';
 import { POEditModal } from './POEditModal';
+import { POCheckButton } from '@/components/challan/POCheckModal';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import {
   Download,
@@ -595,6 +596,7 @@ export function POList({
                                           </button>
                                         )}
                                         <ReceiveIntoStockButton po={po} />
+                                        <POCheckButton po={po} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95" />
                                       </>
                                     )}
                                   </div>
@@ -621,6 +623,14 @@ export function POList({
           isOpen={Boolean(activeEditPO)}
           onClose={() => setActiveEditPO(null)}
           onSuccess={() => setActiveEditPO(null)}
+          onAddChallan={
+            onSelectPOForGRN
+              ? (p) => {
+                  setActiveEditPO(null);
+                  onSelectPOForGRN(p);
+                }
+              : undefined
+          }
         />
       )}
     </div>

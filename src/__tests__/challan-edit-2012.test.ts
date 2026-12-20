@@ -29,6 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { dbStore } from '@/lib/db-store';
 import { applyChallanEdit, challanSource, changesLockedChallanFields, changeSummary } from '@/lib/challan-edit';
 import { authorizeWrite } from '@/lib/server/access-policy';
+import { checkTally, poEndToEnd } from '@/lib/po-check';
 import type { PublicUser } from '@/lib/server/login';
 import type { Challan, PurchaseOrder } from '@/types';
 import { REQUIRED_PHOTOS, createTwoLinePO } from './helpers/lifecycle-fixtures';
@@ -181,5 +182,41 @@ describe('the pieces', () => {
     const cancel = { ...rec, status: 'Dispatched', deleted_at: 'now', cancelled_by_edit: true, delete_root: { kind: 'challan', id: 'c1' } };
     expect(authorizeWrite(director, { collection: 'siteprocure_challans', record: cancel }, { ...rec, status: 'Dispatched' }).ok).toBe(true);
     expect(authorizeWrite(user, { collection: 'siteprocure_challans', record: cancel }, { ...rec, status: 'Dispatched' }).ok).toBe(false);
+  });
+});
+
+describe('checking a PO end to end', () => {
+  const data = () => ({
+    challans: dbStore.getChallans(),
+    grns: dbStore.getGRNs(),
+    invoices: dbStore.getInvoices(),
+    payments: dbStore.getPayments(),
+    returns: dbStore.getPurchaseReturns(),
+  });
+
+  it('follows the PO through its challan and receipt, flagging what is left', () => {
+    const ch = dbStore.addChallan(entryFor(a, 4, 0), PURCHASER.name, PURCHASER.role);
+    let view = poEndToEnd(dbStore.getPOById(a.id)!, data());
+    expect(view.lines.find((l) => l.lineId === 'steel')).toMatchObject({ ordered: 10, sent: 4, inTransit: 4, received: 0 });
+    expect(view.checks.find((c) => c.label === 'Received at site')?.status).toBe('warn');
+    expect(view.checks.find((c) => c.label === 'Sent within the PO')?.status).toBe('ok');
+
+    dbStore.requestChallanEdit(ch.id, { remarks: 'x' }, 'r', PURCHASER);
+    view = poEndToEnd(dbStore.getPOById(a.id)!, data());
+    expect(view.checks.find((c) => c.label === 'Challan change waiting')?.status).toBe('warn');
+    dbStore.withdrawChallanEdit(ch.id, PURCHASER);
+
+    dbStore.receiveChallan(ch.id, {
+      lines: ch.lines.map((l) => ({ line_id: l.id, qty_received: l.qty_sent_site })),
+      attachments: REQUIRED_PHOTOS,
+      receivedById: 'user-se-1',
+      receivedByName: 'Raju Goyal',
+    });
+    view = poEndToEnd(dbStore.getPOById(a.id)!, data());
+    expect(view.grns.length).toBeGreaterThan(0);
+    expect(view.checks.find((c) => c.label === 'Received at site')?.status).toBe('ok');
+    expect(view.checks.find((c) => c.label === 'Received against the PO')?.status).toBe('warn');
+    expect(view.checks.find((c) => c.label === 'Invoice uploaded')?.status).toBe('warn');
+    expect(checkTally(view.checks).fail).toBe(0);
   });
 });
