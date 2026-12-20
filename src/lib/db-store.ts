@@ -274,6 +274,8 @@ function newestNotifications(
 }
 
 type StoreListener = () => void;
+type NoticePayload = Parameters<DatabaseStore['broadcastNotification']>[0];
+
 type RealtimeNotificationListener = (payload: {
   type: NotificationType;
   title: string;
@@ -322,6 +324,8 @@ class DatabaseStore {
 
   private listeners: Set<StoreListener> = new Set();
   private notificationListeners: Set<RealtimeNotificationListener> = new Set();
+  /** While a bill for several POs is approved or paid, its per-PO notices are held here and sent as one (oneNoticePerBill). */
+  private heldNotices: NoticePayload[] | null = null;
   private initialized: boolean = false;
   private enableRemoteSync: boolean = false;
   private syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -1332,6 +1336,10 @@ class DatabaseStore {
     actorId?: string;
   }) {
     this.init();
+    if (this.heldNotices) {
+      this.heldNotices.push(payload);
+      return;
+    }
     const now = new Date().toISOString();
     // Whoever acted is never told of what they just did (QA 1313: "Ready to pay", "Payment made" to the payer)
     const actorId = payload.actorId ?? (typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) ?? undefined : undefined);
@@ -1363,6 +1371,49 @@ class DatabaseStore {
     this.notifications = newestNotifications([record, ...this.notifications], this.deviceUser());
     this.save(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
     this.notificationListeners.forEach((listener) => listener(payload));
+  }
+
+  /**
+   * Runs a step on a bill for several POs and sends its notices once per bill: the per-PO notices going to the same
+   * people are merged into one by `merge`, so approving or paying one bill for three POs is one alert, not three.
+   */
+  private oneNoticePerBill<T>(action: () => T, merge: (group: NoticePayload[]) => NoticePayload): T {
+    const outer = this.heldNotices;
+    const held: NoticePayload[] = [];
+    this.heldNotices = held;
+    try {
+      return action();
+    } finally {
+      this.heldNotices = outer;
+      const groups = new Map<string, NoticePayload[]>();
+      for (const note of held) {
+        const key = JSON.stringify([note.type, note.targetRoles ?? [], note.targetUserIds ?? [], note.targetNames ?? [], note.actorId ?? '']);
+        groups.set(key, [...(groups.get(key) ?? []), note]);
+      }
+      for (const group of groups.values()) this.broadcastNotification(group.length === 1 ? group[0] : merge(group));
+    }
+  }
+
+  /**
+   * Ids of every record deleted with "Delete entry" (the root and all that went with it), from the delete entries in
+   * the audit log, which reach every phone. Notices about them leave the bell.
+   */
+  public deletedRecordIds(): Set<string> {
+    this.init();
+    const ids = new Set<string>();
+    for (const log of this.auditLogs) {
+      if (log.action !== 'ENTRY_DELETED') continue;
+      if (log.entity_id) ids.add(log.entity_id);
+      const meta = (log.metadata ?? {}) as { root?: { id?: unknown }; entries?: Array<{ id?: unknown }> };
+      if (typeof meta.root?.id === 'string') ids.add(meta.root.id);
+      for (const entry of meta.entries ?? []) if (typeof entry?.id === 'string') ids.add(entry.id);
+    }
+    return ids;
+  }
+
+  /** Whether a notice is about a record that was deleted since (its PO, requirement or the record itself). */
+  public isAboutDeletedRecord(note: Pick<NotificationRecord, 'entity_id' | 'po_id' | 'requirement_id'>, deleted: Set<string> = this.deletedRecordIds()): boolean {
+    return [note.entity_id, note.po_id, note.requirement_id].some((id) => Boolean(id && deleted.has(id)));
   }
 
   /** Every stored notification, newest first; callers filter to the signed-in user. */
@@ -4632,7 +4683,19 @@ class DatabaseStore {
     if (actorRole !== 'director') throw new Error('Only the Director approves payments.');
     const pending = this.getBillGroupRows(groupId).filter((p) => p.status === 'Pending');
     if (pending.length === 0) throw new Error('Nothing on this bill is waiting for approval.');
-    return pending.map((p) => this.approvePayment(p.id, approvedByName, actorRole)).filter((p): p is PaymentRecord => Boolean(p));
+    return this.oneNoticePerBill(
+      () => pending.map((p) => this.approvePayment(p.id, approvedByName, actorRole)).filter((p): p is PaymentRecord => Boolean(p)),
+      (group) => {
+        const rows = group.map((n) => n.data as PaymentRecord);
+        const total = sumMoney(rows.map((r) => r.amount_to_pay));
+        const bill = rows[0].invoice_number || rows[0].bill_number;
+        return {
+          ...group[0],
+          title: `Payment Approved: ${rows.map((r) => r.po_number).join(', ')}`,
+          message: `${approvedByName} approved payment release of ${formatINR(total)} on ${bill ? `bill ${bill}` : 'one bill'} (${rows.length} POs)`,
+        };
+      }
+    );
   }
 
   /**
@@ -4659,11 +4722,25 @@ class DatabaseStore {
     const parts = allocateBillPayment(Math.min(amount, owed), rows);
     // Check every row before paying any, so the bill is never half paid by a refusal
     parts.forEach((part) => this.assertPaymentApproved(part.row));
-    return parts
-      .map((part) =>
-        this.markPaymentPaid(part.row.id, part.amount, mode, utr, proofUrl, part.amount < outstandingAmountOf(part.row), paidBy, remarks, undefined, options)
-      )
-      .filter((p): p is PaymentRecord => Boolean(p));
+    const partAmount = new Map(parts.map((part) => [part.row.id, part.amount]));
+    return this.oneNoticePerBill(
+      () =>
+        parts
+          .map((part) =>
+            this.markPaymentPaid(part.row.id, part.amount, mode, utr, proofUrl, part.amount < outstandingAmountOf(part.row), paidBy, remarks, undefined, options)
+          )
+          .filter((p): p is PaymentRecord => Boolean(p)),
+      (group) => {
+        const rows = group.map((n) => n.data as PaymentRecord);
+        const paid = sumMoney(rows.map((r) => partAmount.get(r.id) ?? 0));
+        const part = group.some((n) => n.title.startsWith('Part payment'));
+        return {
+          ...group[0],
+          title: `${part ? 'Part payment' : 'Payment'} made: ${rows.map((r) => r.po_number).join(', ')}`,
+          message: `${paidBy} paid ${formatINR(paid)} to ${rows[0].vendor_name} on one bill for ${rows.length} POs${utr ? ` (UTR ${utr})` : ''}.`,
+        };
+      }
+    );
   }
 
   /**
@@ -4933,6 +5010,17 @@ class DatabaseStore {
 
     // The debit note lowered what is owed: the invoice's paid status follows (Karan's review, 17 Dec)
     this.syncInvoiceSettlement(entry.po_id);
+    // The Director, who approves what is paid, is told the bill came down, as with a vendor's credit note
+    this.broadcastNotification({
+      type: 'CREDIT_NOTE_RECORDED',
+      title: `Goods returned on ${entry.po_number}`,
+      message: `${actorName} sent goods back to ${entry.vendor_name} on ${entry.po_number}: debit note ${debitNoteNumber} for ${formatINR(entry.debit_note_amount)}${
+        unapplied > 0 ? `, of which ${formatINR(unapplied)} is owed back by the vendor` : ''
+      }.`,
+      data: { po_id: entry.po_id },
+      targetRoles: ['director'],
+      actorId: entry.created_by_id,
+    });
     this.notify();
     return newReturn;
   }
@@ -5260,6 +5348,17 @@ class DatabaseStore {
 
     // Whoever acts next changes with it: the site receives straight away, or the purchase team enters a challan
     if (challanChanged && (mergedPO.status === 'Issued' || mergedPO.status === 'Partially Received')) this.notifyPOIssued(mergedPO);
+    // A revision past the threshold holds the PO's payment until the Director re-approves it: the Director is asked
+    if (requiresReapproval && !oldPO.requires_director_reapproval) {
+      this.broadcastNotification({
+        type: 'PO_SUBMITTED',
+        title: `Re-approve PO: ${mergedPO.po_number}`,
+        message: `${actorName} revised ${mergedPO.po_number} (${mergedPO.vendor_name}) to ${formatINR(newTotal)}, from ${formatINR(approvedBaseline)} approved: ${reason}. Its payment is held until you re-approve it.`,
+        data: mergedPO,
+        targetRoles: ['director'],
+        actorId,
+      });
+    }
 
     this.notify();
     return mergedPO;
@@ -5286,11 +5385,15 @@ class DatabaseStore {
   public reapproveRevisedPO(
     poId: string,
     directorName: string,
-    comment?: string
+    comment?: string,
+    actorRole: UserRole = 'director'
   ): PurchaseOrder | undefined {
     this.init();
+    // The revision went past what the Director approved, so only the Director re-approves it
+    if (actorRole !== 'director') throw new Error('Only the Director re-approves a revised PO.');
     const poIndex = this.pos.findIndex((p) => p.id === poId);
     if (poIndex === -1) return undefined;
+    const wasHeld = Boolean(this.pos[poIndex].requires_director_reapproval);
 
     const updated: PurchaseOrder = {
       ...this.pos[poIndex],
@@ -5310,6 +5413,18 @@ class DatabaseStore {
       actor_role: 'director',
       comment: comment || `Revised PO ${updated.po_number} sanctioned by ${directorName} for payment clearance.`,
     });
+    // The purchase team, who release its payment, are told it is free to pay
+    if (wasHeld) {
+      this.notifyPurchaseTeam(
+        {
+          type: 'PO_APPROVED',
+          title: `PO re-approved: ${updated.po_number}`,
+          message: `${directorName} re-approved the revised ${updated.po_number} at ${formatINR(updated.grand_total)}. Its payment can be released.`,
+          data: updated,
+        },
+        this.purchaseHeadForPO(updated)
+      );
+    }
 
     this.notify();
     return updated;
@@ -5366,6 +5481,19 @@ class DatabaseStore {
       actor_role: 'director',
       comment: `Director Override authorized for PO ${poId}: ${reason}`,
     });
+    // The purchase team, who release the payment, are told it no longer waits on the missing documents
+    const po = this.pos.find((p) => p.id === poId);
+    if (po) {
+      this.notifyPurchaseTeam(
+        {
+          type: 'PAYMENT_APPROVED',
+          title: `Checklist overridden: ${po.po_number}`,
+          message: `${directorName} let ${po.po_number} go to payment without its full set of documents: ${reason}`,
+          data: { po_id: po.id },
+        },
+        this.purchaseHeadForPO(po)
+      );
+    }
 
     this.notify();
   }
