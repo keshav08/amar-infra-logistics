@@ -36,7 +36,10 @@ import {
   NotificationType,
   AppSettings,
   WaitsFor,
+  ChallanEditChanges,
+  ChallanEditRecord,
 } from '@/types';
+import { applyChallanEdit, challanEditProblem, changeSummary, changesProblem, editHolder, newEditRequest } from './challan-edit';
 import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
@@ -3760,6 +3763,256 @@ class DatabaseStore {
   }
 
   /**
+   * Changing a saved challan (Sunny, 20 Dec): the Director's change is made at once; anyone else's waits on the
+   * challan for the Director, who is told. A merged challan changes as one: the request sits on its first PO's record.
+   */
+  public requestChallanEdit(
+    challanId: string,
+    changes: ChallanEditChanges,
+    reason: string,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): { applied: boolean; challans: Challan[] } {
+    this.init();
+    const challan = this.challans.find((c) => c.id === challanId);
+    if (!challan) throw new Error('Challan not found.');
+    const members = this.getChallanGroup(challan);
+    const problem = challanEditProblem(members) ?? changesProblem(members, changes);
+    if (problem) throw new Error(problem);
+    const holder = editHolder(members)!;
+    if (holder.pending_edit) throw new Error(`A change asked by ${holder.pending_edit.requested_by_name} is already waiting for the Director.`);
+    if (!reason.trim()) throw new Error('Write why the challan is being changed.');
+    const vehicle = changes.vehicle_number !== undefined ? formatVehicleNumber(changes.vehicle_number) : undefined;
+    if (vehicle !== undefined) {
+      const vehicleProblem = vehicleNumberProblem(vehicle);
+      if (vehicleProblem) throw new Error(vehicleProblem);
+    }
+    const tidy: ChallanEditChanges = { ...changes, ...(vehicle !== undefined ? { vehicle_number: vehicle } : {}) };
+    // Checked now as well as when approved, so a change that cannot be made is refused while the asker is here
+    this.checkChallanEdit(members, tidy, actor.role);
+    const request = { ...newEditRequest(tidy, reason, actor), summary: changeSummary(members, tidy, formatQty) };
+
+    if (actor.role === 'director') {
+      const saved = this.applyChallanEditRequest(members, request, { name: actor.name, id: actor.id, role: actor.role }, undefined);
+      return { applied: true, challans: saved };
+    }
+
+    this.challans = this.challans.map((c) => (c.id === holder.id ? { ...c, pending_edit: request } : c));
+    this.save(STORAGE_KEYS.CHALLANS, this.challans);
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: holder.id,
+      action: 'CHALLAN_EDIT_REQUESTED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Change to challan ${holder.challan_number} asked: ${request.summary}. Reason: ${request.reason}`,
+    });
+    const directors = this.users.filter((u) => u.role === 'director' && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at).map((u) => u.id);
+    this.broadcastNotification({
+      type: 'CHALLAN_EDIT_REQUESTED',
+      title: `Approve challan change: ${holder.challan_number}`,
+      message: `${actor.name} asks: ${request.summary}. Reason: ${request.reason}`,
+      data: { id: holder.id, po_id: holder.po_id },
+      targetRoles: ['director'],
+      ...(directors.length > 0 ? { targetUserIds: directors } : {}),
+      actorId: actor.id,
+    });
+    this.notify();
+    return { applied: false, challans: this.getChallanGroup(holder) };
+  }
+
+  /** Challans with a change waiting for the Director, newest request first (one row per merged challan). */
+  public getPendingChallanEdits(): Challan[] {
+    this.init();
+    return this.challans
+      .filter((c) => c.pending_edit && !(c as { deleted_at?: string }).deleted_at)
+      .sort((a, b) => (b.pending_edit!.requested_at > a.pending_edit!.requested_at ? 1 : -1));
+  }
+
+  /** The Director approves (the change is made) or refuses a waiting change; whoever asked is told either way. */
+  public decideChallanEdit(
+    challanId: string,
+    approve: boolean,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>,
+    note = ''
+  ): Challan[] {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director approves a challan change.');
+    const challan = this.challans.find((c) => c.id === challanId);
+    if (!challan) throw new Error('Challan not found.');
+    const members = this.getChallanGroup(challan);
+    const holder = editHolder(members)!;
+    const request = holder.pending_edit;
+    if (!request) throw new Error('No change is waiting on this challan.');
+    if (!approve) {
+      const record: ChallanEditRecord = { ...request, decision: 'Refused', decided_by_name: actor.name, decided_at: new Date().toISOString(), ...(note.trim() ? { note: note.trim() } : {}) };
+      this.challans = this.challans.map((c) => {
+        if (c.id !== holder.id) return c;
+        const next = { ...c, edit_history: [...(c.edit_history ?? []), record] };
+        delete next.pending_edit;
+        return next;
+      });
+      this.save(STORAGE_KEYS.CHALLANS, this.challans);
+      this.logAudit({
+        entity_type: 'grn',
+        entity_id: holder.id,
+        action: 'CHALLAN_EDIT_REFUSED',
+        actor_id: actor.id,
+        actor_name: actor.name,
+        actor_role: actor.role,
+        comment: `Change to challan ${holder.challan_number} refused: ${request.summary ?? ''}${note.trim() ? `. Note: ${note.trim()}` : ''}`,
+      });
+      this.broadcastNotification({
+        type: 'CHALLAN_EDIT_DECIDED',
+        title: `Challan change refused: ${holder.challan_number}`,
+        message: `${actor.name} refused: ${request.summary ?? 'your change'}.${note.trim() ? ` ${note.trim()}` : ''}`,
+        data: { id: holder.id, po_id: holder.po_id },
+        targetUserIds: [request.requested_by_id],
+        actorId: actor.id,
+      });
+      this.notify();
+      return this.getChallanGroup(holder);
+    }
+    const problem = challanEditProblem(members) ?? changesProblem(members, request.changes);
+    if (problem) throw new Error(problem);
+    this.checkChallanEdit(members, request.changes, actor.role);
+    return this.applyChallanEditRequest(members, request, actor, note);
+  }
+
+  /** Whoever asked takes a waiting change back. */
+  public withdrawChallanEdit(challanId: string, actor: Pick<UserProfile, 'id' | 'role'>): void {
+    this.init();
+    const challan = this.challans.find((c) => c.id === challanId);
+    if (!challan) throw new Error('Challan not found.');
+    const holder = editHolder(this.getChallanGroup(challan))!;
+    if (!holder.pending_edit) return;
+    if (holder.pending_edit.requested_by_id !== actor.id && actor.role !== 'director') throw new Error('Only whoever asked can take the change back.');
+    this.challans = this.challans.map((c) => {
+      if (c.id !== holder.id) return c;
+      const next = { ...c };
+      delete next.pending_edit;
+      return next;
+    });
+    this.save(STORAGE_KEYS.CHALLANS, this.challans);
+    this.notify();
+  }
+
+  /** A change must still fit the PO (not more than outstanding, but by the Director) and Head Office stock (for all). */
+  private checkChallanEdit(members: Challan[], changes: ChallanEditChanges, actorRole: UserRole): void {
+    const { kept } = applyChallanEdit(members, changes);
+    const memberIds = new Set(members.map((c) => c.id));
+    const others = this.challans.filter((c) => !memberIds.has(c.id));
+    for (const after of kept) {
+      const po = after.po_id ? this.pos.find((p) => p.id === after.po_id) : undefined;
+      const before = members.find((m) => m.id === after.id)!;
+      if (po && actorRole !== 'director') {
+        const matrix = poDeliveryMatrix(po, [...others, after], this.grns);
+        const was = poDeliveryMatrix(po, [...others, before], this.grns);
+        const at = matrix.findIndex((row, i) => row.sent > row.ordered + 1e-9 && row.sent > was[i].sent + 1e-9);
+        if (at >= 0) {
+          const over = matrix[at];
+          const sentByOthers = poDeliveryMatrix(po, others, this.grns)[at]?.sent ?? 0;
+          const left = Math.max(0, subtractQty(over.ordered, sentByOthers));
+          throw new Error(`${po.po_number}: "${over.itemName}" has only ${formatQty(left)} ${over.unit} left to send on this challan.`);
+        }
+      }
+      if (takesFromHeadOfficeStock(after, headOfficeSiteIds(this.sites))) {
+        const stockWithout = headOfficeStock({ sites: this.sites, grns: this.grns, pos: this.pos, challans: others, stock: this.stockLedger, aliases: this.stockAliases() });
+        const over = overIssued(stockWithout, after.lines, this.stockAliases());
+        if (over) throw new Error(overIssueMessage(over, formatQty));
+      }
+    }
+  }
+
+  /** Makes an approved change: the records are rewritten, POs taken off go, and whoever asked and the site are told. */
+  private applyChallanEditRequest(
+    members: Challan[],
+    request: NonNullable<Challan['pending_edit']>,
+    decider: Pick<UserProfile, 'id' | 'name' | 'role'>,
+    note: string | undefined
+  ): Challan[] {
+    const holder = editHolder(members)!;
+    const { kept, removed } = applyChallanEdit(members, request.changes);
+    const now = new Date().toISOString();
+    const record: ChallanEditRecord = { ...request, decision: 'Approved', decided_by_name: decider.name, decided_at: now, ...(note?.trim() ? { note: note.trim() } : {}) };
+    // A PO taken off a merged challan: its record goes, as a delete would take it (nothing was received on it)
+    for (const c of removed) this.deleteOneEntry('challan', c.id, `Taken off challan ${holder.challan_number}: ${request.reason}`, decider, true);
+    if (kept.length === 0) {
+      // The whole challan was cancelled: its records went above, with the reason in their delete remark
+      this.logAudit({
+        entity_type: 'grn',
+        entity_id: holder.id,
+        action: 'CHALLAN_EDITED',
+        actor_id: decider.id,
+        actor_name: decider.name,
+        actor_role: decider.role,
+        comment: `Challan ${holder.challan_number} cancelled${request.requested_by_id !== decider.id ? ` (asked by ${request.requested_by_name})` : ''}. Reason: ${request.reason}`,
+      });
+      if (request.requested_by_id !== decider.id) {
+        this.broadcastNotification({
+          type: 'CHALLAN_EDIT_DECIDED',
+          title: `Challan cancel approved: ${holder.challan_number}`,
+          message: `${decider.name} approved cancelling it. What it carried is outstanding again.`,
+          data: { id: holder.id, po_id: holder.po_id },
+          targetUserIds: [request.requested_by_id],
+          actorId: decider.id,
+        });
+      }
+      this.notifySiteReceivers(holder.site_to_id, {
+        type: 'CHALLAN_EDIT_DECIDED',
+        title: `Challan cancelled: ${holder.challan_number}`,
+        message: `It will not come as entered. Reason: ${request.reason}`,
+        data: { id: holder.id, po_id: holder.po_id },
+      });
+      this.notify();
+      return [];
+    }
+    // The history stays with the first record that is left
+    const newHolderId = kept[0]?.id;
+    const history = [...(holder.edit_history ?? []), record];
+    const byId = new Map(
+      kept.map((c) => {
+        const next: Challan = { ...c };
+        delete next.pending_edit;
+        if (c.id === newHolderId) next.edit_history = history;
+        else delete next.edit_history;
+        return [c.id, next];
+      })
+    );
+    this.challans = this.challans.map((c) => byId.get(c.id) ?? c);
+    this.save(STORAGE_KEYS.CHALLANS, this.challans);
+    const lead = byId.get(newHolderId!)!;
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: lead.id,
+      action: 'CHALLAN_EDITED',
+      actor_id: decider.id,
+      actor_name: decider.name,
+      actor_role: decider.role,
+      comment: `Challan ${lead.challan_number} changed${request.requested_by_id !== decider.id ? ` (asked by ${request.requested_by_name})` : ''}: ${request.summary ?? ''}. Reason: ${request.reason}`,
+    });
+    if (request.requested_by_id !== decider.id) {
+      this.broadcastNotification({
+        type: 'CHALLAN_EDIT_DECIDED',
+        title: `Challan change approved: ${lead.challan_number}`,
+        message: `${decider.name} approved: ${request.summary ?? 'your change'}.`,
+        data: { id: lead.id, po_id: lead.po_id },
+        targetUserIds: [request.requested_by_id],
+        actorId: decider.id,
+      });
+    }
+    // The site waiting for it reads the challan as it now is
+    this.notifySiteReceivers(lead.site_to_id, {
+      type: 'CHALLAN_EDIT_DECIDED',
+      title: `Challan changed: ${lead.challan_number}`,
+      message: `${request.summary ?? 'Changed'}. Check the challan as it now reads before receiving it.`,
+      data: { id: lead.id, po_id: lead.po_id },
+    });
+    this.notify();
+    return [...byId.values()];
+  }
+
+  /**
    * Everything a challan is checked for before anything is written: what it carries, who sends out of Head Office
    * stock and how much, and what is still outstanding on its PO. Returns the entry with a T.D PO's figures worked out.
    */
@@ -6808,14 +7061,28 @@ class DatabaseStore {
     return this.deleteOneEntry(kind, id, remark, actor);
   }
 
-  private deleteOneEntry(kind: DeletableKind, id: string, remark: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): DeletePlan {
+  private deleteOneEntry(
+    kind: DeletableKind,
+    id: string,
+    remark: string,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>,
+    /** A challan still on its way, taken off by a change the Director approved (Sunny, 20 Dec): no switch needed. */
+    approvedChallanCancel = false
+  ): DeletePlan {
     const note = remark.replace(/\s+/g, ' ').trim();
     if (!note) throw new Error('Write a remark: why is this entry being deleted?');
     const plan = this.planDeletion(kind, id);
-    const refusal = this.deleteRefusal(plan, actor);
+    const cancelling =
+      approvedChallanCancel &&
+      kind === 'challan' &&
+      actor.role === 'director' &&
+      this.challans.find((c) => c.id === id)?.status === 'Dispatched' &&
+      plan.entries.length === 0;
+    const refusal = cancelling ? plan.stockProblem : this.deleteRefusal(plan, actor);
     if (refusal) throw new Error(refusal);
     const now = new Date().toISOString();
     const mark = {
+      ...(cancelling ? { cancelled_by_edit: true } : {}),
       deleted_at: now,
       updated_at: now,
       deleted_by_id: actor.id,

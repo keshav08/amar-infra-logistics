@@ -914,9 +914,46 @@ export interface Challan {
   challan_group_id?: string;
   /** The POs of the merged challan, in order, so lists and the PDF name them all. */
   group_po_numbers?: string[];
+  /**
+   * A change asked for by someone other than the Director, waiting for the Director (Sunny, 20 Dec). On a merged
+   * challan it sits on the first PO's record and covers them all.
+   */
+  pending_edit?: ChallanEditRequest;
+  /** Changes made, approved or refused, oldest first (on the first PO's record of a merged challan). */
+  edit_history?: ChallanEditRecord[];
   created_by_id: string;
   created_by_name: string;
   created_at: string;
+}
+
+/** What a challan change asks for; a field left out stays as it is. */
+export interface ChallanEditChanges {
+  vehicle_number?: string;
+  date?: string;
+  eway_bill_number?: string;
+  remarks?: string;
+  /** The new quantity sent, by line id (across all the records of a merged challan). */
+  lines?: { line_id: string; qty_sent_site: number }[];
+  /** A merged challan's POs to take off it: their challan records go. */
+  remove_challan_ids?: string[];
+}
+
+export interface ChallanEditRequest {
+  id: string;
+  requested_by_id: string;
+  requested_by_name: string;
+  requested_at: string;
+  reason: string;
+  changes: ChallanEditChanges;
+  /** "Vehicle A → B; Cement 10 → 8", as it read when asked. */
+  summary?: string;
+}
+
+export interface ChallanEditRecord extends ChallanEditRequest {
+  decision: 'Approved' | 'Refused';
+  decided_by_name: string;
+  decided_at: string;
+  note?: string;
 }
 
 export interface InvoiceFile {
@@ -1140,6 +1177,10 @@ export type NotificationType =
   | 'CREDIT_NOTE_DELETED'
   /** An issue from Head Office stock took an item to or below the minimum level the Director set. */
   | 'STOCK_LOW'
+  /** Someone asked to change a challan: the Director approves or refuses it (Sunny, 20 Dec). */
+  | 'CHALLAN_EDIT_REQUESTED'
+  /** The Director approved or refused a challan change, or changed a challan: whoever asked and the site are told. */
+  | 'CHALLAN_EDIT_DECIDED'
   /** The morning summary of stuck work, sent once a day by the server (enhancement 2, 15 Dec). */
   | 'DAILY_SUMMARY'
   | 'NEW_SITE_PROPOSAL';

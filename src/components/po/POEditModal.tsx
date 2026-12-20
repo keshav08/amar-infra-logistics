@@ -6,11 +6,11 @@ import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
-import { formatINR } from '@/lib/utils';
+import { formatDate, formatINR } from '@/lib/utils';
 import { poDateOf } from '@/lib/step-dates';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
-import { lineAmount, subtractMoney } from '@/lib/amounts';
+import { formatQty, lineAmount, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { emptyPOLine, linesGstProblem, poLinesProblem, typedSpecification } from '@/lib/po-lines';
@@ -19,12 +19,15 @@ import { lineRemovalProblem } from '@/lib/po-revision';
 import { POLinesEditor } from './POLinesEditor';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { ChallanEditButton, PendingChallanEdit } from '@/components/challan/ChallanEditDialog';
+import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import {
   X,
   ArrowLeft,
   FileEdit,
   AlertTriangle,
   Trash2,
+  Plus,
 } from 'lucide-react';
 
 interface POEditModalProps {
@@ -32,9 +35,11 @@ interface POEditModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  /** Opens a new challan for this PO (Sunny, 20 Dec: add and remove challans from Edit PO). */
+  onAddChallan?: (po: PurchaseOrder) => void;
 }
 
-export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps) {
+export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: POEditModalProps) {
   const { currentUser } = useAuth();
   const { settings: companySettings } = useCompany();
 
@@ -82,6 +87,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
   const allItems = [...items, ...withMaterial(addedLines, material)];
   const matrix = dbStore.getPODeliveryMatrix(po.id);
   const challanLocked = dbStore.challanRequiredChangeProblem(po);
+  const poChallans = dbStore.getChallans().filter((c) => c.po_id === po.id);
 
   const removeLine = (index: number) => {
     const line = items[index];
@@ -398,6 +404,47 @@ export function POEditModal({ po, isOpen, onClose, onSuccess }: POEditModalProps
                     ? 'The purchase team enters the challan, then the material is received against it.'
                     : 'No challan: the material is received straight against the PO on the GRN tab.')}
               </p>
+              {/* The PO's challans: add one, change or cancel one (a change waits for the Director), Sunny 20 Dec */}
+              {po.challan_required !== false && (
+                <div className="pt-2 space-y-1.5 border-t border-line" data-testid="po-edit-challans">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-700 dark:text-slate-300">Challans on this PO ({poChallans.length})</span>
+                    {onAddChallan && (po.status === 'Issued' || po.status === 'Partially Received') && (
+                      <button
+                        type="button"
+                        data-testid="po-edit-add-challan"
+                        onClick={() => askThenClose(() => onAddChallan(po))}
+                        className="px-2.5 py-1 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add challan
+                      </button>
+                    )}
+                  </div>
+                  {poChallans.length === 0 ? (
+                    <p className="text-slate-500 dark:text-slate-400">No challan yet.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {poChallans.map((c) => (
+                        <li key={c.id} className="rounded-lg border border-line bg-white dark:bg-slate-900 p-2 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{c.challan_number}</span> · {formatDate(c.challan_date || c.date)} ·{' '}
+                            {c.vehicle_number} · {c.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}`).join(', ')} ·{' '}
+                            {c.status === 'Dispatched' ? 'On its way' : c.status ?? 'Received'}
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <ChallanEditButton challan={c} />
+                            <DeleteEntryButton kind="challan" record={c as unknown as { id: string } & Record<string, unknown>} />
+                          </span>
+                          <PendingChallanEdit challan={c} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="text-slate-500 dark:text-slate-400">
+                    To take a challan off, use Change and tick Cancel: it goes to the Director for approval.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

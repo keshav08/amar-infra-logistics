@@ -1179,6 +1179,39 @@ try {
   check('the saved challan is offered as a PDF on its screen and in the challan list',
     Boolean(savedPanel?.pdf) && savedPanel.text.includes(challan?.challan_number ?? '~') && listPdf, JSON.stringify({ savedPanel, listPdf }));
 
+  // Sunny, 20 Dec: the associate asks to change the challan's vehicle; it waits for the Director, who approves it on
+  // the Challan tab. The challan shows where its goods come from, and the PO can be checked end to end
+  const chSourceChip = await pur.ev(`document.getElementById(${JSON.stringify('challan-row-' + challan?.id)})?.innerText.includes('Vendor:') ?? false`);
+  const chAskOpened = await pur.clickSel(`[data-testid="challan-edit-${challan?.id}"]`); await sleep(600);
+  await pur.type('input[aria-label="Vehicle number"]', 'CG04AB9999'); await sleep(200);
+  await pur.type('input[aria-label="Reason for the change"]', 'Truck changed at the shop'); await sleep(200);
+  await pur.shot('20d-associate-challan-change');
+  await pur.clickSel('[data-testid="challan-edit-save"]'); await sleep(2500);
+  const chAsked = fake.db.payload('siteprocure_challans', challan?.id);
+  const chAskNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'CHALLAN_EDIT_REQUESTED')?.payload;
+  check('a challan change by the associate waits for the Director, who is told; the challan is not changed yet',
+    chSourceChip && chAskOpened && chAsked?.pending_edit?.summary?.includes('CG-04-AB-9999') && chAsked?.vehicle_number === challan?.vehicle_number && chAskNote?.targetRoles?.includes('director'),
+    JSON.stringify({ chSourceChip, chAskOpened, pending: chAsked?.pending_edit?.summary, vehicle: chAsked?.vehicle_number, note: chAskNote?.title, alert: await pur.alert() }));
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('Challan'); await sleep(1200);
+  const chEditPanel = await owner.ev(`document.querySelector('[data-testid="challan-edits-panel"]')?.innerText ?? ''`);
+  await owner.shot('20e-director-challan-change-panel');
+  await owner.ev(`document.querySelector('[data-testid="challan-edits-panel"] [data-testid="challan-edit-approve"]')?.click(); true`); await sleep(2500);
+  const chApproved = fake.db.payload('siteprocure_challans', challan?.id);
+  check('the Director approves the change from the Challan tab: the vehicle changes and the history keeps who asked',
+    chEditPanel.includes(challan?.challan_number ?? '~') && chApproved?.vehicle_number === 'CG-04-AB-9999' && !chApproved?.pending_edit && chApproved?.edit_history?.[0]?.decision === 'Approved' && chApproved?.edit_history?.[0]?.requested_by_name,
+    JSON.stringify({ chEditPanel: chEditPanel.slice(0, 160), vehicle: chApproved?.vehicle_number, history: chApproved?.edit_history, alert: await owner.alert() }));
+  await owner.clickSel('[data-testid="challan-view-store"]'); await sleep(600);
+  const chStoreView = await owner.ev(`!!document.querySelector('[data-testid="store-challan-list"]') || document.body.innerText.includes('No challan from the store yet')`);
+  await owner.clickSel('[data-testid="challan-view-vendor"]'); await sleep(600);
+  const poCheckOpened = await owner.clickSel(`[data-testid="po-check-${chPO?.id}"]`); await sleep(800);
+  const poCheckText = await owner.ev(`document.querySelector('[data-testid="po-check-modal"]')?.innerText ?? ''`);
+  await owner.shot('20f-director-po-end-to-end');
+  await owner.ev(`document.querySelector('[data-testid="po-check-modal"] button[aria-label="Close"]')?.click(); true`); await sleep(400);
+  check('the Challan tab has a From store view, and the PO opens on one end-to-end screen',
+    chStoreView && poCheckOpened && ['PO', 'Challan', 'Receipt', 'Invoice', 'Payment', 'still on its way'].every((t) => poCheckText.includes(t)),
+    JSON.stringify({ chStoreView, poCheckOpened, poCheckText: poCheckText.slice(0, 300) }));
+
   // The site engineer verifies the challan on the GRN tab and receives all 111.72
   await site.go('/'); await sleep(2500);
   await site.tab('GRN'); await sleep(1000);

@@ -54,7 +54,7 @@ describe('the delivery challan PDF', () => {
     expect(text).toContain('Received at site by');
   });
 
-  it('once received, shows what the site received and who received it', () => {
+  it('once received, still prints no Received column and no receiver: the site signs on paper (Sunny, 20 Dec)', () => {
     const received: Challan = {
       ...challan,
       status: 'Received',
@@ -63,9 +63,10 @@ describe('the delivery challan PDF', () => {
       lines: [{ ...challan.lines[0], qty_received_site: 111.7 }],
     };
     const text = generateDeliveryChallanPDF(received, po).output();
-    expect(text).toContain('(Received)');
-    expect(text).toContain('111.7)');
-    expect(text).toContain('Ramesh Mohanty, 11 Dec 2026');
+    expect(text).not.toContain('(Received)');
+    expect(text).not.toContain('111.7)');
+    expect(text).not.toContain('Ramesh Mohanty, 11 Dec 2026');
+    expect(text).toContain('(111.72)');
   });
 
   it('prints without a PO, for an in-house store challan', () => {
