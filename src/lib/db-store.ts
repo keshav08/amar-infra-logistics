@@ -176,6 +176,7 @@ import {
 import { headsToSave, itemHeadsOf } from './item-heads';
 import { itemNameSuggestions, tidyUnit, unitsFrom } from './po-units';
 import { lowStockText, newlyLow } from './stock-view';
+import { wrongStoreLine } from './stock-rights';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 import { deliveryDateProblem, mayBackDate, poDateOf, poDateProblem, stepBeforeApproval, stepBeforePayment, stepBeforePODate, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
@@ -4053,6 +4054,9 @@ class DatabaseStore {
         throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
       }
       stockBefore = this.getHeadOfficeStock();
+      // T.D's spare parts only by T.D, a store's items only by that store (Karan, 21 Dec evening)
+      const wrong = wrongStoreLine(stockBefore, entry.lines, actor, this.stockAliases());
+      if (wrong) throw new Error(wrong);
       const over = overIssued(stockBefore, entry.lines, this.stockAliases());
       if (over) throw new Error(overIssueMessage(over, formatQty));
     }
@@ -6532,6 +6536,8 @@ class DatabaseStore {
     if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
     const lines = input.lines.filter((l) => l.itemName.trim());
     if (lines.length === 0) throw new Error('Pick at least one item from Head Office stock.');
+    const wrongStore = wrongStoreLine(this.getHeadOfficeStock(), lines.map((l) => ({ item_name: l.itemName })), account, this.stockAliases());
+    if (wrongStore) throw new Error(wrongStore);
     for (const line of lines) {
       if (!(line.qty > 0)) throw new Error(`${line.itemName}: enter the quantity to send.`);
       if (roundQty(line.qty) !== line.qty) throw new Error(`${line.itemName}: the quantity can have up to 3 decimals.`);

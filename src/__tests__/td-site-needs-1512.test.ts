@@ -97,7 +97,8 @@ describe('client 15 Dec, item 9: a T.D challan counts against what the site need
   it('a line with no requirement quantity starts empty, and the screen makes it compulsory', () => {
     expect(defaultSiteNeeds({ po_line_id: 'x', item_name: 'Clutch plate' }, [], 'PO-1', { items: [] })).toBeUndefined();
     const view = fs.readFileSync(path.join(process.cwd(), 'src/components/challan/ChallanDeliveryView.tsx'), 'utf8');
-    expect(view).toContain('enter what the site needs (it can be less than the PO bought)');
-    expect(view).toMatch(/\{tdChallan && <th className="p-2\.5 font-bold text-right">Site needs \*<\/th>\}/);
+    expect(view).toContain('enter the requirement (it can be less than the PO bought)');
+    // Shown as "Requirement" on every PO's challan since Karan's 21 Dec evening video; compulsory (*) on T.D's
+    expect(view).toContain("Requirement{tdChallan ? ' *' : ''}");
   });
 });

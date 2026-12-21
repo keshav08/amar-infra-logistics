@@ -294,7 +294,7 @@ export async function POST(request: Request) {
     });
     const deletesStock = deletingRecords.some((d) => d.collection === C.GRNS || d.collection === C.CHALLANS);
     const stored = stockChallans.length > 0 || openingRows.length > 0 || deletesStock ? await stockRecords(sql) : undefined;
-    const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans) : new Map<string, string>();
+    const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans, user) : new Map<string, string>();
     const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
     const deleteStock = stored && deletesStock ? deleteStockRefusals(stored, deletingRecords, { grns: C.GRNS, challans: C.CHALLANS }) : new Map<string, string>();
     // A merged challan's records agree on vendor, site, number, vehicle and date (client 15 Dec, item 1)

@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
 import { TD_STOCK_GROUP, mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
+import { seesTDStock, visibleStock } from '@/lib/stock-rights';
 import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
 import { StockCountForm, StockCountList } from './StockCountPanel';
 import { FleetPanel } from './FleetPanel';
@@ -110,8 +111,12 @@ export function StockPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tick]
   );
-  const { items, aliases, levels, openingRows, countRows, countOn } = data;
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
+  // T.D's spare parts are seen only by T.D and the Director (Karan, 21 Dec evening)
+  const tdVisible = seesTDStock(account);
+  const { aliases, levels, countRows, countOn } = data;
+  const items = useMemo(() => (tdVisible ? data.items : visibleStock(data.items, account)), [data.items, tdVisible]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openingRows = useMemo(() => (tdVisible ? data.openingRows : data.openingRows.filter((r) => r.stock_group !== TD_STOCK_GROUP)), [data.openingRows, tdVisible]);
   const hasTD = useMemo(() => items.some((i) => i.td), [items]);
   // T.D opens on its own spare parts; everyone else on all of Head Office
   const activeStore: StockStore = hasTD ? (store ?? (isTransportAccount(account) ? 'td' : 'all')) : 'all';

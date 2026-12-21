@@ -13,6 +13,7 @@ import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from '@/lib/head-office-stock';
 import { stillToFind, stockPickList, vehicleRest } from '@/lib/stock-issue';
+import { issuableStock } from '@/lib/stock-rights';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
@@ -105,7 +106,9 @@ export function StockIssueDialog({
   // The requirement's slip photo beside the form (client 17 Dec), as on Create PO, so it is read while issuing
   const photoUrl = requirementReference(req)?.photoUrl;
   const [showPhoto, setShowPhoto] = useState(Boolean(photoUrl));
-  const stock = dbStore.getHeadOfficeStock();
+  // Only the stock this account issues: T.D's spare parts for T.D, a store's own items for it (Karan, 21 Dec evening)
+  const me = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : null;
+  const stock = issuableStock(dbStore.getHeadOfficeStock(), me);
   const aliases = dbStore.stockAliases();
   const serving = dbStore.getServing(req);
   const typedLines = serving.lines;

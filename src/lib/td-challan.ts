@@ -10,6 +10,14 @@ import { sameItemName } from './past-rate';
  *   kept at Head Office       = received from the shop − sent to the site (this challan)
  * What the PO still owes from the vendor (ordered − received from the shop) is the PO's own figure, unchanged.
  */
+/**
+ * Any other PO's challan with a Requirement typed (Karan, 21 Dec evening): outstanding is what the requirement still
+ * needs sent to site; stock stays what was received from the shop and not yet sent.
+ */
+export function requirementOutstanding(requirement: number, sentToSiteInAll: number): number {
+  return Math.max(0, subtractQty(requirement, sentToSiteInAll));
+}
+
 export function tdChallanFigures(input: {
   siteNeeds: number;
   receivedShop: number;
@@ -43,7 +51,7 @@ export function sentToSiteBefore(
 }
 
 /**
- * The "Site needs" a new challan line starts at: what an earlier challan of the PO said for the line, else the
+ * The "Requirement" (on a T.D PO's challan, "Site needs") a new challan line starts at: what an earlier challan of the PO said for the line, else the
  * requirement's typed quantity for the item, else undefined (empty, to be typed).
  */
 export function defaultSiteNeeds(
@@ -55,8 +63,8 @@ export function defaultSiteNeeds(
   const said = earlier
     .filter((c) => c.po_id === poId && c.status !== 'Rejected')
     .flatMap((c) => c.lines)
-    .find((l) => sameLine(l, line) && l.qty_site_needs !== undefined);
-  if (said) return said.qty_site_needs;
+    .find((l) => sameLine(l, line) && (l.qty_site_needs !== undefined || l.qty_requirement !== undefined));
+  if (said) return said.qty_site_needs ?? said.qty_requirement;
   const asked = (requirement?.items ?? []).find((it) => sameItemName(it.item_name ?? '', line.item_name));
   return asked && asked.quantity > 0 ? asked.quantity : undefined;
 }

@@ -1,8 +1,9 @@
 'use client';
 
-import { defaultSiteNeeds, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
+import { defaultSiteNeeds, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
 import { HEAD_OFFICE_FROM, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
 import { mayIssueFromStock } from '@/lib/transport-dept';
+import { wrongStoreLine } from '@/lib/stock-rights';
 import React, { useState } from 'react';
 import { useDiscardGuard } from '@/lib/modal-stack';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
@@ -216,13 +217,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     return (
       <NumberField
         decimals={3}
-        value={needs ?? 0}
+        value={needs ?? (tdChallan ? 0 : null)}
         onValueChange={(v) => {
           setErrorMsg('');
           setTypedNeeds((prev) => ({ ...prev, [line.po_line_id ?? line.item_name]: v ?? null }));
         }}
-        placeholder="Site needs"
-        aria-label={`${line.item_name} site needs`}
+        placeholder="Requirement"
+        aria-label={`${line.item_name} requirement`}
         aria-invalid={needs === undefined && Boolean(errorMsg) ? true : undefined}
         className={`${size} rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-amber-700 dark:text-amber-300`}
       />
@@ -244,10 +245,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     const { prevSent, prevReceived } = previousTotals(line);
     const cumulativeSent = sumQty([prevSent, line.qty_sent_site]);
     const cumulativeRec = sumQty([prevReceived, line.qty_received_shop]);
+    // A Requirement typed (Karan, 21 Dec evening): outstanding is what it still needs sent; else against the PO
+    const requirement = activePO ? siteNeedsOf(line) : undefined;
     return {
       cumulativeSent,
       cumulativeRec,
-      outstanding: Math.max(0, subtractQty(line.qty_required_po, cumulativeSent)),
+      outstanding:
+        requirement !== undefined ? requirementOutstanding(requirement, cumulativeSent) : Math.max(0, subtractQty(line.qty_required_po, cumulativeSent)),
       stock: Math.max(0, subtractQty(cumulativeRec, cumulativeSent)),
       needsMissing: false,
     };
@@ -343,6 +347,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     }
     // From Head Office: never more than is in hand (T.D note), checked here before the store and the server
     if (siteFrom === HEAD_OFFICE_FROM) {
+      const wrong = wrongStoreLine(dbStore.getHeadOfficeStock(), currentLines, allUsers.find((u) => u.id === currentUser.id) ?? currentUser, dbStore.stockAliases());
+      if (wrong) {
+        setErrorMsg(wrong);
+        return;
+      }
       const over = overIssued(dbStore.getHeadOfficeStock(), currentLines, dbStore.stockAliases());
       if (over) {
         setErrorMsg(overIssueMessage(over, formatQty));
@@ -353,7 +362,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
     if (tdChallan) {
       const noNeeds = currentLines.find((l) => (l.qty_sent_site > 0 || l.qty_received_shop > 0) && siteNeedsOf(l) === undefined);
       if (noNeeds) {
-        setErrorMsg(`${noNeeds.item_name}: enter what the site needs (it can be less than the PO bought).`);
+        setErrorMsg(`${noNeeds.item_name}: enter the requirement (it can be less than the PO bought).`);
         return;
       }
     }
@@ -387,7 +396,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 qty_sent_site: line.qty_sent_site,
                 outstanding_qty: outstanding,
                 stock_qty: stock,
-                ...(tdChallan && siteNeedsOf(line) !== undefined ? { qty_site_needs: siteNeedsOf(line) } : {}),
+                ...(activePO && siteNeedsOf(line) !== undefined ? (tdChallan ? { qty_site_needs: siteNeedsOf(line) } : { qty_requirement: siteNeedsOf(line) }) : {}),
               };
             })
           : [
@@ -797,7 +806,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 Fill Remaining Qty
               </button>
               <span className="hidden sm:inline text-xs text-teal-600 dark:text-teal-400 font-mono">
-                {tdChallan ? 'Outstanding = Site needs - Σ Sent to site • Kept at H.O. = Rec - Sent' : 'Outstanding = Required - Σ Sent • Stock = Σ Rec - Σ Sent'}
+                {tdChallan ? 'Outstanding = Requirement - Σ Sent to site • Kept at H.O. = Rec - Sent' : 'Outstanding = Requirement (or PO) - Σ Sent • Stock = Σ Rec - Σ Sent'}
               </span>
             </div>
           </div>
@@ -815,13 +824,13 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-slate-100">{line.item_name}</span>
                     <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-300">
-                      {tdChallan ? 'Ordered (PO)' : 'PO'}: {formatQty(line.qty_required_po)}
+                      PO: {formatQty(line.qty_required_po)}
                     </span>
                   </div>
-                  <div className={`grid ${tdChallan ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
-                    {tdChallan && (
+                  <div className={`grid ${activePO ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
+                    {activePO && (
                       <div>
-                        <label className="block text-xs font-bold text-slate-500 mb-1">Site needs *</label>
+                        <label className="block text-xs font-bold text-slate-500 mb-1">Requirement{tdChallan ? ' *' : ''}</label>
                         {siteNeedsBox(line, 'w-full h-9 px-2.5')}
                       </div>
                     )}
@@ -870,8 +879,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
               <thead className="bg-slate-100 dark:bg-elevated text-slate-600 dark:text-slate-300 border-b border-line">
                 <tr>
                   <th className="p-2.5 font-bold">Item Description</th>
-                  <th className="p-2.5 font-bold text-right">{tdChallan ? 'Ordered (PO)' : 'Required (PO)'}</th>
-                  {tdChallan && <th className="p-2.5 font-bold text-right">Site needs *</th>}
+                  {activePO && <th className="p-2.5 font-bold text-right">Requirement{tdChallan ? ' *' : ''}</th>}
+                  <th className="p-2.5 font-bold text-right">PO</th>
                   <th className="p-2.5 font-bold text-right">Rec. From Shop</th>
                   <th className="p-2.5 font-bold text-right">Sent to Site</th>
                   <th className="p-2.5 font-bold text-right">Outstanding</th>
@@ -887,10 +896,10 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                       <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">
                         {line.item_name}
                       </td>
+                      {activePO && <td className="p-2.5 text-right">{siteNeedsBox(line, 'w-24 h-8 px-2 text-right')}</td>}
                       <td className="p-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
                         {formatQty(line.qty_required_po)}
                       </td>
-                      {tdChallan && <td className="p-2.5 text-right">{siteNeedsBox(line, 'w-24 h-8 px-2 text-right')}</td>}
                       <td className="p-2.5 text-right">
                         <NumberField
                           decimals={3}

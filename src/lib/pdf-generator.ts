@@ -844,10 +844,13 @@ export function generateDeliveryChallanPDF(
     doc.setTextColor(255, 255, 255);
     doc.text('#', 16, y + 5);
     doc.text('Item Description', 24, y + 5);
-    doc.text('Unit', 96, y + 5);
-    // A T.D PO's challan counts against what the site needs, not what the PO bought (client 15 Dec, item 9)
-    const bySiteNeeds = blocks.some((b) => b.challan.lines.some((l) => l.qty_site_needs !== undefined));
-    doc.text(bySiteNeeds ? 'Site needs' : 'PO Qty', 128, y + 5, { align: 'right' });
+    // A challan with a Requirement (T.D's "site needs", client 15 Dec, item 9; any PO, Karan 21 Dec evening) counts
+    // against it, not what the PO bought: both are printed
+    const reqOf = (l: ChallanLine) => l.qty_site_needs ?? l.qty_requirement;
+    const byRequirement = blocks.some((b) => b.challan.lines.some((l) => reqOf(l) !== undefined));
+    doc.text('Unit', byRequirement ? 84 : 96, y + 5);
+    if (byRequirement) doc.text('Requirement', 116, y + 5, { align: 'right' });
+    doc.text('PO Qty', byRequirement ? 138 : 128, y + 5, { align: 'right' });
     doc.text('Sent', 160, y + 5, { align: 'right' });
     doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
     y += 7;
@@ -883,9 +886,10 @@ export function generateDeliveryChallanPDF(
         doc.setTextColor(15, 23, 42);
         doc.setFont('helvetica', 'normal');
         doc.text(String(index), 16, y + 6);
-        doc.text(doc.splitTextToSize(line.item_name, 70)[0], 24, y + 6);
-        doc.text(blockUnit(line), 96, y + 6);
-        doc.text(formatQty(bySiteNeeds ? (line.qty_site_needs ?? line.qty_required_po) : line.qty_required_po), 128, y + 6, { align: 'right' });
+        doc.text(doc.splitTextToSize(line.item_name, byRequirement ? 58 : 70)[0], 24, y + 6);
+        doc.text(blockUnit(line), byRequirement ? 84 : 96, y + 6);
+        if (byRequirement) doc.text(reqOf(line) !== undefined ? formatQty(reqOf(line)!) : '-', 116, y + 6, { align: 'right' });
+        doc.text(formatQty(line.qty_required_po), byRequirement ? 138 : 128, y + 6, { align: 'right' });
         doc.setFont('helvetica', 'bold');
         doc.text(formatQty(line.qty_sent_site), 160, y + 6, { align: 'right' });
         doc.setFont('helvetica', 'normal');
