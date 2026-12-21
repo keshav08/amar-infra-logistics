@@ -123,3 +123,39 @@ export function stepDateProblem(
   if (before?.date && date < before.date) return `The ${label} cannot be before the ${before.label} (${formatDate(before.date)}).`;
   return null;
 }
+
+/** The first day of the month `dateKey` falls in. */
+function monthStart(dateKey: string): string {
+  return `${dateKey.slice(0, 7)}-01`;
+}
+
+/**
+ * A PO's own date (Karan, 21 Dec: "PO में भी ऑप्शन दे कि PO कब बना"): like the requirement date, whoever makes the PO
+ * dates it any day of the current month up to today; the Director with past dates on, any day. Never before the
+ * requirement's date: the approval is often recorded later than the paper PO was made, so it does not bound it.
+ */
+export function stepBeforePODate(req: Pick<SiteRequirement, 'requirement_date' | 'created_at'> | undefined): StepBefore | undefined {
+  return req ? stepBeforeApproval(req) : undefined;
+}
+
+/** The days a PO may be dated: see stepBeforePODate. `min` is undefined when any past day is allowed. */
+export function poDateWindow(backDating: boolean, before: StepBefore | undefined, today: string = todayDateKey()): { min?: string; max: string } {
+  const floor = backDating ? undefined : monthStart(today);
+  const after = before?.date && before.date <= today ? before.date : undefined;
+  const min = floor && after ? (floor > after ? floor : after) : floor ?? after;
+  return { min, max: today };
+}
+
+/** Why `date` cannot be a PO's date, or null when it can. */
+export function poDateProblem(
+  date: string | undefined,
+  { backDating, before, today = todayDateKey() }: { backDating: boolean; before?: StepBefore; today?: string }
+): string | null {
+  if (!date || !DATE_KEY.test(date)) return 'Pick the PO date.';
+  if (date > today) return 'The PO date cannot be after today.';
+  if (!backDating && date < monthStart(today)) {
+    return 'A PO can be dated only in the current month. The Director can allow earlier dates in Settings.';
+  }
+  if (before?.date && date < before.date) return `The PO date cannot be before the ${before.label} (${formatDate(before.date)}).`;
+  return null;
+}

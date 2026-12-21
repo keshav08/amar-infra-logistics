@@ -108,7 +108,7 @@ import { getEffectiveSiteScope, isRequirementVisibleToUser, isSiteVisibleToUser 
 import { formatDate, formatINR, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from './utils';
 import { buildReceiptPayment } from './receipt-payment';
 import { renameLegacySiteNames } from './legacy-site-names';
-import { highestRecordNumbers, mergeHighestNumbers } from './record-numbers';
+import { highestRecordNumbers, mergeHighestNumbers, plainRecordNumber } from './record-numbers';
 import { deleteRefusal, keptCreditRow, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
 import { withPaymentPart } from './payment-parts';
 import {
@@ -166,6 +166,7 @@ import {
   mayEnterOpeningStock,
   mayIssueFromStock,
   receivesAtSite,
+  purchaseHeadReceivesOn,
   takesTDSettings,
   tdApproverText,
   tdApprovers,
@@ -176,7 +177,7 @@ import { headsToSave, itemHeadsOf } from './item-heads';
 import { itemNameSuggestions, tidyUnit, unitsFrom } from './po-units';
 import { lowStockText, newlyLow } from './stock-view';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
-import { deliveryDateProblem, mayBackDate, poDateOf, stepBeforeApproval, stepBeforePayment, stepBeforePO, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
+import { deliveryDateProblem, mayBackDate, poDateOf, poDateProblem, stepBeforeApproval, stepBeforePayment, stepBeforePODate, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
 /** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
@@ -1943,6 +1944,11 @@ class DatabaseStore {
     );
   }
 
+  /** The Director's switch letting a Purchase Head verify and receive at sites (Sunny, 21 Dec): on unless turned off. */
+  public setAllowPurchaseHeadGRN(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ allow_purchase_head_grn: allow }, actor);
+  }
+
   public isStockCountOn(): boolean {
     return Boolean(this.getAppSettings().allow_stock_count);
   }
@@ -1973,6 +1979,7 @@ class DatabaseStore {
         | 'stock_min_levels'
         | 'quotes_required_above'
         | 'allow_stock_count'
+        | 'allow_purchase_head_grn'
         | 'stock_count_turned_on_by'
         | 'stock_count_turned_on_at'
       >
@@ -2772,10 +2779,19 @@ class DatabaseStore {
     return date && date < todayDateKey() ? `, dated ${formatDate(date)}` : '';
   }
 
-  /** A new PO's date: after its requirement's approval. */
+  /**
+   * A new PO's date (Karan, 21 Dec): any day of this month up to today for whoever makes it, any past day for the
+   * Director with past dates on; never before its requirement's date.
+   */
   private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'> & Partial<Pick<PurchaseOrder, 'created_by_id'>>, creatorRole: UserRole): string {
+    const today = todayDateKey();
+    const given = poData.po_date;
+    if (!given || given === today) return today;
     const req = poData.requirement_id ? this.requirements.find((r) => r.id === poData.requirement_id) : undefined;
-    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req), poData.created_by_id);
+    const account = poData.created_by_id ? this.users.find((u) => u.id === poData.created_by_id && u.role === creatorRole) : undefined;
+    const problem = poDateProblem(given, { backDating: mayBackDate(account ?? creatorRole, this.getAppSettings()), before: stepBeforePODate(req), today });
+    if (problem) throw new Error(problem);
+    return given;
   }
 
   public createPOSet(
@@ -2835,8 +2851,9 @@ class DatabaseStore {
     if (deliveryProblem) throw new Error(deliveryProblem);
     const isInHousePurchase = this.isInHousePOData(poData);
 
-    const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
-    const id = poNumber;
+    // The id keeps this device's tag so it is unique; the PO number people read is plain (Sunny, 21 Dec)
+    const id = this.nextNumber('PO-2026-', this.pos.flatMap((p) => [p.id, p.po_number]), 4, this.pos.length + 42);
+    const poNumber = plainRecordNumber(id);
 
     // Only a diesel PO carries a vehicle number
     const { vehicle_number: vehicleNumber, ...orderData } = poData;
@@ -4163,9 +4180,13 @@ class DatabaseStore {
   private assertCanReceiveAt(siteId: string, siteName: string, userId: string): void {
     const user = this.users.find((u) => u.id === userId);
     if (!user || user.role === 'director') return;
-    if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites)) return;
+    if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites, purchaseHeadReceivesOn(this.getAppSettings()))) return;
     if (user.role !== 'site_engineer') {
-      throw new Error('Only the Site Engineer of the destination site or a Purchase Head can receive material.');
+      throw new Error(
+        user.role === 'purchase_head' && !purchaseHeadReceivesOn(this.getAppSettings())
+          ? 'The Director has turned off receiving by the Purchase Head. The site engineer receives this.'
+          : 'Only the Site Engineer of the destination site or a Purchase Head can receive material.'
+      );
     }
     if (!isSiteVisibleToUser(siteId, user)) {
       throw new Error(`You are not assigned to this site (${siteName}), so you cannot receive material for it.`);

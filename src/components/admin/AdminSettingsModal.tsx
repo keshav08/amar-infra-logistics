@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { grnPhotosRequired } from '@/lib/grn-rules';
+import { purchaseHeadReceivesOn } from '@/lib/transport-dept';
 import { useAuth } from '@/context/AuthContext';
 import { DeletedEntriesList } from '@/components/common/DeleteEntry';
 import { useLanguage } from '@/context/LanguageContext';
@@ -111,6 +112,19 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       dbStore.setAllowStockCount(!stockCountOn, currentUser);
       setErrorMsg('');
       setSaveMsg(!stockCountOn ? 'Stock count update is on. Turn it off when the count is done.' : 'Stock count update is off.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
+  // Purchase Head verify & receive at sites (Sunny, 21 Dec): on unless the Director turns it off
+  const purchaseHeadGRNOn = purchaseHeadReceivesOn(pastDatesSetting);
+  const togglePurchaseHeadGRN = () => {
+    try {
+      dbStore.setAllowPurchaseHeadGRN(!purchaseHeadGRNOn, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!purchaseHeadGRNOn ? 'Purchase Heads can verify and receive at sites.' : 'Only site engineers (and you) receive at sites now.');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
@@ -836,6 +850,40 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Deleted entries</span>
               <DeletedEntriesList />
               <p className="text-xs text-slate-500 dark:text-slate-400">Tap a row for its remark and full list.</p>
+            </div>
+          </div>
+        )}
+
+        {/* Purchase Head verify & receive (Sunny, 21 Dec): the switch (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" data-testid="purchase-head-grn-setting">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <span id="allow-purchase-head-grn-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                  Purchase Head can verify &amp; receive (GRN)
+                </span>
+                <p id="allow-purchase-head-grn-help" className="text-xs text-slate-500 dark:text-slate-400">
+                  While this is on, a Purchase Head can verify and receive POs and challans at every site except Transport Dept, as the site
+                  engineer does. Turn it off when the sites receive their own material again.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={purchaseHeadGRNOn}
+                aria-labelledby="allow-purchase-head-grn-label"
+                aria-describedby="allow-purchase-head-grn-help"
+                data-testid="allow-purchase-head-grn-switch"
+                onClick={togglePurchaseHeadGRN}
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                  purchaseHeadGRNOn ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${purchaseHeadGRNOn ? 'translate-x-5' : ''}`}
+                />
+              </button>
             </div>
           </div>
         )}

@@ -65,7 +65,7 @@ function TypedVehicleField({ value, onChange, showProblem, labelClassName, input
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value.toUpperCase())}
-        placeholder="e.g. CG07LY4441"
+        placeholder="e.g. CG07LY4441 or Auto - 1234"
         autoComplete="off"
         aria-invalid={Boolean(visibleProblem)}
         aria-describedby={visibleProblem ? 'po-vehicle-number-problem' : undefined}

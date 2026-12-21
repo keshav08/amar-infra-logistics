@@ -1111,6 +1111,11 @@ export interface AppSettings {
    * Dec, item 4). Off by default; every screen shows a banner while it is on.
    */
   allow_stock_count?: boolean;
+  /**
+   * Whether a Purchase Head verifies and receives at sites (GRN), Transport Dept aside (Sunny, 21 Dec). Unset is on:
+   * the Director turns it off in Settings.
+   */
+  allow_purchase_head_grn?: boolean;
   stock_count_turned_on_by?: string;
   stock_count_turned_on_at?: string;
   updated_by?: string;

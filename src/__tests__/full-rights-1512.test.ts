@@ -208,7 +208,8 @@ describe('a Purchase Associate with full rights does A to Z with real past dates
       dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Alok Khandelwal', 'purchaser', { id: KARAN.id, name: KARAN.name }, ALOK_ID)
     ).toThrow(/Only Purchase Head or Director/);
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', KARAN.name, 'director', undefined, KARAN.id);
-    expect(() => alokPO(dbStore.getRequirementById(req.id)!, daysAgo(1))).toThrow(/Only the Director/);
+    // Within this month anyone dates a PO (Karan, 21 Dec); earlier needs the tick
+    expect(() => alokPO(dbStore.getRequirementById(req.id)!, addDaysToDateKey(`${today.slice(0, 7)}-01`, -1))).toThrow(/only in the current month/);
     const po = alokPO(dbStore.getRequirementById(req.id)!);
     expect(() =>
       dbStore.receivePODirect(po.id, {

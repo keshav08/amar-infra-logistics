@@ -76,8 +76,44 @@ export function nextField(el: HTMLElement): HTMLElement | null {
 }
 
 /**
+ * Opens a list box's options, as if clicked (Karan, 21 Dec: after Quantity, Enter goes to Unit and its list should be
+ * open, so Down picks a unit and Enter moves on). False where the browser cannot open one from a key press.
+ */
+export function openPicker(el: HTMLElement): boolean {
+  if (el.tagName !== 'SELECT') return false;
+  const picker = (el as HTMLSelectElement & { showPicker?: () => void }).showPicker;
+  if (typeof picker !== 'function') return false;
+  try {
+    picker.call(el);
+    return true;
+  } catch {
+    // not allowed here (no key press, or the box is hidden)
+    return false;
+  }
+}
+
+/** Marks a list box whose options were opened by Enter: picking one then moves on to the box after it. */
+const OPENED_BY_ENTER = 'enterOpened';
+
+function moveOn(el: HTMLElement): void {
+  const next = nextField(el);
+  if (!next) return;
+  next.focus();
+  if (next.tagName === 'SELECT') {
+    if (openPicker(next)) next.dataset[OPENED_BY_ENTER] = '1';
+  } else if (next instanceof HTMLInputElement && typeof next.select === 'function' && !['checkbox', 'radio'].includes(next.type)) {
+    try {
+      next.select();
+    } catch {
+      // some input types (date) cannot select
+    }
+  }
+}
+
+/**
  * Installs "Enter moves to the next box" for the whole page. It listens after the boxes' own handlers, so a list that
- * picks its highlighted option on Enter (and says so with preventDefault) keeps working.
+ * picks its highlighted option on Enter (and says so with preventDefault) keeps working. A list box reached with
+ * Enter opens its options; picking one moves on again, unless picking it opened a box of its own ("+ Add unit").
  */
 export function installEnterMovesOn(doc: Document = document): () => void {
   const onKey = (e: globalThis.KeyboardEvent) => {
@@ -85,18 +121,28 @@ export function installEnterMovesOn(doc: Document = document): () => void {
     const el = e.target as HTMLElement | null;
     if (!el || !entersMoveOn(el as unknown as HTMLInputElement)) return;
     e.preventDefault();
-    const next = nextField(el);
-    if (next) {
-      next.focus();
-      if (next instanceof HTMLInputElement && typeof next.select === 'function' && !['checkbox', 'radio'].includes(next.type)) {
-        try {
-          next.select();
-        } catch {
-          // some input types (date) cannot select
-        }
-      }
-    }
+    if (el.dataset) delete el.dataset[OPENED_BY_ENTER];
+    moveOn(el);
+  };
+  const onChange = (e: Event) => {
+    const el = e.target as HTMLElement | null;
+    if (!el || el.tagName !== 'SELECT' || el.dataset[OPENED_BY_ENTER] !== '1') return;
+    delete el.dataset[OPENED_BY_ENTER];
+    // After the page has reacted to the pick: a box it opened and focused keeps the focus
+    setTimeout(() => {
+      if (doc.activeElement === el) moveOn(el);
+    }, 0);
+  };
+  const onBlur = (e: FocusEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (el?.dataset && el.tagName === 'SELECT') delete el.dataset[OPENED_BY_ENTER];
   };
   doc.addEventListener('keydown', onKey);
-  return () => doc.removeEventListener('keydown', onKey);
+  doc.addEventListener('change', onChange);
+  doc.addEventListener('focusout', onBlur);
+  return () => {
+    doc.removeEventListener('keydown', onKey);
+    doc.removeEventListener('change', onChange);
+    doc.removeEventListener('focusout', onBlur);
+  };
 }

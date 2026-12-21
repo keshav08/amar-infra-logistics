@@ -24,7 +24,7 @@ import { maybeSendDailyDigest } from '@/lib/server/daily-digest';
 import { recordKey, waitingOn } from '@/lib/waits-for';
 import { receiptPOCheck } from '@/lib/server/receipt-po-check';
 import type { GoodsReceiptNote, Invoice, NotificationRecord, PaymentRecord, PurchaseOrder, PurchaseReturn, VendorMaster } from '@/types';
-import { highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
+import { freePONumber, highestRecordNumbers, NUMBERED_COLLECTIONS } from '@/lib/record-numbers';
 import { deleteStockRefusals, isNewOpeningStock, isNewStockChallan, openingRefusals, stockRefusals, type DeletingRecord, type StockRecords } from '@/lib/server/stock-check';
 import type { AppSettings, Challan, StockLedgerEntry } from '@/types';
 
@@ -301,6 +301,19 @@ export async function POST(request: Request) {
     const groupRefused = mergedChallanRefusals(
       items.filter((i) => i.collection === C.CHALLANS && !existing.has(`${i.collection}|${String(i.record.id)}`)).map((i) => i.record as unknown as Challan)
     );
+    // PO numbers are plain now (Sunny, 21 Dec), so two phones offline can pick the same one: the later PO gets the
+    // next free number. Read only when new POs arrive.
+    const newPOs = items.filter((i) => i.collection === C.POS && !existing.has(`${i.collection}|${String(i.record.id)}`));
+    const poNumbers =
+      newPOs.length > 0
+        ? ((await sql`
+            SELECT record_id, payload->>'po_number' AS po_number FROM public.siteprocure_entities WHERE collection = ${C.POS}
+          `) as Array<{ record_id: string; po_number: string | null }>)
+        : [];
+    const takenPONumbers = new Set(poNumbers.map((r) => r.po_number).filter((n): n is string => Boolean(n)));
+    const poHighest = highestRecordNumbers(poNumbers.flatMap((r) => [r.record_id, r.po_number]));
+    const renumbered: Array<{ id: string; po_number: string }> = [];
+
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -349,6 +362,15 @@ export async function POST(request: Request) {
       }
 
       let record = storable(item.collection, item.record, existing.get(`${item.collection}|${id}`));
+      if (item.collection === C.POS && !existing.has(`${item.collection}|${id}`) && typeof record.po_number === 'string') {
+        const free = freePONumber(record.po_number, takenPONumbers, poHighest);
+        if (free) {
+          // A newer updated_at, so the phone that made it takes the new number on its next sync
+          record = { ...record, po_number: free, updated_at: new Date().toISOString() };
+          renumbered.push({ id, po_number: free });
+        }
+        takenPONumbers.add(String(record.po_number));
+      }
       if ('rebuildPayment' in decision) {
         const rebuilt = await rebuildReceiptPayment(sql, item.record);
         if (!rebuilt) {
@@ -394,6 +416,7 @@ export async function POST(request: Request) {
       syncedCount: saved,
       rejected,
       retry,
+      ...(renumbered.length > 0 ? { renumbered } : {}),
       timestamp: new Date().toISOString(),
     });
   } catch (error) {

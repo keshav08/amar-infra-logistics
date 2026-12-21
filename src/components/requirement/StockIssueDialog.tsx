@@ -758,7 +758,7 @@ export function StockIssueDialog({
                   value={sameVehicle && tab.vehicleId ? tab.vehicleText : vehicle}
                   onChange={(e) => setVehicle(e.target.value)}
                   disabled={sameVehicle && Boolean(tab.vehicleId)}
-                  placeholder="e.g. CG07LY4441"
+                  placeholder="e.g. CG07LY4441 or Auto - 1234"
                   data-testid="stock-issue-carrying"
                   className={`mt-1 ${INPUT} uppercase disabled:opacity-70`}
                 />

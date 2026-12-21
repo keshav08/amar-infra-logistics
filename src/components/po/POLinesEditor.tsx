@@ -150,7 +150,7 @@ interface POLinesEditorProps {
 /**
  * A PO's lines (Changes.pdf 2.4, 2.5). Every box starts empty, with grey hints only, and GST starts as "Select GST".
  * The name is typed freely and the chosen material's items are suggested under it as it is typed. The unit is picked
- * from the units already used, A to Z, with "+ Add unit" first. A line ends at GST: freight and other charges go under
+ * from the units already used, A to Z, with "+ Add unit" last. A line ends at GST: freight and other charges go under
  * the lines. An empty box is refused by the form with the line named, not by the browser.
  */
 export function POLinesEditor({
@@ -244,14 +244,15 @@ export function POLinesEditor({
                   <option value="" disabled>
                     Unit
                   </option>
-                  <option value={ADD_OPTION_VALUE} className="font-bold text-amber-500">
-                    + Add unit
-                  </option>
                   {unitChoices.map((unit) => (
                     <option key={unit} value={unit} className={s.choice}>
                       {unit}
                     </option>
                   ))}
+                  {/* Last, so Down from an empty box lands on a unit, not on adding one (Karan, 21 Dec) */}
+                  <option value={ADD_OPTION_VALUE} className="font-bold text-amber-500">
+                    + Add unit
+                  </option>
                 </select>
                 {addingUnitFor === item.id && (
                   <div className="mt-1 flex gap-1">
