@@ -52,11 +52,11 @@ const receiveDirect = (poId: string, vehicleNumber?: string) =>
   });
 
 describe('a receipt without a challan names its vehicle', () => {
-  it('is refused with no vehicle, or a number that is not a registration', () => {
+  it('is refused with no vehicle, or text with no number', () => {
     const po = raisePOWith([line('cem', 'Cement OPC 53', 'Bags', 125, 300)], false);
     expect(() => receiveDirect(po.id)).toThrow('Enter the vehicle number.');
     expect(() => receiveDirect(po.id, '  ')).toThrow('Enter the vehicle number.');
-    expect(() => receiveDirect(po.id, 'NOT A NUMBER')).toThrow(/valid vehicle registration number \(e\.g\. CG07LY4441\)/);
+    expect(() => receiveDirect(po.id, 'NOT A NUMBER')).toThrow(/Add the vehicle number, e\.g\. CG07LY4441 or Auto - 1234/);
     expect(dbStore.getGRNs().filter((g) => g.po_id === po.id)).toHaveLength(0);
   });
 
@@ -86,7 +86,7 @@ describe('the screens start with empty boxes and show hints as hints', () => {
     expect(challan).not.toContain("useState<string>('CG-04-JB-8821')");
     expect(challan).toContain('emptyQuantities(defaultChallanLines(activePO, deliveryMatrix))');
     expect(challan).toContain('setCurrentLines(defaultChallanLines(activePO, deliveryMatrix));');
-    expect(challan).toContain('placeholder="e.g. CG07LY4441"');
+    expect(challan).toContain('placeholder="e.g. CG07LY4441 or Auto - 1234"');
   });
 
   it('receipts: every quantity box starts empty; a challan line left empty is named; the vehicle is required', () => {
@@ -104,9 +104,9 @@ describe('the screens start with empty boxes and show hints as hints', () => {
     expect(invoice).toContain('const difference = amountEntered ?');
   });
 
-  it('vehicle hints read e.g. CG07LY4441, and every hint is italic in light and dark mode', () => {
+  it('vehicle hints read e.g. CG07LY4441 or Auto - 1234, and every hint is italic in light and dark mode', () => {
     for (const p of ['src/components/requirement/StockIssueDialog.tsx', 'src/components/po/VehicleNumberField.tsx']) {
-      expect(src(p)).toContain('placeholder="e.g. CG07LY4441"');
+      expect(src(p)).toContain('placeholder="e.g. CG07LY4441 or Auto - 1234"');
     }
     const css = src('src/app/globals.css');
     expect(css).toMatch(/input::placeholder,\s*textarea::placeholder \{\s*font-style: italic;/);

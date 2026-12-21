@@ -119,7 +119,7 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
           <form onSubmit={add} className="flex flex-wrap items-end gap-2 p-2.5 rounded-xl border border-line" data-testid="fleet-add">
             <label className="flex flex-col gap-1 font-semibold">
               Vehicle number *
-              <input value={adding.number} onChange={(e) => setAdding({ ...adding, number: e.target.value })} placeholder="CG07LY4441" className={`${INPUT} uppercase w-36`} data-testid="fleet-add-number" />
+              <input value={adding.number} onChange={(e) => setAdding({ ...adding, number: e.target.value })} placeholder="CG07LY4441 or Auto - 1234" className={`${INPUT} uppercase w-44`} data-testid="fleet-add-number" />
             </label>
             <label className="flex flex-col gap-1 font-semibold">
               Type

@@ -579,6 +579,8 @@ export function stepDateWrite(
   const today = indiaDateKey(now);
   if (date > today) return DENY('A date cannot be after today.');
   const earliest = indiaDateKey(new Date(now.getTime() - OFFLINE_GRACE_DAYS * 86_400_000));
+  // A PO is dated by whoever makes it, any day of the current month (Karan, 21 Dec); not by a site engineer
+  if (item.collection === C.POS && user.role !== 'site_engineer' && date >= `${today.slice(0, 7)}-01`) return null;
   if (user.role !== 'director' && !hasFullRights(user) && date < earliest) return DENY('Only the Director dates a step before today.');
   return null;
 }
@@ -617,6 +619,10 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
 /** A record as it may be stored: user records never keep a PIN. */
 export function storable(collection: string, record: Rec, existing?: Rec): Rec {
   if (collection === C.PAYMENTS) return keepBilling(record, existing);
+  // A PO keeps the number it was first saved with: the server may have given it a free one (Sunny, 21 Dec)
+  if (collection === C.POS && typeof existing?.po_number === 'string' && existing.po_number && record.po_number !== existing.po_number) {
+    return { ...record, po_number: existing.po_number };
+  }
   if (collection !== C.USERS) return record;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { pin, ...rest } = record;

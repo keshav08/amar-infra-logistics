@@ -299,7 +299,7 @@ export function MergedChallanForm({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
         <label className="font-bold">
           Vehicle number *
-          <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441" className={`mt-1 ${box} uppercase`} data-testid="merged-challan-vehicle" />
+          <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441 or Auto - 1234" className={`mt-1 ${box} uppercase`} data-testid="merged-challan-vehicle" />
         </label>
         <label className="font-bold">
           Challan date

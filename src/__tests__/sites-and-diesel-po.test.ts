@@ -241,7 +241,9 @@ describe('a diesel PO names the vehicle it is for', () => {
     expect(vehicleNumberProblem('')).toMatch(/Enter the vehicle number/);
     expect(vehicleNumberProblem('CG04JB8821')).toBeNull();
     expect(vehicleNumberProblem('cg-04-jb-8821')).toBeNull();
-    expect(vehicleNumberProblem('NOT A NUMBER')).toMatch(/valid vehicle registration/);
+    // Any vehicle with its number will do (Sunny, 21 Dec); text with no number at all is refused
+    expect(vehicleNumberProblem('E riksha - 7808')).toBeNull();
+    expect(vehicleNumberProblem('NOT A NUMBER')).toMatch(/Add the vehicle number/);
   });
 
   it('knows a diesel line by its category, or its name when it has none', () => {
@@ -253,9 +255,10 @@ describe('a diesel PO names the vehicle it is for', () => {
     expect(poVehicleNumberProblem({ items: [line({})] })).toBeNull();
   });
 
-  it('cannot be raised without a vehicle number, or with one that is not a registration', () => {
+  it('cannot be raised without a vehicle number, or with text that has no number', () => {
     expect(() => raisePO('site-odi', 'Diesel', [DIESEL])).toThrow(/diesel PO needs the vehicle/);
-    expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'TRUCK NO 7' })).toThrow(/valid vehicle registration/);
+    expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'TRUCK' })).toThrow(/Add the vehicle number/);
+    expect(raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'hywa - 5521' }).vehicle_number).toBe('HYWA - 5521');
     const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'cg04jb8821' });
     expect(po.vehicle_number).toBe('CG-04-JB-8821');
   });

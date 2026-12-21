@@ -51,6 +51,8 @@ import { DIRECTOR, REQUIRED_PHOTOS } from './helpers/lifecycle-fixtures';
 
 const KARAN = { id: DIRECTOR.id, name: DIRECTOR.name, role: 'director' as const };
 const today = todayDateKey();
+/** The last day of the month before this one: a PO may not be dated then without past dates on (Karan, 21 Dec). */
+const lastMonth = addDaysToDateKey(`${today.slice(0, 7)}-01`, -1);
 const daysAgo = (n: number) => addDaysToDateKey(today, -n);
 
 beforeEach(() => {
@@ -206,7 +208,8 @@ describe('the Director enters an old purchase with its real dates (QA 1112, K1)'
       /cannot be before the requirement date/
     );
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', KARAN.name, 'director', undefined, KARAN.id, { date: daysAgo(14) });
-    expect(() => poFor(dbStore.getRequirementById(req.id)!, daysAgo(15))).toThrow(/PO date cannot be before the approval date/);
+    // A PO may come before the approval is recorded (Karan, 21 Dec), never before the requirement
+    expect(() => poFor(dbStore.getRequirementById(req.id)!, daysAgo(16))).toThrow(/PO date cannot be before the requirement date/);
     expect(dbStore.getPOs().some((p) => p.requirement_id === req.id)).toBe(false);
   });
 
@@ -215,7 +218,8 @@ describe('the Director enters an old purchase with its real dates (QA 1112, K1)'
     const req = oldRequirement(daysAgo(15));
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', DIRECTOR);
     expect(dbStore.getRequirementById(req.id)?.approval_date).toBe(today);
-    expect(() => poFor(dbStore.getRequirementById(req.id)!, daysAgo(1), 'purchaser')).toThrow(/Only the Director/);
+    // A PO is the exception: its maker dates it any day of this month (Karan, 21 Dec)
+    expect(() => poFor(dbStore.getRequirementById(req.id)!, lastMonth, 'purchaser')).toThrow(/only in the current month/);
     expect(poFor(dbStore.getRequirementById(req.id)!, undefined, 'purchaser').po_date).toBe(today);
   });
 
@@ -223,7 +227,7 @@ describe('the Director enters an old purchase with its real dates (QA 1112, K1)'
     dbStore.setAllowPastRequirementDates(false, KARAN);
     const req = oldRequirement(today);
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', KARAN.name, 'director', undefined, KARAN.id);
-    expect(() => poFor(dbStore.getRequirementById(req.id)!, daysAgo(1))).toThrow(/Only the Director dates this before today, with past dates on/);
+    expect(() => poFor(dbStore.getRequirementById(req.id)!, lastMonth)).toThrow(/only in the current month/);
   });
 });
 

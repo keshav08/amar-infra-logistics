@@ -17,7 +17,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { useLightbox } from '@/context/LightboxContext';
 import type { Challan, PurchaseOrder, ReceiptProof, ShortReceiptChoice, UserProfile } from '@/types';
-import { receivesAtSite } from '@/lib/transport-dept';
+import { purchaseHeadReceivesOn, receivesAtSite } from '@/lib/transport-dept';
 import { challanPOText, groupChallans } from '@/lib/challan-group';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, Maximize2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
@@ -35,9 +35,12 @@ function DieselVehicleNote({ poId }: { poId?: string }) {
   );
 }
 
-/** The Site Engineer, a Purchase Head and the Director receive; at Transport Dept a T.D account too (T.D case 4). */
+/**
+ * The Site Engineer, a Purchase Head (while the Director's switch is on) and the Director receive; at Transport Dept a
+ * T.D account too (T.D case 4).
+ */
 function canReceiveAtSite(user: UserProfile, siteId: string): boolean {
-  return receivesAtSite(user, siteId, dbStore.getSites());
+  return receivesAtSite(user, siteId, dbStore.getSites(), purchaseHeadReceivesOn(dbStore.getAppSettings()));
 }
 
 interface ReceivePanelProps {
@@ -831,7 +834,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
           type="text"
           value={vehicle}
           onChange={(e) => setVehicle(e.target.value.toUpperCase())}
-          placeholder="e.g. CG07LY4441"
+          placeholder="e.g. CG07LY4441 or Auto - 1234"
           className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
         />
       </div>

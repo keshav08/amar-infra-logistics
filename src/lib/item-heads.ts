@@ -1,5 +1,5 @@
 import type { UserProfile, VendorMaster } from '@/types';
-import { MATERIAL_TYPES, materialTypeFor, materialTypeLabel, materialTypesHeadedBy } from './material-types';
+import { MATERIAL_TYPES, isCategoryInMaterials, materialTypeFor, materialTypeLabel, materialTypesHeadedBy } from './material-types';
 import { sortAZ } from './sort-az';
 
 /**
@@ -68,9 +68,27 @@ const personWords = (name: string) =>
 /**
  * Whether a party is the person's: its creditor owner is that person, written the way the vendor register writes
  * them ("YOGESH SIR", "Yogesh", "Yogesh Sir" are all Yogesh Sir).
+ *
+ * The register also files some parties under a department, not a person: the diesel pumps are under "Diesel And
+ * Petrol", which named nobody, so Arvind Sir's list was empty (Karan, 21 Dec). With `heads` (the person's item heads)
+ * and `people` (every account's name), a party whose owner names none of the people is the person's when its
+ * material is one of their heads.
  */
-export function isPartyOf(vendor: Pick<VendorMaster, 'assigned_owner'>, personName: string): boolean {
-  const owner = personWords(vendor.assigned_owner ?? '');
+export function isPartyOf(
+  vendor: Pick<VendorMaster, 'assigned_owner' | 'category' | 'categories'>,
+  personName: string,
+  byMaterial?: { heads: readonly string[]; people: readonly string[] }
+): boolean {
+  if (ownerNames(vendor.assigned_owner ?? '', personName)) return true;
+  if (!byMaterial || byMaterial.heads.length === 0) return false;
+  const owner = vendor.assigned_owner ?? '';
+  if (byMaterial.people.some((p) => ownerNames(owner, p))) return false;
+  const materials = [...(vendor.categories ?? []), ...(vendor.category ? [vendor.category] : [])];
+  return materials.some((m) => isCategoryInMaterials(m, byMaterial.heads));
+}
+
+function ownerNames(ownerText: string, personName: string): boolean {
+  const owner = personWords(ownerText);
   const person = personWords(personName);
   if (owner.length === 0 || person.length === 0) return false;
   if (owner.join(' ') === person.join(' ')) return true;
@@ -78,10 +96,14 @@ export function isPartyOf(vendor: Pick<VendorMaster, 'assigned_owner'>, personNa
   return owner.length === 1 && owner[0] === person[0];
 }
 
-/** The person's parties, A to Z. */
-export function partiesOf<T extends Pick<VendorMaster, 'assigned_owner' | 'name'>>(vendors: readonly T[], personName: string): T[] {
+/** The person's parties, A to Z: see isPartyOf. */
+export function partiesOf<T extends Pick<VendorMaster, 'assigned_owner' | 'name' | 'category' | 'categories'>>(
+  vendors: readonly T[],
+  personName: string,
+  byMaterial?: { heads: readonly string[]; people: readonly string[] }
+): T[] {
   return sortAZ(
-    vendors.filter((v) => isPartyOf(v, personName)),
+    vendors.filter((v) => isPartyOf(v, personName, byMaterial)),
     (v) => v.name
   );
 }

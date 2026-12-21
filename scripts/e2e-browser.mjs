@@ -402,6 +402,8 @@ try {
   await head.click('Add Vendor', '[data-testid="add-party-form"] button[type="submit"]'); await sleep(400);
   await head.shot('8d-head-add-party-repeat-refused');
   const repeatRefused = await head.ev(`document.querySelector('[data-testid="add-party-form"] [role="alert"]')?.textContent ?? ''`);
+  // GSTIN is optional (Karan, 21 Dec): this party is added with none
+  await head.set(`document.getElementById('new-vendor-gstin')`, '');
   await head.type('#new-vendor-name', 'Aarav Party Traders');
   await head.click('Add Vendor', '[data-testid="add-party-form"] button[type="submit"]'); await sleep(2500);
   const addedParty = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_vendors' && r.payload.name === 'Aarav Party Traders')?.payload;
@@ -409,7 +411,7 @@ try {
   const pickedParty = await head.ev(`${vendorSel}?.selectedOptions[0]?.textContent.trim()`);
   check('the party dropdown starts with "+ Add", then A to Z; a new party keeps only what was typed, with its creditor owner',
     partiesBefore[0] === '+ Add New Vendor' && ownerBox?.value === 'Yogesh Sir' && ownerBox.readOnly && /already in the party list/.test(repeatRefused) &&
-      addedParty?.assigned_owner === 'Yogesh Sir' && addedParty.phone === '' && addedParty.bank_name === '' && addedParty.ifsc === '' && addedParty.email === '' &&
+      addedParty?.assigned_owner === 'Yogesh Sir' && addedParty.gstin === '' && addedParty.phone === '' && addedParty.bank_name === '' && addedParty.ifsc === '' && addedParty.email === '' &&
       JSON.stringify(partiesAfter) === JSON.stringify(['+ Add New Vendor', 'Aarav Party Traders', 'Second Steel Traders', 'Test Vendor']) && pickedParty === 'Aarav Party Traders',
     JSON.stringify({ partiesBefore, ownerBox, repeatRefused, addedParty: addedParty && { owner: addedParty.assigned_owner, phone: addedParty.phone, bank: addedParty.bank_name, ifsc: addedParty.ifsc }, partiesAfter, pickedParty }));
   // Changes.pdf 2.2, 2.3: the material comes first, from Yogesh Sir's item heads and his Miscellaneous; the parties are
@@ -431,6 +433,20 @@ try {
       JSON.stringify(lineStart?.totals?.slice(0, 5)) === JSON.stringify(['Items value', 'GST on items', 'Freight', 'Other charges', 'GST on charges']) &&
       lineStart?.totals?.length === 6 && lineStart.totals[5].startsWith('Grand Total'),
     JSON.stringify(lineStart));
+  // Karan, 21 Dec (video 11:10): Enter after Quantity goes to Unit and opens its list; picking a unit moves on to Rate
+  await head.ev(`document.querySelector('[aria-label="Line 1 quantity"]').focus(); true`);
+  await head.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await head.s('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await sleep(300);
+  const unitFocus = await head.ev(`({ label: document.activeElement?.getAttribute('aria-label'), opened: document.activeElement?.dataset?.enterOpened ?? null, last: [...(document.querySelector('[aria-label="Line 1 unit"]')?.options ?? [])].at(-1)?.value })`);
+  await head.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(300);
+  const afterUnit = await head.ev(`document.activeElement?.getAttribute('aria-label')`);
+  check('21 Dec: Enter after Quantity opens the Unit list ("+ Add unit" last), and picking a unit moves on to Rate',
+    unitFocus.label === 'Line 1 unit' && unitFocus.opened === '1' && unitFocus.last === '__add__' && afterUnit === 'Line 1 rate', JSON.stringify({ unitFocus, afterUnit }));
+  // Karan, 21 Dec (video 11:03): the Purchase Head dates the PO, from the 1st of this month at the earliest
+  const poDateBox = await head.ev(`(() => { const el = document.getElementById('po-date'); return el && { min: el.dataset.min ?? el.getAttribute('min') ?? '', help: el.closest('[data-testid="po-date-wrap"]')?.textContent ?? '' }; })()`);
+  check('21 Dec: the Purchase Head sees the PO date box, any day of this month up to today', Boolean(poDateBox) && /to today/.test(poDateBox.help), JSON.stringify(poDateBox));
   await head.type('input[aria-label="Line 1 rate"]', '57800.50');
   // Nothing is filled in for the delivery date either (2.4): typed as DD/MM/YYYY
   // Client 11 Dec, item 9: a day before the PO date (today) is refused in the box
@@ -1156,10 +1172,10 @@ try {
     ownerFrom?.first === 'Head Office (H.O.)' && ownerFrom?.picked === chPO?.vendor_name, JSON.stringify({ ownerNew, ownerFrom }));
   await owner.go('/'); await sleep(1500);
   // Item 5: no vehicle and no quantity is filled in for the person; "Fill Remaining Qty" puts in what is left
-  const challanStart = await pur.ev(`({ vehicle: document.querySelector('input[placeholder="e.g. CG07LY4441"]')?.value ?? null, qty: [...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => e.value) })`);
+  const challanStart = await pur.ev(`({ vehicle: document.querySelector('input[placeholder^="e.g. CG07LY4441"]')?.value ?? null, qty: [...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => e.value) })`);
   check('item 5: a new challan starts with the vehicle and the quantities empty',
     challanStart.vehicle === '' && challanStart.qty.length === 2 && challanStart.qty.every((v) => v === ''), JSON.stringify(challanStart));
-  await pur.type('input[placeholder="e.g. CG07LY4441"]', 'CG-04-AB-1234');
+  await pur.type('input[placeholder^="e.g. CG07LY4441"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
   const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
   await pur.shot('20-associate-challan-111.72');
@@ -1453,7 +1469,7 @@ try {
   await owner.clickSel('button[aria-label="Remove empty item row 1"]'); await sleep(200);
   await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '5'); await sleep(300);
   const tyreAfter = await owner.ev(`document.querySelector('[data-testid="stock-after-qa tyre 1112"]')?.innerText.replace(/\\s+/g, ' ').trim()`);
-  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8821');
+  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder^="e.g. CG07LY4441"]', 'CG04JB8821');
   // Client 15 Dec, item 5: Escape and the X ask "Discard N lines?"; Keep editing keeps everything; a reload brings the
   // lines back from the draft; the window fills a desktop screen too
   const escKey = () => owner.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -1476,7 +1492,7 @@ try {
     return d && {
       note: !!d.querySelector('[data-testid="stock-issue-draft-restored"]'),
       tyre: d.querySelector('input[aria-label="Quantity of QA Tyre 1112 to send"]')?.value,
-      vehicle: d.querySelector('input[placeholder="e.g. CG07LY4441"]')?.value,
+      vehicle: d.querySelector('input[placeholder^="e.g. CG07LY4441"]')?.value,
     };
   })()`);
   // A desktop-sized window below the wide-table breakpoint, so the same dialog stays mounted: it used to be a centred
@@ -1503,11 +1519,11 @@ try {
   await key('Enter', 'Enter', 13, '\r'); await sleep(300);
   const boltAdded = await owner.ev(`!!document.querySelector('[data-testid="stock-line-bolt m16"]')`);
   await owner.clickSel('button[aria-label="Remove Bolt M16"]'); await sleep(200);
-  await owner.ev(`document.querySelector('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]').focus(); true`);
+  await owner.ev(`document.querySelector('[data-testid="stock-issue-dialog"] input[placeholder^="e.g. CG07LY4441"]').focus(); true`);
   await key('Enter', 'Enter', 13, '\r'); await sleep(800);
   const afterEnter = await owner.ev(`({ saved: !!document.querySelector('[data-testid="stock-issue-saved"]'), open: !!document.querySelector('[data-testid="stock-issue-dialog"]'), focus: document.activeElement?.getAttribute('aria-label') || document.activeElement?.placeholder || document.activeElement?.tagName })`);
   check('15 Dec, item 6: Down highlights the item found and Enter adds it; Enter in the vehicle box moves to the next box and saves nothing',
-    highlightedPick === 'Bolt M16 120 PC' && boltAdded && !afterEnter.saved && afterEnter.open && afterEnter.focus !== 'e.g. CG07LY4441',
+    highlightedPick === 'Bolt M16 120 PC' && boltAdded && !afterEnter.saved && afterEnter.open && !String(afterEnter.focus).startsWith('e.g. CG07LY4441'),
     JSON.stringify({ highlightedPick, boltAdded, afterEnter }));
   await owner.shot('26-issue-from-stock-phone');
   await owner.clickSel('[data-testid="stock-issue-save"]'); await sleep(2500);
@@ -1625,6 +1641,15 @@ try {
   // the book, and the adjustment −2 is added with its reason; nothing earlier is changed
   await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
   await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  // Sunny, 21 Dec: the Director's switch for Purchase Head verify & receive, on until turned off; it reaches the database
+  const phSwitch = () => owner.ev(`document.querySelector('[data-testid="allow-purchase-head-grn-switch"]')?.getAttribute('aria-checked') ?? null`);
+  const phBefore = await phSwitch();
+  await owner.clickSel('[data-testid="allow-purchase-head-grn-switch"]'); await sleep(1500);
+  const phOff = await phSwitch();
+  const phSaved = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_settings')?.payload?.allow_purchase_head_grn;
+  await owner.clickSel('[data-testid="allow-purchase-head-grn-switch"]'); await sleep(1500);
+  check('21 Dec: the Director turns Purchase Head verify & receive off and on again in Settings; it is on to start with',
+    phBefore === 'true' && phOff === 'false' && phSaved === false && (await phSwitch()) === 'true', JSON.stringify({ phBefore, phOff, phSaved }));
   await owner.clickSel('[data-testid="allow-stock-count-switch"]'); await sleep(1500);
   const countBanner = await owner.ev(`document.querySelector('[data-testid="stock-count-banner"]')?.textContent ?? null`);
   await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Back')?.click()`); await sleep(500);
@@ -1692,7 +1717,7 @@ try {
   await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
   await sleep(800);
   await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '2'); await sleep(300);
-  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder="e.g. CG07LY4441"]', 'CG04JB8822');
+  await owner.type('[data-testid="stock-issue-dialog"] input[placeholder^="e.g. CG07LY4441"]', 'CG04JB8822');
   const raceAt = new Date().toISOString();
   fake.db.put('siteprocure_challans', {
     ...stockChallan, id: 'CHAL-E2E-RACE', challan_number: 'CHAL/HO/2026-079/1', requirement_id: 'REQ-2026-079', site_to_id: 'site-cg3', created_at: raceAt, updated_at: raceAt,

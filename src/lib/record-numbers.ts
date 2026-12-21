@@ -36,3 +36,31 @@ export function mergeHighestNumbers(a: Record<string, number>, b: Record<string,
   }
   return out;
 }
+
+/**
+ * The number people read for a record id, without the device tag: PO-2026-0043-K7 is PO-2026-0043 (Sunny, 21 Dec:
+ * "PO ko numeric krna"). The id keeps its tag, so two phones that were offline never save over each other's record.
+ */
+export function plainRecordNumber(id: string): string {
+  const match = NUMBERED.exec(id);
+  return match ? `${match[1]}${match[2]}` : id;
+}
+
+/**
+ * The PO number a new PO is saved with: as sent, unless another PO already has it (two phones offline picked the
+ * same number), then the next number after every one used. Null when the sent number is free.
+ */
+export function freePONumber(
+  sent: string,
+  taken: ReadonlySet<string>,
+  highest: Record<string, number>
+): string | null {
+  if (!sent || !taken.has(sent)) return null;
+  const match = NUMBERED.exec(sent);
+  if (!match) return null;
+  const prefix = match[1];
+  const width = match[2].length;
+  let n = Math.max(highest[prefix] ?? 0, parseInt(match[2], 10)) + 1;
+  while (taken.has(`${prefix}${String(n).padStart(width, '0')}`)) n++;
+  return `${prefix}${String(n).padStart(width, '0')}`;
+}

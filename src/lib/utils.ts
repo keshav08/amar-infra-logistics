@@ -145,22 +145,26 @@ export function validateIndianVehicleNumber(vehicleNo: string): boolean {
   return regex.test(clean);
 }
 
+/** The longest vehicle text kept: a registration, or a short description with a number (Sunny, 21 Dec). */
+export const MAX_VEHICLE_TEXT = 40;
+
 /**
- * What is wrong with a vehicle number as typed, or null when it will do: the rule challans have always used. It is
- * required; anything longer than a short tag must be an Indian registration (CG-04-JB-8821).
+ * What is wrong with a vehicle number as typed, or null when it will do. It is required, and is either a full Indian
+ * registration (CG-04-JB-8821) or whatever the site knows of the vehicle with its number, since the whole number is
+ * often not known: "E riksha - 7808", "Auto - 1234", "Hywa - 5521" (Sunny, 21 Dec). So it only needs a digit.
  */
 export function vehicleNumberProblem(raw?: string | null): string | null {
   const value = (raw ?? '').trim();
   if (!value) return 'Enter the vehicle number.';
-  if (value.length > 4 && !validateIndianVehicleNumber(value)) {
-    return 'Enter a valid vehicle registration number (e.g. CG07LY4441).';
-  }
+  if (!/\d/.test(value)) return 'Add the vehicle number, e.g. CG07LY4441 or Auto - 1234.';
+  if (value.length > MAX_VEHICLE_TEXT) return `Keep the vehicle to ${MAX_VEHICLE_TEXT} characters.`;
   return null;
 }
 
+/** A vehicle as saved: a full registration as CG-07-LY-4441; anything else as typed, in capitals, spaces tidied. */
 export function formatVehicleNumber(raw: string): string {
+  if (!validateIndianVehicleNumber(raw)) return raw.trim().replace(/\s+/g, ' ').toUpperCase();
   const clean = raw.trim().toUpperCase().replace(/[\s-]/g, '');
-  if (clean.length < 5) return raw.toUpperCase();
   const state = clean.substring(0, 2);
   let rest = clean.substring(2);
   // Match RTO (1-2 digits)

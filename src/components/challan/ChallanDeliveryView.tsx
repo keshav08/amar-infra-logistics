@@ -20,7 +20,6 @@ import { offlineSyncManager } from '@/lib/offline-sync';
 import { isInHouseStoreCategory } from '@/lib/inhouse-store';
 import { defaultChallanLines } from '@/lib/finance';
 import {
-  validateIndianVehicleNumber,
   vehicleNumberProblem,
   formatVehicleNumber,
   formatDate,
@@ -309,14 +308,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
 
   const handleVehicleChange = (val: string) => {
     setVehicleNumber(val);
-    if (val.trim().length > 4) {
-      const isValid = validateIndianVehicleNumber(val);
-      if (!isValid) {
-        setVehicleError('Invalid Indian registration format (e.g. CG07LY4441)');
-      } else {
-        setVehicleError('');
-      }
-    }
+    // Any vehicle with its number will do (Sunny, 21 Dec): the problem shows once enough is typed
+    setVehicleError(val.trim().length > 4 ? vehicleNumberProblem(val) ?? '' : '');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -702,7 +695,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
                 type="text"
                 value={vehicleNumber}
                 onChange={(e) => handleVehicleChange(e.target.value)}
-                placeholder="e.g. CG07LY4441"
+                placeholder="e.g. CG07LY4441 or Auto - 1234"
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
                 required
               />

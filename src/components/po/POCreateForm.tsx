@@ -6,8 +6,8 @@ import { chosenNotLowest, cleanQuotes, quotesNeeded, quotesThreshold } from '@/l
 import React, { useEffect, useState } from 'react';
 import { dbStore } from '@/lib/db-store';
 import { confirmDiscard } from '@/lib/modal-stack';
-import { StepDateField, useStepDate } from '@/components/common/StepDateField';
-import { stepBeforePO } from '@/lib/step-dates';
+import { DateField } from '@/components/common/DateField';
+import { mayBackDate, poDateWindow, stepBeforePODate } from '@/lib/step-dates';
 import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
 import { canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
 import { useAuth } from '@/context/AuthContext';
@@ -29,7 +29,7 @@ import { emptyPOLine } from '@/lib/po-lines';
 import { chargesToSave, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { requirementSubject } from '@/lib/purchase-person';
-import { SHEET_HEADS, isPartyOf, materialChoicesFor, miscellaneousOf, partiesOf } from '@/lib/item-heads';
+import { SHEET_HEADS, isPartyOf, itemHeadsOf, materialChoicesFor, miscellaneousOf, partiesOf } from '@/lib/item-heads';
 import { isCategoryInMaterials } from '@/lib/material-types';
 import { isTDOwnRequirement } from '@/lib/transport-dept';
 import { stockItemKey } from '@/lib/head-office-stock';
@@ -201,10 +201,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const [inchargeName, setInchargeName] = useState<string>(initialSite?.incharge_name || '');
   const [inchargeMobile, setInchargeMobile] = useState<string>(initialSite?.incharge_phone || '');
   const [triedSubmit, setTriedSubmit] = useState(false);
-  // The Director entering an old purchase dates the PO, one date for every PO of the set (QA 1112, K1)
-  const poDate = useStepDate();
+  // The PO's own date, one for every PO of the set (Karan, 21 Dec): any day of this month up to today, like the
+  // requirement date; the Director with past dates on, any past day (QA 1112, K1)
+  const poDateBackDating = mayBackDate(currentUser, dbStore.getAppSettings());
+  const [poDateValue, setPoDateValue] = useState(() => todayDateKey());
+  const poDateFor = () => (poDateValue && poDateValue !== todayDateKey() ? poDateValue : undefined);
   // The day the POs are dated: the delivery date cannot be before it (client 11 Dec, item 9)
-  const issueDate = poDate.dateFor() ?? todayDateKey();
+  const issueDate = poDateFor() ?? todayDateKey();
   const appSettings = dbStore.getAppSettings();
   const draftCheck = {
     vendorExists: (id: string) => vendors.some((v) => v.id === id),
@@ -338,7 +341,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   // The parties offered: the person's own (2.3), A to Z; the Director can show every party. With no person (an
   // in-house purchase, or an older requirement whose head has no account) the parties of the material, as before.
-  const personParties = person ? partiesOf(vendors, person.name) : null;
+  // Parties the register files under a department ("Diesel And Petrol"), not a person, go by their material (Karan, 21 Dec)
+  const partyMatch = person ? { heads: itemHeadsOf(person), people: dbStore.getUsers().map((u) => u.name) } : undefined;
+  const personParties = person ? partiesOf(vendors, person.name, partyMatch) : null;
   const categoryMatchedVendors = dbStore.getVendorsForCategory(draft.material || activeRequirement?.item_category);
   const ownList = Boolean(personParties) && !(isDirector && draft.showAllVendors);
   const baseVendors = personParties
@@ -497,7 +502,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
     setNewVendorError('');
     const name = tidyPartyName(newVendorName);
     const owner = newVendorOwner.replace(/\s+/g, ' ').trim();
-    if (!name || !newVendorGstin.trim()) return;
+    // GSTIN is optional (Karan, 21 Dec): many small parties have none
+    if (!name) return;
     const same = findSameParty(vendors, name);
     if (same) {
       setNewVendorError(`"${same.name}" is already in the party list. Pick it from the list.`);
@@ -526,7 +532,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         currentUser
       );
       // A party outside the list on screen (another owner, or no material yet): show every party, so it is picked
-      const inList = personParties ? isPartyOf(vendor, person!.name) : categoryMatchedVendors.some((v) => v.id === vendor.id);
+      const inList = personParties ? isPartyOf(vendor, person!.name, partyMatch) : categoryMatchedVendors.some((v) => v.id === vendor.id);
       updateActive({ vendorId: vendor.id, vendorSearch: '', ...(inList ? {} : { showAllVendors: true }) });
       setShowAddVendorModal(false);
     } catch (err) {
@@ -616,7 +622,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         challan_required: poFlowMode === 'inhouse' ? false : d.challanRequired,
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
-        ...(poDate.dateFor() ? { po_date: poDate.dateFor() } : {}),
+        ...(poDateFor() ? { po_date: poDateFor() } : {}),
       };
     });
 
@@ -732,11 +738,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
                 </p>
               </div>
               <div>
-                <label htmlFor="new-vendor-gstin" className="block text-slate-400 mb-1">GSTIN Number *</label>
+                <label htmlFor="new-vendor-gstin" className="block text-slate-400 mb-1">GSTIN Number (optional)</label>
                 <input
                   id="new-vendor-gstin"
                   type="text"
-                  required
                   value={newVendorGstin}
                   onChange={(e) => setNewVendorGstin(e.target.value.toUpperCase())}
                   placeholder="22AAAAA0000A1Z5"
@@ -1154,17 +1159,29 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             </div>
           </div>
 
-          {poDate.show && (
-            <StepDateField
-              id="po-date"
-              label="PO date"
-              tone="dark"
-              value={poDate.date}
-              onChange={poDate.setDate}
-              before={poFlowMode === 'requirement' ? stepBeforePO(activeRequirement) : undefined}
-              className="sm:w-1/2 sm:pr-1.5"
-            />
-          )}
+          {(() => {
+            const range = poDateWindow(poDateBackDating, poFlowMode === 'requirement' ? stepBeforePODate(activeRequirement) : undefined);
+            return (
+              <div className="sm:w-1/2 sm:pr-1.5" data-testid="po-date-wrap">
+                <label htmlFor="po-date" className="block text-xs font-bold mb-1 text-slate-200">
+                  PO date
+                </label>
+                <DateField
+                  id="po-date"
+                  data-testid="po-date"
+                  value={poDateValue}
+                  min={range.min}
+                  max={range.max}
+                  onChange={setPoDateValue}
+                  required
+                  className="w-full h-9 rounded-xl border px-2.5 pr-9 text-xs focus:outline-none focus:border-teal-500 font-semibold bg-slate-900 border-slate-800 text-slate-100"
+                />
+                <p className="mt-1 text-xs text-slate-400">
+                  {range.min ? `${formatDate(range.min)} to today` : 'Any day up to today'}. Change it when the PO was made on an earlier day.
+                </p>
+              </div>
+            );
+          })()}
 
         </div>
 
