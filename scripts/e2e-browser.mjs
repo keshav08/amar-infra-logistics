@@ -1172,12 +1172,14 @@ try {
     ownerFrom?.first === 'Head Office (H.O.)' && ownerFrom?.picked === chPO?.vendor_name, JSON.stringify({ ownerNew, ownerFrom }));
   await owner.go('/'); await sleep(1500);
   // Item 5: no vehicle and no quantity is filled in for the person; "Fill Remaining Qty" puts in what is left
-  const challanStart = await pur.ev(`({ vehicle: document.querySelector('input[placeholder^="e.g. CG07LY4441"]')?.value ?? null, qty: [...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => e.value) })`);
+  const challanStart = await pur.ev(`({ vehicle: document.querySelector('input[placeholder^="e.g. CG07LY4441"]')?.value ?? null, qty: [...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]:not([aria-label$="requirement"])')].filter((e) => e.offsetParent).map((e) => e.value), requirement: [...document.querySelectorAll('input[aria-label="TMT Steel 12mm requirement"]')].filter((e) => e.offsetParent).map((e) => e.value) })`);
   check('item 5: a new challan starts with the vehicle and the quantities empty',
     challanStart.vehicle === '' && challanStart.qty.length === 2 && challanStart.qty.every((v) => v === ''), JSON.stringify(challanStart));
+  // Karan, 21 Dec evening: a Requirement column, starting at the linked requirement's quantity
+  check('the challan line shows the requirement, from the linked requirement', challanStart.requirement.length === 1 && challanStart.requirement[0] === '111.72', JSON.stringify(challanStart));
   await pur.type('input[placeholder^="e.g. CG07LY4441"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
-  const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
+  const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]:not([aria-label$="requirement"])')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
   await pur.shot('20-associate-challan-111.72');
   check('Fill Remaining Qty puts 111.72 in both boxes, and the boxes accept it',
     challanBoxes.length === 2 && challanBoxes.every((b) => b.value === '111.72' && b.valid), JSON.stringify(challanBoxes));

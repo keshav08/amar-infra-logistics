@@ -843,6 +843,12 @@ export interface ChallanLine {
    * Absent on older challans, which counted against the PO's quantity.
    */
   qty_site_needs?: number;
+  /**
+   * The requirement's quantity for this line (Karan, 21 Dec evening), typed or taken from the linked requirement, on
+   * a challan of any other PO: the PO may buy more to keep stock (requirement 50, PO 100). When given, the line's
+   * outstanding is what the requirement still needs sent to site. Absent: outstanding counts against the PO.
+   */
+  qty_requirement?: number;
   /** On a challan issued from Head Office stock (case 1): the item's unit. */
   unit?: string;
   /**

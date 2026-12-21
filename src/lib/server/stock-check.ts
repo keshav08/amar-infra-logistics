@@ -1,4 +1,5 @@
-import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
+import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry, UserProfile } from '@/types';
+import { wrongStoreLine } from '@/lib/stock-rights';
 import { formatQty } from '@/lib/amounts';
 import {
   OPENING_STOCK_CATEGORY,
@@ -43,13 +44,16 @@ export function isNewStockChallan(collection: string, record: Rec, existing: Rec
  * server, against the stored records. New challans are taken in the order sent, so two in one batch add up. Returns
  * the refusal, with the quantity in hand, of each challan that would send more.
  */
-export function stockRefusals(records: StockRecords, newChallans: Challan[]): Map<string, string> {
+export function stockRefusals(records: StockRecords, newChallans: Challan[], user?: Pick<UserProfile, 'id' | 'role'> & Partial<UserProfile>): Map<string, string> {
   const refusals = new Map<string, string>();
   const accepted: Challan[] = [];
   for (const challan of newChallans) {
     const items = headOfficeStock({ ...records, challans: [...records.challans.filter((c) => c.id !== challan.id), ...accepted] });
+    // T.D's spare parts only by T.D, a store's items only by that store (Karan, 21 Dec evening)
+    const wrong = user ? wrongStoreLine(items, challan.lines ?? [], user, records.aliases) : undefined;
     const over = overIssued(items, challan.lines ?? [], records.aliases);
-    if (over) refusals.set(challan.id, overIssueMessage(over, formatQty));
+    if (wrong) refusals.set(challan.id, wrong);
+    else if (over) refusals.set(challan.id, overIssueMessage(over, formatQty));
     else accepted.push(challan);
   }
   return refusals;
