@@ -191,7 +191,8 @@ export function nextRecordNumber(prefix: string, existingIds: string[], width: n
     const n = parseInt(id.slice(prefix.length), 10);
     if (Number.isFinite(n) && n > highest) highest = n;
   }
-  return `${prefix}${String(highest + 1).padStart(width, '0')}-${deviceTag}`;
+  const base = `${prefix}${String(highest + 1).padStart(width, '0')}`;
+  return deviceTag ? `${base}-${deviceTag}` : base;
 }
 
 function normaliseName(name: string): string {
@@ -1011,9 +1012,9 @@ class DatabaseStore {
   }
 
   /** The next record number: after every one on this device, and every one the server reported using. */
-  private nextNumber(prefix: string, existingIds: string[], width: number, floor: number): string {
+  private nextNumber(prefix: string, existingIds: string[], width: number, floor: number, tagOverride?: string): string {
     const reported = this.highestNumbers()[prefix] ?? 0;
-    return nextRecordNumber(prefix, existingIds, width, Math.max(floor, reported + 1), this.deviceTag());
+    return nextRecordNumber(prefix, existingIds, width, Math.max(floor, reported + 1), tagOverride !== undefined ? tagOverride : this.deviceTag());
   }
 
   /** Two characters kept on this device for good, added to the record numbers it creates. */
@@ -1899,6 +1900,11 @@ class DatabaseStore {
     return this.changeAppSettings({ quotes_required_above: amount && amount > 0 ? Math.round(amount) : 0 }, actor);
   }
 
+  /** Turns Purchase Head GRN verify & receive on or off (Dec 21): on by default until Director turns off. */
+  public setAllowPurchaseHeadGRN(allow: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ allow_purchase_head_grn: allow }, actor);
+  }
+
   /** Who can be named as the Director who approved: the Director accounts and the Settings list, A to Z. */
   public getDirectorChoices(): DirectorChoice[] {
     this.init();
@@ -1916,6 +1922,7 @@ class DatabaseStore {
         | 'deleting_turned_on_by'
         | 'deleting_turned_on_at'
         | 'stock_item_aliases'
+        | 'allow_purchase_head_grn'
         | 'stock_min_levels'
         | 'quotes_required_above'
         | 'allow_stock_count'
@@ -2721,7 +2728,19 @@ class DatabaseStore {
   /** A new PO's date: after its requirement's approval. */
   private poStepDate(poData: Pick<PurchaseOrder, 'po_date' | 'requirement_id'> & Partial<Pick<PurchaseOrder, 'created_by_id'>>, creatorRole: UserRole): string {
     const req = poData.requirement_id ? this.requirements.find((r) => r.id === poData.requirement_id) : undefined;
-    return this.stepDate(poData.po_date, 'PO date', creatorRole, stepBeforePO(req), poData.created_by_id);
+    const before = stepBeforePO(req);
+    const given = poData.po_date;
+    const today = todayDateKey();
+    if (given && given !== today) {
+      const account = poData.created_by_id ? this.users.find((u) => u.id === poData.created_by_id && u.role === creatorRole) : undefined;
+      const settings = this.getAppSettings();
+      const isBackDater = mayBackDate(account ?? creatorRole, settings);
+      const monthStart = `${today.slice(0, 7)}-01`;
+      if (!isBackDater && settings.allow_past_requirement_dates && given >= monthStart && given <= today && (!before || given >= before.date)) {
+        return given;
+      }
+    }
+    return this.stepDate(given, 'PO date', creatorRole, before, poData.created_by_id);
   }
 
   public createPOSet(
@@ -2781,7 +2800,7 @@ class DatabaseStore {
     if (deliveryProblem) throw new Error(deliveryProblem);
     const isInHousePurchase = this.isInHousePOData(poData);
 
-    const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42);
+    const poNumber = this.nextNumber('PO-2026-', this.pos.map((p) => p.po_number || p.id), 4, this.pos.length + 42, '');
     const id = poNumber;
 
     // Only a diesel PO carries a vehicle number
@@ -3859,7 +3878,7 @@ class DatabaseStore {
   private assertCanReceiveAt(siteId: string, siteName: string, userId: string): void {
     const user = this.users.find((u) => u.id === userId);
     if (!user || user.role === 'director') return;
-    if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites)) return;
+    if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites, this.getAppSettings().allow_purchase_head_grn ?? true)) return;
     if (user.role !== 'site_engineer') {
       throw new Error('Only the Site Engineer of the destination site or a Purchase Head can receive material.');
     }

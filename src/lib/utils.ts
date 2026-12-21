@@ -152,13 +152,12 @@ export function validateIndianVehicleNumber(vehicleNo: string): boolean {
 export function vehicleNumberProblem(raw?: string | null): string | null {
   const value = (raw ?? '').trim();
   if (!value) return 'Enter the vehicle number.';
-  if (value.length > 4 && !validateIndianVehicleNumber(value)) {
-    return 'Enter a valid vehicle registration number (e.g. CG07LY4441).';
-  }
+  if (!/\d/.test(value)) return 'Enter a valid vehicle registration number (e.g. CG07LY4441) or tag with digits (e.g. Auto - 1234).';
   return null;
 }
 
 export function formatVehicleNumber(raw: string): string {
+  if (!validateIndianVehicleNumber(raw)) return raw.trim().toUpperCase();
   const clean = raw.trim().toUpperCase().replace(/[\s-]/g, '');
   if (clean.length < 5) return raw.toUpperCase();
   const state = clean.substring(0, 2);

@@ -75,12 +75,13 @@ export function seesStockCard(u: Account | undefined | null): boolean {
 export function receivesAtSite(
   user: Account,
   siteId: string,
-  sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = []
+  sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = [],
+  allowPurchaseHead = true
 ): boolean {
   if (user.role === 'site_engineer' || user.role === 'director') return true;
   // A purchase account with full rights receives too (client 15 Dec, item 10)
   if (hasFullRights(user)) return true;
-  if (user.role === 'purchase_head' && !isTransportSite(siteId, sites)) return true;
+  if (allowPurchaseHead && user.role === 'purchase_head' && !isTransportSite(siteId, sites)) return true;
   return isTransportAccount(user) && isTransportSite(siteId, sites);
 }
 

@@ -204,7 +204,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   // The Director entering an old purchase dates the PO, one date for every PO of the set (QA 1112, K1)
   const poDate = useStepDate();
   // The day the POs are dated: the delivery date cannot be before it (client 11 Dec, item 9)
-  const issueDate = poDate.dateFor() ?? todayDateKey();
+  const issueDate = poDate.date || todayDateKey();
   const appSettings = dbStore.getAppSettings();
   const draftCheck = {
     vendorExists: (id: string) => vendors.some((v) => v.id === id),
@@ -338,10 +338,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   // The parties offered: the person's own (2.3), A to Z; the Director can show every party. With no person (an
   // in-house purchase, or an older requirement whose head has no account) the parties of the material, as before.
-  const personParties = person ? partiesOf(vendors, person.name) : null;
+  const personParties = person ? partiesOf(vendors, person.name) : [];
+  const hasPersonParties = personParties.length > 0;
   const categoryMatchedVendors = dbStore.getVendorsForCategory(draft.material || activeRequirement?.item_category);
-  const ownList = Boolean(personParties) && !(isDirector && draft.showAllVendors);
-  const baseVendors = personParties
+  const ownList = hasPersonParties && !(isDirector && draft.showAllVendors);
+  const baseVendors = hasPersonParties
     ? ownList
       ? personParties
       : vendors
@@ -357,7 +358,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
           (v.category || '').toLowerCase().includes(vendorQuery)
       )
     : baseVendors;
-  const vendorToggle = personParties
+  const vendorToggle = hasPersonParties
     ? isDirector
       ? draft.showAllVendors
         ? `All ${vendors.length} parties • Only ${person!.name}'s (${personParties.length})`
@@ -497,7 +498,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
     setNewVendorError('');
     const name = tidyPartyName(newVendorName);
     const owner = newVendorOwner.replace(/\s+/g, ' ').trim();
-    if (!name || !newVendorGstin.trim()) return;
+    if (!name) {
+      setNewVendorError('Enter the party name.');
+      return;
+    }
     const same = findSameParty(vendors, name);
     if (same) {
       setNewVendorError(`"${same.name}" is already in the party list. Pick it from the list.`);
@@ -526,7 +530,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         currentUser
       );
       // A party outside the list on screen (another owner, or no material yet): show every party, so it is picked
-      const inList = personParties ? isPartyOf(vendor, person!.name) : categoryMatchedVendors.some((v) => v.id === vendor.id);
+      const inList = hasPersonParties ? isPartyOf(vendor, person!.name) : categoryMatchedVendors.some((v) => v.id === vendor.id);
       updateActive({ vendorId: vendor.id, vendorSearch: '', ...(inList ? {} : { showAllVendors: true }) });
       setShowAddVendorModal(false);
     } catch (err) {
@@ -616,7 +620,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         challan_required: poFlowMode === 'inhouse' ? false : d.challanRequired,
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
-        ...(poDate.dateFor() ? { po_date: poDate.dateFor() } : {}),
+        ...(poDate.date ? { po_date: poDate.date } : {}),
       };
     });
 
@@ -732,11 +736,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
                 </p>
               </div>
               <div>
-                <label htmlFor="new-vendor-gstin" className="block text-slate-400 mb-1">GSTIN Number *</label>
+                <label htmlFor="new-vendor-gstin" className="block text-slate-400 mb-1">GSTIN Number (Optional)</label>
                 <input
                   id="new-vendor-gstin"
                   type="text"
-                  required
                   value={newVendorGstin}
                   onChange={(e) => setNewVendorGstin(e.target.value.toUpperCase())}
                   placeholder="22AAAAA0000A1Z5"
@@ -1154,17 +1157,27 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             </div>
           </div>
 
-          {poDate.show && (
-            <StepDateField
-              id="po-date"
-              label="PO date"
-              tone="dark"
-              value={poDate.date}
-              onChange={poDate.setDate}
-              before={poFlowMode === 'requirement' ? stepBeforePO(activeRequirement) : undefined}
-              className="sm:w-1/2 sm:pr-1.5"
-            />
-          )}
+          <StepDateField
+            id="po-date"
+            label="PO date"
+            tone="dark"
+            value={poDate.date}
+            onChange={poDate.setDate}
+            before={
+              poDate.show
+                ? poFlowMode === 'requirement'
+                  ? stepBeforePO(activeRequirement)
+                  : undefined
+                : (() => {
+                    const monthStart = `${todayDateKey().slice(0, 7)}-01`;
+                    const reqBefore = poFlowMode === 'requirement' ? stepBeforePO(activeRequirement) : undefined;
+                    return reqBefore && reqBefore.date > monthStart
+                      ? reqBefore
+                      : { date: monthStart, label: 'start of this month' };
+                  })()
+            }
+            className="sm:w-1/2 sm:pr-1.5"
+          />
 
         </div>
 

@@ -255,7 +255,9 @@ describe('a diesel PO names the vehicle it is for', () => {
 
   it('cannot be raised without a vehicle number, or with one that is not a registration', () => {
     expect(() => raisePO('site-odi', 'Diesel', [DIESEL])).toThrow(/diesel PO needs the vehicle/);
-    expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'TRUCK NO 7' })).toThrow(/valid vehicle registration/);
+    expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'NOT A NUMBER' })).toThrow(/valid vehicle registration/);
+    const localTag = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'TRUCK NO 7' });
+    expect(localTag.vehicle_number).toBe('TRUCK NO 7');
     const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'cg04jb8821' });
     expect(po.vehicle_number).toBe('CG-04-JB-8821');
   });

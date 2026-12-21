@@ -37,7 +37,7 @@ function DieselVehicleNote({ poId }: { poId?: string }) {
 
 /** The Site Engineer, a Purchase Head and the Director receive; at Transport Dept a T.D account too (T.D case 4). */
 function canReceiveAtSite(user: UserProfile, siteId: string): boolean {
-  return receivesAtSite(user, siteId, dbStore.getSites());
+  return receivesAtSite(user, siteId, dbStore.getSites(), dbStore.getAppSettings().allow_purchase_head_grn ?? true);
 }
 
 interface ReceivePanelProps {

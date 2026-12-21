@@ -1062,6 +1062,8 @@ export interface AppSettings {
    * same as, so "Tyre 10.00x20" and "Tyre 10.00-20" are counted as one.
    */
   stock_item_aliases?: Record<string, string>;
+  /** On (or unset): Purchase Heads can verify and receive at site (except Transport Dept). */
+  allow_purchase_head_grn?: boolean;
   /** Head Office stock minimum levels the Director set (item key → quantity): at or below it, the item is low. */
   stock_min_levels?: Record<string, number>;
   /**

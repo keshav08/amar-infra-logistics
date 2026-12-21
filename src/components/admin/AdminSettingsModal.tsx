@@ -93,6 +93,17 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
 
   // Deleting wrong entries (Changes.pdf 3.1): off by default, on until the Director turns it off
   const deletingOn = Boolean(pastDatesSetting.allow_deleting_entries);
+  const purchaseHeadGrnOn = pastDatesSetting.allow_purchase_head_grn ?? true;
+  const togglePurchaseHeadGrn = () => {
+    try {
+      dbStore.setAllowPurchaseHeadGRN(!purchaseHeadGrnOn, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!purchaseHeadGrnOn ? 'Purchase Head can now verify & receive GRNs.' : 'GRN receiving restricted to Site Engineers & Director.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
   const toggleDeleting = () => {
     try {
       dbStore.setAllowDeletingEntries(!deletingOn, currentUser);
@@ -757,6 +768,39 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               </button>
             </div>
           </form>
+        )}
+
+        {/* Purchase Head GRN Verify & Receive toggle (Dec 21, Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <span id="ph-grn-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                Allow Purchase Head to Verify &amp; Receive GRN
+              </span>
+              <p id="ph-grn-help" className="text-xs text-slate-500 dark:text-slate-400">
+                {purchaseHeadGrnOn
+                  ? 'On: Purchase Heads can verify and receive pending POs/challans at site (except Transport Dept).'
+                  : 'Off: Only Site Engineers and the Director receive deliveries at site.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={purchaseHeadGrnOn}
+              aria-labelledby="ph-grn-label"
+              aria-describedby="ph-grn-help"
+              data-testid="allow-purchase-head-grn-switch"
+              onClick={togglePurchaseHeadGrn}
+              className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                purchaseHeadGrnOn ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${purchaseHeadGrnOn ? 'translate-x-5' : ''}`}
+              />
+            </button>
+          </div>
         )}
 
         {/* The GRN document (one PDF): required or optional when goods are received (Director only) */}

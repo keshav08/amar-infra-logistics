@@ -237,6 +237,20 @@ export function POLinesEditor({
                       onChange(idx, 'unit', e.target.value);
                     }
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && !item.unit) {
+                      try {
+                        (e.currentTarget as HTMLSelectElement & { showPicker?: () => void }).showPicker?.();
+                      } catch {}
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const form = e.currentTarget.form;
+                      if (!form) return;
+                      const els = Array.from(form.querySelectorAll<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])'));
+                      const pos = els.indexOf(e.currentTarget);
+                      if (pos >= 0 && pos + 1 < els.length) els[pos + 1].focus();
+                    }
+                  }}
                   aria-label={`Line ${lineNo(idx)} unit`}
                   aria-invalid={missing.includes('unit') || undefined}
                   className={`${s.input} ${item.unit ? s.value : s.empty} ${bad('unit')}`}
@@ -298,6 +312,20 @@ export function POLinesEditor({
                 <select
                   value={gstPicked.has(item.id) ? String(item.gst_percent) : ''}
                   onChange={(e) => onChange(idx, 'gst_percent', parseFloat(e.target.value) || 0)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && !gstPicked.has(item.id)) {
+                      try {
+                        (e.currentTarget as HTMLSelectElement & { showPicker?: () => void }).showPicker?.();
+                      } catch {}
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const form = e.currentTarget.form;
+                      if (!form) return;
+                      const els = Array.from(form.querySelectorAll<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])'));
+                      const pos = els.indexOf(e.currentTarget);
+                      if (pos >= 0 && pos + 1 < els.length) els[pos + 1].focus();
+                    }
+                  }}
                   aria-label={`Line ${lineNo(idx)} GST`}
                   aria-invalid={missing.includes('gst') || undefined}
                   className={`${s.input} ${gstPicked.has(item.id) ? s.value : s.empty} ${bad('gst')}`}
