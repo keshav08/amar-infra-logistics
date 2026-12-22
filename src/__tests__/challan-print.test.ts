@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { generateDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { generateDeliveryChallanPDF, generatePOPDF, typedChallanRemarks } from '@/lib/pdf-generator';
+import { nextChallanNumber } from '@/lib/challan-group';
+import { requirementPersonNote } from '@/lib/purchase-person';
 import type { Challan, PurchaseOrder } from '@/types';
 
 /** Changes.pdf 4.2: the delivery challan prints in the PO's Amar format. */
@@ -47,14 +49,13 @@ describe('the delivery challan PDF', () => {
   it('prints the quantity sent as typed, with the unit from the PO line', () => {
     const text = generateDeliveryChallanPDF(challan, po).output();
     expect(text).toContain('111.72');
-    expect(text).toContain('88.28');
     expect(text).toContain('(MT)');
-    // Not received yet: no Received column, and the site's signature line is left to sign
-    expect(text).not.toContain('(Received)');
-    expect(text).toContain('Received at site by');
+    // Karan, 22 Dec: Requirement, Sent and an empty Received; the PO quantity and outstanding stay on screen
+    for (const part of ['(Requirement)', '(Sent)', '(Received)', 'Dispatched by \\(signature\\)', '(Receiver signature)']) expect(text).toContain(part);
+    for (const part of ['88.28', '(PO Qty)', '(Outstanding)', '(200)', 'Received at site by']) expect(text).not.toContain(part);
   });
 
-  it('once received, still prints no Received column and no receiver: the site signs on paper (Sunny, 20 Dec)', () => {
+  it('once received, the Received column stays empty and no receiver is named: the site signs on paper (Sunny, 20 Dec)', () => {
     const received: Challan = {
       ...challan,
       status: 'Received',
@@ -63,7 +64,7 @@ describe('the delivery challan PDF', () => {
       lines: [{ ...challan.lines[0], qty_received_site: 111.7 }],
     };
     const text = generateDeliveryChallanPDF(received, po).output();
-    expect(text).not.toContain('(Received)');
+    expect(text).toContain('(Received)');
     expect(text).not.toContain('111.7)');
     expect(text).not.toContain('Ramesh Mohanty, 11 Dec 2026');
     expect(text).toContain('(111.72)');
@@ -75,7 +76,7 @@ describe('the delivery challan PDF', () => {
     expect(text).not.toContain('Against PO');
   });
 
-  it('a stock challan prints as the Transport Department issued it: Item, Unit, Quantity sent, no PO columns (client 11 Dec, item 2.4)', () => {
+  it('a stock challan prints as the Transport Department issued it: Item, Unit, Sent, no PO columns (client 11 Dec, item 2.4)', () => {
     const stock: Challan = {
       ...challan,
       challan_number: 'CHAL/FROM-STOCK/REQ-2026-0082-5N/1',
@@ -96,9 +97,65 @@ describe('the delivery challan PDF', () => {
       ],
     };
     const text = generateDeliveryChallanPDF(stock).output();
-    for (const part of ['Issued from Head Office stock', 'For requirement: REQ-2026-0082-5N', 'Issued by: Transport Department', '(Quantity sent)', '(Nos)', '(0.75)', 'Vehicle No.: CG-07-LY-4441', '11 Dec 2026']) {
+    for (const part of ['Issued from Head Office stock', 'For requirement: REQ-2026-0082-5N', 'Issued by: Transport Department', '(Sent)', '(Received)', '(Nos)', '(0.75)', 'Vehicle No.: CG-07-LY-4441', '11 Dec 2026']) {
       expect(text).toContain(part);
     }
-    for (const part of ['(PO Qty)', '(Outstanding)', 'Against PO']) expect(text).not.toContain(part);
+    for (const part of ['(PO Qty)', '(Outstanding)', '(Requirement)', 'Against PO']) expect(text).not.toContain(part);
+  });
+
+  it('is plain like the PO: no filled blocks (Karan, 22 Dec)', () => {
+    expect(generateDeliveryChallanPDF(challan, po).output()).not.toMatch(/\n(f|f\*|B|B\*)\n/);
+  });
+
+  it('prints the requirement of the line, or of the in-house request it was sent for', () => {
+    const typed = { ...challan, lines: [{ ...challan.lines[0], qty_requirement: 150.5 }] };
+    expect(generateDeliveryChallanPDF(typed, po).output()).toContain('(150.5)');
+    const inHouse = { ...challan, po_id: '', po_number: 'IN-HOUSE-STORE', lines: [{ ...challan.lines[0], po_line_id: 'req-REQ-1', qty_required_po: 73 }] };
+    expect(generateDeliveryChallanPDF(inHouse).output()).toContain('(73)');
+  });
+
+  it('prints only remarks someone typed, not the item names or PO numbers the app filled in', () => {
+    expect(typedChallanRemarks({ ...challan, remarks: 'TMT Steel  12mm' }, [{ challan, po }])).toBe('');
+    expect(typedChallanRemarks({ ...challan, remarks: 'PO-2026-0042-AQ' }, [{ challan, po }])).toBe('');
+    expect(typedChallanRemarks({ ...challan, remarks: 'Unload at gate 2' }, [{ challan, po }])).toBe('Unload at gate 2');
+    // The box is there either way, to write on paper
+    expect(generateDeliveryChallanPDF({ ...challan, remarks: undefined }, po).output()).toContain('(REMARKS:)');
+  });
+
+  it('a long challan repeats its headings on every page', () => {
+    const lines = Array.from({ length: 60 }, (_, i) => ({ ...challan.lines[0], id: `x${i}`, item_name: `Part ${i} with a long name that needs more than one line of the item column to print in full` }));
+    const doc = generateDeliveryChallanPDF({ ...challan, lines }, po);
+    expect(doc.getNumberOfPages()).toBeGreaterThan(1);
+    expect(doc.output().split('(Item Description)').length - 1).toBeGreaterThan(1);
+  });
+});
+
+describe('challan numbers (Karan, 22 Dec: digits only)', () => {
+  it('leave out the device tag and count on from the challans that had it', () => {
+    expect(nextChallanNumber([], 'PO-2026-0102-8N')).toBe('CHAL/2026-0102/1');
+    expect(nextChallanNumber(['CHAL/2026-0102-8N/1', 'CHAL/2026-0102/2', 'CHAL/2026-0103/9'], 'PO-2026-0102')).toBe('CHAL/2026-0102/3');
+    expect(nextChallanNumber(['CHAL/HO/2026-082-5N/1', 'CHAL/2026-082/4'], 'REQ-2026-082-5N', 'CHAL/HO')).toBe('CHAL/HO/2026-082/2');
+    expect(nextChallanNumber(['CHAL/DIRECT/1', 'CHAL/M/2026-0001'], 'DIRECT')).toBe('CHAL/DIRECT/2');
+  });
+});
+
+describe('a long party name on the PO (Karan, 22 Dec)', () => {
+  it('goes on to a second line of its own box, clear of the delivery site', () => {
+    const long = {
+      ...po, vendor_name: 'KANPUR RUBBERS - BHILAI (BRAJESH KUMAR) SUNDARAM JI', vendor_address: '', site_name: 'CG-03 (P2) Hatma Kondagaon',
+      total_base_amount: 0, total_tax_amount: 0, total_freight: 0, grand_total: 0, advance_amount_paid: 0, created_by_name: 'A', created_at: '2026-12-22',
+      items: [{ id: 'l1', item_name: 'Belt', unit: 'Nos', quantity: 3, rate: 1, gst_percent: 18, amount: 3 }],
+    } as unknown as PurchaseOrder;
+    const text = generatePOPDF(long).output();
+    expect(text).not.toContain(`(${long.vendor_name.replace(/[()]/g, '\\$&')})`);
+    expect(text).toContain('KANPUR RUBBERS');
+  });
+});
+
+describe('the person a request is for, in the Requests list (Karan, 22 Dec)', () => {
+  it('shows beside a material, and is not repeated where it is already the subject', () => {
+    expect(requirementPersonNote({ item_category: 'Diesel', purchase_person_name: 'ARVIND SIR' })).toBe('For ARVIND SIR');
+    expect(requirementPersonNote({ item_category: '', purchase_person_name: 'YOGESH SIR' })).toBeUndefined();
+    expect(requirementPersonNote({ item_category: 'Diesel' })).toBeUndefined();
   });
 });

@@ -34,6 +34,7 @@ import {
   CheckCircle2,
   FileDown,
 } from 'lucide-react';
+import { nextChallanNumber } from '@/lib/challan-group';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { MergedChallanForm } from './MergedChallanForm';
 import confetti from 'canvas-confetti';
@@ -171,6 +172,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const [particular, setParticular] = useState<string>(
     activePO?.items?.map((it) => it.item_name).join(', ') || ''
   );
+  const [remarks, setRemarks] = useState<string>('');
   const [vehicleNumber, setVehicleNumber] = useState<string>('');
   const [vehicleError, setVehicleError] = useState<string>('');
 
@@ -267,7 +269,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   // Escape, Back and Cancel ask before throwing away a typed challan (client 15 Dec, item 5)
   const typedSomething =
     !savedChallan &&
-    Boolean(vehicleNumber.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
+    Boolean(vehicleNumber.trim() || remarks.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
   // The merged challan form says whether it holds anything typed (client 15 Dec, item 1)
   const [mergedTyped, setMergedTyped] = useState(false);
   const askThenClose = useDiscardGuard('create-grn-subview', (merging ? mergedTyped : typedSomething) ? 'Discard this challan?' : null);
@@ -380,7 +382,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     try {
       const targetSite = sites.find((s) => s.id === effectiveSiteToId);
       const poRefCode = activePO ? activePO.po_number.replace('PO-', '') : 'DIRECT';
-      const challanNumber = `CHAL/${poRefCode}/${existingChallansForPO.length + 1}`;
+      const challanNumber = nextChallanNumber(allChallans.map((c) => c.challan_number), activePO?.po_number ?? 'DIRECT');
 
       // Calculate Running Totals per PO line, or fallback to Particular line if standalone
       const challanLines: ChallanLine[] =
@@ -434,7 +436,8 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         actual_qty: dispatchedSum,
         lines: challanLines,
         attachments: {},
-        remarks: particular.trim(),
+        // Only what was typed: the item names are on the lines already (Karan, 22 Dec)
+        remarks: remarks.trim(),
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
       };
@@ -674,11 +677,13 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
               )}
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+            {/* With a PO or requirement the lines name the items; only a challan without one needs them typed */}
+            {!activePO && !activeInHouseReq && <div>
+              <label htmlFor="challan-particular" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Particular *
               </label>
               <input
+                id="challan-particular"
                 type="text"
                 value={particular}
                 onChange={(e) => setParticular(e.target.value)}
@@ -686,7 +691,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
                 required
               />
-            </div>
+            </div>}
 
             <div>
               <label htmlFor="challan-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -713,6 +718,19 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                 required
               />
               {vehicleError && <p className="text-xs text-rose-500 mt-1">{vehicleError}</p>}
+            </div>
+
+            <div>
+              <label htmlFor="challan-remarks" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Remarks (Optional)
+              </label>
+              <input
+                id="challan-remarks"
+                type="text"
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+              />
             </div>
           </div>
 

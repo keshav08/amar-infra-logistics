@@ -37,7 +37,7 @@ import {
 import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
-import { requirementSubject } from '@/lib/purchase-person';
+import { requirementPersonNote, requirementSubject } from '@/lib/purchase-person';
 import { posOfRequirement } from '@/lib/requirement-pos';
 import { hasFullRights, isTDOwnRequirement } from '@/lib/transport-dept';
 import { TransportRequirementPanel } from './TransportRequirementPanel';
@@ -541,8 +541,9 @@ export function RequirementList({
                           {req.id}
                           {req.priority === 'urgent' && <span className="ml-1 text-xs font-bold text-rose-500">Urgent</span>}
                         </td>
-                        <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
-                          {requirementSubject(req)}
+                        <td className="p-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[180px]">
+                          <span className="block truncate">{requirementSubject(req)}</span>
+                          {requirementPersonNote(req) && <span className="block truncate text-xs font-semibold text-slate-600 dark:text-slate-300" data-testid="requirement-for">{requirementPersonNote(req)}</span>}
                         </td>
                         <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[140px] truncate">
                           <div className="flex items-center gap-1"><MapPin className="w-3 h-3 text-amber-500 shrink-0" />{req.site_name}</div>
@@ -600,7 +601,7 @@ export function RequirementList({
                     <span className="shrink-0 max-w-[55%] truncate font-semibold text-amber-700 dark:text-amber-400">• {qty}</span>
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-mono">{req.id}</span> • {req.requested_by_name} • {requirementDateOf(req) ? formatDate(requirementDateOf(req)) : '—'}
+                    <span className="font-mono">{req.id}</span>{requirementPersonNote(req) ? ` • ${requirementPersonNote(req)}` : ''} • {req.requested_by_name} • {requirementDateOf(req) ? formatDate(requirementDateOf(req)) : '—'}
                   </p>
                 </button>
                 {isExpanded && (

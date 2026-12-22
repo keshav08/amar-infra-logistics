@@ -35,6 +35,17 @@ export function requirementSubject(
   return req.purchase_person_name ? `For ${req.purchase_person_name}` : 'Material';
 }
 
+/**
+ * "For Arvind Sir" beside a requirement's material, for a list where other rows are named by their person alone
+ * (Karan, 22 Dec: a diesel request showed only "Diesel"). Undefined when no person was picked, or the subject already
+ * is the person.
+ */
+export function requirementPersonNote(req: Parameters<typeof requirementSubject>[0]): string | undefined {
+  if (!req.purchase_person_name) return undefined;
+  const note = `For ${req.purchase_person_name}`;
+  return requirementSubject(req) === note ? undefined : note;
+}
+
 type Viewer = Pick<UserProfile, 'id' | 'role' | 'reports_to_head_id'> & Partial<Pick<UserProfile, 'transport_department'>>;
 
 /**

@@ -176,7 +176,7 @@ export function MergedChallanForm({
         actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
         lines: challanLines,
         attachments: {},
-        remarks: remarks.trim() || pickedPOs.map((p) => p.po_number).join(', '),
+        remarks: remarks.trim(),
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
       };

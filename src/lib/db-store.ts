@@ -132,7 +132,7 @@ import {
   type HeadOfficeItem,
 } from './head-office-stock';
 import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
-import { challanGroupProblem, nextMergedChallanNumber } from './challan-group';
+import { challanGroupProblem, nextChallanNumber, nextMergedChallanNumber } from './challan-group';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
@@ -6557,8 +6557,7 @@ class DatabaseStore {
     const hoIds = headOfficeSiteIds(this.sites);
     const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
     const site = this.sites.find((s) => s.id === req.site_id);
-    const earlier = this.challans.filter((c) => c.stock_issue && c.requirement_id === req.id).length;
-    const challanNumber = `CHAL/HO/${req.id.replace(/^REQ-/, '')}/${earlier + 1}`;
+    const challanNumber = nextChallanNumber(this.challans.map((c) => c.challan_number), req.id, 'CHAL/HO');
     const stamp = Date.now();
     const challanLines: ChallanLine[] = lines.map((line, i) => ({
       id: `cl-stock-${stamp}-${i}`,
