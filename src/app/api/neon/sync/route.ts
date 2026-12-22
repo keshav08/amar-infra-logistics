@@ -4,6 +4,7 @@ import { buildReceiptPayment } from '@/lib/receipt-payment';
 import {
   C,
   SYNCED_COLLECTIONS,
+  addsMoney,
   authorizeWrite,
   engineerSites,
   filterForRead,
@@ -14,6 +15,7 @@ import {
   type WriteItem,
 } from '@/lib/server/access-policy';
 import { DELETABLE_COLLECTION, entryCreatorId, type DeletableKind } from '@/lib/entry-delete';
+import { grnVerifierIds, keptVerifications, paymentVerifyHold } from '@/lib/grn-verify';
 import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { STOCK_COUNT_CATEGORY } from '@/lib/head-office-stock';
 import { mergedChallanRefusals } from '@/lib/challan-group';
@@ -314,6 +316,41 @@ export async function POST(request: Request) {
     const poHighest = highestRecordNumbers(poNumbers.flatMap((r) => [r.record_id, r.po_number]));
     const renumbered: Array<{ id: string; po_number: string }> = [];
 
+    // Two named people verify each receipt, each for themselves, and its bill is not paid before both have (Sunny, 22 Dec)
+    const receiptItems = items.filter((i) => i.collection === C.GRNS);
+    const paying = items.filter((i) => i.collection === C.PAYMENTS && addsMoney(i.record, existing.get(`${i.collection}|${String(i.record.id)}`)));
+    const verifySettings =
+      receiptItems.length > 0 || paying.length > 0
+        ? ((await storedRecords(sql, C.SETTINGS, [APP_SETTINGS_ID])).get(APP_SETTINGS_ID) as unknown as AppSettings | undefined)
+        : undefined;
+    const withKeptVerifications = (sent: Rec, before: Rec | undefined): Rec => {
+      const { verifications: _sent, ...rest } = sent;
+      const kept = keptVerifications(_sent, before?.verifications, user, verifySettings);
+      return kept.length > 0 ? { ...rest, verifications: kept } : rest;
+    };
+    const unverified = new Map<string, string>();
+    if (paying.length > 0 && grnVerifierIds(verifySettings).length > 0) {
+      const people = (await storedRecords(sql, C.USERS, grnVerifierIds(verifySettings))) as unknown as Map<string, { id: string; name: string }>;
+      for (const { record } of paying) {
+        const id = String(record.id);
+        // The receipts the server's own copy of the bill names, not only those the phone sent
+        const before = existing.get(`${C.PAYMENTS}|${id}`);
+        const idsOf = (r: Rec | undefined) => (Array.isArray(r?.grn_ids) ? r.grn_ids.filter((g): g is string => typeof g === 'string') : []);
+        const bill = { grn_ids: [...new Set([...idsOf(before), ...idsOf(record)])], po_id: String(before?.po_id ?? record.po_id ?? '') };
+        const rows =
+          bill.grn_ids.length > 0
+            ? [...(await storedRecords(sql, C.GRNS, bill.grn_ids)).values()].filter((g) => !g.deleted_at)
+            : await payloadsWhere(sql, C.GRNS, 'po_id', bill.po_id);
+        // A receipt verified in this same request counts
+        const grns = rows.map((g) => {
+          const sent = receiptItems.find((i) => i.record.id === g.id)?.record;
+          return sent ? withKeptVerifications({ ...g, verifications: sent.verifications }, g) : g;
+        });
+        const hold = paymentVerifyHold(bill, grns as unknown as GoodsReceiptNote[], verifySettings, [...people.values()]);
+        if (hold) unverified.set(id, `This bill cannot be paid yet: ${hold}`);
+      }
+    }
+
     const rejected: Array<{ collection: string; id: string; reason: string }> = [];
     const retry: Array<{ collection: string; id: string }> = [];
     let saved = 0;
@@ -339,6 +376,10 @@ export async function POST(request: Request) {
         rejected.push({ collection: item.collection, id, reason: groupRefused.get(id)! });
         continue;
       }
+      if (item.collection === C.PAYMENTS && unverified.has(id)) {
+        rejected.push({ collection: item.collection, id, reason: unverified.get(id)! });
+        continue;
+      }
       if (item.collection === C.STOCK && openingTaken.has(id)) {
         rejected.push({ collection: item.collection, id, reason: openingTaken.get(id)! });
         continue;
@@ -362,6 +403,7 @@ export async function POST(request: Request) {
       }
 
       let record = storable(item.collection, item.record, existing.get(`${item.collection}|${id}`));
+      if (item.collection === C.GRNS) record = withKeptVerifications(record, existing.get(`${item.collection}|${id}`));
       if (item.collection === C.POS && !existing.has(`${item.collection}|${id}`) && typeof record.po_number === 'string') {
         const free = freePONumber(record.po_number, takenPONumbers, poHighest);
         if (free) {

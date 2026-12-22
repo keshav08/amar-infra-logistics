@@ -25,6 +25,8 @@ export interface BankBatch {
   total: number;
   /** Owed but not approved by the Director yet (or no invoice in): the bank must not pay these. */
   notApproved: BankBatchLeftOut[];
+  /** Approved, but the two people named have not both verified the goods yet (Sunny, 22 Dec). */
+  notVerified: BankBatchLeftOut[];
   /** Approved, but the party has no bank account number or IFSC saved: the bank cannot pay these. */
   noBankDetails: BankBatchLeftOut[];
 }
@@ -42,9 +44,10 @@ const known = (value: string) => value !== '' && !/^(na|n\/a|nil|none|-+)$/i.tes
  * which only the Director sets (Party bank details), else the copy on the payment row from when it was made. The
  * master comes first so that a Director's correction is what the bank pays into. Everything else that is owed is left out and named, so the person can see why.
  */
-export function buildBankBatch(payments: PaymentRecord[], advances: AdvancePaymentRecord[], vendorOf: VendorOf): BankBatch {
+export function buildBankBatch(payments: PaymentRecord[], advances: AdvancePaymentRecord[], vendorOf: VendorOf, goodsUnverified: (bill: PaymentRecord) => boolean = () => false): BankBatch {
   const lines: string[] = [];
   const notApproved: BankBatchLeftOut[] = [];
+  const notVerified: BankBatchLeftOut[] = [];
   const noBankDetails: BankBatchLeftOut[] = [];
   let total = 0;
 
@@ -78,6 +81,10 @@ export function buildBankBatch(payments: PaymentRecord[], advances: AdvancePayme
       notApproved.push(entry);
       continue;
     }
+    if (goodsUnverified(p)) {
+      notVerified.push(entry);
+      continue;
+    }
     const vendor = vendorOf(p);
     const master = { account: clean(vendor?.account_number), ifsc: clean(vendor?.ifsc) };
     add(entry, known(master.account) && known(master.ifsc) ? master : { account: clean(p.vendor_bank_account), ifsc: clean(p.vendor_ifsc) });
@@ -94,5 +101,5 @@ export function buildBankBatch(payments: PaymentRecord[], advances: AdvancePayme
     add(entry, { account: clean(vendor?.account_number), ifsc: clean(vendor?.ifsc) });
   }
 
-  return { lines, total: Math.round(total * 100) / 100, notApproved, noBankDetails };
+  return { lines, total: Math.round(total * 100) / 100, notApproved, notVerified, noBankDetails };
 }

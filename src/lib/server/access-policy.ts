@@ -474,6 +474,12 @@ const money = (v: unknown) => {
 /** Cash paid, TDS deducted and retention held on a payment row: what counts towards its bill. */
 const settledOn = (r: Rec) => money(r.amount_paid) + money(r.tds_amount) + money(r.retention_amount);
 
+/** A write that records money on a bill: a payment, TDS or retention. A row kept from a deleted chain is not new money. */
+export function addsMoney(record: Rec, existing: Rec | undefined): boolean {
+  if (record.chain_deleted || record.deleted_at) return false;
+  return settledOn(record) - (existing ? settledOn(existing) : 0) > 0.005;
+}
+
 /**
  * Money recorded on a bill never comes to more than the bill still owed before it (₹1 rounding aside) (QA 1812): the
  * change in cash, TDS and retention is held against the row's open balance. A row kept from a deleted chain is the

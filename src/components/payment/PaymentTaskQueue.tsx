@@ -394,7 +394,7 @@ export function PaymentTaskQueue({
   const handleChecklistPassed = () => {
     const pay = checklistPayment;
     setChecklistPayment(null);
-    if (!pay || !dbStore.getFinalChecklistStatus(pay.po_id).is_all_passed) return;
+    if (!pay || !dbStore.getFinalChecklistStatus(pay.po_id).is_all_passed || dbStore.paymentVerifyHold(pay)) return;
     setErrorMsg('');
     setUtrNumber('');
     setProofUrl('');
@@ -558,13 +558,15 @@ export function PaymentTaskQueue({
   const [showBankDetails, setShowBankDetails] = useState(false);
   const isDirector = currentUser.role === 'director';
   const handleExportBankNEFT = () => {
-    const batch = buildBankBatch(filteredPayments, filteredAdvances, getVendorMeta);
+    const batch = buildBankBatch(filteredPayments, filteredAdvances, getVendorMeta, (p) => Boolean(dbStore.paymentVerifyHold(p)));
     const names = (list: { vendor: string; reference: string }[]) =>
       list.slice(0, 5).map((e) => `${e.vendor || 'Unnamed party'}${e.reference ? ` (${e.reference})` : ''}`).join('; ') +
       (list.length > 5 ? ` and ${list.length - 5} more` : '');
     const leftOut = [
       batch.notApproved.length > 0 &&
         `${batch.notApproved.length} not approved by the Director yet: ${names(batch.notApproved)}`,
+      batch.notVerified.length > 0 &&
+        `${batch.notVerified.length} with goods not verified by both people yet: ${names(batch.notVerified)}`,
       batch.noBankDetails.length > 0 &&
         `${batch.noBankDetails.length} with no bank account or IFSC saved for the party (${
           isDirector ? 'add them in Party bank details' : 'the Director adds them in Party bank details'
@@ -1270,6 +1272,17 @@ export function PaymentTaskQueue({
                                 Awaiting approval
                               </span>
                             )
+                          ) : dbStore.paymentVerifyHold(p) ? (
+                            // Approved, but the two people named have not both verified the goods (Sunny, 22 Dec)
+                            <button
+                              type="button"
+                              onClick={() => handleOpenChecklistOrPay(p)}
+                              data-testid="goods-to-verify"
+                              title={dbStore.paymentVerifyHold(p) ?? undefined}
+                              className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap"
+                            >
+                              Goods to verify
+                            </button>
                           ) : (
                             <button
                               onClick={() => handleOpenChecklistOrPay(p)}

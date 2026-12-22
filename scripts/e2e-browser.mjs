@@ -1813,6 +1813,64 @@ try {
     several.every((c) => c?.taken_by_name === 'Ramu Yadav') && severalTakenBy === 'Taken by: Ramu Yadav', JSON.stringify({ saved: several.map((c) => c?.taken_by_name), severalTakenBy }));
   check('the site sees the challan of two parties once, with both parties named and each line under its own',
     severalCard.length === 1 && [chPO.vendor_name, 'Raghav Steel Yard'].every((v) => severalCard[0].includes(v) && severalReceive.includes(v)), JSON.stringify({ severalCard, severalReceive }));
+
+  // Sunny, 22 Dec: two people verify the goods after the site's GRN, and the bill waits for both. The Director names
+  // them in Settings; a receipt and its approved bill then arrive, and each person verifies from their own phone
+  await owner.go('/'); await sleep(2500);
+  await owner.clickSel('button[aria-label^="Account"]'); await sleep(500);
+  await owner.ev(`[...document.querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim() === 'Admin')?.click()`); await sleep(1200);
+  const verifyStateBefore = await owner.ev(`document.querySelector('[data-testid="grn-verifiers-state"]')?.textContent ?? null`);
+  await owner.set(`document.querySelector('[data-testid="grn-verifier-1"]')`, 'user-karan'); await sleep(300);
+  await owner.set(`document.querySelector('[data-testid="grn-verifier-2"]')`, 'user-yogesh'); await sleep(300);
+  await owner.ev(`document.querySelector('[data-testid="grn-verifiers-setting"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(200);
+  await owner.shot('34-two-people-verify-setting');
+  await owner.clickSel('[data-testid="grn-verifiers-save"]'); await sleep(2000);
+  const verifySetting = fake.db.payload('siteprocure_settings', 'app-settings');
+  check('Sunny 22 Dec: the Director names the two people who verify receipts; the step is off until then, and is saved for everyone',
+    /^Off/.test(verifyStateBefore ?? '') && JSON.stringify(verifySetting?.grn_verifier_ids) === JSON.stringify(['user-karan', 'user-yogesh']) && Boolean(verifySetting?.grn_verify_from),
+    JSON.stringify({ verifyStateBefore, ids: verifySetting?.grn_verifier_ids, from: verifySetting?.grn_verify_from }));
+  const verifyNow = new Date(Date.now() + 1000).toISOString();
+  const paidBill = fake.db.payload('siteprocure_payments', payId);
+  const paidGrn = fake.db.payload('siteprocure_grns', paidBill.grn_ids[0]);
+  fake.db.put('siteprocure_grns', { ...paidGrn, id: 'GRN-E2E-VERIFY', created_at: verifyNow });
+  fake.db.put('siteprocure_payments', {
+    ...paidBill, id: 'PAY-E2E-VERIFY', grn_ids: ['GRN-E2E-VERIFY'], status: 'Approved', amount_paid: 0, tds_amount: 0, retention_amount: 0,
+    balance_outstanding: paidBill.amount_to_pay, payment_parts: undefined, utr_number: undefined, paid_at: undefined, created_at: verifyNow, updated_at: verifyNow,
+  });
+  const payIt = () => head.api('/api/neon/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items: [{ collection: 'siteprocure_payments', record: { ...fake.db.payload('siteprocure_payments', 'PAY-E2E-VERIFY'), status: 'Paid', amount_paid: paidBill.amount_to_pay, balance_outstanding: 0, updated_at: new Date().toISOString() } }] }) });
+  await head.go('/'); await sleep(3000);
+  await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
+  const verifyChip = await head.ev(`document.getElementById('payment-row-PAY-E2E-VERIFY')?.querySelector('[data-testid="goods-to-verify"]')?.textContent.trim() ?? null`);
+  await head.ev(`document.getElementById('payment-row-PAY-E2E-VERIFY')?.querySelector('[data-testid="goods-to-verify"]')?.click(); true`); await sleep(1000);
+  const verifyLock = await head.ev(`(() => { const p = document.querySelector('[data-testid="checklist-needs-verify"]'); const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.includes('Payment Locked')); return { why: p?.textContent.trim() ?? null, locked: Boolean(b?.disabled) }; })()`);
+  await head.shot('34b-payment-waits-for-two-people');
+  const refusedPay = await payIt();
+  check('Sunny 22 Dec: an approved bill whose goods are not verified is locked on the Payments tab, naming both people, and the server refuses its payment',
+    verifyChip === 'Goods to verify' && verifyLock.locked && /Karan/.test(verifyLock.why ?? '') && /Yogesh/.test(verifyLock.why ?? '') &&
+      /cannot be paid yet/.test(refusedPay.body) && fake.db.payload('siteprocure_payments', 'PAY-E2E-VERIFY').status === 'Approved',
+    JSON.stringify({ verifyChip, verifyLock, refused: refusedPay.body.slice(0, 200) }));
+  const verifyOn = async (who, shot) => {
+    await who.go('/'); await sleep(3000);
+    await who.tab('GRN'); await sleep(1200);
+    const band = await who.ev(`document.querySelector('[data-testid="grn-to-verify"]')?.innerText ?? null`);
+    await who.clickSel('[data-testid="grn-to-verify-only"]'); await sleep(500);
+    const wide = await who.ev('document.documentElement.scrollWidth <= window.innerWidth');
+    await who.shot(shot);
+    const pressed = await who.clickSel('[data-testid="verify-grn-GRN-E2E-VERIFY"]'); await sleep(2500);
+    return { band, wide, pressed, by: (fake.db.payload('siteprocure_grns', 'GRN-E2E-VERIFY').verifications ?? []).map((v) => v.user_id) };
+  };
+  const firstVerify = await verifyOn(owner, '34c-director-verifies');
+  const refusedAgain = await payIt();
+  const secondVerify = await verifyOn(head, '34d-second-person-verifies');
+  await head.tab('Payments'); await sleep(1200);
+  await openParties(head);
+  const released = await head.ev(`[...(document.getElementById('payment-row-PAY-E2E-VERIFY')?.querySelectorAll('button') ?? [])].some((b) => b.textContent.includes('Release Pay'))`);
+  const paidNow = await payIt();
+  check('Sunny 22 Dec: each of the two verifies from their own GRN tab; after one the bill still waits, after both it can be paid',
+    firstVerify.pressed && firstVerify.wide && firstVerify.by.join() === 'user-karan' && /Yogesh/.test(refusedAgain.body) && !/by Karan/.test(refusedAgain.body) &&
+      secondVerify.pressed && secondVerify.wide && secondVerify.by.join() === 'user-karan,user-yogesh' && released && fake.db.payload('siteprocure_payments', 'PAY-E2E-VERIFY').status === 'Paid',
+    JSON.stringify({ firstVerify, refusedAgain: refusedAgain.body.slice(0, 160), secondVerify, released, paid: paidNow.body.slice(0, 160) }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

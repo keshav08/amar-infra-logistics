@@ -24,6 +24,9 @@ export function notificationTab(
       return 'challan';
     case 'INVOICE_DUE':
       return 'invoice';
+    case 'GRN_VERIFY':
+      // The two people who verify a receipt do it on the GRN tab
+      return 'grn';
     case 'GRN_CREATED':
       // A challan sent from stock has no PO: T.D follows it on its requirement (T.D note, case 1)
       if (notification.title.startsWith('Stock challan')) return 'requirements';

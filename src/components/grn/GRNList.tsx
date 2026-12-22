@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { GoodsReceiptNote } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { isGRNVisibleToUser } from '@/lib/access-scope';
+import { grnVerifierIds, isGRNVerifier, verifiersPending, waitsForVerifier } from '@/lib/grn-verify';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { formatDate, formatDateTime, playChime, toLocalDateKey } from '@/lib/utils';
@@ -25,6 +26,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
+  ShieldCheck,
 } from 'lucide-react';
 import { NoPhotoTag } from './ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
@@ -50,6 +52,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
   const [searchQuery, setSearchQuery] = useState('');
+  const [toVerifyOnly, setToVerifyOnly] = useState(false);
   const [viewingAttachments, setViewingAttachments] = useState<GoodsReceiptNote | null>(null);
   const [expandedGRNIds, setExpandedGRNIds] = useState<Set<string>>(new Set());
   const toggleGRN = (id: string) => setExpandedGRNIds((prev) => {
@@ -63,11 +66,17 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
     priority: 15,
   });
 
+  const settings = dbStore.getAppSettings();
+  // The two verifiers see every receipt, not only their own materials: each one waits for both
+  const verifier = isGRNVerifier(currentUser.id, settings);
   const allUsers = dbStore.getUsers();
   const allPOs = dbStore.getPOs();
   const allGRNs = dbStore
     .getGRNs(selectedSiteId)
-    .filter((grn) => isGRNVisibleToUser(grn, currentUser, allUsers, allPOs));
+    .filter((grn) => verifier || isGRNVisibleToUser(grn, currentUser, allUsers, allPOs));
+  // Receipts this person is one of the two to verify, whatever the period (Sunny, 22 Dec)
+  const waitingForMe = allGRNs.filter((g) => waitsForVerifier(g, currentUser.id, settings));
+  const showingToVerify = toVerifyOnly && waitingForMe.length > 0;
   const allChallans = dbStore.getChallans();
   const allRequirements = dbStore.getRequirements();
 
@@ -89,7 +98,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
 
   // The header's period, by the day the goods were received as entered (QA 1112, K2)
   const grnsInPeriod = allGRNs.filter((g) => isDateInRange(receivedDateOf(g)));
-  const filteredGRNs = sort.apply(grnsInPeriod).filter((g) => {
+  const filteredGRNs = sort.apply(showingToVerify ? waitingForMe : grnsInPeriod).filter((g) => {
     return (
       searchQuery === '' ||
       g.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -201,6 +210,23 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
           />
         </div>
       </div>
+
+      {waitingForMe.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-900 dark:text-amber-200" data-testid="grn-to-verify">
+          <span className="font-bold">
+            {waitingForMe.length} receipt{waitingForMe.length === 1 ? ' waits' : 's wait'} for you to verify. A bill can be paid once both people have.
+          </span>
+          <button
+            type="button"
+            onClick={() => setToVerifyOnly((on) => !on)}
+            aria-pressed={showingToVerify}
+            data-testid="grn-to-verify-only"
+            className="px-3 h-9 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+          >
+            {showingToVerify ? 'Show all receipts' : 'Show only these'}
+          </button>
+        </div>
+      )}
 
       {/* GRN List Table */}
       {/* Phones: the table's headers are hidden, so sort from here */}
@@ -367,6 +393,26 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                               </button>
                             </div>
                           )}
+                          {waitsForVerifier(grn, currentUser.id, settings) ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playChime('approve');
+                                dbStore.verifyGRN(grn.id, currentUser);
+                              }}
+                              data-testid={`verify-grn-${grn.id}`}
+                              className="mt-1.5 mx-auto px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 transition-all active:scale-95"
+                            >
+                              <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                              <span>Verify goods</span>
+                            </button>
+                          ) : verifiersPending(grn, settings).length > 0 ? (
+                            <span className="block mt-1 text-xs font-bold text-amber-700 dark:text-amber-300" data-testid={`verify-waits-${grn.id}`}>
+                              {(grn.verifications ?? []).length} of {grnVerifierIds(settings).length} verified
+                            </span>
+                          ) : (grn.verifications ?? []).length > 0 ? (
+                            <span className="block mt-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">Verified by both</span>
+                          ) : null}
                         </td>
                       </tr>
 
@@ -428,6 +474,21 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                                   <span className="text-slate-400 italic">No documents attached</span>
                                 )}
                               </div>
+
+                              {/* Who has verified the goods, and who is still to */}
+                              {(verifiersPending(grn, settings).length > 0 || (grn.verifications ?? []).length > 0) && (
+                                <div data-testid={`grn-verifications-${grn.id}`}>
+                                  <span className="text-slate-400 block text-xs font-bold mb-1">Goods verified by</span>
+                                  {(grn.verifications ?? []).map((v) => (
+                                    <span key={v.user_id} className="block text-emerald-700 dark:text-emerald-400 font-semibold">{v.name}, {formatDateTime(v.at)}</span>
+                                  ))}
+                                  {verifiersPending(grn, settings).map((id) => (
+                                    <span key={id} className="block text-amber-700 dark:text-amber-300 font-semibold">
+                                      Waiting for {allUsers.find((u) => u.id === id)?.name ?? 'a person no longer on the Users list'}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
 
                               {/* Audit */}
                               <div>
