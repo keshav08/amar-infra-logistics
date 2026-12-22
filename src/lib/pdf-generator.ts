@@ -806,6 +806,7 @@ export function generateDeliveryChallanPDF(
   const toLines = [
     po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
     `Vehicle No.: ${challan.vehicle_number}`,
+    challan.taken_by_name ? `Taken by: ${challan.taken_by_name}` : '',
     challan.eway_bill_number ? `E-Way Bill: ${challan.eway_bill_number}` : '',
     po?.site_address?.trim() ? `Address: ${po.site_address.trim()}` : '',
   ];

@@ -84,6 +84,7 @@ export function ChallanViewButton({ challan, onDownload }: { challan: Challan; o
               ['To', challan.site_to_name],
               ['Date', day(challan.challan_date || challan.date)],
               ['Vehicle', challan.vehicle_number],
+              ...(challan.taken_by_name ? [['Taken by', challan.taken_by_name] as [string, string]] : []),
               ['E-way bill', challan.eway_bill_number],
               ['Status', challan.status ?? 'Dispatched'],
               ['Received by', challan.received_by_name ? `${challan.received_by_name}${challan.received_at ? `, ${day(challan.received_at)}` : ''}` : ''],

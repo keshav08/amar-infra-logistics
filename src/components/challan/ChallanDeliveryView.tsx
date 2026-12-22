@@ -34,7 +34,7 @@ import {
   CheckCircle2,
   FileDown,
 } from 'lucide-react';
-import { VehicleInput } from '@/components/common/VehicleInput';
+import { MAX_PERSON_NAME } from '@/lib/utils';
 import { nextChallanNumber } from '@/lib/challan-group';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { MergedChallanForm } from './MergedChallanForm';
@@ -174,6 +174,8 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     activePO?.items?.map((it) => it.item_name).join(', ') || ''
   );
   const [remarks, setRemarks] = useState<string>('');
+  // Who took the goods away (Sunny, 22 Dec)
+  const [takenBy, setTakenBy] = useState<string>('');
   const [vehicleNumber, setVehicleNumber] = useState<string>('');
   const [vehicleError, setVehicleError] = useState<string>('');
 
@@ -270,7 +272,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   // Escape, Back and Cancel ask before throwing away a typed challan (client 15 Dec, item 5)
   const typedSomething =
     !savedChallan &&
-    Boolean(vehicleNumber.trim() || remarks.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
+    Boolean(vehicleNumber.trim() || takenBy.trim() || remarks.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
   // The merged challan form says whether it holds anything typed (client 15 Dec, item 1)
   const [mergedTyped, setMergedTyped] = useState(false);
   const askThenClose = useDiscardGuard('create-grn-subview', (merging ? mergedTyped : typedSomething) ? 'Discard this challan?' : null);
@@ -434,6 +436,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         site_to_name: targetSite ? targetSite.name : linkedRequirement?.site_name || activePO?.site_name || 'Site',
         date: deliveryDate || todayDateKey(),
         vehicle_number: formatVehicleNumber(vehicleNumber),
+        ...(takenBy.trim() ? { taken_by_name: takenBy.trim() } : {}),
         actual_qty: dispatchedSum,
         lines: challanLines,
         attachments: {},
@@ -710,13 +713,31 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
               <label htmlFor="challan-vehicle" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Vehicle Number *
               </label>
-              <VehicleInput
+              <input
                 id="challan-vehicle"
+                type="text"
                 value={vehicleNumber}
-                onChange={handleVehicleChange}
+                onChange={(e) => handleVehicleChange(e.target.value)}
+                placeholder="e.g. CG07LY4441 or Auto - 1234"
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                required
               />
               {vehicleError && <p className="text-xs text-rose-500 mt-1">{vehicleError}</p>}
+            </div>
+
+            <div>
+              <label htmlFor="challan-taken-by" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Taken by (Optional)
+              </label>
+              <input
+                id="challan-taken-by"
+                type="text"
+                value={takenBy}
+                onChange={(e) => setTakenBy(e.target.value)}
+                maxLength={MAX_PERSON_NAME}
+                placeholder="Name of who took the goods"
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
+              />
             </div>
 
             <div>

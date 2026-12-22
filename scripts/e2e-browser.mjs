@@ -1786,14 +1786,9 @@ try {
   for (const po of severalPOs) { await owner.clickSel(`[aria-label="Fill remaining quantity of ${po.po_number}"]`); await sleep(200); }
   await owner.type('[aria-label="PO-2026-099B Several B requirement"]', '60'); await sleep(200);
   await owner.type('[aria-label="PO-2026-099B Several B sent to site"]', '40'); await sleep(200);
-  // Karan, 22 Dec: only the last part of the number is known; the full one used before is offered and picked
-  await owner.type('[data-testid="merged-challan-vehicle"]', '4441'); await sleep(400);
-  const vehicleOffered = await owner.ev(`[...document.querySelectorAll('[data-testid="vehicle-suggestions"] [role=option]')].map((o) => o.textContent)`);
-  await owner.shot('33a-vehicle-suggested');
-  await owner.clickSel('[data-testid="vehicle-suggestions"] [role=option]'); await sleep(300);
-  const vehiclePicked = await owner.ev(`document.querySelector('[data-testid="merged-challan-vehicle"]')?.value`);
-  check('Karan 22 Dec: the last part of a vehicle number offers the full one, and picking it fills the box',
-    vehicleOffered.length > 0 && vehicleOffered.every((v) => v.includes('4441')) && vehiclePicked === vehicleOffered[0] && /^CG-?07-?LY-?4441$/.test(vehiclePicked), JSON.stringify({ vehicleOffered, vehiclePicked }));
+  await owner.type('[data-testid="merged-challan-vehicle"]', 'CG07LY4441'); await sleep(200);
+  // Sunny, 22 Dec: who took the goods, beside the vehicle
+  await owner.type('[data-testid="merged-challan-taken-by"]', 'Ramu Yadav'); await sleep(200);
   const severalWide = await owner.ev('document.documentElement.scrollWidth <= window.innerWidth');
   await owner.shot('33-one-challan-several-pos');
   await owner.clickSel('[data-testid="merged-challan-save"]'); await sleep(2500);
@@ -1813,6 +1808,9 @@ try {
   await site.ev(`[...document.querySelectorAll('[id^="receive-item-"]')].find((e) => e.innerText.includes(${JSON.stringify(several[0]?.challan_number ?? '~')}))?.querySelector('button')?.click(); true`); await sleep(800);
   const severalReceive = await site.ev(`document.querySelector('[aria-label="Quantity tally"]')?.innerText ?? ''`);
   await site.shot('33c-site-receives-several-parties');
+  const severalTakenBy = await site.ev(`document.querySelector('[data-testid="receipt-taken-by"]')?.innerText ?? ''`);
+  check('Sunny 22 Dec: who took the goods is saved on the challan and shown to the site when it receives',
+    several.every((c) => c?.taken_by_name === 'Ramu Yadav') && severalTakenBy === 'Taken by: Ramu Yadav', JSON.stringify({ saved: several.map((c) => c?.taken_by_name), severalTakenBy }));
   check('the site sees the challan of two parties once, with both parties named and each line under its own',
     severalCard.length === 1 && [chPO.vendor_name, 'Raghav Steel Yard'].every((v) => severalCard[0].includes(v) && severalReceive.includes(v)), JSON.stringify({ severalCard, severalReceive }));
 } catch (err) {

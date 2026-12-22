@@ -6519,6 +6519,8 @@ class DatabaseStore {
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
       vehicleNumber: string;
+      /** Who took the goods, optional (Sunny, 22 Dec). */
+      takenByName?: string;
       date: string;
       remarks?: string;
     },
@@ -6591,6 +6593,7 @@ class DatabaseStore {
         date: input.date || todayDateKey(),
         challan_date: input.date || todayDateKey(),
         vehicle_number: formatVehicleNumber(input.vehicleNumber),
+        ...(input.takenByName?.trim() ? { taken_by_name: input.takenByName.trim() } : {}),
         actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
         lines: challanLines,
         attachments: {},

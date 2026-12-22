@@ -893,6 +893,8 @@ export interface Challan {
   date: string;
   challan_date?: string;
   vehicle_number: string;
+  /** Who took the goods away with the vehicle (Sunny, 22 Dec): typed, optional. */
+  taken_by_name?: string;
   eway_bill_number?: string;
   actual_qty: number;
   lines: ChallanLine[];
@@ -935,6 +937,7 @@ export interface Challan {
 /** What a challan change asks for; a field left out stays as it is. */
 export interface ChallanEditChanges {
   vehicle_number?: string;
+  taken_by_name?: string;
   date?: string;
   eway_bill_number?: string;
   remarks?: string;

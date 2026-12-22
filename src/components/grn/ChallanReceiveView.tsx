@@ -11,7 +11,6 @@ import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforeReceipt } from '@/lib/step-dates';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, vehicleNumberProblem } from '@/lib/utils';
-import { VehicleInput } from '@/components/common/VehicleInput';
 import { vehicleForReceipt } from '@/lib/fleet';
 import { uploadDocumentToCloud, uploadProblem } from '@/lib/upload-helper';
 import { MAX_UPLOAD_MB } from '@/lib/upload-limit';
@@ -500,6 +499,7 @@ function ReceivePanel({ challan, members, onDone, onCancel }: ReceivePanelProps)
             Vehicle number: <span className="font-mono">{challan.vehicle_number}</span>{' '}
             <span className="font-normal text-slate-500 dark:text-slate-400">(from the challan)</span>
           </p>
+          {challan.taken_by_name && <p className="text-xs font-bold text-slate-900 dark:text-slate-100" data-testid="receipt-taken-by">Taken by: {challan.taken_by_name}</p>}
           <DieselVehicleNote poId={challan.po_id} />
         </div>
         <button type="button" onClick={onCancel} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white" aria-label="Close">
@@ -838,10 +838,12 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
         <label htmlFor={`direct-vehicle-${po.id}`} className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
           Vehicle number *
         </label>
-        <VehicleInput
+        <input
           id={`direct-vehicle-${po.id}`}
+          type="text"
           value={vehicle}
-          onChange={(v) => setVehicle(v.toUpperCase())}
+          onChange={(e) => setVehicle(e.target.value.toUpperCase())}
+          placeholder="e.g. CG07LY4441 or Auto - 1234"
           className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
         />
       </div>
@@ -1106,7 +1108,7 @@ export function ChallanReceiveView({
                     {challanPOText(challan)} • {challanParties(members).join(', ')}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
-                    {challan.site_to_name} • {challan.vehicle_number} • {formatDate(challan.date)}
+                    {challan.site_to_name} • {challan.vehicle_number}{challan.taken_by_name ? ` • ${challan.taken_by_name}` : ''} • {formatDate(challan.date)}
                   </span>
                   <DieselVehicleNote poId={challan.po_id} />
                 </div>

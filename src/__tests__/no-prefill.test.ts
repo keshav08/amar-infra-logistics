@@ -86,7 +86,7 @@ describe('the screens start with empty boxes and show hints as hints', () => {
     expect(challan).not.toContain("useState<string>('CG-04-JB-8821')");
     expect(challan).toContain('emptyQuantities(defaultChallanLines(activePO, deliveryMatrix))');
     expect(challan).toContain('setCurrentLines(defaultChallanLines(activePO, deliveryMatrix));');
-    expect(challan).toContain('<VehicleInput');
+    expect(challan).toContain('placeholder="e.g. CG07LY4441 or Auto - 1234"');
   });
 
   it('receipts: every quantity box starts empty; a challan line left empty is named; the vehicle is required', () => {
@@ -105,7 +105,7 @@ describe('the screens start with empty boxes and show hints as hints', () => {
   });
 
   it('vehicle hints read e.g. CG07LY4441 or Auto - 1234, and every hint is italic in light and dark mode', () => {
-    for (const p of ['src/components/common/VehicleInput.tsx', 'src/components/po/VehicleNumberField.tsx']) {
+    for (const p of ['src/components/requirement/StockIssueDialog.tsx', 'src/components/po/VehicleNumberField.tsx']) {
       expect(src(p)).toContain('placeholder="e.g. CG07LY4441 or Auto - 1234"');
     }
     const css = src('src/app/globals.css');

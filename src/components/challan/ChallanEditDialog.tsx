@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { VehicleInput } from '@/components/common/VehicleInput';
+import { MAX_PERSON_NAME } from '@/lib/utils';
 import { Check, Clock, Pencil, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
@@ -60,6 +60,7 @@ export function ChallanEditDialog({ challan, onClose }: { challan: Challan; onCl
   const [date, setDate] = useState(lead.challan_date || lead.date);
   const [eway, setEway] = useState(lead.eway_bill_number ?? '');
   const [remarks, setRemarks] = useState(lead.remarks ?? '');
+  const [takenBy, setTakenBy] = useState(lead.taken_by_name ?? '');
   const [qty, setQty] = useState<Record<string, number | undefined>>(() =>
     Object.fromEntries(members.flatMap((c) => c.lines.map((l) => [l.id, l.qty_sent_site])))
   );
@@ -73,6 +74,7 @@ export function ChallanEditDialog({ challan, onClose }: { challan: Challan; onCl
     ...(vehicle.trim() !== lead.vehicle_number ? { vehicle_number: vehicle.trim() } : {}),
     ...(date !== (lead.challan_date || lead.date) ? { date } : {}),
     ...(eway.trim() !== (lead.eway_bill_number ?? '') ? { eway_bill_number: eway.trim() } : {}),
+    ...(takenBy.trim() !== (lead.taken_by_name ?? '') ? { taken_by_name: takenBy.trim() } : {}),
     ...(remarks.trim() !== (lead.remarks ?? '').trim() ? { remarks: remarks.trim() } : {}),
     lines: members
       .filter((c) => !removing.has(c.id))
@@ -141,7 +143,11 @@ export function ChallanEditDialog({ challan, onClose }: { challan: Challan; onCl
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="font-bold">
             Vehicle number
-            <VehicleInput value={vehicle} onChange={(v) => setVehicle(v.toUpperCase())} className={`mt-1 ${box} font-mono`} />
+            <input value={vehicle} onChange={(e) => setVehicle(e.target.value.toUpperCase())} className={`mt-1 ${box} font-mono`} aria-label="Vehicle number" />
+          </label>
+          <label className="font-bold">
+            Taken by
+            <input value={takenBy} onChange={(e) => setTakenBy(e.target.value)} maxLength={MAX_PERSON_NAME} className={`mt-1 ${box}`} aria-label="Taken by" />
           </label>
           <label className="font-bold">
             Challan date

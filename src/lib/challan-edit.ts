@@ -46,6 +46,7 @@ export function isEmptyEdit(members: readonly Challan[], changes: ChallanEditCha
   if (!lead) return true;
   const differs = (a: string | undefined, b: string | undefined) => a !== undefined && (a ?? '') !== (b ?? '');
   if (differs(changes.vehicle_number, lead.vehicle_number)) return false;
+  if (differs(changes.taken_by_name, lead.taken_by_name)) return false;
   if (differs(changes.date, lead.challan_date || lead.date)) return false;
   if (differs(changes.eway_bill_number, lead.eway_bill_number)) return false;
   if (differs(changes.remarks, lead.remarks)) return false;
@@ -110,6 +111,7 @@ export function applyChallanEdit(members: readonly Challan[], changes: ChallanEd
       lines,
       actual_qty: sumQty(lines.map((l) => l.qty_sent_site)),
       ...(changes.vehicle_number !== undefined ? { vehicle_number: changes.vehicle_number } : {}),
+      ...(changes.taken_by_name !== undefined ? { taken_by_name: changes.taken_by_name } : {}),
       ...(changes.date !== undefined ? { date: changes.date, ...(c.challan_date ? { challan_date: changes.date } : {}) } : {}),
       ...(changes.eway_bill_number !== undefined ? { eway_bill_number: changes.eway_bill_number } : {}),
       ...(changes.remarks !== undefined ? { remarks: changes.remarks } : {}),
@@ -133,6 +135,7 @@ export function changeSummary(members: readonly Challan[], changes: ChallanEditC
   if (!lead) return '';
   const parts: string[] = [];
   if (changes.vehicle_number !== undefined && changes.vehicle_number !== lead.vehicle_number) parts.push(`Vehicle ${lead.vehicle_number} → ${changes.vehicle_number}`);
+  if (changes.taken_by_name !== undefined && changes.taken_by_name !== (lead.taken_by_name ?? '')) parts.push(`Taken by ${lead.taken_by_name || 'nobody named'} → ${changes.taken_by_name || 'nobody named'}`);
   const oldDate = lead.challan_date || lead.date;
   if (changes.date !== undefined && changes.date !== oldDate) parts.push(`Date ${formatDate(oldDate)} → ${formatDate(changes.date)}`);
   if (changes.eway_bill_number !== undefined && changes.eway_bill_number !== (lead.eway_bill_number ?? '')) {
@@ -154,7 +157,7 @@ export function changeSummary(members: readonly Challan[], changes: ChallanEditC
 }
 
 /** The fields of a challan that change only with the Director's approval (checked by the server too). */
-const LOCKED_FIELDS = ['vehicle_number', 'date', 'challan_date', 'eway_bill_number', 'remarks', 'po_id', 'site_to_id', 'challan_group_id', 'group_po_numbers', 'edit_history'] as const;
+const LOCKED_FIELDS = ['vehicle_number', 'taken_by_name', 'date', 'challan_date', 'eway_bill_number', 'remarks', 'po_id', 'site_to_id', 'challan_group_id', 'group_po_numbers', 'edit_history'] as const;
 const LOCKED_LINE_FIELDS = ['po_line_id', 'item_name', 'qty_sent_site', 'qty_received_shop', 'qty_required_po'] as const;
 
 type Rec = Record<string, unknown>;
