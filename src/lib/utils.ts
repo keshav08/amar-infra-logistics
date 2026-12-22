@@ -148,6 +148,9 @@ export function validateIndianVehicleNumber(vehicleNo: string): boolean {
 /** The longest vehicle text kept: a registration, or a short description with a number (Sunny, 21 Dec). */
 export const MAX_VEHICLE_TEXT = 40;
 
+/** The longest name kept for who took a delivery. */
+export const MAX_PERSON_NAME = 60;
+
 /**
  * What is wrong with a vehicle number as typed, or null when it will do. It is required, and is either a full Indian
  * registration (CG-04-JB-8821) or whatever the site knows of the vehicle with its number, since the whole number is

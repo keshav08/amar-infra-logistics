@@ -92,6 +92,58 @@ function drawPlainLetterhead(doc: jsPDF, { title, number, dateLine }: { title: s
   doc.line(14, 30, right, 30);
 }
 
+interface InfoBox {
+  heading: string;
+  title: string;
+  lines: { text: string; bold?: boolean }[];
+}
+
+/**
+ * The two boxes under a printed document's letterhead: who it is from or to, and the site. A long party or site name
+ * goes on to a second line inside its own box (Karan, 22 Dec: it ran into the site's), and both boxes grow to the
+ * taller one. Returns the y under them.
+ */
+function drawInfoBoxes(doc: jsPDF, top: number, boxes: [InfoBox, InfoBox]): number {
+  const colWidth = (doc.internal.pageSize.getWidth() - 34) / 2;
+  const textWidth = colWidth - 8;
+  const laidOut = boxes.map((box) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    const title = doc.splitTextToSize(box.title || '', textWidth) as string[];
+    doc.setFontSize(8.5);
+    const lines = box.lines.flatMap(({ text, bold }) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      return (doc.splitTextToSize(text, textWidth) as string[]).map((part) => ({ text: part, bold }));
+    });
+    return { heading: box.heading, title, lines, height: 12 + title.length * 5 + lines.length * 5 };
+  });
+  const height = Math.max(38, ...laidOut.map((b) => b.height));
+  laidOut.forEach((box, i) => {
+    const left = 14 + i * (colWidth + 6);
+    doc.setDrawColor(...PRINT_LINE);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(left, top, colWidth, height, 2, 2, 'S');
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text(box.heading, left + 4, top + 6);
+    doc.setFontSize(10);
+    let y = top + 12;
+    for (const part of box.title) {
+      doc.text(part, left + 4, y);
+      y += 5;
+    }
+    doc.setFontSize(8.5);
+    for (const line of box.lines) {
+      doc.setFont('helvetica', line.bold ? 'bold' : 'normal');
+      doc.setTextColor(...((line.bold ? [15, 23, 42] : [30, 41, 59]) as RGB));
+      doc.text(line.text, left + 4, y);
+      y += 5;
+    }
+  });
+  return top + height;
+}
+
 /** A column of a printed list. Widths are shares of the table's width. */
 export interface ListPDFColumn {
   header: string;
@@ -290,63 +342,26 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
 
   y = 36;
 
-  // Vendor & Delivery Grid (2 columns)
-  const colWidth = (pageWidth - 34) / 2;
+  y = drawInfoBoxes(doc, y, [
+    {
+      heading: 'VENDOR / SUPPLIER DETAILS:',
+      title: po.vendor_name,
+      lines: [{ text: `GSTIN: ${po.vendor_gstin ?? ''}` }, { text: `Phone: ${po.vendor_phone ?? ''}` }, { text: po.vendor_address ?? '' }],
+    },
+    {
+      heading: 'DELIVERY SITE & INCHARGE:',
+      title: po.site_name,
+      lines: [
+        { text: `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})` },
+        { text: `Expected Delivery: ${po.delivery_date ? formatDate(po.delivery_date) : 'Not set'}` },
+        // A diesel PO fuels one vehicle: its number sits with the delivery details, where the pump reads it
+        ...(po.vehicle_number ? [{ text: `Vehicle No.: ${po.vehicle_number}`, bold: true }] : []),
+        ...(po.site_address?.trim() ? [{ text: `Destination: ${po.site_address.trim()}` }] : []),
+      ],
+    },
+  ]);
 
-  // Left Box: Vendor Info
-  doc.setDrawColor(...PRINT_LINE);
-  doc.setLineWidth(0.2);
-  doc.roundedRect(14, y, colWidth, 38, 2, 2, 'S');
-
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(15, 23, 42);
-  doc.text('VENDOR / SUPPLIER DETAILS:', 18, y + 6);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text(po.vendor_name, 18, y + 12);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(30, 41, 59);
-  doc.text(`GSTIN: ${po.vendor_gstin}`, 18, y + 17);
-  doc.text(`Phone: ${po.vendor_phone}`, 18, y + 22);
-  const vendorAddressLines = doc.splitTextToSize(po.vendor_address, colWidth - 8);
-  doc.text(vendorAddressLines, 18, y + 27);
-
-  // Right Box: Delivery & Site Incharge Info
-  doc.roundedRect(14 + colWidth + 6, y, colWidth, 38, 2, 2, 'S');
-
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(15, 23, 42);
-  doc.text('DELIVERY SITE & INCHARGE:', 14 + colWidth + 10, y + 6);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text(`${po.site_name}`, 14 + colWidth + 10, y + 12);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(30, 41, 59);
-  doc.text(`Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})`, 14 + colWidth + 10, y + 17);
-  doc.text(`Expected Delivery: ${po.delivery_date ? formatDate(po.delivery_date) : 'Not set'}`, 14 + colWidth + 10, y + 22);
-  // A diesel PO fuels one vehicle: its number sits with the delivery details, where the pump reads it
-  const destinationY = po.vehicle_number ? y + 32 : y + 27;
-  if (po.vehicle_number) {
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
-    doc.text(`Vehicle No.: ${po.vehicle_number}`, 14 + colWidth + 10, y + 27);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(30, 41, 59);
-  }
-  if (po.site_address?.trim()) {
-    const siteAddressLines = doc.splitTextToSize(`Destination: ${po.site_address.trim()}`, colWidth - 8);
-    doc.text(siteAddressLines, 14 + colWidth + 10, destinationY);
-  }
-
-  y += 44;
+  y += 6;
 
   // Items Table Header
   doc.setDrawColor(15, 23, 42);
@@ -727,9 +742,34 @@ export function generateSanctionCertificatePDF(req: SiteRequirement): jsPDF {
   return doc;
 }
 
+/** The same words in the same order, whatever the spacing, commas or capitals. */
+const sameWords = (a: string, b: string): boolean => {
+  const plain = (text: string) => text.toLowerCase().replace(/[\s,]+/g, ' ').trim();
+  return plain(a) === plain(b);
+};
+
 /**
- * The delivery challan, printed in the PO's Amar format (Changes.pdf 4.2): the letterhead, a From and a Deliver To
- * box, the lines with their units, and signatures for whoever dispatched and whoever receives at site.
+ * The remarks someone wrote on a challan. The app fills the field by itself with the item names, a merged challan's
+ * PO numbers or the stock requirement: those repeat the challan and are not printed (Karan, 22 Dec).
+ */
+export function typedChallanRemarks(challan: Challan, blocks: { challan: Challan; po?: PurchaseOrder }[] = []): string {
+  const remarks = challan.remarks?.trim() ?? '';
+  if (!remarks) return '';
+  const all = blocks.length > 0 ? blocks : [{ challan }];
+  const filledIn = [
+    all.flatMap((b) => b.challan.lines.map((l) => l.item_name)).join(', '),
+    ...all.flatMap((b) => [b.challan.lines.map((l) => l.item_name).join(', '), (b.po?.items ?? []).map((it) => it.item_name).join(', ')]),
+    all.map((b) => b.challan.po_number).join(', '),
+    `Issued from Head Office stock for ${challan.requirement_id}`,
+  ];
+  return filledIn.some((text) => sameWords(text, remarks)) ? '' : remarks;
+}
+
+/**
+ * The delivery challan, as Karan marked it (22 Dec): the PO's plain letterhead, a From and a Deliver To box, then
+ * Item, Unit, Requirement, Sent and an empty Received for the site to write in; a remarks box, and the signatures of
+ * whoever dispatched and whoever receives. The PO quantity and the outstanding stay on screen. No filled blocks, as
+ * on the PO: it is printed on paper.
  */
 export function generateDeliveryChallanPDF(
   challan: Challan,
@@ -739,207 +779,156 @@ export function generateDeliveryChallanPDF(
 ): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  drawLetterhead(doc, {
+  const right = pageWidth - 14;
+  const pageBottom = 280;
+  drawPlainLetterhead(doc, {
     title: 'DELIVERY CHALLAN',
     number: challan.challan_number,
     dateLine: `Date: ${formatDate(challan.challan_date || challan.date)}`,
   });
 
-  let y = 36;
-  const colWidth = (pageWidth - 34) / 2;
-  const rightX = 14 + colWidth + 10;
-
-  const box = (x: number, heading: string, title: string, lines: string[]) => {
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(x - 4, y, colWidth, 38, 2, 2, 'FD');
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
-    doc.text(heading, x, y + 6);
-    doc.setFontSize(10);
-    doc.text(doc.splitTextToSize(title, colWidth - 8)[0], x, y + 12);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(71, 85, 105);
-    let lineY = y + 17;
-    for (const line of lines) {
-      for (const part of doc.splitTextToSize(line, colWidth - 8)) {
-        if (lineY > y + 36) return;
-        doc.text(part, x, lineY);
-        lineY += 5;
-      }
-    }
-  };
-
   // A stock challan is the Transport Department's own (client 11 Dec, item 2.4): issued from Head Office stock for a
   // requirement, with no PO behind it
   const fromStock = Boolean(challan.stock_issue);
+  const blocks = members && members.length > 1 ? members : [{ challan, po }];
   // POs of different parties on one challan (Sunny, 22 Dec): all are named here, and each over its own lines
   const parties = challanParties((members ?? []).map((m) => m.challan));
   const fromLines = fromStock
     ? [
         challan.requirement_id ? `For requirement: ${challan.requirement_id}` : '',
         challan.issued_by_department ? `Issued by: ${challan.issued_by_department}` : '',
-      ].filter(Boolean)
+      ]
     : [
         parties.length > 1 ? parties.join(', ') : challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
         challan.po_number && challan.po_id ? `Against PO: ${challan.group_po_numbers?.length ? challan.group_po_numbers.join(', ') : challan.po_number}` : '',
         challan.requirement_id && parties.length < 2 ? `Requirement: ${challan.requirement_id}` : '',
-      ].filter(Boolean);
-  box(18, 'FROM (DISPATCHED BY):', fromStock ? 'Issued from Head Office stock' : parties.length > 1 ? `${parties.length} parties` : challan.site_from_name || challan.vendor_name, fromLines);
-
+      ];
   const toLines = [
     po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
     `Vehicle No.: ${challan.vehicle_number}`,
+    challan.taken_by_name ? `Taken by: ${challan.taken_by_name}` : '',
     challan.eway_bill_number ? `E-Way Bill: ${challan.eway_bill_number}` : '',
     po?.site_address?.trim() ? `Address: ${po.site_address.trim()}` : '',
-  ].filter(Boolean);
-  box(rightX, 'DELIVER TO (SITE):', challan.site_to_name, toLines);
+  ];
+  const asLines = (texts: string[]) => texts.filter(Boolean).map((text) => ({ text }));
+  let y =
+    drawInfoBoxes(doc, 36, [
+      {
+        heading: 'FROM (DISPATCHED BY):',
+        title: fromStock ? 'Issued from Head Office stock' : parties.length > 1 ? `${parties.length} parties` : challan.site_from_name || challan.vendor_name,
+        lines: asLines(fromLines),
+      },
+      { heading: 'DELIVER TO (SITE):', title: challan.site_to_name, lines: asLines(toLines) },
+    ]) + 6;
 
-  y += 44;
-  const blocks = members && members.length > 1 ? members : [{ challan, po }];
-  // A stock challan's lines carry their unit; a PO challan's come from its PO line
-  const unitOf = (line: ChallanLine) => line.unit || po?.items.find((it) => it.id === line.po_line_id)?.unit || '';
+  // What the site asked for. A line sent straight against a requirement, with no PO, holds it as its own quantity
+  const requirementOf = (l: ChallanLine): number | undefined =>
+    l.qty_site_needs ?? l.qty_requirement ?? (l.po_line_id?.startsWith('req-') ? l.qty_required_po : undefined);
+  // Stock issued by the Transport Department has no requirement per line to print
+  const withRequirement = !fromStock || challan.lines.some((l) => requirementOf(l) !== undefined);
+  const itemWidth = withRequirement ? 76 : 100;
+  const unitX = withRequirement ? 104 : 128;
 
-  if (fromStock) {
-    // Columns: # | Item | Unit | Quantity sent. No PO quantity or outstanding: there is no PO
-    doc.setFillColor(30, 41, 59);
-    doc.rect(14, y, pageWidth - 28, 7, 'F');
+  const tableHead = () => {
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.4);
+    doc.line(14, y, right, y);
+    doc.line(14, y + 7, right, y + 7);
+    doc.setLineWidth(0.2);
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(255, 255, 255);
-    doc.text('#', 16, y + 5);
-    doc.text('Item Description', 24, y + 5);
-    doc.text('Unit', 128, y + 5);
-    doc.text('Quantity sent', pageWidth - 16, y + 5, { align: 'right' });
-    y += 7;
-    doc.setFontSize(8);
-    challan.lines.forEach((line, index) => {
-      // A long stock challan runs on to the next page (Karan's T.D challans can hold many parts)
-      if (y > 270) {
-        doc.addPage();
-        y = 20;
-      }
-      if (index % 2 === 0) {
-        doc.setFillColor(248, 250, 252);
-        doc.rect(14, y, pageWidth - 28, 9, 'F');
-      }
-      doc.setDrawColor(226, 232, 240);
-      doc.line(14, y + 9, pageWidth - 14, y + 9);
-      doc.setTextColor(15, 23, 42);
-      doc.setFont('helvetica', 'normal');
-      doc.text(String(index + 1), 16, y + 6);
-      // The vehicle the line is for (client 15 Dec, item 3)
-      doc.text(doc.splitTextToSize(`${line.item_name}${line.for_vehicle_number ? `  (for ${line.for_vehicle_number})` : ''}`, 100)[0], 24, y + 6);
-      doc.text(unitOf(line), 128, y + 6);
-      doc.setFont('helvetica', 'bold');
-      doc.text(formatQty(line.qty_sent_site), pageWidth - 16, y + 6, { align: 'right' });
-      y += 9;
-    });
-  } else {
-    // Columns: # | Item | Unit | PO Qty | Sent | Outstanding. What the site received is not printed (Sunny, 20 Dec):
-    // the challan is the dispatch paper, and the receipt is on the GRN
-    doc.setFillColor(30, 41, 59);
-    doc.rect(14, y, pageWidth - 28, 7, 'F');
-    doc.setFontSize(8.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(255, 255, 255);
-    doc.text('#', 16, y + 5);
-    doc.text('Item Description', 24, y + 5);
-    // A challan with a Requirement (T.D's "site needs", client 15 Dec, item 9; any PO, Karan 21 Dec evening) counts
-    // against it, not what the PO bought: both are printed
-    const reqOf = (l: ChallanLine) => l.qty_site_needs ?? l.qty_requirement;
-    const byRequirement = blocks.some((b) => b.challan.lines.some((l) => reqOf(l) !== undefined));
-    doc.text('Unit', byRequirement ? 84 : 96, y + 5);
-    if (byRequirement) doc.text('Requirement', 116, y + 5, { align: 'right' });
-    doc.text('PO Qty', byRequirement ? 138 : 128, y + 5, { align: 'right' });
-    doc.text('Sent', 160, y + 5, { align: 'right' });
-    doc.text('Outstanding', pageWidth - 16, y + 5, { align: 'right' });
-    y += 7;
-
-    doc.setFontSize(8);
-    let index = 0;
-    for (const block of blocks) {
-      if (blocks.length > 1) {
-        if (y > 265) {
-          doc.addPage();
-          y = 20;
-        }
-        doc.setFillColor(226, 232, 240);
-        doc.rect(14, y, pageWidth - 28, 7, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(15, 23, 42);
-        doc.text(doc.splitTextToSize(`${block.challan.po_number}${parties.length > 1 ? `   ${block.challan.vendor_name}` : ''}`, pageWidth - 34)[0], 16, y + 5);
-        y += 7;
-      }
-      const blockUnit = (line: ChallanLine) => line.unit || block.po?.items.find((it) => it.id === line.po_line_id)?.unit || unitOf(line);
-      for (const line of block.challan.lines) {
-        if (y > 270) {
-          doc.addPage();
-          y = 20;
-        }
-        if (index % 2 === 0) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(14, y, pageWidth - 28, 9, 'F');
-        }
-        index++;
-        doc.setDrawColor(226, 232, 240);
-        doc.line(14, y + 9, pageWidth - 14, y + 9);
-        doc.setTextColor(15, 23, 42);
-        doc.setFont('helvetica', 'normal');
-        doc.text(String(index), 16, y + 6);
-        doc.text(doc.splitTextToSize(line.item_name, byRequirement ? 58 : 70)[0], 24, y + 6);
-        doc.text(blockUnit(line), byRequirement ? 84 : 96, y + 6);
-        if (byRequirement) doc.text(reqOf(line) !== undefined ? formatQty(reqOf(line)!) : '-', 116, y + 6, { align: 'right' });
-        doc.text(formatQty(line.qty_required_po), byRequirement ? 138 : 128, y + 6, { align: 'right' });
-        doc.setFont('helvetica', 'bold');
-        doc.text(formatQty(line.qty_sent_site), 160, y + 6, { align: 'right' });
-        doc.setFont('helvetica', 'normal');
-        doc.text(formatQty(line.outstanding_qty), pageWidth - 16, y + 6, { align: 'right' });
-        y += 9;
-      }
-    }
-  }
-
-  if (challan.remarks?.trim()) {
-    y += 6;
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    const remark = doc.splitTextToSize(challan.remarks.trim(), pageWidth - 36);
-    if (y + 10 + remark.length * 4 > 280) {
-      doc.addPage();
-      y = 20;
-    }
-    doc.roundedRect(14, y, pageWidth - 28, 10 + remark.length * 4, 2, 2, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('REMARKS:', 18, y + 6);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text(remark, 18, y + 11);
-    y += 10 + remark.length * 4;
+    doc.text('#', 16, y + 5);
+    doc.text('Item Description', 24, y + 5);
+    doc.text('Unit', unitX, y + 5);
+    if (withRequirement) doc.text('Requirement', 140, y + 5, { align: 'right' });
+    doc.text('Sent', 162, y + 5, { align: 'right' });
+    doc.text('Received', right - 2, y + 5, { align: 'right' });
+    y += 7;
+  };
+  // A long challan runs on to the next page, under the same headings (T.D challans can hold many parts)
+  const room = (height: number) => {
+    if (y + height <= pageBottom) return;
+    doc.addPage();
+    y = 18;
+    tableHead();
+  };
+  tableHead();
+
+  let index = 0;
+  for (const block of blocks) {
+    if (blocks.length > 1) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      const label = doc.splitTextToSize(`${block.challan.po_number}${parties.length > 1 ? `   ${block.challan.vendor_name}` : ''}`, pageWidth - 34) as string[];
+      const height = 3 + label.length * 4;
+      // Never a PO's heading alone at the foot of a page
+      room(height + 9);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(label, 16, y + 5);
+      doc.setDrawColor(...PRINT_LINE);
+      doc.line(14, y + height, right, y + height);
+      y += height;
+    }
+    // A stock challan's lines carry their unit; a PO challan's come from its PO line
+    const unitOf = (line: ChallanLine) => line.unit || block.po?.items.find((it) => it.id === line.po_line_id)?.unit || po?.items.find((it) => it.id === line.po_line_id)?.unit || '';
+    for (const line of block.challan.lines) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      // The vehicle the line is for (client 15 Dec, item 3)
+      const name = doc.splitTextToSize(`${line.item_name}${line.for_vehicle_number ? `  (for ${line.for_vehicle_number})` : ''}`, itemWidth) as string[];
+      const height = 5 + name.length * 4;
+      room(height);
+      index++;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(index), 16, y + 6);
+      doc.text(name, 24, y + 6);
+      doc.text(unitOf(line), unitX, y + 6);
+      const requirement = requirementOf(line);
+      if (withRequirement) doc.text(requirement !== undefined ? formatQty(requirement) : '-', 140, y + 6, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.text(formatQty(line.qty_sent_site), 162, y + 6, { align: 'right' });
+      doc.setDrawColor(...PRINT_LINE);
+      doc.line(14, y + height, right, y + height);
+      y += height;
+    }
   }
 
-  // Signatures, on a new page when the lines ran too far down
-  y = Math.max(y + 24, 200);
-  if (y > 270) {
+  // The remarks box is always there: empty, it is for writing on paper
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  const typed = typedChallanRemarks(challan, blocks);
+  const remark = typed ? (doc.splitTextToSize(typed, pageWidth - 36) as string[]) : [];
+  const remarksHeight = Math.max(18, 10 + remark.length * 4);
+  y += 6;
+  // The box and the signatures under it stay on one page
+  if (y + remarksHeight + 34 > pageBottom) {
     doc.addPage();
-    y = 40;
+    y = 20;
   }
-  doc.setDrawColor(148, 163, 184);
-  doc.line(18, y, 75, y);
-  doc.line(pageWidth - 75, y, pageWidth - 18, y);
+  doc.setDrawColor(...PRINT_LINE);
+  doc.roundedRect(14, y, pageWidth - 28, remarksHeight, 2, 2, 'S');
+  doc.setTextColor(30, 41, 59);
+  if (remark.length > 0) doc.text(remark, 18, y + 11);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('Dispatched by', 18, y + 4);
-  doc.text('Received at site by', pageWidth - 75, y + 4);
+  doc.text('REMARKS:', 18, y + 6);
+  y += remarksHeight;
+
+  y = Math.max(y + 24, 200);
+  doc.setDrawColor(15, 23, 42);
+  doc.line(18, y, 75, y);
+  doc.line(pageWidth - 75, y, pageWidth - 18, y);
+  doc.text('Dispatched by (signature)', 18, y + 4);
+  doc.text('Receiver signature', pageWidth - 75, y + 4);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(30, 41, 59);
   doc.text(challan.created_by_name, 18, y + 8);
   // The site signs on paper; who received it in the app is not printed (Sunny, 20 Dec)
   return doc;

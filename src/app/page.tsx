@@ -125,6 +125,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { dbStore } from '@/lib/db-store';
 import { notificationTarget } from '@/lib/notification-links';
 import type { AppNotification } from '@/context/RealtimeContext';
+import { waitsForVerifier } from '@/lib/grn-verify';
 import { getTabBadges } from '@/lib/badges';
 import { canCreatePO, canDispatchChallan } from '@/lib/access-scope';
 import { SiteMoveRedirect } from '@/components/layout/SiteMoveRedirect';
@@ -514,6 +515,7 @@ function AppContent() {
     invoices: dbStore.getInvoices(),
     returns: dbStore.getPurchaseReturns(),
     advances: dbStore.getAdvancePayments(),
+    toVerify: dbStore.getGRNs().filter((g) => waitsForVerifier(g, currentUser.id, dbStore.getAppSettings())).length,
   });
   const pendingReqsCount = tabBadges.requirements;
   const pendingPaysCount = tabBadges.payments;

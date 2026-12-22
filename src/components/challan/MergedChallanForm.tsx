@@ -9,6 +9,7 @@ import { defaultSiteNeeds, receivedFromShopBefore, requirementOutstanding, sentT
 import { challanGroupProblem } from '@/lib/challan-group';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { formatDate, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
+import { MAX_PERSON_NAME } from '@/lib/utils';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { sortAZ } from '@/lib/sort-az';
 import { NumberField } from '@/components/common/NumberField';
@@ -60,6 +61,7 @@ export function MergedChallanForm({
   const [vehicle, setVehicle] = useState('');
   const [date, setDate] = useState(todayDateKey());
   const [remarks, setRemarks] = useState('');
+  const [takenBy, setTakenBy] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan[] | null>(null);
 
@@ -173,10 +175,11 @@ export function MergedChallanForm({
         site_to_name: site?.name ?? po.site_name,
         date: date || todayDateKey(),
         vehicle_number: formatVehicleNumber(vehicle),
+        ...(takenBy.trim() ? { taken_by_name: takenBy.trim() } : {}),
         actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
         lines: challanLines,
         attachments: {},
-        remarks: remarks.trim() || pickedPOs.map((p) => p.po_number).join(', '),
+        remarks: remarks.trim(),
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
       };
@@ -325,10 +328,14 @@ export function MergedChallanForm({
         );
       })}
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <label className="font-bold">
           Vehicle number *
           <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441 or Auto - 1234" className={`mt-1 ${box} uppercase`} data-testid="merged-challan-vehicle" />
+        </label>
+        <label className="font-bold">
+          Taken by
+          <input value={takenBy} onChange={(e) => setTakenBy(e.target.value)} maxLength={MAX_PERSON_NAME} placeholder="Name of who took the goods" className={`mt-1 ${box}`} data-testid="merged-challan-taken-by" />
         </label>
         <label className="font-bold">
           Challan date

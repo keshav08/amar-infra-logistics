@@ -12,6 +12,20 @@ export function vehicleKey(raw: string | undefined | null): string {
   return (raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+/**
+ * The vehicle a receipt with no challan of its own starts with: the one on the PO's latest challan still on its way,
+ * else the vehicle a diesel PO is for, else none, and the site types it.
+ */
+export function vehicleForReceipt(
+  po: Pick<PurchaseOrder, 'id' | 'vehicle_number'>,
+  challans: readonly Pick<Challan, 'po_id' | 'status' | 'vehicle_number' | 'date' | 'created_at'>[]
+): string {
+  const onItsWay = challans
+    .filter((c) => c.po_id === po.id && c.status === 'Dispatched')
+    .sort((a, b) => String(b.created_at ?? b.date).localeCompare(String(a.created_at ?? a.date)))[0];
+  return onItsWay?.vehicle_number || po.vehicle_number || '';
+}
+
 /** Why a typed number cannot be a fleet vehicle, or null. */
 export function fleetNumberProblem(raw: string | undefined | null): string | null {
   const key = vehicleKey(raw);

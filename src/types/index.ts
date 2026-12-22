@@ -374,6 +374,13 @@ export interface AttachmentTimestamps {
  */
 export type ReceiptProof = 'photos' | 'one_file' | 'none';
 
+/** One of the two people the Director names has verified the goods received (Sunny, 22 Dec). See lib/grn-verify.ts. */
+export interface GRNVerification {
+  user_id: string;
+  name: string;
+  at: string;
+}
+
 export interface GoodsReceiptNote {
   id: string;
   po_id: string;
@@ -426,6 +433,8 @@ export interface GoodsReceiptNote {
   validated_by_name?: string;
   validated_at?: string;
   validation_notes?: string;
+  /** Who of the two named people has verified this receipt; its bill is payable once both have. */
+  verifications?: GRNVerification[];
   /**
    * The day the goods were received (YYYY-MM-DD): the day it was recorded, or an earlier day the Director picks with
    * past dates on (QA 1112, K1). Older receipts have none: their day is created_at's.
@@ -893,6 +902,8 @@ export interface Challan {
   date: string;
   challan_date?: string;
   vehicle_number: string;
+  /** Who took the goods away with the vehicle (Sunny, 22 Dec): typed, optional. */
+  taken_by_name?: string;
   eway_bill_number?: string;
   actual_qty: number;
   lines: ChallanLine[];
@@ -935,6 +946,7 @@ export interface Challan {
 /** What a challan change asks for; a field left out stays as it is. */
 export interface ChallanEditChanges {
   vehicle_number?: string;
+  taken_by_name?: string;
   date?: string;
   eway_bill_number?: string;
   remarks?: string;
@@ -1122,6 +1134,12 @@ export interface AppSettings {
    * the Director turns it off in Settings.
    */
   allow_purchase_head_grn?: boolean;
+  /**
+   * The two accounts that verify every receipt before its bill can be paid (Sunny, 22 Dec: Karan and Ansari ji). Empty
+   * is off. Receipts recorded before `grn_verify_from`, when it was turned on, do not wait.
+   */
+  grn_verifier_ids?: string[];
+  grn_verify_from?: string;
   stock_count_turned_on_by?: string;
   stock_count_turned_on_at?: string;
   updated_by?: string;
@@ -1165,6 +1183,8 @@ export type NotificationType =
   /** A PO that takes a challan was issued: the purchase team enters the challan when the vendor dispatches. */
   | 'CHALLAN_DUE'
   | 'GRN_CREATED'
+  /** Goods were received: the two people the Director names verify them (Sunny, 22 Dec). */
+  | 'GRN_VERIFY'
   /** Goods arrived at site short of what was due: the purchase person and the Director are told (client 11 Dec, 10c). */
   | 'SHORT_RECEIPT'
   /** Goods were received at site: the purchase team uploads the vendor's invoice for that PO. */

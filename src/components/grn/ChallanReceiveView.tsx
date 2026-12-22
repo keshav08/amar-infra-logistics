@@ -11,6 +11,7 @@ import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforeReceipt } from '@/lib/step-dates';
 import { offlineSyncManager } from '@/lib/offline-sync';
 import { compressAndWatermarkImage, formatDate, playChime, vehicleNumberProblem } from '@/lib/utils';
+import { vehicleForReceipt } from '@/lib/fleet';
 import { uploadDocumentToCloud, uploadProblem } from '@/lib/upload-helper';
 import { MAX_UPLOAD_MB } from '@/lib/upload-limit';
 import { useAuth } from '@/context/AuthContext';
@@ -491,8 +492,14 @@ function ReceivePanel({ challan, members, onDone, onCancel }: ReceivePanelProps)
             Verify &amp; receive {challan.challan_number}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {merged ? group.map((c) => c.po_number).join(', ') : challan.po_number} • {challanParties(group).join(', ')} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
+            {merged ? group.map((c) => c.po_number).join(', ') : challan.po_number} • {challanParties(group).join(', ')} • Sent {formatDate(challan.date)}
           </p>
+          {/* Typed once, on the challan: the GRN is saved with it (Karan, 22 Dec) */}
+          <p className="mt-1 text-xs font-bold text-slate-900 dark:text-slate-100" data-testid="receipt-vehicle">
+            Vehicle number: <span className="font-mono">{challan.vehicle_number}</span>{' '}
+            <span className="font-normal text-slate-500 dark:text-slate-400">(from the challan)</span>
+          </p>
+          {challan.taken_by_name && <p className="text-xs font-bold text-slate-900 dark:text-slate-100" data-testid="receipt-taken-by">Taken by: {challan.taken_by_name}</p>}
           <DieselVehicleNote poId={challan.po_id} />
         </div>
         <button type="button" onClick={onCancel} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white" aria-label="Close">
@@ -652,7 +659,8 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
   const lines = dbStore.getDirectReceiptLines(po.id).filter((line) => line.toReceive > 0);
   // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived; a line left empty did not come
   const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(lines.map((line) => [line.lineId, ''])));
-  const [vehicle, setVehicle] = useState('');
+  // The vehicle already on the PO's challan, or the one its diesel is for, comes by itself (Karan, 22 Dec)
+  const [vehicle, setVehicle] = useState(() => vehicleForReceipt(po, dbStore.getChallans()));
   // The Director entering an old purchase dates the receipt (QA 1112, K1)
   const receivedDate = useStepDate();
   const docs = useReceiptDocuments(po.site_name);
@@ -1100,7 +1108,7 @@ export function ChallanReceiveView({
                     {challanPOText(challan)} • {challanParties(members).join(', ')}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
-                    {challan.site_to_name} • {challan.vehicle_number} • {formatDate(challan.date)}
+                    {challan.site_to_name} • {challan.vehicle_number}{challan.taken_by_name ? ` • ${challan.taken_by_name}` : ''} • {formatDate(challan.date)}
                   </span>
                   <DieselVehicleNote poId={challan.po_id} />
                 </div>

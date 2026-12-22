@@ -130,7 +130,7 @@ function ChallanRow({
           </span>
         )}
         <span className="text-xs text-slate-500 dark:text-slate-400 block">
-          {formatDate(challan.challan_date || challan.date)} • {challan.vehicle_number} •{' '}
+          {formatDate(challan.challan_date || challan.date)} • {challan.vehicle_number}{challan.taken_by_name ? ` • Taken by ${challan.taken_by_name}` : ''} •{' '}
           {challan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}${l.unit ? ` ${l.unit}` : ''}`).join(', ')}
         </span>
         {challan.status === 'Rejected' ? (
@@ -244,7 +244,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
     .filter(
       (c) =>
         !q ||
-        [c.challan_number, c.po_number, c.requirement_id ?? '', c.site_to_name, c.vehicle_number, ...c.lines.map((l) => l.item_name)].some((v) => v.toLowerCase().includes(q))
+        [c.challan_number, c.po_number, c.requirement_id ?? '', c.site_to_name, c.vehicle_number, c.taken_by_name ?? '', ...c.lines.map((l) => l.item_name)].some((v) => v.toLowerCase().includes(q))
     );
   const tabClass = (on: boolean) =>
     `px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border ${

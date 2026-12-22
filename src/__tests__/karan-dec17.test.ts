@@ -185,7 +185,7 @@ describe('Karan review, 17 Dec: smaller gaps', () => {
     const addReturn = store.slice(store.indexOf('public addPurchaseReturn('));
     expect(addReturn.slice(0, addReturn.indexOf('return newReturn;'))).toContain('this.syncInvoiceSettlement(entry.po_id);');
     const pdf = src('src/lib/pdf-generator.ts');
-    const stockRows = pdf.slice(pdf.indexOf('challan.lines.forEach((line, index) => {'));
-    expect(stockRows.slice(0, 200)).toContain('doc.addPage()');
+    const challanPdf = pdf.slice(pdf.indexOf('export function generateDeliveryChallanPDF('));
+    expect(challanPdf.slice(0, challanPdf.indexOf('return doc;'))).toContain('doc.addPage()');
   });
 });

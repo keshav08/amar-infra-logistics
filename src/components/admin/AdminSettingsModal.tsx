@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { grnVerifierIds, verifierChoices } from '@/lib/grn-verify';
 import { dbStore } from '@/lib/db-store';
 import { grnPhotosRequired } from '@/lib/grn-rules';
 import { purchaseHeadReceivesOn } from '@/lib/transport-dept';
@@ -69,6 +70,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   const [declineReason, setDeclineReason] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [newDirectorName, setNewDirectorName] = useState('');
+  const [verifiers, setVerifiers] = useState<[string, string] | null>(null);
   const [quotesAbove, setQuotesAbove] = useState<string | null>(null);
   const [showBankDetails, setShowBankDetails] = useState(false);
 
@@ -125,6 +127,22 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       dbStore.setAllowPurchaseHeadGRN(!purchaseHeadGRNOn, currentUser);
       setErrorMsg('');
       setSaveMsg(!purchaseHeadGRNOn ? 'Purchase Heads can verify and receive at sites.' : 'Only site engineers (and you) receive at sites now.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
+  // The two people who verify each receipt before its bill is paid (Sunny, 22 Dec): off until both are picked
+  const savedVerifiers = grnVerifierIds(pastDatesSetting);
+  const verifierPick: [string, string] = verifiers ?? [savedVerifiers[0] ?? '', savedVerifiers[1] ?? ''];
+  const verifierOptions = verifierChoices(dbStore.getUsers());
+  const saveVerifiers = (ids: string[]) => {
+    try {
+      const saved = grnVerifierIds(dbStore.setGRNVerifiers(ids, currentUser));
+      setVerifiers(null);
+      setErrorMsg('');
+      setSaveMsg(saved.length > 0 ? 'Saved. Both must verify each new receipt before its bill can be paid.' : 'Receipts no longer wait for two people.');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
@@ -884,6 +902,57 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                   className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${purchaseHeadGRNOn ? 'translate-x-5' : ''}`}
                 />
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* The two people who verify the goods received (Sunny, 22 Dec; Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3" data-testid="grn-verifiers-setting">
+            <div className="space-y-1">
+              <span className="block font-bold text-slate-900 dark:text-slate-100 text-xs">Two people verify the goods received</span>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                The site receives as usual. Then both people verify each receipt on the GRN tab, and its bill cannot be paid until both have.
+                Receipts recorded before you turn this on do not wait. Site engineers cannot be picked.
+              </p>
+              <p className="text-xs font-bold text-amber-700 dark:text-amber-300" data-testid="grn-verifiers-state">
+                {savedVerifiers.length > 0
+                  ? `On: ${savedVerifiers.map((id) => dbStore.getUsers().find((u) => u.id === id)?.name ?? 'an account that was deleted').join(' and ')}`
+                  : 'Off: nobody is picked yet'}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {([0, 1] as const).map((slot) => (
+                <select
+                  key={slot}
+                  aria-label={slot === 0 ? 'First person to verify' : 'Second person to verify'}
+                  data-testid={`grn-verifier-${slot + 1}`}
+                  value={verifierPick[slot]}
+                  onChange={(e) => setVerifiers(slot === 0 ? [e.target.value, verifierPick[1]] : [verifierPick[0], e.target.value])}
+                  className="h-11 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                >
+                  <option value="">{slot === 0 ? 'First person' : 'Second person'}</option>
+                  {verifierOptions.map((u) => (
+                    <option key={u.id} value={u.id} disabled={u.id === verifierPick[slot === 0 ? 1 : 0]}>{u.name}</option>
+                  ))}
+                </select>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => saveVerifiers(verifierPick)}
+                disabled={!verifierPick[0] || !verifierPick[1]}
+                data-testid="grn-verifiers-save"
+                className="px-3 h-9 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                Save both people
+              </button>
+              {savedVerifiers.length > 0 && (
+                <button type="button" onClick={() => saveVerifiers([])} data-testid="grn-verifiers-off" className="px-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">
+                  Turn off
+                </button>
+              )}
             </div>
           </div>
         )}

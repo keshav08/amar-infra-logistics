@@ -1,4 +1,5 @@
 import type { Challan } from '@/types';
+import { plainRecordNumber } from './record-numbers';
 
 /**
  * A merged challan (client 15 Dec, item 1): several POs for one site, on one vehicle, as one challan. The
@@ -20,6 +21,25 @@ export function challanGroupProblem(entries: readonly GroupEntry[], headOfficeId
     return 'The POs of a merged challan share one vehicle and one date.';
   }
   return null;
+}
+
+/**
+ * A new challan's number under its PO or requirement: CHAL/2026-0102/1, then /2. Digits only, without the device tag an
+ * older PO or a requirement carries (Karan, 22 Dec: CHAL/2026-0102-8N/1). It counts on from every challan that reads the
+ * same without its tag, so no number is given twice.
+ */
+export function nextChallanNumber(existing: readonly string[], ref: string, series = 'CHAL'): string {
+  const plain = plainRecordNumber(ref).replace(/^(PO|REQ)-/, '');
+  const stem = `${series}/${plain}/`;
+  let last = 0;
+  for (const number of existing) {
+    const match = /^(.*)\/(\d+)$/.exec(number);
+    if (!match || !match[1].startsWith(`${series}/`)) continue;
+    const of = match[1].slice(series.length + 1);
+    // PO-2026-0102-8N and 2026-0102 are the same reference; "REQ-" only lets the tag be read off
+    if (`${series}/${plainRecordNumber(`REQ-${of}`).replace(/^REQ-/, '')}/` === stem) last = Math.max(last, parseInt(match[2], 10));
+  }
+  return `${stem}${last + 1}`;
 }
 
 /** The next merged challan number of the year: CHAL/M/2026-0001, a series of its own. */

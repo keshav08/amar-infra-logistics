@@ -18,6 +18,7 @@ import {
 import { motion } from 'framer-motion';
 import type { PaymentRecord } from '@/types';
 import { billRefOf } from '@/lib/finance';
+import { grnVerifierIds } from '@/lib/grn-verify';
 import { paymentDifferenceText } from '@/lib/invoice-difference';
 
 interface FinalChecklistModalProps {
@@ -55,6 +56,11 @@ export function FinalChecklistModal({
   const status = dbStore.getFinalChecklistStatus(poId);
   const po = dbStore.getPOs().find((p) => p.id === poId);
   const requirement = po?.requirement_id ? dbStore.getRequirements().find((r) => r.id === po.requirement_id) : undefined;
+
+  // The two people named in Settings verify the goods first (Sunny, 22 Dec); no override skips it
+  const verifyOn = grnVerifierIds(dbStore.getAppSettings()).length > 0;
+  const verifyHold = payment ? dbStore.paymentVerifyHold(payment) : null;
+  const mayPay = status.is_all_passed && !verifyHold;
 
   const checklistItems = [
     {
@@ -97,6 +103,17 @@ export function FinalChecklistModal({
       // A bill that differs from the PO amount says by how much and why
       note: payment ? paymentDifferenceText(payment) : '',
     },
+    ...(verifyOn && payment
+      ? [
+          {
+            id: 'verified',
+            title: '6. Goods Verified by Both People',
+            description: 'The two people named in Settings have each verified the receipt',
+            passed: !verifyHold,
+            refId: verifyHold ?? 'Verified',
+          },
+        ]
+      : []),
   ];
 
   const handleDirectorOverride = (e: React.FormEvent) => {
@@ -190,7 +207,7 @@ export function FinalChecklistModal({
                 </span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                PO: {po?.po_number || poId} • Payment release locked until all 5 pass
+                PO: {po?.po_number || poId} • Payment release locked until all {checklistItems.length} pass
               </p>
             </div>
           </div>
@@ -286,6 +303,12 @@ export function FinalChecklistModal({
           </p>
         )}
 
+        {verifyHold && (
+          <p className="mt-3 text-xs font-bold text-rose-600 dark:text-rose-400" data-testid="checklist-needs-verify">
+            Goods first: {verifyHold}
+          </p>
+        )}
+
         {/* Director Override Form Toggle (Available to Director Role): for the other gates, never a missing invoice */}
         {!status.is_all_passed && status.has_invoice && currentUser.role === 'director' && (
           <div className="mt-3 pt-3 border-t border-line">
@@ -353,20 +376,20 @@ export function FinalChecklistModal({
             </button>
             <button
               type="button"
-              disabled={!status.is_all_passed}
+              disabled={!mayPay}
               onClick={() => {
                 onProceedToPayment();
                 onClose();
               }}
               className={`px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 ${
-                status.is_all_passed
+                mayPay
                   ? 'bg-teal-600 hover:bg-teal-700 text-white'
                   : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
               }`}
             >
-              {status.is_all_passed ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-              <span>{status.is_all_passed ? 'Proceed to Payment Release' : 'Payment Locked (Gates Pending)'}</span>
-              {status.is_all_passed && <ArrowRight className="w-3.5 h-3.5" />}
+              {mayPay ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              <span>{mayPay ? 'Proceed to Payment Release' : 'Payment Locked (Gates Pending)'}</span>
+              {mayPay && <ArrowRight className="w-3.5 h-3.5" />}
             </button>
           </div>
         </div>

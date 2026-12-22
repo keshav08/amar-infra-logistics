@@ -490,3 +490,37 @@ describe('push alerts from saved notifications', () => {
     expect(sendPushForNotifications).not.toHaveBeenCalled();
   });
 });
+
+describe('two people verify the goods before the bill is paid (Sunny, 22 Dec)', () => {
+  const later = '2026-12-22T12:00:00.000Z';
+  const bill = { id: 'PAY-V', po_id: 'PO-ODI', site_id: 'site-odi', grn_ids: ['GRN-V'], amount_to_pay: 9000, amount_paid: 0, balance_outstanding: 9000, bill_amount: 9000, bill_number: 'V', status: 'Approved', updated_at: later };
+  const grn = { id: 'GRN-V', po_id: 'PO-ODI', site_id: 'site-odi', created_at: later, qty_received: 5 };
+  const own = (id: string) => ({ user_id: id, name: 'x', at: later });
+  const paid = { ...bill, status: 'Paid', amount_paid: 9000, balance_outstanding: 0, updated_at: '2026-12-22T13:00:00.000Z' };
+  beforeEach(() => {
+    neon.current.put('siteprocure_settings', { id: 'app-settings', grn_verifier_ids: ['user-karan', 'user-yogesh'], grn_verify_from: '2026-12-22T10:00:00.000Z' });
+    neon.current.put('siteprocure_grns', grn);
+    neon.current.put('siteprocure_payments', bill);
+  });
+  const verifiedBy = () => ((neon.current.payload('siteprocure_grns', 'GRN-V')?.verifications ?? []) as { user_id: string }[]).map((v) => v.user_id);
+
+  it('refuses the payment, from the Director too, until each has verified for themselves', async () => {
+    expect((await save('karan', 'siteprocure_payments', paid)).rejected[0].reason).toMatch(/verified by Karan and Yogesh/);
+    // Nobody verifies for the other, and someone who is not one of the two adds nothing
+    await save('karan', 'siteprocure_grns', { ...grn, verifications: [own('user-karan'), own('user-yogesh')] });
+    expect(verifiedBy()).toEqual(['user-karan']);
+    await save('alok', 'siteprocure_grns', { ...grn, verifications: [own('user-alok'), own('user-yogesh')] });
+    expect(verifiedBy()).toEqual(['user-karan']);
+    expect((await save('alok', 'siteprocure_payments', { ...paid, grn_ids: [] })).rejected[0].reason).toMatch(/verified by Yogesh/);
+    await save('yogesh', 'siteprocure_grns', { ...grn, verifications: [own('user-yogesh')] });
+    expect(verifiedBy()).toEqual(['user-karan', 'user-yogesh']);
+    expect((await save('alok', 'siteprocure_payments', paid)).rejected).toEqual([]);
+    expect(neon.current.payload('siteprocure_payments', 'PAY-V')?.status).toBe('Paid');
+  });
+
+  it('still saves changes that record no money, and an older receipt does not wait', async () => {
+    expect((await save('karan', 'siteprocure_payments', { ...bill, remarks: 'checked', updated_at: '2026-12-22T13:00:00.000Z' })).rejected).toEqual([]);
+    neon.current.put('siteprocure_grns', { ...grn, created_at: '2026-12-20T12:00:00.000Z' });
+    expect((await save('alok', 'siteprocure_payments', paid)).rejected).toEqual([]);
+  });
+});

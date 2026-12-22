@@ -42,6 +42,8 @@ interface BadgeData {
   returns?: Pick<PurchaseReturn, 'po_id' | 'debit_note_amount'>[];
   /** Advances on POs: the Director approves those asked for, the purchase team pays those approved. */
   advances?: Pick<AdvancePaymentRecord, 'po_id' | 'status'>[];
+  /** How many receipts wait for this user to verify, as one of the two people the Director named (Sunny, 22 Dec). */
+  toVerify?: number;
 }
 
 /** Whether a site has an approved Site Engineer: where it has none (Head Office), the Director receives its material. */
@@ -154,7 +156,7 @@ export function getTabBadges(
     requirements: visibleRequirements.filter(wantsRequirement).length,
     pos: toOrder + toApprove + advancesToApprove,
     challan,
-    grn,
+    grn: grn + (data.toVerify ?? 0),
     invoice,
     payments: payments + advancesToPay,
   };

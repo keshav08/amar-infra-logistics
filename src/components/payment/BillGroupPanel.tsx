@@ -64,6 +64,11 @@ export function BillGroupPanel({ payments }: { payments: PaymentRecord[] }) {
       setError(`The pre-payment checklist has not passed for ${failing.po_number}. Open Release Pay on its row to see what is missing.`);
       return;
     }
+    const unverified = group.rows.filter((r) => outstandingAmountOf(r) > 0).map((r) => dbStore.paymentVerifyHold(r)).find(Boolean);
+    if (unverified) {
+      setError(`This bill cannot be paid yet: ${unverified}`);
+      return;
+    }
     if (!utr.trim()) {
       setError('Bank UTR or Cheque/Ref number is mandatory.');
       return;

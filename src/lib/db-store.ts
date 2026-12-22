@@ -1,4 +1,5 @@
 import { auditToKeep, MAX_DEVICE_AUDIT, packRecords, unpackRecords, type PackedRecords } from './device-storage';
+import { GRN_VERIFIERS_NEEDED, grnVerifierIds, isGRNVerifier, paymentVerifyHold, verifierChoices, verifiersPending, waitsForVerifier } from './grn-verify';
 import {
   SiteMaster,
   ItemMaster,
@@ -132,7 +133,7 @@ import {
   type HeadOfficeItem,
 } from './head-office-stock';
 import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
-import { challanGroupProblem, nextMergedChallanNumber } from './challan-group';
+import { challanGroupProblem, nextChallanNumber, nextMergedChallanNumber } from './challan-group';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
@@ -1950,6 +1951,83 @@ class DatabaseStore {
     return this.changeAppSettings({ allow_purchase_head_grn: allow }, actor);
   }
 
+  /**
+   * The two people who verify every receipt before its bill can be paid (Sunny, 22 Dec); an empty list turns it off.
+   * Receipts from the moment it is turned on wait for them; changing a name keeps that moment.
+   */
+  public setGRNVerifiers(ids: string[], actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    this.init();
+    const chosen = [...new Set(ids.filter(Boolean))];
+    if (chosen.length === 0) return this.changeAppSettings({ grn_verifier_ids: [], grn_verify_from: undefined }, actor);
+    if (chosen.length !== GRN_VERIFIERS_NEEDED) throw new Error('Pick two different people to verify.');
+    const allowed = new Set(verifierChoices(this.users).map((u) => u.id));
+    if (chosen.some((id) => !allowed.has(id))) throw new Error('Pick approved accounts that are not site engineers.');
+    const now = this.getAppSettings();
+    const from = grnVerifierIds(now).length > 0 && now.grn_verify_from ? now.grn_verify_from : new Date().toISOString();
+    return this.changeAppSettings({ grn_verifier_ids: chosen, grn_verify_from: from }, actor);
+  }
+
+  /** One of the two named people verifies the goods on a receipt, for themselves only. */
+  public verifyGRN(grnId: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): GoodsReceiptNote {
+    this.init();
+    const grn = this.grns.find((g) => g.id === grnId);
+    if (!grn) throw new Error('Receipt not found.');
+    const settings = this.getAppSettings();
+    if (!isGRNVerifier(actor.id, settings)) throw new Error('Only the two people the Director named in Settings verify receipts.');
+    if (!waitsForVerifier(grn, actor.id, settings)) return grn;
+    const updated: GoodsReceiptNote = {
+      ...grn,
+      verifications: [...(grn.verifications ?? []), { user_id: actor.id, name: actor.name, at: new Date().toISOString() }],
+    };
+    this.grns = this.grns.map((g) => (g.id === grnId ? updated : g));
+    this.save(STORAGE_KEYS.GRNS, this.grns);
+    const left = verifiersPending(updated, settings).map((id) => this.users.find((u) => u.id === id)?.name ?? 'the other person');
+    this.logAudit({
+      entity_type: 'grn',
+      entity_id: grnId,
+      action: 'GRN_VERIFIED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${actor.name} verified ${updated.qty_received} ${updated.unit} of ${updated.item_name} received on ${updated.po_number}. ${
+        left.length > 0 ? `Still to verify: ${left.join(' and ')}.` : 'Both have verified it.'
+      }`,
+    });
+    this.notify();
+    return updated;
+  }
+
+  /** Why a bill cannot be paid yet for want of the two people's verification, or null. */
+  public paymentVerifyHold(payment: Pick<PaymentRecord, 'grn_ids' | 'po_id'>): string | null {
+    this.init();
+    return paymentVerifyHold(payment, this.grns, this.getAppSettings(), this.users);
+  }
+
+  /** Receipts just recorded that the two verifiers are yet to be told of; one delivery of many items is one notice. */
+  private toVerify: GoodsReceiptNote[] = [];
+  private tellVerifiers(grn: GoodsReceiptNote): void {
+    if (verifiersPending(grn, this.getAppSettings()).length === 0) return;
+    this.toVerify.push(grn);
+    if (this.toVerify.length > 1) return;
+    queueMicrotask(() => {
+      const grns = this.toVerify;
+      this.toVerify = [];
+      const [first] = grns;
+      const what = grns.map((g) => `${g.qty_received} ${g.unit} ${g.item_name.trim()}`);
+      this.broadcastNotification({
+        type: 'GRN_VERIFY',
+        title: `Verify goods received: ${[...new Set(grns.map((g) => g.po_number))].join(', ')}`,
+        message: `${what.slice(0, 3).join(', ')}${what.length > 3 ? ` and ${what.length - 3} more` : ''} received at ${first.site_name} by ${
+          first.received_by_name
+        }. Verify it on the GRN tab: the bill can be paid once both of you have.`,
+        data: first,
+        targetUserIds: grnVerifierIds(this.getAppSettings()),
+        waitsFor: first.waits_for,
+        actorId: first.received_by_id,
+      });
+    });
+  }
+
   public isStockCountOn(): boolean {
     return Boolean(this.getAppSettings().allow_stock_count);
   }
@@ -1981,6 +2059,8 @@ class DatabaseStore {
         | 'quotes_required_above'
         | 'allow_stock_count'
         | 'allow_purchase_head_grn'
+        | 'grn_verifier_ids'
+        | 'grn_verify_from'
         | 'stock_count_turned_on_by'
         | 'stock_count_turned_on_at'
       >
@@ -3374,6 +3454,7 @@ class DatabaseStore {
       ...(waitsFor ? { waits_for: waitsFor } : {}),
     });
 
+    this.tellVerifiers(newGRN);
     this.notify();
     return newGRN;
   }
@@ -3428,10 +3509,14 @@ class DatabaseStore {
 
   /** Money goes to a vendor only against a bill the Director has approved. */
   private assertPaymentApproved(payment: PaymentRecord): void {
-    if (paymentReleaseAllowed(payment)) return;
-    throw new Error(
-      `The Director has not approved this payment yet (${payment.po_number ?? payment.id}). Release it once it is approved.`
-    );
+    if (!paymentReleaseAllowed(payment)) {
+      throw new Error(
+        `The Director has not approved this payment yet (${payment.po_number ?? payment.id}). Release it once it is approved.`
+      );
+    }
+    // Nor before both named people have verified the goods (Sunny, 22 Dec)
+    const hold = this.paymentVerifyHold(payment);
+    if (hold) throw new Error(`This bill cannot be paid yet: ${hold}`);
   }
 
   /**
@@ -6519,6 +6604,8 @@ class DatabaseStore {
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
       vehicleNumber: string;
+      /** Who took the goods, optional (Sunny, 22 Dec). */
+      takenByName?: string;
       date: string;
       remarks?: string;
     },
@@ -6557,8 +6644,7 @@ class DatabaseStore {
     const hoIds = headOfficeSiteIds(this.sites);
     const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
     const site = this.sites.find((s) => s.id === req.site_id);
-    const earlier = this.challans.filter((c) => c.stock_issue && c.requirement_id === req.id).length;
-    const challanNumber = `CHAL/HO/${req.id.replace(/^REQ-/, '')}/${earlier + 1}`;
+    const challanNumber = nextChallanNumber(this.challans.map((c) => c.challan_number), req.id, 'CHAL/HO');
     const stamp = Date.now();
     const challanLines: ChallanLine[] = lines.map((line, i) => ({
       id: `cl-stock-${stamp}-${i}`,
@@ -6592,6 +6678,7 @@ class DatabaseStore {
         date: input.date || todayDateKey(),
         challan_date: input.date || todayDateKey(),
         vehicle_number: formatVehicleNumber(input.vehicleNumber),
+        ...(input.takenByName?.trim() ? { taken_by_name: input.takenByName.trim() } : {}),
         actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
         lines: challanLines,
         attachments: {},

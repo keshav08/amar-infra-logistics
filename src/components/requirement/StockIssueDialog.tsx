@@ -20,6 +20,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
+import { MAX_PERSON_NAME } from '@/lib/utils';
 import { SuggestBox } from '@/components/common/SuggestBox';
 import { VehiclePicker } from '@/components/stock/VehiclePicker';
 import type { Challan, SiteRequirement } from '@/types';
@@ -51,6 +52,8 @@ interface IssueDraft {
   vehicle: string;
   date: string;
   remarks: string;
+  /** Who took the goods (Sunny, 22 Dec); not in drafts from before it. */
+  takenBy?: string;
 }
 
 interface Line {
@@ -136,6 +139,7 @@ export function StockIssueDialog({
     vehicle: '',
     date: todayDateKey(),
     remarks: '',
+    takenBy: '',
     };
   });
   // A draft left on this device for this requirement comes back, with only items Head Office still knows
@@ -177,14 +181,15 @@ export function StockIssueDialog({
   const fleetHasVehicles = dbStore.getVehicles({ activeOnly: true }).length > 0;
   const [date, setDate] = useState(first.date || todayDateKey());
   const [remarks, setRemarks] = useState(first.remarks);
+  const [takenBy, setTakenBy] = useState(first.takenBy ?? '');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Challan | null>(null);
   const [savedNote, setSavedNote] = useState('');
   const [restoredAt, setRestoredAt] = useState(kept?.at ?? '');
 
   const current: IssueDraft = useMemo(
-    () => ({ tabs, activeTab, sendsAll, sameVehicle, vehicle, date, remarks }),
-    [tabs, activeTab, sendsAll, sameVehicle, vehicle, date, remarks]
+    () => ({ tabs, activeTab, sendsAll, sameVehicle, vehicle, date, remarks, takenBy }),
+    [tabs, activeTab, sendsAll, sameVehicle, vehicle, date, remarks, takenBy]
   );
   // Every tab saved: nothing is left to keep
   const allSaved = tabs.every((t) => t.challanId);
@@ -214,6 +219,7 @@ export function StockIssueDialog({
     setVehicle(start.vehicle);
     setDate(start.date);
     setRemarks(start.remarks);
+    setTakenBy(start.takenBy ?? '');
     setRestoredAt('');
     clearDraft(draftKey);
   };
@@ -304,6 +310,7 @@ export function StockIssueDialog({
           vehicleNumber: carried,
           date,
           remarks,
+          takenByName: takenBy,
         },
         currentUser
       );
@@ -754,7 +761,7 @@ export function StockIssueDialog({
               </fieldset>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="font-bold">
                 Vehicle carrying it *
                 <input
@@ -765,6 +772,10 @@ export function StockIssueDialog({
                   data-testid="stock-issue-carrying"
                   className={`mt-1 ${INPUT} uppercase disabled:opacity-70`}
                 />
+              </label>
+              <label className="font-bold">
+                Taken by
+                <input value={takenBy} onChange={(e) => setTakenBy(e.target.value)} maxLength={MAX_PERSON_NAME} placeholder="Name of who took the goods" className={`mt-1 ${INPUT}`} data-testid="stock-issue-taken-by" />
               </label>
               <label className="font-bold">
                 Challan date
