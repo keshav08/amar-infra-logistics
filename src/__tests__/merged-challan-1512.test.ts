@@ -27,7 +27,8 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import { challanGroupProblem, groupChallans, mergedChallanRefusals, nextMergedChallanNumber } from '@/lib/challan-group';
+import { challanGroupProblem, challanParties, groupChallans, mergedChallanRefusals, nextMergedChallanNumber } from '@/lib/challan-group';
+import { receivedFromShopBefore } from '@/lib/td-challan';
 import { generateDeliveryChallanPDF } from '@/lib/pdf-generator';
 import type { Challan, PurchaseOrder } from '@/types';
 import { REQUIRED_PHOTOS, createTwoLinePO } from './helpers/lifecycle-fixtures';
@@ -90,9 +91,8 @@ describe('one challan for several POs', () => {
     expect(dbStore.getChallans().filter((ch) => ch.challan_group_id)).toHaveLength(0);
   });
 
-  it('refuses different vendors, different sites, one PO twice, or a single PO', () => {
+  it('refuses different sites, one PO twice, or a single PO', () => {
     expect(challanGroupProblem([entryFor(a, 1, 0)])).toMatch(/at least two/);
-    expect(challanGroupProblem([entryFor(a, 1, 0), entryFor(b, 1, 0, { vendor_id: 'other' })])).toMatch(/different vendors/);
     expect(challanGroupProblem([entryFor(a, 1, 0), entryFor(b, 1, 0, { site_to_id: 'other' })])).toMatch(/different sites/);
     expect(challanGroupProblem([entryFor(a, 1, 0), entryFor(a, 1, 0)])).toMatch(/only once/);
     expect(nextMergedChallanNumber(['CHAL/M/2026-0009', 'CHAL/0143/1'], '2026')).toBe('CHAL/M/2026-0010');
@@ -142,5 +142,43 @@ describe('one challan for several POs', () => {
     expect(doc.getNumberOfPages()).toBe(1);
     expect(mergedChallanRefusals(saved).size).toBe(0);
     expect(mergedChallanRefusals([saved[0], { ...saved[1], vehicle_number: 'CG04AB1234' }]).size).toBe(2);
+  });
+
+  it('keeps each line’s requirement, and what earlier challans took from the shop counts in its stock', () => {
+    const withRequirement = entryFor(a, 4, 0);
+    withRequirement.lines[0].qty_requirement = 5;
+    const saved = dbStore.addChallanGroup([withRequirement, entryFor(b, 0, 500)], 'Purchaser', 'purchaser');
+    expect(saved[0].lines[0].qty_requirement).toBe(5);
+    const steel = { po_line_id: 'steel', item_name: 'TMT Steel Fe550D' };
+    expect(receivedFromShopBefore(dbStore.getChallans(), a.id, steel)).toBe(4);
+    expect(receivedFromShopBefore(dbStore.getChallans(), b.id, steel)).toBe(0);
+    dbStore.rejectChallanGroup(saved[0].challan_group_id!, { reason: 'Wrong grade', rejectedById: 'user-se-1', rejectedByName: 'Raju Goyal' });
+    expect(receivedFromShopBefore(dbStore.getChallans(), a.id, steel)).toBe(0);
+  });
+
+  it('POs of different parties go on one challan (Sunny, 22 Dec): one receipt at site, and each party keeps its own payment', () => {
+    const other = dbStore.getVendors().find((v) => v.id !== a.vendor_id)!;
+    const poOf = dbStore.getPOs().find((p) => p.id === b.id)!;
+    Object.assign(poOf, { vendor_id: other.id, vendor_name: other.name });
+    const party = { vendor_id: other.id, vendor_name: other.name, site_from_name: other.name };
+    const saved = dbStore.addChallanGroup([entryFor(a, 10, 0), entryFor(b, 0, 1000, party)], 'Purchaser', 'purchaser');
+    expect(new Set(saved.map((s) => s.challan_number)).size).toBe(1);
+    expect(challanParties(saved)).toEqual([a.vendor_name, other.name]);
+    expect(mergedChallanRefusals(saved).size).toBe(0);
+    expect(mergedChallanRefusals([saved[0], { ...saved[1], site_to_id: 'other' }]).size).toBe(2);
+
+    const pdf = generateDeliveryChallanPDF(saved[0], a, saved.map((s, i) => ({ challan: s, po: [a, poOf][i] }))).output();
+    expect(pdf).toContain('2 parties');
+    expect(pdf).toContain(b.po_number);
+
+    dbStore.receiveChallanGroup(saved[0].challan_group_id!, {
+      lines: saved.flatMap((s) => s.lines.map((l) => ({ line_id: l.id, qty_received: l.qty_sent_site }))),
+      attachments: REQUIRED_PHOTOS,
+      receivedById: 'user-se-1',
+      receivedByName: 'Raju Goyal',
+    });
+    const vendorsPaid = (poId: string) => [...new Set(dbStore.getPayments().filter((p) => p.po_id === poId).map((p) => p.vendor_id))];
+    expect(vendorsPaid(a.id)).toEqual([a.vendor_id]);
+    expect(vendorsPaid(b.id)).toEqual([other.id]);
   });
 });

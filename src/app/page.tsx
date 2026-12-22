@@ -238,6 +238,7 @@ function AppContent() {
   const [isCreatingPO, setIsCreatingPO] = useState(false);
   const [isCreatingGRN, setIsCreatingGRN] = useState(false);
   const [isCreatingChallan, setIsCreatingChallan] = useState(false);
+  const [isMergingChallan, setIsMergingChallan] = useState(false);
 
   // Cross-reference source selections
   const [sourceRequirementForPO, setSourceRequirementForPO] = useState<SiteRequirement | null>(null);
@@ -817,6 +818,7 @@ function AppContent() {
             {preselectedPOForGRN || isCreatingChallan ? (
               <ChallanDeliveryView
                 preselectedPO={preselectedPOForGRN}
+                startMerged={isMergingChallan && isCreatingChallan && !preselectedPOForGRN}
                 onSuccess={() => {
                   setPreselectedPOForGRN(null);
                   setIsCreatingChallan(false);
@@ -829,7 +831,13 @@ function AppContent() {
               />
             ) : (
               <ChallanList
+                onMergeChallan={() => {
+                  setPreselectedPOForGRN(null);
+                  setIsMergingChallan(true);
+                  setIsCreatingChallan(true);
+                }}
                 onNewChallan={(po) => {
+                  setIsMergingChallan(false);
                   setPreselectedPOForGRN(po);
                   setIsCreatingChallan(true);
                 }}

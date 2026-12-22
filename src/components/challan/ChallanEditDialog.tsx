@@ -161,7 +161,7 @@ export function ChallanEditDialog({ challan, onClose }: { challan: Challan; onCl
           return (
             <div key={c.id} className={`rounded-xl border border-line overflow-hidden ${off ? 'opacity-60' : ''}`}>
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 dark:bg-slate-800/60">
-                <span className="font-mono font-bold">{c.po_id ? c.po_number : 'From store'}</span>
+                <span className="font-mono font-bold">{c.po_id ? c.po_number : 'From store'}{merged && <span className="ml-1.5 font-sans font-semibold">{c.vendor_name}</span>}</span>
                 {merged && (
                   <label className="flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
                     <input type="checkbox" checked={off} onChange={() => toggleRemove(c.id)} aria-label={`Take ${c.po_number} off this challan`} />

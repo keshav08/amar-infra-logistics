@@ -1765,6 +1765,45 @@ try {
       afterBack.entries === 1 && !afterBack.confirm && afterBack.held &&
       !afterRemove.banner && afterRemove.kept === 0 && !afterRemove.held && afterRemove.waiting === 0 && !sentAfterRemove && toldOf(raceId).length === 0,
     JSON.stringify({ confirmLook, afterBack, afterRemove, sentAfterRemove }));
+
+  // Sunny, 22 Dec: one challan for several POs, from its own button on the Challan tab. Two more POs for the site
+  // of section 8's PO, of two parties, go on one vehicle; the second sends less than its requirement, and the site receives both once
+  const severalPOs = ['A', 'B'].map((n) => ({
+    ...fake.db.payload('siteprocure_pos', chPO.id), id: `PO-E2E-SEVERAL-${n}`, po_number: `PO-2026-099${n}`, requirement_id: undefined, status: 'Issued',
+    ...(n === 'B' ? { vendor_id: 'vendor-3', vendor_name: 'Raghav Steel Yard' } : {}),
+    items: [{ ...chPO.items[0], id: `several-${n}`, item_name: `Several ${n}`, quantity: 100 }],
+  }));
+  for (const po of severalPOs) fake.db.put('siteprocure_pos', po);
+  await owner.go('/'); await sleep(3000);
+  await owner.tab('Challan'); await sleep(1200);
+  const severalOpened = await owner.clickSel('[data-testid="challan-several-pos"]'); await sleep(800);
+  const severalStart = await owner.ev(`document.querySelectorAll('[data-testid="merged-challan-po"]').length`);
+  for (const po of severalPOs) { await owner.set(`document.querySelector('[data-testid="merged-challan-add-po"]')`, po.id); await sleep(400); }
+  for (const po of severalPOs) { await owner.clickSel(`[aria-label="Fill remaining quantity of ${po.po_number}"]`); await sleep(200); }
+  await owner.type('[aria-label="PO-2026-099B Several B requirement"]', '60'); await sleep(200);
+  await owner.type('[aria-label="PO-2026-099B Several B sent to site"]', '40'); await sleep(200);
+  await owner.type('[data-testid="merged-challan-vehicle"]', 'CG07LY4441'); await sleep(200);
+  const severalWide = await owner.ev('document.documentElement.scrollWidth <= window.innerWidth');
+  await owner.shot('33-one-challan-several-pos');
+  await owner.clickSel('[data-testid="merged-challan-save"]'); await sleep(2500);
+  await owner.shot('33b-one-challan-several-pos-saved');
+  const several = severalPOs.map((po) => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.po_id === po.id)?.payload);
+  const [sevA, sevB] = several.map((c) => c?.lines?.[0]);
+  check('one challan for several POs: its button opens the form with no PO picked, and POs of two parties save under one number with each line\'s requirement, outstanding and stock',
+    severalOpened && severalStart === 0 && severalWide && several.every(Boolean) && several[0].challan_number === several[1].challan_number && several[0].challan_group_id === several[1].challan_group_id &&
+      several[0].vendor_id === chPO.vendor_id && several[1].vendor_id === 'vendor-3' &&
+      sevA.qty_sent_site === 100 && sevA.qty_requirement === undefined && sevA.outstanding_qty === 0 && sevA.stock_qty === 0 &&
+      sevB.qty_sent_site === 40 && sevB.qty_requirement === 60 && sevB.outstanding_qty === 20 && sevB.stock_qty === 60,
+    JSON.stringify({ severalOpened, severalStart, severalWide, numbers: several.map((c) => c?.challan_number), sevA, sevB, alert: await owner.alert() }));
+  await owner.click('Done'); await sleep(1500);
+  await site.go('/'); await sleep(2500);
+  await site.tab('GRN'); await sleep(1000);
+  const severalCard = await site.ev(`[...document.querySelectorAll('[id^="receive-item-"]')].filter((e) => e.innerText.includes(${JSON.stringify(several[0]?.challan_number ?? '~')})).map((e) => e.innerText)`);
+  await site.ev(`[...document.querySelectorAll('[id^="receive-item-"]')].find((e) => e.innerText.includes(${JSON.stringify(several[0]?.challan_number ?? '~')}))?.querySelector('button')?.click(); true`); await sleep(800);
+  const severalReceive = await site.ev(`document.querySelector('[aria-label="Quantity tally"]')?.innerText ?? ''`);
+  await site.shot('33c-site-receives-several-parties');
+  check('the site sees the challan of two parties once, with both parties named and each line under its own',
+    severalCard.length === 1 && [chPO.vendor_name, 'Raghav Steel Yard'].every((v) => severalCard[0].includes(v) && severalReceive.includes(v)), JSON.stringify({ severalCard, severalReceive }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

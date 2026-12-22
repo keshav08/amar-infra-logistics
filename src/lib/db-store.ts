@@ -3684,7 +3684,7 @@ class DatabaseStore {
   }
 
   /**
-   * A merged challan (client 15 Dec, item 1): one vendor sends several POs to one site on one vehicle. Each PO gets its
+   * A merged challan (client 15 Dec, item 1): several POs, of one party or more, to one site on one vehicle. Each PO gets its
    * own challan record, so its quantities, outstanding and stock move as with a challan of its own, and all share one
    * group id, number, vehicle and date. Every PO is checked first: if one is refused, nothing is saved.
    */

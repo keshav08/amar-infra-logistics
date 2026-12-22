@@ -50,6 +50,21 @@ export function sentToSiteBefore(
   );
 }
 
+/** What earlier challans of this PO took from the shop for a line: refused challans do not count. */
+export function receivedFromShopBefore(
+  challans: Pick<Challan, 'po_id' | 'status' | 'lines'>[],
+  poId: string,
+  line: Pick<ChallanLine, 'po_line_id' | 'item_name'>
+): number {
+  return sumQty(
+    challans
+      .filter((c) => c.po_id === poId && c.status !== 'Rejected')
+      .flatMap((c) => c.lines)
+      .filter((l) => sameLine(l, line))
+      .map((l) => l.qty_received_shop)
+  );
+}
+
 /**
  * The "Requirement" (on a T.D PO's challan, "Site needs") a new challan line starts at: what an earlier challan of the PO said for the line, else the
  * requirement's typed quantity for the item, else undefined (empty, to be typed).

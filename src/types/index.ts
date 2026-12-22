@@ -914,7 +914,7 @@ export interface Challan {
    */
   completes_requirement?: boolean;
   /**
-   * A merged challan (client 15 Dec, item 1): one vendor's delivery of several POs to one site, saved as one challan
+   * A merged challan (client 15 Dec, item 1): several POs (of one party or more) to one site, saved as one challan
    * record per PO, all with this id, the same number, vehicle and date. Unset on a challan of one PO.
    */
   challan_group_id?: string;

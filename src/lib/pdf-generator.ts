@@ -1,3 +1,4 @@
+import { challanParties } from './challan-group';
 import { jsPDF } from 'jspdf';
 import {
   PurchaseOrder,
@@ -774,17 +775,19 @@ export function generateDeliveryChallanPDF(
   // A stock challan is the Transport Department's own (client 11 Dec, item 2.4): issued from Head Office stock for a
   // requirement, with no PO behind it
   const fromStock = Boolean(challan.stock_issue);
+  // POs of different parties on one challan (Sunny, 22 Dec): all are named here, and each over its own lines
+  const parties = challanParties((members ?? []).map((m) => m.challan));
   const fromLines = fromStock
     ? [
         challan.requirement_id ? `For requirement: ${challan.requirement_id}` : '',
         challan.issued_by_department ? `Issued by: ${challan.issued_by_department}` : '',
       ].filter(Boolean)
     : [
-        challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
+        parties.length > 1 ? parties.join(', ') : challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
         challan.po_number && challan.po_id ? `Against PO: ${challan.group_po_numbers?.length ? challan.group_po_numbers.join(', ') : challan.po_number}` : '',
-        challan.requirement_id ? `Requirement: ${challan.requirement_id}` : '',
+        challan.requirement_id && parties.length < 2 ? `Requirement: ${challan.requirement_id}` : '',
       ].filter(Boolean);
-  box(18, 'FROM (DISPATCHED BY):', fromStock ? 'Issued from Head Office stock' : challan.site_from_name || challan.vendor_name, fromLines);
+  box(18, 'FROM (DISPATCHED BY):', fromStock ? 'Issued from Head Office stock' : parties.length > 1 ? `${parties.length} parties` : challan.site_from_name || challan.vendor_name, fromLines);
 
   const toLines = [
     po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
@@ -867,7 +870,7 @@ export function generateDeliveryChallanPDF(
         doc.rect(14, y, pageWidth - 28, 7, 'F');
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(15, 23, 42);
-        doc.text(block.challan.po_number, 16, y + 5);
+        doc.text(doc.splitTextToSize(`${block.challan.po_number}${parties.length > 1 ? `   ${block.challan.vendor_name}` : ''}`, pageWidth - 34)[0], 16, y + 5);
         y += 7;
       }
       const blockUnit = (line: ChallanLine) => line.unit || block.po?.items.find((it) => it.id === line.po_line_id)?.unit || unitOf(line);
