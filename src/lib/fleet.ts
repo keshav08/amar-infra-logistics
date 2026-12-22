@@ -1,6 +1,6 @@
 import type { Challan, PurchaseOrder, Vehicle } from '@/types';
 import { parseDelimited } from './opening-stock-import';
-import { vehicleNumberProblem } from './utils';
+import { formatVehicleNumber, vehicleNumberProblem } from './utils';
 
 /**
  * The client's fleet (client 15 Dec, item 3): the vehicles material is issued or bought for. A vehicle number is
@@ -10,6 +10,51 @@ import { vehicleNumberProblem } from './utils';
 /** A vehicle number in the fleet's one format: capitals and digits only, "cg-07 ly 4441" is CG07LY4441. */
 export function vehicleKey(raw: string | undefined | null): string {
   return (raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Every full vehicle number the app has seen, most used first: the fleet list, then challans and receipts. One typed
+ * in part ("CK1111") is left out when a fuller number ends with it, so the short form is not offered back.
+ */
+export function knownVehicles(
+  fleet: readonly Pick<Vehicle, 'number'>[],
+  challans: readonly Pick<Challan, 'vehicle_number'>[],
+  grns: readonly { vehicle_number?: string }[] = []
+): string[] {
+  const seen = new Map<string, { number: string; uses: number }>();
+  for (const number of [...fleet.map((v) => v.number), ...challans.map((c) => c.vehicle_number), ...grns.map((g) => g.vehicle_number)]) {
+    const key = vehicleKey(number);
+    if (!number || vehicleNumberProblem(number)) continue;
+    const entry = seen.get(key);
+    if (entry) entry.uses++;
+    else seen.set(key, { number: formatVehicleNumber(number), uses: 1 });
+  }
+  const keys = [...seen.keys()];
+  return [...seen.entries()]
+    .filter(([key]) => !keys.some((other) => other !== key && other.endsWith(key)))
+    .sort(([, a], [, b]) => b.uses - a.uses || a.number.localeCompare(b.number))
+    .map(([, v]) => v.number);
+}
+
+/** The known vehicles holding what is typed, from two characters on; none once it is one of them in full. */
+export function vehicleMatches(known: readonly string[], typed: string, limit = 6): string[] {
+  const key = vehicleKey(typed);
+  if (key.length < 2 || known.some((n) => vehicleKey(n) === key)) return [];
+  return known.filter((n) => vehicleKey(n).includes(key)).slice(0, limit);
+}
+
+/**
+ * The vehicle a receipt with no challan of its own starts with: the one on the PO's latest challan still on its way,
+ * else the vehicle a diesel PO is for, else none, and the site types it.
+ */
+export function vehicleForReceipt(
+  po: Pick<PurchaseOrder, 'id' | 'vehicle_number'>,
+  challans: readonly Pick<Challan, 'po_id' | 'status' | 'vehicle_number' | 'date' | 'created_at'>[]
+): string {
+  const onItsWay = challans
+    .filter((c) => c.po_id === po.id && c.status === 'Dispatched')
+    .sort((a, b) => String(b.created_at ?? b.date).localeCompare(String(a.created_at ?? a.date)))[0];
+  return onItsWay?.vehicle_number || po.vehicle_number || '';
 }
 
 /** Why a typed number cannot be a fleet vehicle, or null. */

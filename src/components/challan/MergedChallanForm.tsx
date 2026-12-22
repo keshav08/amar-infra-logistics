@@ -9,6 +9,7 @@ import { defaultSiteNeeds, receivedFromShopBefore, requirementOutstanding, sentT
 import { challanGroupProblem } from '@/lib/challan-group';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { formatDate, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
+import { VehicleInput } from '@/components/common/VehicleInput';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { sortAZ } from '@/lib/sort-az';
 import { NumberField } from '@/components/common/NumberField';
@@ -326,10 +327,10 @@ export function MergedChallanForm({
       })}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-        <label className="font-bold">
-          Vehicle number *
-          <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. CG07LY4441 or Auto - 1234" className={`mt-1 ${box} uppercase`} data-testid="merged-challan-vehicle" />
-        </label>
+        <div>
+          <label htmlFor="merged-challan-vehicle" className="font-bold">Vehicle number *</label>
+          <VehicleInput id="merged-challan-vehicle" value={vehicle} onChange={setVehicle} className={`mt-1 ${box} uppercase`} testId="merged-challan-vehicle" />
+        </div>
         <label className="font-bold">
           Challan date
           <DateField value={date} max={todayDateKey()} onChange={(d) => setDate(d || todayDateKey())} aria-label="Challan date" className={`mt-1 ${box} pr-9`} />

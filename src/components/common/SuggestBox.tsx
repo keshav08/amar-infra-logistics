@@ -38,6 +38,9 @@ export function SuggestBox({
   autoFocus = false,
   openOnFocus = true,
   inputClassName = '',
+  id,
+  inputTestId,
+  disabled = false,
 }: {
   value: string;
   onType: (value: string) => void;
@@ -53,6 +56,10 @@ export function SuggestBox({
   autoFocus?: boolean;
   openOnFocus?: boolean;
   inputClassName?: string;
+  /** For a label outside the box. */
+  id?: string;
+  inputTestId?: string;
+  disabled?: boolean;
 }) {
   const listId = useId();
   const [open, setOpen] = useState(autoFocus);
@@ -68,6 +75,9 @@ export function SuggestBox({
     <div className="flex-1 min-w-0">
       <input
         type="text"
+        id={id}
+        data-testid={inputTestId}
+        disabled={disabled}
         value={value}
         onChange={(e) => {
           onType(e.target.value);

@@ -1254,10 +1254,14 @@ try {
     await site.upload('input[type=file][accept="image/*"]', photo);
     for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await site.text())) break; }
   }
+  const receiptVehicle = await site.ev(`document.querySelector('[data-testid="receipt-vehicle"]')?.innerText ?? ''`);
   await site.click('Mark as received'); await sleep(3500);
   await site.shot('21-site-received-challan');
   const chGrn = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === chPO?.id)?.payload;
   const chPOAfter = fake.db.payload('siteprocure_pos', chPO?.id);
+  check('Karan 22 Dec: the challan number has no letters after the year, no remark is filled in, and the GRN takes the challan\'s vehicle by itself',
+    /^CHAL\/\d{4}-\d+\/\d+$/.test(challan?.challan_number ?? '') && !challan?.remarks && Boolean(chApproved?.vehicle_number) && receiptVehicle.includes(chApproved.vehicle_number) && chGrn?.vehicle_number === chApproved.vehicle_number,
+    JSON.stringify({ number: challan?.challan_number, remarks: challan?.remarks, receiptVehicle, grn: chGrn?.vehicle_number }));
   const chPay = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_payments' && r.payload.po_id === chPO?.id)?.payload;
   check('the site receives the challan\'s 111.72: GRN against the challan, PO Received, nothing outstanding, payment task raised',
     verifyOpened && receivedStart === '' && receivedBox?.value === '111.72' && receivedBox?.valid && chGrn?.challan_id === challan?.id && chGrn?.qty_received === 111.72 &&
@@ -1782,7 +1786,14 @@ try {
   for (const po of severalPOs) { await owner.clickSel(`[aria-label="Fill remaining quantity of ${po.po_number}"]`); await sleep(200); }
   await owner.type('[aria-label="PO-2026-099B Several B requirement"]', '60'); await sleep(200);
   await owner.type('[aria-label="PO-2026-099B Several B sent to site"]', '40'); await sleep(200);
-  await owner.type('[data-testid="merged-challan-vehicle"]', 'CG07LY4441'); await sleep(200);
+  // Karan, 22 Dec: only the last part of the number is known; the full one used before is offered and picked
+  await owner.type('[data-testid="merged-challan-vehicle"]', '4441'); await sleep(400);
+  const vehicleOffered = await owner.ev(`[...document.querySelectorAll('[data-testid="vehicle-suggestions"] [role=option]')].map((o) => o.textContent)`);
+  await owner.shot('33a-vehicle-suggested');
+  await owner.clickSel('[data-testid="vehicle-suggestions"] [role=option]'); await sleep(300);
+  const vehiclePicked = await owner.ev(`document.querySelector('[data-testid="merged-challan-vehicle"]')?.value`);
+  check('Karan 22 Dec: the last part of a vehicle number offers the full one, and picking it fills the box',
+    vehicleOffered.length > 0 && vehicleOffered.every((v) => v.includes('4441')) && vehiclePicked === vehicleOffered[0] && /^CG-?07-?LY-?4441$/.test(vehiclePicked), JSON.stringify({ vehicleOffered, vehiclePicked }));
   const severalWide = await owner.ev('document.documentElement.scrollWidth <= window.innerWidth');
   await owner.shot('33-one-challan-several-pos');
   await owner.clickSel('[data-testid="merged-challan-save"]'); await sleep(2500);

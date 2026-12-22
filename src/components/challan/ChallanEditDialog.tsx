@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { VehicleInput } from '@/components/common/VehicleInput';
 import { Check, Clock, Pencil, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
@@ -140,7 +141,7 @@ export function ChallanEditDialog({ challan, onClose }: { challan: Challan; onCl
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="font-bold">
             Vehicle number
-            <input value={vehicle} onChange={(e) => setVehicle(e.target.value.toUpperCase())} className={`mt-1 ${box} font-mono`} aria-label="Vehicle number" />
+            <VehicleInput value={vehicle} onChange={(v) => setVehicle(v.toUpperCase())} className={`mt-1 ${box} font-mono`} />
           </label>
           <label className="font-bold">
             Challan date

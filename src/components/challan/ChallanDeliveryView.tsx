@@ -34,6 +34,7 @@ import {
   CheckCircle2,
   FileDown,
 } from 'lucide-react';
+import { VehicleInput } from '@/components/common/VehicleInput';
 import { nextChallanNumber } from '@/lib/challan-group';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { MergedChallanForm } from './MergedChallanForm';
@@ -706,16 +707,14 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="challan-vehicle" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Vehicle Number *
               </label>
-              <input
-                type="text"
+              <VehicleInput
+                id="challan-vehicle"
                 value={vehicleNumber}
-                onChange={(e) => handleVehicleChange(e.target.value)}
-                placeholder="e.g. CG07LY4441 or Auto - 1234"
+                onChange={handleVehicleChange}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
-                required
               />
               {vehicleError && <p className="text-xs text-rose-500 mt-1">{vehicleError}</p>}
             </div>

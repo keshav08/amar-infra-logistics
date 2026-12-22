@@ -20,6 +20,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
+import { VehicleInput } from '@/components/common/VehicleInput';
 import { SuggestBox } from '@/components/common/SuggestBox';
 import { VehiclePicker } from '@/components/stock/VehiclePicker';
 import type { Challan, SiteRequirement } from '@/types';
@@ -757,12 +758,12 @@ export function StockIssueDialog({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="font-bold">
                 Vehicle carrying it *
-                <input
+                <VehicleInput
                   value={sameVehicle && tab.vehicleId ? tab.vehicleText : vehicle}
-                  onChange={(e) => setVehicle(e.target.value)}
+                  onChange={setVehicle}
                   disabled={sameVehicle && Boolean(tab.vehicleId)}
-                  placeholder="e.g. CG07LY4441 or Auto - 1234"
-                  data-testid="stock-issue-carrying"
+                  ariaLabel="Vehicle carrying it"
+                  testId="stock-issue-carrying"
                   className={`mt-1 ${INPUT} uppercase disabled:opacity-70`}
                 />
               </label>
