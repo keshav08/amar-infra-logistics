@@ -41,6 +41,8 @@ const PO_SORT_COLUMNS: SortColumn<PurchaseOrder>[] = [
 const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
 
 interface ChallanListProps {
+  /** Opens the form of one challan for several POs. */
+  onMergeChallan: () => void;
   onNewChallan: (po: PurchaseOrder | null) => void;
   /** Records goods from a delivered challan going back to the vendor (purchase team only). */
   onReturnGoods?: (poId: string, challanId: string) => void;
@@ -112,7 +114,14 @@ function ChallanRow({
           <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
           <SourceChip challan={challan} />
           {challan.group_po_numbers && challan.group_po_numbers.length > 1 && (
-            <span className="text-xs text-slate-500 dark:text-slate-400">with {challan.group_po_numbers.filter((n) => n !== challan.po_number).join(', ')}</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              with{' '}
+              {dbStore
+                .getChallanGroup(challan)
+                .filter((c) => c.id !== challan.id)
+                .map((c) => (c.vendor_name === challan.vendor_name ? c.po_number : `${c.po_number} (${c.vendor_name})`))
+                .join(', ')}
+            </span>
           )}
         </div>
         {showPO && (
@@ -169,7 +178,7 @@ function ChallanRow({
  * Challans grouped by the PO they fulfil, like the PO list is grouped by requirement. Each PO shows its
  * delivery matrix (ordered / sent / in transit / received / still to send) and every challan raised against it.
  */
-export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
+export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
   const { currentUser } = useAuth();
   const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
   const [search, setSearch] = useState('');
@@ -275,6 +284,14 @@ export function ChallanList({ onNewChallan, onReturnGoods, focusChallanId, onFoc
         <span className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center gap-1.5">
           <Truck className="w-3.5 h-3.5" /> {inTransitCount} in transit
         </span>
+        <button
+          type="button"
+          onClick={onMergeChallan}
+          data-testid="challan-several-pos"
+          className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 active:scale-95"
+        >
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" /> One challan for several POs
+        </button>
         <button
           type="button"
           onClick={() => onNewChallan(null)}

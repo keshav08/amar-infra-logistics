@@ -297,7 +297,7 @@ export async function POST(request: Request) {
     const overStock = stored && stockChallans.length > 0 ? stockRefusals(stored, stockChallans, user) : new Map<string, string>();
     const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
     const deleteStock = stored && deletesStock ? deleteStockRefusals(stored, deletingRecords, { grns: C.GRNS, challans: C.CHALLANS }) : new Map<string, string>();
-    // A merged challan's records agree on vendor, site, number, vehicle and date (client 15 Dec, item 1)
+    // A merged challan's records agree on site, number, vehicle and date (client 15 Dec, item 1)
     const groupRefused = mergedChallanRefusals(
       items.filter((i) => i.collection === C.CHALLANS && !existing.has(`${i.collection}|${String(i.record.id)}`)).map((i) => i.record as unknown as Challan)
     );

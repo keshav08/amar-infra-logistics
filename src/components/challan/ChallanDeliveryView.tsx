@@ -47,6 +47,8 @@ import { requirementSubject } from '@/lib/purchase-person';
 const CHALLAN_DATE_COLUMN = dateColumn<Challan>('date', 'Date', (c) => `${c.date || c.created_at} ${c.created_at ?? ''}`);
 
 interface ChallanDeliveryViewProps {
+  /** Opens on one challan for several POs (Sunny, 22 Dec), not on one PO. */
+  startMerged?: boolean;
   preselectedPO?: PurchaseOrder | null;
   onSuccess?: () => void;
   onCancel?: () => void;
@@ -56,7 +58,7 @@ interface ChallanDeliveryViewProps {
 const emptyQuantities = <T extends { qty_received_shop: number; qty_sent_site: number }>(lines: T[]): T[] =>
   lines.map((l) => ({ ...l, qty_received_shop: 0, qty_sent_site: 0 }));
 
-export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: ChallanDeliveryViewProps) {
+export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSuccess, onCancel }: ChallanDeliveryViewProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
 
@@ -176,8 +178,8 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
   const [errorMsg, setErrorMsg] = useState('');
   // The challan just saved: the screen then offers its PDF before going back (Changes.pdf 4.2)
   const [savedChallan, setSavedChallan] = useState<Challan | null>(null);
-  // One challan for several POs of one vendor to one site (client 15 Dec, item 1)
-  const [merging, setMerging] = useState(false);
+  // One challan for several POs to one site (client 15 Dec, item 1)
+  const [merging, setMerging] = useState(startMerged);
 
   // Existing chronological challans for this PO
   const existingChallansForPO = allChallans.filter((c) => c.po_id === activePO?.id);
@@ -510,9 +512,11 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
       {merging ? (
         <MergedChallanForm
           openPOs={allPOs}
-          firstPO={activePO}
+          firstPO={startMerged ? undefined : activePO}
+          backLabel={startMerged ? 'Back to challans' : undefined}
           onBack={() => {
             setMergedTyped(false);
+            if (startMerged && onCancel) return onCancel();
             setMerging(false);
           }}
           onDone={onSuccess ?? (() => setMerging(false))}
@@ -562,7 +566,7 @@ export function ChallanDeliveryView({ preselectedPO, onSuccess, onCancel }: Chal
           )}
         </div>
 
-        {/* Several POs of one vendor to one site on one vehicle: one challan (client 15 Dec, item 1) */}
+        {/* Several POs to one site on one vehicle: one challan (client 15 Dec, item 1) */}
         {allPOs.length > 1 && !activeInHouseReq && (
           <button
             type="button"

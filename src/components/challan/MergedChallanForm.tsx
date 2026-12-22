@@ -5,7 +5,7 @@ import { AlertTriangle, FileDown, Truck, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { defaultChallanLines } from '@/lib/finance';
-import { defaultSiteNeeds, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
+import { defaultSiteNeeds, receivedFromShopBefore, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
 import { challanGroupProblem } from '@/lib/challan-group';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { formatDate, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
@@ -17,7 +17,7 @@ import type { Challan, ChallanLine, PurchaseOrder } from '@/types';
 
 /**
  * One challan for several POs (client 15 Dec, item 1): "I made separate POs for all three vehicles; combine the three
- * POs into one challan." Pick the POs (one vendor, one site), type each line's quantities under its PO, and enter the
+ * POs into one challan." Pick the POs (one site, any parties), type each line's quantities under its PO, and enter the
  * vehicle and date once. Saving makes one challan number and one PDF; each PO moves as if it had its own challan.
  */
 
@@ -27,7 +27,7 @@ interface LineState {
   qty_required_po: number;
   qty_received_shop: number;
   qty_sent_site: number;
-  /** A T.D PO's line (item 9): what the site needs, typed; undefined until known. */
+  /** The Requirement (Karan, 21 Dec evening): what the site needs, typed; undefined until known. Compulsory on a T.D PO (item 9). */
   needs?: number;
 }
 
@@ -37,6 +37,7 @@ const qtyBox = 'w-24 h-9 px-2 rounded-lg border border-slate-300 dark:border-sla
 export function MergedChallanForm({
   openPOs,
   firstPO,
+  backLabel = 'Back to one PO',
   onBack,
   onDone,
   askThenClose,
@@ -45,6 +46,7 @@ export function MergedChallanForm({
   /** The POs a challan can be made for (open, needing a challan, visible to this person). */
   openPOs: PurchaseOrder[];
   firstPO?: PurchaseOrder;
+  backLabel?: string;
   onBack: () => void;
   onDone?: () => void;
   /** The screen's own "Discard this challan?" guard (Escape, Back, Cancel ask before anything typed is lost). */
@@ -63,9 +65,9 @@ export function MergedChallanForm({
 
   const pickedPOs = picked.map((id) => openPOs.find((p) => p.id === id)).filter((p): p is PurchaseOrder => Boolean(p));
   const first = pickedPOs[0];
-  // After the first pick, only that vendor's POs for that site (one vendor's delivery to one site)
+  // After the first pick, only POs for that site; they can be of other parties (Sunny, 22 Dec)
   const choices = sortAZ(
-    openPOs.filter((p) => !picked.includes(p.id) && (!first || (p.vendor_id === first.vendor_id && p.site_id === first.site_id))),
+    openPOs.filter((p) => !picked.includes(p.id) && (!first || p.site_id === first.site_id)),
     (p) => p.po_number
   );
   const typed = Boolean(vehicle.trim()) || Object.values(lines).some((ls) => ls.some((l) => l.qty_sent_site > 0 || l.qty_received_shop > 0));
@@ -90,6 +92,18 @@ export function MergedChallanForm({
   const change = (poId: string, index: number, patch: Partial<LineState>) =>
     setLines((prev) => ({ ...prev, [poId]: prev[poId].map((l, i) => (i === index ? { ...l, ...patch } : l)) }));
 
+  /** What each line has left to send, as on a challan of one PO; the requirement typed stays. */
+  const fillRemaining = (po: PurchaseOrder) => {
+    const left = defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id));
+    setLines((prev) => ({
+      ...prev,
+      [po.id]: (prev[po.id] ?? []).map((l) => {
+        const rest = left.find((r) => r.po_line_id === l.po_line_id);
+        return rest ? { ...l, qty_received_shop: rest.qty_received_shop, qty_sent_site: rest.qty_sent_site } : l;
+      }),
+    }));
+  };
+
   const figures = (po: PurchaseOrder, line: LineState) => {
     if (dbStore.isTDPO(po)) {
       const f = tdChallanFigures({
@@ -101,8 +115,13 @@ export function MergedChallanForm({
       return { outstanding: f.outstanding, stock: f.keptAtHeadOffice };
     }
     const matrix = dbStore.getPODeliveryMatrix(po.id);
-    const before = matrix.find((row) => row.lineId === line.po_line_id)?.sent ?? 0;
-    return { outstanding: Math.max(0, subtractQty(line.qty_required_po, sumQty([before, line.qty_sent_site]))), stock: 0 };
+    const sent = sumQty([matrix.find((row) => row.lineId === line.po_line_id)?.sent ?? 0, line.qty_sent_site]);
+    const received = sumQty([receivedFromShopBefore(challans, po.id, line), line.qty_received_shop]);
+    // As on a challan of one PO: a Requirement typed is what outstanding counts against, else the PO
+    return {
+      outstanding: line.needs !== undefined ? requirementOutstanding(line.needs, sent) : Math.max(0, subtractQty(line.qty_required_po, sent)),
+      stock: Math.max(0, subtractQty(received, sent)),
+    };
   };
 
   const save = (e: React.FormEvent) => {
@@ -120,7 +139,7 @@ export function MergedChallanForm({
       if (precise) return setError(`${po.po_number}, ${precise.item_name}: quantities can have up to 3 decimals.`);
       if (dbStore.isTDPO(po)) {
         const noNeeds = ls.find((l) => (l.qty_sent_site > 0 || l.qty_received_shop > 0) && l.needs === undefined);
-        if (noNeeds) return setError(`${po.po_number}, ${noNeeds.item_name}: enter what the site needs (it can be less than the PO bought).`);
+        if (noNeeds) return setError(`${po.po_number}, ${noNeeds.item_name}: enter the requirement (it can be less than the PO bought).`);
       }
     }
     const site = dbStore.getSites().find((s) => s.id === first.site_id);
@@ -138,7 +157,7 @@ export function MergedChallanForm({
           qty_sent_site: l.qty_sent_site,
           outstanding_qty: f.outstanding,
           stock_qty: f.stock,
-          ...(dbStore.isTDPO(po) && l.needs !== undefined ? { qty_site_needs: l.needs } : {}),
+          ...(l.needs !== undefined ? (dbStore.isTDPO(po) ? { qty_site_needs: l.needs } : { qty_requirement: l.needs }) : {}),
         };
       });
       return {
@@ -204,11 +223,11 @@ export function MergedChallanForm({
           <Truck className="w-5 h-5 text-teal-600 dark:text-teal-400" aria-hidden="true" /> One challan for several POs
         </h2>
         <button type="button" onClick={() => askThenClose(onBack)} className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white">
-          Back to one PO
+          {backLabel}
         </button>
       </div>
       <p className="text-xs text-slate-500 dark:text-slate-400">
-        One vendor sends several POs to one site on one vehicle. Each PO&apos;s quantities move as if it had its own challan.
+        Several POs for one site, on one vehicle. They can be of different parties: each PO keeps its own receipt, bill and payment.
       </p>
 
       {error && (
@@ -219,9 +238,9 @@ export function MergedChallanForm({
       )}
 
       <label className="block text-xs font-bold">
-        {pickedPOs.length === 0 ? 'Pick the first PO' : `Add a PO of ${first.vendor_name} for ${first.site_name}`}
+        {pickedPOs.length === 0 ? 'Pick the first PO' : `Add another PO for ${first.site_name}`}
         <select value="" onChange={(e) => e.target.value && add(e.target.value)} className={`mt-1 ${box} font-bold`} data-testid="merged-challan-add-po">
-          <option value="">{choices.length === 0 ? 'No other open PO of this vendor for this site' : 'Pick a PO…'}</option>
+          <option value="">{choices.length === 0 ? 'No other open PO for this site' : 'Pick a PO…'}</option>
           {choices.map((p) => (
             <option key={p.id} value={p.id}>
               {p.po_number} • {p.vendor_name} ({p.site_name})
@@ -240,27 +259,36 @@ export function MergedChallanForm({
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </legend>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 min-w-0">{po.vendor_name}</span>
+              <button
+                type="button"
+                onClick={() => fillRemaining(po)}
+                aria-label={`Fill remaining quantity of ${po.po_number}`}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/20 text-xs font-bold"
+              >
+                Fill Remaining Qty
+              </button>
+            </div>
             <ul className="space-y-2">
               {(lines[po.id] ?? []).map((l, i) => {
                 const f = figures(po, l);
                 return (
-                  <li key={l.po_line_id} className="grid grid-cols-2 sm:grid-cols-[1fr_auto_auto_auto_auto] gap-2 items-end text-xs">
+                  <li key={l.po_line_id} className="grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_6rem_6rem_6rem] gap-2 items-end text-xs">
                     <span className="col-span-2 sm:col-span-1 font-semibold">
                       {l.item_name}
                       <span className="block text-slate-500 dark:text-slate-400 font-normal">Ordered {formatQty(l.qty_required_po)}</span>
                     </span>
-                    {td && (
-                      <label className="font-bold">
-                        Site needs *
-                        <NumberField
-                          decimals={3}
-                          value={l.needs ?? 0}
-                          onValueChange={(v) => change(po.id, i, { needs: v ?? undefined })}
-                          aria-label={`${po.po_number} ${l.item_name} site needs`}
-                          className={`block ${qtyBox}`}
-                        />
-                      </label>
-                    )}
+                    <label className="font-bold">
+                      Requirement{td ? ' *' : ''}
+                      <NumberField
+                        decimals={3}
+                        value={l.needs ?? (td ? 0 : null)}
+                        onValueChange={(v) => change(po.id, i, { needs: v ?? undefined })}
+                        aria-label={`${po.po_number} ${l.item_name} requirement`}
+                        className={`block ${qtyBox}`}
+                      />
+                    </label>
                     <label className="font-bold">
                       From shop
                       <NumberField
@@ -283,10 +311,11 @@ export function MergedChallanForm({
                     </label>
                     <span className="font-bold">
                       Outstanding
-                      <span className="block h-9 leading-9 font-mono">
-                        {formatQty(f.outstanding)}
-                        {td && f.stock > 0 ? `, H.O. ${formatQty(f.stock)}` : ''}
-                      </span>
+                      <span className="block h-9 leading-9 font-mono">{formatQty(f.outstanding)}</span>
+                    </span>
+                    <span className="font-bold">
+                      {td ? 'Kept at H.O.' : 'Stock'}
+                      <span className="block h-9 leading-9 font-mono">{formatQty(f.stock)}</span>
                     </span>
                   </li>
                 );
@@ -323,13 +352,13 @@ export function MergedChallanForm({
   );
 }
 
-/** A PO's lines with nothing typed: what the site needs starts from the requirement, as on a single challan (item 9). */
+/** A PO's lines with nothing typed: the Requirement starts from the linked requirement or an earlier challan, as on a single challan. */
 function startLines(po: PurchaseOrder, challans: Challan[]): LineState[] {
   const requirement = po.requirement_id ? dbStore.getRequirementById(po.requirement_id) : undefined;
   return defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id)).map((l) => ({
     ...l,
     qty_received_shop: 0,
     qty_sent_site: 0,
-    ...(dbStore.isTDPO(po) ? { needs: defaultSiteNeeds({ po_line_id: l.po_line_id, item_name: l.item_name }, challans, po.id, requirement) } : {}),
+    needs: defaultSiteNeeds({ po_line_id: l.po_line_id, item_name: l.item_name }, challans, po.id, requirement),
   }));
 }

@@ -18,7 +18,7 @@ import { useToast } from '@/context/ToastContext';
 import { useLightbox } from '@/context/LightboxContext';
 import type { Challan, PurchaseOrder, ReceiptProof, ShortReceiptChoice, UserProfile } from '@/types';
 import { purchaseHeadReceivesOn, receivesAtSite } from '@/lib/transport-dept';
-import { challanPOText, groupChallans } from '@/lib/challan-group';
+import { challanParties, challanPOText, groupChallans } from '@/lib/challan-group';
 import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, FileText, Loader2, Maximize2, PackageCheck, Truck, X } from 'lucide-react';
 import { NumberField } from '@/components/common/NumberField';
 import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
@@ -491,7 +491,7 @@ function ReceivePanel({ challan, members, onDone, onCancel }: ReceivePanelProps)
             Verify &amp; receive {challan.challan_number}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {merged ? group.map((c) => c.po_number).join(', ') : challan.po_number} • {challan.vendor_name} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
+            {merged ? group.map((c) => c.po_number).join(', ') : challan.po_number} • {challanParties(group).join(', ')} • Vehicle {challan.vehicle_number} • Sent {formatDate(challan.date)}
           </p>
           <DieselVehicleNote poId={challan.po_id} />
         </div>
@@ -525,6 +525,7 @@ function ReceivePanel({ challan, members, onDone, onCancel }: ReceivePanelProps)
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
                 {line.item_name}
                 {merged && <span className="ml-1.5 font-mono font-semibold text-amber-600 dark:text-amber-400">{of.po_number}</span>}
+                {merged && challanParties(group).length > 1 && <span className="block font-semibold text-slate-500 dark:text-slate-400">{of.vendor_name}</span>}
               </p>
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div>
@@ -1096,7 +1097,7 @@ export function ChallanReceiveView({
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-xs block">{challan.challan_number}</span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
-                    {challanPOText(challan)} • {challan.vendor_name}
+                    {challanPOText(challan)} • {challanParties(members).join(', ')}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                     {challan.site_to_name} • {challan.vehicle_number} • {formatDate(challan.date)}
