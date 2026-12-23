@@ -87,7 +87,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
           .filter((l) => l.po_line_id === item.id || l.item_name === item.item_name)
           .map((l) => l.qty_received_shop)
       );
-      const stock = Math.max(0, subtractQty(rec, sent));
+      const stock = Math.max(0, subtractQty(rec, matrixLine?.leftShop ?? 0));
 
       // Only lines that still have quantity left to send belong on the dispatch desk
       if (outstanding > 0) {

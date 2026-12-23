@@ -1177,6 +1177,22 @@ try {
     challanStart.vehicle === '' && challanStart.qty.length === 2 && challanStart.qty.every((v) => v === ''), JSON.stringify(challanStart));
   // Karan, 21 Dec evening: a Requirement column, starting at the linked requirement's quantity
   check('the challan line shows the requirement, from the linked requirement', challanStart.requirement.length === 1 && challanStart.requirement[0] === '111.72', JSON.stringify(challanStart));
+  // Karan, 23 Dec: "Requirement same as PO" fills the Requirement with the PO's quantity, for all items or one; typing still works
+  const reqBox = `[...document.querySelectorAll('input[aria-label="TMT Steel 12mm requirement"]')].find((e) => e.offsetParent)`;
+  const sameState = () => pur.ev(`({ all: document.querySelector('[data-testid="same-as-po-all"]')?.checked, line: [...document.querySelectorAll('input[aria-label="Same as PO: TMT Steel 12mm"]')].find((e) => e.offsetParent)?.checked, requirement: ${reqBox}?.value })`);
+  const sameSteps = [await sameState()];
+  await pur.clickSel('[data-testid="same-as-po-all"]'); await sleep(300);
+  sameSteps.push(await sameState());
+  await pur.ev(`[...document.querySelectorAll('input[aria-label="Same as PO: TMT Steel 12mm"]')].find((e) => e.offsetParent)?.click(); true`); await sleep(300);
+  sameSteps.push(await sameState());
+  // The lot table on a phone, then on a tablet as in the client's video
+  const showLotTable = async (name) => { await pur.ev(`document.querySelector('[data-testid="same-as-po-all"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400); await pur.shot(name); };
+  await showLotTable('20a-same-as-po-phone');
+  await pur.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 2, mobile: false }); await sleep(600);
+  await showLotTable('20a-same-as-po-tablet');
+  await pur.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(600);
+  check('Karan 23 Dec: "Requirement same as PO" is ticked when they match, empties when unticked, and fills 111.72 when ticked',
+    JSON.stringify(sameSteps) === JSON.stringify([{ all: true, line: true, requirement: '111.72' }, { all: false, line: false, requirement: '' }, { all: true, line: true, requirement: '111.72' }]), JSON.stringify(sameSteps));
   await pur.type('input[placeholder^="e.g. CG07LY4441"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
   const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]:not([aria-label$="requirement"])')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);

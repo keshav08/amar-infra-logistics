@@ -38,6 +38,7 @@ import { MAX_PERSON_NAME } from '@/lib/utils';
 import { nextChallanNumber } from '@/lib/challan-group';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { MergedChallanForm } from './MergedChallanForm';
+import { SameAsPO } from './SameAsPO';
 import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
@@ -196,9 +197,11 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const previousTotals = (line: { po_line_id?: string; item_name: string }) => {
     const sameLine = (l: { po_line_id?: string; item_name: string }) =>
       line.po_line_id && l.po_line_id ? l.po_line_id === line.po_line_id : l.item_name.toLowerCase().includes(line.item_name.toLowerCase());
+    const row = deliveryMatrix.find((r) => (line.po_line_id ? r.lineId === line.po_line_id : r.itemName === line.item_name));
     return {
-      prevSent:
-        deliveryMatrix.find((row) => (line.po_line_id ? row.lineId === line.po_line_id : row.itemName === line.item_name))?.sent ?? 0,
+      prevSent: row?.sent ?? 0,
+      prevLeftShop: row?.leftShop ?? 0,
+      closedShort: row?.closedShort ?? 0,
       prevReceived: sumQty(
         existingChallansForPO
           .filter((c) => c.status !== 'Rejected')
@@ -219,16 +222,18 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     return activePO ? defaultSiteNeeds({ po_line_id: line.po_line_id ?? '', item_name: line.item_name }, allChallans, activePO.id, linkedRequirement) : undefined;
   };
 
+  const setNeeds = (line: { po_line_id?: string; item_name: string }, needs: number | null) => {
+    setErrorMsg('');
+    setTypedNeeds((prev) => ({ ...prev, [line.po_line_id ?? line.item_name]: needs }));
+  };
+
   const siteNeedsBox = (line: { po_line_id?: string; item_name: string }, size: string) => {
     const needs = siteNeedsOf(line);
     return (
       <NumberField
         decimals={3}
         value={needs ?? (tdChallan ? 0 : null)}
-        onValueChange={(v) => {
-          setErrorMsg('');
-          setTypedNeeds((prev) => ({ ...prev, [line.po_line_id ?? line.item_name]: v ?? null }));
-        }}
+        onValueChange={(v) => setNeeds(line, v ?? null)}
         placeholder="Requirement"
         aria-label={`${line.item_name} requirement`}
         aria-invalid={needs === undefined && Boolean(errorMsg) ? true : undefined}
@@ -236,6 +241,15 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
       />
     );
   };
+
+  const sameAsPOBox = (line: { po_line_id?: string; item_name: string; qty_required_po: number }) => (
+    <SameAsPO
+      label="Same as PO"
+      ariaLabel={`Same as PO: ${line.item_name}`}
+      pairs={[{ needs: siteNeedsOf(line), ordered: line.qty_required_po }]}
+      onFill={(same) => setNeeds(line, same ? line.qty_required_po : null)}
+    />
+  );
 
   /** A line's running totals with this challan: exact to 3 decimals, so 111.72 of 111.72 leaves 0 outstanding. */
   const runningTotals = (line: { po_line_id?: string; item_name: string; qty_required_po: number; qty_sent_site: number; qty_received_shop: number }) => {
@@ -249,17 +263,20 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
       });
       return { cumulativeSent: 0, cumulativeRec: 0, outstanding: figures.outstanding, stock: figures.keptAtHeadOffice, needsMissing: needs === undefined };
     }
-    const { prevSent, prevReceived } = previousTotals(line);
+    const { prevSent, prevLeftShop, closedShort, prevReceived } = previousTotals(line);
     const cumulativeSent = sumQty([prevSent, line.qty_sent_site]);
     const cumulativeRec = sumQty([prevReceived, line.qty_received_shop]);
     // A Requirement typed (Karan, 21 Dec evening): outstanding is what it still needs sent; else against the PO
     const requirement = activePO ? siteNeedsOf(line) : undefined;
+    // What the site said will not come is not outstanding, as on the PO itself
+    const settled = sumQty([cumulativeSent, closedShort]);
     return {
       cumulativeSent,
       cumulativeRec,
       outstanding:
-        requirement !== undefined ? requirementOutstanding(requirement, cumulativeSent) : Math.max(0, subtractQty(line.qty_required_po, cumulativeSent)),
-      stock: Math.max(0, subtractQty(cumulativeRec, cumulativeSent)),
+        requirement !== undefined ? requirementOutstanding(requirement, settled) : Math.max(0, subtractQty(line.qty_required_po, settled)),
+      // Goods that left on a vehicle are not in stock, even where the site received them short (Karan, 23 Dec)
+      stock: Math.max(0, subtractQty(cumulativeRec, sumQty([prevLeftShop, line.qty_sent_site]))),
       needsMissing: false,
     };
   };
@@ -853,6 +870,15 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
             </div>
           </div>
 
+          {activePO && currentLines.length > 0 && (
+            <SameAsPO
+              label="Requirement same as PO, all items"
+              pairs={currentLines.map((l) => ({ needs: siteNeedsOf(l), ordered: l.qty_required_po }))}
+              onFill={(same) => currentLines.forEach((l) => setNeeds(l, same ? l.qty_required_po : null))}
+              testId="same-as-po-all"
+            />
+          )}
+
           {/* Mobile Friendly Lot Cards */}
           <div className="sm:hidden space-y-2.5">
             {currentLines.map((line, idx) => {
@@ -874,6 +900,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                       <div>
                         <label className="block text-xs font-bold text-slate-500 mb-1">Requirement{tdChallan ? ' *' : ''}</label>
                         {siteNeedsBox(line, 'w-full h-9 px-2.5')}
+                        {sameAsPOBox(line)}
                       </div>
                     )}
                     <div>
@@ -938,7 +965,12 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                       <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">
                         {line.item_name}
                       </td>
-                      {activePO && <td className="p-2.5 text-right">{siteNeedsBox(line, 'w-24 h-8 px-2 text-right')}</td>}
+                      {activePO && (
+                        <td className="p-2.5 text-right">
+                          {siteNeedsBox(line, 'w-24 h-8 px-2 text-right')}
+                          <div className="flex justify-end">{sameAsPOBox(line)}</div>
+                        </td>
+                      )}
                       <td className="p-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
                         {formatQty(line.qty_required_po)}
                       </td>
