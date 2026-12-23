@@ -1887,13 +1887,13 @@ try {
   askAbout('PAY-E2E-ASK', 'Pending');
   for (let t = 0; t < 70 && !(await popup()); t++) await sleep(500);
   await sleep(600);
-  const asked = await popup();
+  const popupAsked = await popup();
   await owner.shot('35-director-payment-popup');
   await owner.clickSel('[data-testid="payment-popup-later"]'); await sleep(800);
   check('demo test 23 Dec: the payment pop-up offers Approve or Not now, leaves the bill waiting, and does not come up for a bill already approved',
-    doneArrived && askedAgain === null && /PAY-E2E-ASK/.test(asked ?? '') && /Not now/.test(asked ?? '') && !/Reject|Query/i.test(asked ?? '') && (await popup()) === null &&
+    doneArrived && askedAgain === null && /PAY-E2E-ASK/.test(popupAsked ?? '') && /Not now/.test(popupAsked ?? '') && !/Reject|Query/i.test(popupAsked ?? '') && (await popup()) === null &&
       fake.db.payload('siteprocure_payments', 'PAY-E2E-ASK').status === 'Pending',
-    JSON.stringify({ doneArrived, askedAgain, asked: (asked ?? '').slice(0, 300) }));
+    JSON.stringify({ doneArrived, askedAgain, popupAsked: (popupAsked ?? '').slice(0, 300) }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
