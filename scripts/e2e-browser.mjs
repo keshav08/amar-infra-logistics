@@ -1446,6 +1446,31 @@ try {
       rev?.changes_json?.some((c) => c.field === 'Line added') && /Revisions \(1\)/.test(historyText ?? '') && /Added River Sand: 10/.test(historyText ?? ''),
     JSON.stringify({ editOpened, nextRev, addedStart, editGstRefused, po: revisedPO && { n: revisedPO.po_number, rev: revisedPO.revision_number, items: revisedPO.items?.map((l) => [l.item_name, l.quantity, l.unit, l.rate, l.gst_percent]) }, rev: rev && { reason: rev.reason, prev: rev.previous_items?.length, changes: rev.changes_json }, historyText }));
 
+  // ---- 11b. Karan, 23 Dec evening: the GST of an item already on the PO is changed in Edit PO, and its rate can include GST ----
+  const editTop = () => owner.ev(`(() => { const e = document.querySelector('[aria-label="River Sand rate"]'); const o = e?.closest('.fixed'); if (!o) return null; o.scrollTop = 0; return Math.round(o.firstElementChild.getBoundingClientRect().top); })()`);
+  const gstLine = revisedPO?.items?.[added - 1];
+  const gstEditOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.trim() === 'Edit'); b?.click(); return !!b; })()`);
+  await sleep(800);
+  const formTop = await editTop();
+  await owner.type('input[aria-label="River Sand rate"]', '1180');
+  await owner.set(`document.querySelector('[aria-label="River Sand GST"]')`, '0'); await sleep(200);
+  await owner.ev(`[...document.querySelectorAll('[aria-label="River Sand: GST in the rate"] button')].find((b) => b.textContent === 'Incl. GST')?.click(); true`); await sleep(200);
+  await owner.type('input[placeholder^="e.g. Mill price"]', 'Rate had GST in it');
+  await owner.click('Save Revision'); await sleep(600);
+  const zeroGstRefused = await owner.alert();
+  await owner.set(`document.querySelector('[aria-label="River Sand GST"]')`, '18'); await sleep(200);
+  await owner.ev(`document.querySelector('[aria-label="River Sand GST"]')?.scrollIntoView({ block: 'center' })`);
+  const backRate = await owner.ev(`document.querySelector('[aria-label="River Sand: GST in the rate"]')?.parentElement.innerText ?? ''`);
+  await owner.shot('25b-edit-po-line-gst');
+  await owner.click('Save Revision'); await sleep(2500);
+  const gstPO = fake.db.payload('siteprocure_pos', keepPO?.id);
+  const gstFixed = gstPO?.items?.find((l) => l.id === gstLine?.id);
+  check('23 Dec evening: Edit PO changes the GST of an item already on the PO, and takes its rate with GST in it; the form scrolls up to its first item',
+    gstEditOpened && formTop !== null && formTop >= 0 && /not 0%/.test(zeroGstRefused ?? '') && /₹1,000 \+ 18% GST/.test(backRate) && gstPO?.revision_number === 2 &&
+      gstFixed?.rate === 1000 && gstFixed?.rate_incl_gst === 1180 && gstFixed?.gst_percent === 18 &&
+      gstPO?.revisions?.[0]?.changes_json?.some((c) => c.field === 'Line changed' && /GST 18%/.test(String(c.new_value))),
+    JSON.stringify({ gstEditOpened, formTop, zeroGstRefused, backRate, rev: gstPO?.revision_number, gstFixed, changes: gstPO?.revisions?.[0]?.changes_json }));
+
   // ---- 12. Client 11 Dec, item 2: Head Office stock moves quantities only (2.1); Issue from stock is full screen on a
   // phone, lists what is in hand A to Z and shows Stock after (2.2); the saved screen offers the PO for the rest (2.3) ----
   const stockAt = new Date().toISOString();

@@ -13,10 +13,10 @@ import { VehicleNumberField } from './VehicleNumberField';
 import { formatQty, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
-import { emptyPOLine, linesGstProblem, poLinesProblem, rateIncludesGst, typedRate, typedSpecification, withGstInRate, withLineChange } from '@/lib/po-lines';
+import { emptyPOLine, linesGstProblem, poLinesProblem, typedRate, typedSpecification, withGstInRate, withLineChange } from '@/lib/po-lines';
 import { DEFAULT_TERMS, withMaterial } from '@/lib/po-drafts';
 import { lineRemovalProblem } from '@/lib/po-revision';
-import { POLinesEditor } from './POLinesEditor';
+import { GST_OPTIONS, GstInRateChoice, POLinesEditor } from './POLinesEditor';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { ChallanEditButton, PendingChallanEdit } from '@/components/challan/ChallanEditDialog';
@@ -189,9 +189,10 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
     }
   };
 
+  // my-auto, not items-center: centred that way, a form taller than the screen had its top (the items) out of reach
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-2xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-8">
+    <div className="fixed inset-0 z-50 flex justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+      <div className="w-full max-w-2xl bg-surface border border-line rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-800 dark:text-slate-100 my-auto">
         <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
@@ -242,13 +243,13 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
               PO Line Items & Rates
             </label>
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
               {items.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="p-3 rounded-xl bg-surface-muted border border-line grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
+                  className="p-3 rounded-xl bg-surface-muted border border-line grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs"
                 >
-                  <div className="sm:col-span-2 flex items-start justify-between gap-2 min-w-0">
+                  <div className="col-span-full flex items-start justify-between gap-2 min-w-0">
                     <div className="min-w-0">
                       <span className="font-bold block truncate">{item.item_name}</span>
                       <span className="text-xs text-slate-400">{typedSpecification(item)}</span>
@@ -265,7 +266,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
                     )}
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-400">Rate (₹/{item.unit}){rateIncludesGst(item) ? `, incl. ${item.gst_percent}% GST` : ''}</label>
+                    <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
                     <NumberField
                       decimals={2}
                       value={typedRate(item)}
@@ -286,8 +287,33 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
                       className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
                     />
                   </div>
+                  <div>
+                    <label htmlFor={`po-edit-gst-${item.id}`} className="block text-xs text-slate-400">GST %</label>
+                    <select
+                      id={`po-edit-gst-${item.id}`}
+                      value={String(item.gst_percent)}
+                      onChange={(e) => handleItemChange(idx, 'gst_percent', parseFloat(e.target.value) || 0)}
+                      aria-label={`${item.item_name} GST`}
+                      className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold"
+                    >
+                      {/* A GST an old PO carries that is no longer offered stays pickable, so opening the form never changes it */}
+                      {[...new Set([...GST_OPTIONS, po.items.find((l) => l.id === item.id)?.gst_percent ?? 0])].sort((a, b) => a - b).map((gst) => (
+                        <option key={gst} value={gst}>
+                          {gst}%
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-span-full">
+                    <GstInRateChoice
+                      line={item}
+                      label={item.item_name}
+                      variant="form"
+                      onChange={(included) => setItems((prev) => prev.map((line, i) => (i === idx ? withGstInRate(line, included) : line)))}
+                    />
+                  </div>
                   {removeRefused?.lineId === item.id && (
-                    <p role="alert" className="sm:col-span-4 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                    <p role="alert" className="col-span-full text-xs font-semibold text-rose-600 dark:text-rose-400">
                       {removeRefused.message}
                     </p>
                   )}

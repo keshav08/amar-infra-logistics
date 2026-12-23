@@ -44,6 +44,14 @@ describe('a rate with GST in it', () => {
     expect(poLinesProblem([typed(118.123, 18)])).toMatch(/2 decimals/);
   });
 
+  it('a PO raised with GST in the rate at 0% is put right by marking it Incl. and picking the GST (Karan, 23 Dec evening)', () => {
+    // His bill: 100 at 2,336 + 18%, entered as 2,756.48 at 0%
+    const wrong = line({ quantity: 100, rate: 2756.48, gst_percent: 0, amount: 275648 });
+    const fixed = withLineChange(withGstInRate(wrong, true), 'gst_percent', 18);
+    expect(fixed).toMatchObject({ rate: 2336, rate_incl_gst: 2756.48, gst_percent: 18, amount: 233600 });
+    expect(poTotals([fixed])).toMatchObject({ base: 233600, tax: 42048, grandTotal: 275648 });
+  });
+
   it('prints the rate before GST and the rate quoted on the PO', () => {
     const text = generatePOPDF({
       id: 'P', po_number: 'PO-1', vendor_name: 'V', vendor_address: '', site_name: 'S', site_address: '', items: [typed(118, 18)],
