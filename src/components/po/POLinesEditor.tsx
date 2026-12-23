@@ -13,7 +13,8 @@ import type { LineField } from '@/lib/po-drafts';
 import { calculateRateVariance, formatDate, formatINR } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
 
-const GST_OPTIONS = [0, 5, 12, 18, 28];
+/** The GST rates a line can carry. */
+export const GST_OPTIONS = [0, 5, 12, 18, 28];
 
 /** A box that is missing, after a refused submit (client 15 Dec, item 8). */
 const INVALID = '!border-rose-500 ring-2 ring-rose-500/60';
@@ -97,6 +98,46 @@ const STYLES: Record<Variant, LineStyles> = {
     add: 'px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1',
   },
 };
+
+/**
+ * "Excl. GST / Incl. GST" under a line's rate: a shop often quotes the rate with GST in it, and the rate before GST is
+ * worked back from it (Karan, 23 Dec). Used on new lines and on the lines already on a PO in Edit PO.
+ */
+export function GstInRateChoice({ line, label, variant, onChange }: { line: POLineItem; label: string; variant: Variant; onChange: (included: boolean) => void }) {
+  const s = STYLES[variant];
+  const included = rateIncludesGst(line);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div role="radiogroup" aria-label={`${label}: GST in the rate`} className={s.gstMode}>
+        {([[false, 'Excl. GST'], [true, 'Incl. GST']] as const).map(([value, text]) => (
+          <button
+            key={text}
+            type="button"
+            role="radio"
+            aria-checked={included === value}
+            onClick={() => {
+              if (included !== value) onChange(value);
+            }}
+            className={`px-2.5 h-7 rounded-md text-xs font-bold ${included === value ? s.gstModeOn : s.gstModeOff}`}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+      {included && (
+        <p className={s.hint} data-testid="po-line-back-rate">
+          {line.gst_percent > 0 && line.rate > 0
+            ? `${formatINR(line.rate)} + ${line.gst_percent}% GST${
+                line.quantity > 0
+                  ? `. Line total ${formatINR(sumMoney([lineAmount(line.quantity, line.rate), lineTax(line.quantity, line.rate, line.gst_percent)]))}`
+                  : ''
+              }`
+            : 'Select the GST % that is in the rate'}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * The item-name box with its own suggestion list (client 11 Dec, item 6): the shared SuggestBox, which Issue from
@@ -328,39 +369,7 @@ export function POLinesEditor({
                 </select>
               </div>
             </div>
-            {/* A shop often quotes the rate with GST in it: the rate before GST is worked back from it (Karan, 23 Dec) */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <div role="radiogroup" aria-label={`Line ${lineNo(idx)}: GST in the rate`} className={s.gstMode}>
-                {([[false, 'Excl. GST'], [true, 'Incl. GST']] as const).map(([included, label]) => {
-                  const on = rateIncludesGst(item) === included;
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      onClick={() => {
-                        if (!on) onGstInRate(idx, included);
-                      }}
-                      className={`px-2.5 h-7 rounded-md text-xs font-bold ${on ? s.gstModeOn : s.gstModeOff}`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-              {rateIncludesGst(item) && (
-                <p className={s.hint} data-testid="po-line-back-rate">
-                  {item.gst_percent > 0 && item.rate > 0
-                    ? `${formatINR(item.rate)} + ${item.gst_percent}% GST${
-                        item.quantity > 0
-                          ? `. Line total ${formatINR(sumMoney([lineAmount(item.quantity, item.rate), lineTax(item.quantity, item.rate, item.gst_percent)]))}`
-                          : ''
-                      }`
-                    : 'Select the GST % that is in the rate'}
-                </p>
-              )}
-            </div>
+            <GstInRateChoice line={item} label={`Line ${lineNo(idx)}`} variant={variant} onChange={(included) => onGstInRate(idx, included)} />
             {missing.length > 0 && (
               <p role="alert" className="text-xs font-bold text-rose-500" data-testid="po-line-missing">
                 Line {lineNo(idx)}: enter the {missing.map((f) => LINE_FIELD_LABEL[f]).join(', ')}.
