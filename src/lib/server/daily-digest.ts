@@ -122,7 +122,10 @@ export async function stuckWorkFromDb(sql: Sql, day: string): Promise<StuckLine[
   if (Object.keys(levels).length > 0) {
     const items = headOfficeStock({ sites, grns, pos, challans, stock, aliases });
     // Low as the Stock page counts it (stock-view's isLow, kept here so the server does not load the PDF writer)
-    lowStockCount = items.filter((i) => (levels[i.key] ?? 0) > 0 && i.inHand <= levels[i.key] + 1e-9).length;
+    lowStockCount = items.filter((i) => {
+      const min = levels[i.key] ?? levels[i.nameKey] ?? 0;
+      return min > 0 && i.inHand <= min + 1e-9;
+    }).length;
   }
   return stuckWork(
     {

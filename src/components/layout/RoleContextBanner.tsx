@@ -9,6 +9,7 @@ import {
   HardHat,
   Plus,
   CheckCircle2,
+  Eye,
   AlertCircle,
   ArrowRight,
 } from 'lucide-react';
@@ -80,6 +81,17 @@ export function RoleContextBanner({
           actionIcon: <Plus className="w-3.5 h-3.5" />,
           isPrimaryCta: true,
           customAction: onOpenCreatePO,
+        };
+      case 'viewer':
+        return {
+          icon: <Eye className="w-4 h-4 text-slate-500" />,
+          badgeColor: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30',
+          roleTitle: 'View only',
+          subtext: 'Sees every site, order, bill and payment. Changes nothing.',
+          actionLabel: 'Overview',
+          actionTab: 'dashboard' as ActiveTab,
+          actionIcon: <ArrowRight className="w-3.5 h-3.5" />,
+          isPrimaryCta: false,
         };
     }
   };

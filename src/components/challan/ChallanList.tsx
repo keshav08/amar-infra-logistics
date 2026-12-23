@@ -3,6 +3,7 @@
 import { ChallanViewButton } from '@/components/common/RecordViews';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
+import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
@@ -180,7 +181,7 @@ function ChallanRow({
  */
 export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
   const { currentUser } = useAuth();
-  const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
+  const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [highlightedChallanId, setHighlightedChallanId] = useState<string | null>(null);
@@ -284,7 +285,8 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
         <span className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center gap-1.5">
           <Truck className="w-3.5 h-3.5" /> {inTransitCount} in transit
         </span>
-        <button
+        {!dbStore.isViewOnlyDevice() && (
+<button
           type="button"
           onClick={onMergeChallan}
           data-testid="challan-several-pos"
@@ -292,13 +294,16 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" /> One challan for several POs
         </button>
-        <button
+)}
+        {!dbStore.isViewOnlyDevice() && (
+<button
           type="button"
           onClick={() => onNewChallan(null)}
           className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700"
         >
           Standalone challan
         </button>
+)}
       </div>
 
       {view === 'store' ? (
@@ -369,7 +374,8 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
                       <StageBadge stage={poStage(po, records)} />
                     </span>
                     <POCheckButton po={po} className="max-sm:order-5 px-3 py-1.5 rounded-xl border border-line bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 active:scale-95" />
-                    <button
+                    {!dbStore.isViewOnlyDevice() && (
+<button
                       type="button"
                       disabled={nothingLeft}
                       onClick={() => onNewChallan(po)}
@@ -377,6 +383,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
                     >
                       <Plus className="w-3.5 h-3.5" /> New challan
                     </button>
+)}
                   </div>
                 </div>
 

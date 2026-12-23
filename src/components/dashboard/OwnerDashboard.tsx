@@ -546,6 +546,7 @@ export function OwnerDashboard({
   return (
     <div className="space-y-6 pb-12 font-sans">
       <PurchaseOverviewHero
+        viewOnly={dbStore.isViewOnlyDevice()}
         periodLabel={presetLabel}
         rangeFrom={range.from}
         rangeTo={range.to}
@@ -831,13 +832,15 @@ export function OwnerDashboard({
 
                   <ViewModeToggle value={siteViewMode} onChange={setSiteViewMode} />
 
-                  <button
+                  {!dbStore.isViewOnlyDevice() && (
+<button
                     onClick={onOpenAddSite}
                     className="h-9 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-all shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Site</span>
                   </button>
+)}
                 </div>
               </div>
 
@@ -1130,7 +1133,8 @@ export function OwnerDashboard({
                 }))}
 
                 {/* "+ Add Site" Action Tile */}
-                <div
+                {!dbStore.isViewOnlyDevice() && (
+<div
                   role="button"
                   tabIndex={0}
                   aria-label="Register a site"
@@ -1153,6 +1157,7 @@ export function OwnerDashboard({
                     Add a new site for approval
                   </p>
                 </div>
+)}
               </div>
               )}
             </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { isViewOnly } from '@/lib/view-only';
 import { PaymentViewButtons } from '@/components/common/RecordViews';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
@@ -799,7 +800,8 @@ export function PaymentTaskQueue({
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20">
               {filteredPayments.length} Bills in Ledger
             </span>
-            <button
+            {!isViewOnly(currentUser) && (
+<button
               type="button"
               onClick={() => setRecordingAdvance(true)}
               data-testid="record-advance"
@@ -808,6 +810,7 @@ export function PaymentTaskQueue({
               <Banknote className="w-3.5 h-3.5" />
               <span>Record advance</span>
             </button>
+)}
             {onOpenInvoiceUpload && (
               <button
                 type="button"
@@ -876,7 +879,8 @@ export function PaymentTaskQueue({
                       <Upload className="w-4 h-4 text-teal-600" aria-hidden="true" /> Upload vendor invoice
                     </button>
                   )}
-                  <button
+                  {!isViewOnly(currentUser) && (
+<button
                     type="button"
                     role="menuitem"
                     onClick={() => {
@@ -887,6 +891,7 @@ export function PaymentTaskQueue({
                   >
                     <Banknote className="w-4 h-4 text-teal-600" aria-hidden="true" /> Record advance
                   </button>
+)}
                   {[
                     { label: activeTab === 'party' ? 'Ledger by party (CSV)' : 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
                     ...(activeTab === 'party'
@@ -1090,7 +1095,7 @@ export function PaymentTaskQueue({
                         expanded={expandedPaymentIds.has(a.id)}
                         highlighted={highlightedPaymentId === a.id}
                         onToggle={() => toggleExpandRow(a.id)}
-                        onPay={a.po_id && currentUser.role !== 'site_engineer' ? () => setPayingAdvance(a) : undefined}
+                        onPay={a.po_id && currentUser.role !== 'site_engineer' && !isViewOnly(currentUser) ? () => setPayingAdvance(a) : undefined}
                         onViewSlip={(url) => openLightbox({ url, title: `Advance slip - ${a.id}` })}
                       />
                     );
@@ -1272,6 +1277,10 @@ export function PaymentTaskQueue({
                                 Awaiting approval
                               </span>
                             )
+                          ) : isViewOnly(currentUser) ? (
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-line whitespace-nowrap">
+                              {dbStore.paymentVerifyHold(p) ? 'Goods to verify' : 'To pay'}
+                            </span>
                           ) : dbStore.paymentVerifyHold(p) ? (
                             // Approved, but the two people named have not both verified the goods (Sunny, 22 Dec)
                             <button

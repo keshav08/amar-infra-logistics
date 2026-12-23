@@ -1,5 +1,6 @@
 'use client';
 
+import { isViewOnly } from '@/lib/view-only';
 import type { VehicleRestLine } from '@/lib/stock-issue';
 import React, { useState } from 'react';
 import { CheckCircle2, PackageOpen, XCircle } from 'lucide-react';
@@ -74,7 +75,7 @@ export function TransportRequirementPanel({
   if (!currentUser || (!isTD && !canIssueStore)) return null;
   const tdOwn = isTDOwnRequirement(req, dbStore.getSites());
   const serving = req.status === 'Approved' ? dbStore.getServing(req) : null;
-  const purchaseSide = currentUser.role !== 'site_engineer';
+  const purchaseSide = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
 
   const decide = (status: 'Approved' | 'Rejected') => {
     try {

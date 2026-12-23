@@ -3,7 +3,8 @@ import { changesLockedChallanFields } from '@/lib/challan-edit';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
-import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, storeOfRow, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { seesStore } from '@/lib/stock-rights';
 import { hasFullRights, isTransportAccount, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
@@ -432,6 +433,8 @@ function stockCountWrite(user: PublicUser, record: Rec, existing: Rec | undefine
   if (existing) return DENY('A stock count cannot be changed. The Director can delete a wrong one.');
   if (!ctx.stockCountOn) return DENY('Stock count update is off. The Director turns it on in Settings.');
   if (!mayCountStock(user)) return DENY('Only the Director, or T.D with stock rights, updates a stock count.');
+  if (record.stock_move_id) return DENY('Only the Director moves stock between stores.');
+  if (!seesStore(storeOfRow({ stock_group: str(record.stock_group) }), user)) return DENY('Only your own store’s stock is yours to count.');
   return ALLOW;
 }
 
@@ -440,6 +443,7 @@ function openingStockWrite(user: PublicUser, record: Rec, existing: Rec | undefi
   if (!opening(record) && !opening(existing)) return ALLOW;
   if (existing) return DENY('Only the Director corrects the opening stock.');
   if (!mayEnterOpeningStock(user)) return DENY('Only the Director, or whom the Director allows, enters the opening stock.');
+  if (!seesStore(storeOfRow({ stock_group: str(record.stock_group) }), user)) return DENY('You enter opening stock for your own store only.');
   return ALLOW;
 }
 
@@ -598,6 +602,8 @@ export function stepDateWrite(
 export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext = NO_DELETING): WriteDecision {
   if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
   if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
+  // A view-only login reads everything and changes nothing but its own name and phone (Sunny, 23 Dec)
+  if (user.role === 'viewer') return item.collection === C.USERS ? userWrite(user, item.record, existing) : DENY('This login is view only.');
   const dated = stepDateWrite(user, item, existing);
   if (dated) return dated;
   if (user.role === 'director') {

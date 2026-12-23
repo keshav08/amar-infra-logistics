@@ -55,7 +55,7 @@ beforeEach(() => {
   sandeep = dbStore.getUsers().find((u) => u.id === sandeep.id)!;
 });
 
-const item = (over: Partial<HeadOfficeItem>): HeadOfficeItem => ({ key: 'x', item: 'X', unit: 'Nos', inHand: 0, movements: [], ...over });
+const item = (over: Partial<HeadOfficeItem>): HeadOfficeItem => ({ key: 'x', nameKey: 'x', store: 'Main', item: 'X', unit: 'Nos', inHand: 0, movements: [], ...over });
 
 describe('importing a file of thousands of items', () => {
   const bigFile = (n: number) => ['Item,Unit,Quantity,Rate', ...Array.from({ length: n }, (_, i) => `Spare part ${i + 1} PN ${100000 + i},Nos,${(i % 9) + 1},${i % 50 === 0 ? '' : 25}`)].join('\n');
@@ -79,7 +79,7 @@ describe('importing a file of thousands of items', () => {
     const items = dbStore.getHeadOfficeStock();
     expect(items.filter((i) => i.td)).toHaveLength(7000);
     // Importing the same file again finds every row already entered, quickly
-    const again = dbStore.previewOpeningImport(bigFile(7000), todayDateKey());
+    const again = dbStore.previewOpeningImport(bigFile(7000), todayDateKey(), TD_STOCK_GROUP);
     expect(again.added).toHaveLength(0);
     expect(again.matches).toHaveLength(7000);
     expect(again.matches.every((m) => m.existingId)).toBe(true);
@@ -117,8 +117,9 @@ describe("T.D's own list", () => {
   });
 
   it('the Director moves items already entered onto T.D’s list; nobody else can', () => {
-    const row = dbStore.addOpeningStock({ itemName: 'Brake liner', unit: 'Nos', qty: 4, date: todayDateKey() }, karan);
+    const row = dbStore.addOpeningStock({ itemName: 'Brake liner', unit: 'Nos', qty: 4, date: todayDateKey(), group: TD_STOCK_GROUP }, karan);
     expect(() => dbStore.setOpeningGroup([row.id], TD_STOCK_GROUP, sandeep)).toThrow(/Only the Director/);
+    dbStore.setOpeningGroup([row.id], '', karan);
     expect(dbStore.setOpeningGroup([row.id], TD_STOCK_GROUP, karan)).toBe(1);
     expect(dbStore.setOpeningGroup([row.id], TD_STOCK_GROUP, karan)).toBe(0);
     expect(dbStore.getHeadOfficeStock().find((i) => i.item === 'Brake liner')?.td).toBe(true);
@@ -173,7 +174,7 @@ describe('search and quick filters', () => {
 
 describe('minimum levels and the low-stock notice', () => {
   it('only the Director sets a level; an issue taking the item to it tells the Director, once', () => {
-    dbStore.addOpeningStock({ itemName: 'Brake liner', unit: 'Nos', qty: 6, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Brake liner', unit: 'Nos', qty: 6, date: dateKeyDaysFromToday(-2), group: TD_STOCK_GROUP }, karan);
     expect(() => dbStore.setStockMinLevel('Brake liner', 3, sandeep)).toThrow(/Only the Director/);
     dbStore.setStockMinLevel('brake  liner', 3, karan);
     expect(dbStore.stockMinLevels()).toEqual({ 'brake liner': 3 });

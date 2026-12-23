@@ -11,7 +11,7 @@ import { requirementSubject } from '@/lib/purchase-person';
 import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
 import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
-import { mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem } from '@/lib/head-office-stock';
+import { STORE_NAME, mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem, type StoreId } from '@/lib/head-office-stock';
 import { stillToFind, stockPickList, vehicleRest } from '@/lib/stock-issue';
 import { issuableStock } from '@/lib/stock-rights';
 import { NumberField } from '@/components/common/NumberField';
@@ -61,6 +61,8 @@ interface Line {
   itemName: string;
   unit: string;
   qty: number;
+  /** The store it comes from (Sunny, 23 Dec); not in drafts from before it. */
+  store?: StoreId;
   /** Multiple: the fleet vehicle this line is for, and what is typed in its box. */
   vehicleId?: string;
   vehicleText?: string;
@@ -74,7 +76,7 @@ function tabsOf(lines: Line[]): VehicleTab[] {
   const tabs: VehicleTab[] = [];
   for (const l of lines) {
     const at = l.vehicleId ? tabs.findIndex((t) => t.vehicleId === l.vehicleId) : -1;
-    const clean: Line = { key: l.key, itemName: l.itemName, unit: l.unit, qty: l.qty };
+    const clean: Line = { key: l.key, itemName: l.itemName, unit: l.unit, qty: l.qty, store: l.store };
     if (at >= 0) tabs[at].lines.push(clean);
     else if (l.vehicleId) tabs.push({ id: `veh-${l.vehicleId}`, vehicleId: l.vehicleId, vehicleText: l.vehicleText ?? '', lines: [clean] });
     else if (tabs[0] && !tabs[0].vehicleId) tabs[0].lines.push(clean);
@@ -117,7 +119,7 @@ export function StockIssueDialog({
   const typedLines = serving.lines;
   const inHand = (key: string) => stock.find((i) => i.key === key)?.inHand ?? 0;
 
-  const lineFor = (item: HeadOfficeItem, qty: number): Line => ({ key: item.key, itemName: item.item, unit: item.unit, qty });
+  const lineFor = (item: HeadOfficeItem, qty: number): Line => ({ key: item.key, itemName: item.item, unit: item.unit, qty, store: item.store });
   // What was asked and is in hand starts on the challan, up to what is left and what is in hand
   const draftKey = `stock-issue:${req.id}`;
   // The vehicle each requirement line named (client 15 Dec, item 3) starts on the challan line
@@ -125,9 +127,9 @@ export function StockIssueDialog({
   const [start] = useState<IssueDraft>(() => {
     const startLines = typedLines
       .map((l) => {
-        const item = stock.find((i) => i.key === mergedItemKey(l.item, aliases) && i.inHand > 0);
+        const item = stock.find((i) => i.nameKey === mergedItemKey(l.item, aliases) && i.inHand > 0);
         if (!item || !(l.left > 0)) return null;
-        const named = reqVehicle(item.key);
+        const named = reqVehicle(item.nameKey);
         return { ...lineFor(item, Math.min(l.left, item.inHand)), ...(named ? { vehicleId: named.for_vehicle_id, vehicleText: named.for_vehicle_number } : {}) };
       })
       .filter((l): l is Line => Boolean(l));
@@ -224,7 +226,9 @@ export function StockIssueDialog({
     clearDraft(draftKey);
   };
 
-  const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === key)?.left;
+  const wantedOf = (key: string) => typedLines.find((t) => mergedItemKey(t.item, aliases) === (stock.find((i) => i.key === key)?.nameKey ?? key))?.left;
+  // The Director issues from every store: each item says which one
+  const severalStores = new Set(stock.map((i) => i.store)).size > 1;
 
   const setLine = (key: string, change: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)));
   // What other tabs not yet saved will take of an item: this tab can send only what is left of it
@@ -235,7 +239,7 @@ export function StockIssueDialog({
   const suggestionsFor = (query: string) =>
     stockPickList(stock, lines.map((l) => l.key), query)
       .slice(0, 60)
-      .map((i) => ({ key: i.key, label: i.item, hint: `${formatQty(i.inHand)} ${i.unit}`.trim() }));
+      .map((i) => ({ key: i.key, label: i.item, hint: `${formatQty(i.inHand)} ${i.unit}`.trim() + (severalStores ? `, ${STORE_NAME[i.store]}` : '') }));
   const addRow = () => setAdding((prev) => [...prev, { id: `add-${Date.now()}`, query: '' }]);
   const pickForRow = (rowId: string, key: string) => {
     const item = stock.find((i) => i.key === key);
@@ -247,10 +251,11 @@ export function StockIssueDialog({
   };
   const inStock = stock.some((i) => i.inHand > 0);
 
+  const storeOf = (l: Line) => l.store ?? stock.find((i) => i.key === l.key)?.store;
   // Every tab not yet saved counts together against what is in hand
   const over = overIssued(
     stock,
-    tabs.filter((t) => !t.challanId).flatMap((t) => t.lines.map((l) => ({ item_name: l.itemName, qty_sent_site: l.qty }))),
+    tabs.filter((t) => !t.challanId).flatMap((t) => t.lines.map((l) => ({ item_name: l.itemName, qty_sent_site: l.qty, stock_store: storeOf(l) }))),
     aliases
   );
   const tabLabel = (t: VehicleTab, i: number) => t.vehicleText.trim() || (fleetHasVehicles ? `Vehicle ${i + 1}` : 'Items');
@@ -304,6 +309,7 @@ export function StockIssueDialog({
             itemName: l.itemName,
             unit: l.unit,
             qty: l.qty,
+            store: storeOf(l),
             ...(tab.vehicleId ? { forVehicleId: tab.vehicleId } : {}),
           })),
           sendsAll,
@@ -660,6 +666,7 @@ export function StockIssueDialog({
                         >
                           <span className="col-span-5 sm:col-span-1 font-semibold truncate">
                             {l.itemName}
+                            {severalStores && storeOf(l) && <span className="block font-normal text-slate-500 dark:text-slate-400">{STORE_NAME[storeOf(l)!]}</span>}
                           </span>
                           <span className="sm:text-right font-mono">
                             <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">Wanted</span>

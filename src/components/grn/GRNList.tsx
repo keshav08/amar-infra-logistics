@@ -3,6 +3,7 @@
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { GoodsReceiptNote } from '@/types';
+import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { isGRNVisibleToUser } from '@/lib/access-scope';
 import { grnVerifierIds, isGRNVerifier, verifiersPending, waitsForVerifier } from '@/lib/grn-verify';
@@ -48,7 +49,7 @@ interface GRNListProps {
 export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListProps) {
   const { currentUser } = useAuth();
   const { isDateInRange, presetLabel } = usePeriodFilter();
-  const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer';
+  const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
   const [searchQuery, setSearchQuery] = useState('');
@@ -367,6 +368,8 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                               <AlertTriangle className="w-3 h-3" />
                               <span>Flagged</span>
                             </span>
+                          ) : isViewOnly(currentUser) ? (
+                            <span className="text-xs text-slate-500">Not validated</span>
                           ) : (
                             <div className="flex items-center justify-center gap-1.5">
                               <button

@@ -1,6 +1,6 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry } from '@/types';
 import { roundQty, subtractQty, sumQty } from './amounts';
-import { TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
+import { TD_PERSON_ID, TRANSPORT_SITE_ID, isTransportSite } from './transport-dept';
 
 /**
  * What Head Office holds (Changes.pdf point 9), worked out from the records themselves so it cannot drift from them.
@@ -47,8 +47,42 @@ export interface StockMovement {
   source?: string;
 }
 
+/**
+ * The stores inside Head Office, each with its own stock (Sunny, 23 Dec: "T.D, Mess and Piyush" each have their own):
+ * the Transport Department's, the mess's, and the main store (Piyush Sir's). The same item in two stores is two items.
+ */
+export type StoreId = 'T.D' | 'Mess' | 'Main';
+export const STORES: readonly StoreId[] = ['Main', 'T.D', 'Mess'];
+export const STORE_NAME: Record<StoreId, string> = { 'T.D': 'T.D store', Mess: 'Mess store', Main: 'Main store' };
+export const isStoreId = (v: unknown): v is StoreId => typeof v === 'string' && (STORES as readonly string[]).includes(v);
+
+/** An item's key in one store: the main store's is the item's own key, the others add the store. */
+export const storeItemKey = (nameKey: string, store: StoreId): string => (store === 'Main' ? nameKey : `${nameKey}@${store}`);
+
+/** The store an opening stock or count row belongs to: its list, or the main store when it has none. */
+export const storeOfRow = (row: Pick<StockLedgerEntry, 'stock_group'>): StoreId => (isStoreId(row.stock_group) ? row.stock_group : 'Main');
+
+const isMessCategory = (category?: string | null) => /\bmess\b/i.test(category ?? '');
+
+type StorePO = Pick<PurchaseOrder, 'id' | 'is_inhouse_store' | 'vendor_name'> & Partial<Pick<PurchaseOrder, 'items' | 'purchase_person_id' | 'material'>>;
+
+/**
+ * The store a receipt went into. New receipts say so; an older one is read from what it was: received at Transport
+ * Dept, kept from a T.D challan or bought by T.D is T.D's, a mess item is the mess's, the rest the main store's.
+ */
+export function storeOfReceipt(grn: Pick<GoodsReceiptNote, 'site_id' | 'item_name' | 'po_line_id' | 'kept_from_challan_id' | 'stock_store'>, po: StorePO | undefined, sites: Pick<SiteMaster, 'id' | 'code' | 'name'>[]): StoreId {
+  if (grn.stock_store) return grn.stock_store;
+  if (isTransportSite(grn.site_id, sites) || grn.kept_from_challan_id || po?.purchase_person_id === TD_PERSON_ID) return 'T.D';
+  const line = po?.items?.find((l) => (grn.po_line_id ? l.id === grn.po_line_id : l.item_name === grn.item_name));
+  return isMessCategory(line?.category ?? po?.material) ? 'Mess' : 'Main';
+}
+
 export interface HeadOfficeItem {
+  /** One per item and store (storeItemKey). */
   key: string;
+  /** The item's key by name alone, the same in every store. */
+  nameKey: string;
+  store: StoreId;
   item: string;
   unit: string;
   inHand: number;
@@ -190,7 +224,7 @@ export function headOfficeStock({
 }: {
   sites: Pick<SiteMaster, 'id' | 'code' | 'name'>[];
   grns: GoodsReceiptNote[];
-  pos: Pick<PurchaseOrder, 'id' | 'is_inhouse_store' | 'vendor_name'>[];
+  pos: StorePO[];
   challans: Challan[];
   stock: StockLedgerEntry[];
   aliases?: Record<string, string>;
@@ -199,25 +233,36 @@ export function headOfficeStock({
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name;
   const siteCode = (id: string) => sites.find((s) => s.id === id)?.code;
   const items = new Map<string, HeadOfficeItem>();
-  const itemFor = (name: string, unit = '') => {
-    const key = mergedItemKey(name, aliases);
+  // Stores that held an item before each store had its own stock: an older challan, which names no store, drew on these
+  const older = new Map<string, Set<StoreId>>();
+  const itemFor = (name: string, unit: string | undefined, store: StoreId, fromBefore = false) => {
+    const nameKey = mergedItemKey(name, aliases);
+    const key = storeItemKey(nameKey, store);
     let item = items.get(key);
     if (!item) {
-      item = { key, item: name.trim(), unit, inHand: 0, movements: [] };
+      item = { key, nameKey, store, item: name.trim(), unit: unit ?? '', inHand: 0, movements: [], ...(store === 'T.D' ? { td: true } : {}) };
       items.set(key, item);
     }
     if (!item.unit && unit) item.unit = unit;
     // A merged item goes by the name of the item it joined
-    if (stockItemKey(name) === key && stockItemKey(item.item) !== key) item.item = name.trim();
+    if (stockItemKey(name) === nameKey && stockItemKey(item.item) !== nameKey) item.item = name.trim();
+    if (fromBefore) older.set(nameKey, (older.get(nameKey) ?? new Set()).add(store));
     return item;
+  };
+  const held = (item: HeadOfficeItem) => sumQty(item.movements.map(signedQty));
+  /** The store an older challan line came from: the one that held the item then; of two, the first with enough. */
+  const storeOfOlderLine = (name: string, qty: number): StoreId => {
+    const nameKey = mergedItemKey(name, aliases);
+    const having = STORES.filter((st) => older.get(nameKey)?.has(st));
+    const among = having.length > 0 ? having : STORES.filter((st) => items.has(storeItemKey(nameKey, st)));
+    return among.find((st) => held(items.get(storeItemKey(nameKey, st))!) >= qty - 1e-9) ?? among[0] ?? 'Main';
   };
 
   for (const row of stock) {
     if (!hoIds.has(row.site_id) || row.item_category !== OPENING_STOCK_CATEGORY || !(row.opening_stock > 0)) continue;
-    const item = itemFor(row.item_name, row.unit);
+    const item = itemFor(row.item_name, row.unit, storeOfRow(row), !row.own_store);
     item.hasOpening = true;
     if (row.opening_rate) item.openingRate = row.opening_rate;
-    if (row.stock_group === TD_STOCK_GROUP) item.td = true;
     item.movements.push({
       date: row.opening_date ?? row.updated_at,
       kind: 'opening',
@@ -232,7 +277,7 @@ export function headOfficeStock({
   // Stock counts (client 15 Dec, item 4): each adds its adjustment on the day counted
   for (const row of stock) {
     if (!hoIds.has(row.site_id) || row.item_category !== STOCK_COUNT_CATEGORY || !row.adjustment_qty) continue;
-    const item = itemFor(row.item_name, row.unit);
+    const item = itemFor(row.item_name, row.unit, storeOfRow(row), !row.own_store);
     item.movements.push({
       date: row.counted_at ?? row.updated_at,
       kind: 'count',
@@ -246,7 +291,7 @@ export function headOfficeStock({
     if (!hoIds.has(row.site_id) || row.item_category !== LEGACY_STOCK_ADJUSTMENT_CATEGORY) continue;
     const delta = roundQty((row.received_qty || 0) - (row.issued_qty || 0));
     if (!delta) continue;
-    const item = itemFor(row.item_name, row.unit);
+    const item = itemFor(row.item_name, row.unit, storeOfRow(row), !row.own_store);
     item.movements.push({
       date: row.opening_date ?? row.updated_at,
       kind: 'count',
@@ -258,13 +303,13 @@ export function headOfficeStock({
       ...(row.opening_entered_by ? { source: row.opening_entered_by } : {}),
     });
   }
-  const inHousePOs = new Map(pos.filter((p) => p.is_inhouse_store).map((p) => [p.id, p]));
+  const posById = new Map(pos.map((p) => [p.id, p]));
   for (const grn of grns) {
-    const inHouse = inHousePOs.get(grn.po_id);
+    const po = posById.get(grn.po_id);
+    const inHouse = po?.is_inhouse_store ? po : undefined;
     if (!hoIds.has(grn.site_id) && !inHouse) continue;
     const kept = Boolean(grn.kept_from_challan_id);
-    const received = itemFor(grn.item_name, grn.unit);
-    if (isTransportSite(grn.site_id, sites)) received.td = true;
+    const received = itemFor(grn.item_name, grn.unit, storeOfReceipt(grn, po, sites), !grn.stock_store);
     received.movements.push({
       date: grn.created_at,
       kind: kept ? 'kept' : 'in',
@@ -285,7 +330,7 @@ export function headOfficeStock({
     const by = challan.stock_issue ? `, issued by ${challan.issued_by_department ?? 'T.D'} (${challan.created_by_name})` : '';
     for (const line of challan.lines) {
       if (!(line.qty_sent_site > 0)) continue;
-      const item = itemFor(line.item_name, line.unit);
+      const item = itemFor(line.item_name, line.unit, line.stock_store ?? storeOfOlderLine(line.item_name, line.qty_sent_site));
       item.movements.push({
         date: challan.created_at ?? challan.date,
         kind: 'out',
@@ -401,13 +446,14 @@ export function stockDeleteProblem(changes: readonly StockChange[], fmt: (n: num
   return `Part of the ${c.item} this put into Head Office stock has been sent out since${named}: without it, stock would fall to ${fmt(c.belowZero.balance)}${unit}. Delete ${deleteFirst} first.`;
 }
 
-/** The opening stock row already entered for an item, if any (merged names count as the item). */
+/** The opening stock row already entered for an item in a store, if any (merged names count as the item). */
 export function openingStockOf(
   stock: readonly StockLedgerEntry[],
   itemName: string,
   hoIds: Set<string>,
   aliases: Record<string, string> = {},
-  exceptId?: string
+  exceptId?: string,
+  store: StoreId = 'Main'
 ): StockLedgerEntry | undefined {
   const key = mergedItemKey(itemName, aliases);
   return stock.find(
@@ -416,12 +462,13 @@ export function openingStockOf(
       !(r as { deleted_at?: string }).deleted_at &&
       hoIds.has(r.site_id) &&
       r.item_category === OPENING_STOCK_CATEGORY &&
+      storeOfRow(r) === store &&
       mergedItemKey(r.item_name, aliases) === key
   );
 }
 
 /**
- * The opening stock rows at Head Office by item key (merges counted), first entered first: one pass, for a file of
+ * The opening stock rows at Head Office by item and store (storeItemKey, merges counted), first entered first: one pass, for a file of
  * thousands of rows where openingStockOf on each would read the whole list every time.
  */
 export function openingStockIndex(
@@ -432,7 +479,7 @@ export function openingStockIndex(
   const index = new Map<string, StockLedgerEntry>();
   for (const r of stock) {
     if ((r as { deleted_at?: string }).deleted_at || !hoIds.has(r.site_id) || r.item_category !== OPENING_STOCK_CATEGORY) continue;
-    const key = mergedItemKey(r.item_name, aliases);
+    const key = storeItemKey(mergedItemKey(r.item_name, aliases), storeOfRow(r));
     if (!index.has(key)) index.set(key, r);
   }
   return index;
@@ -445,27 +492,39 @@ export function openingTakenMessage(row: StockLedgerEntry, fmt: (n: number) => s
   return `Opening stock of ${row.item_name} is already entered: ${fmt(row.opening_stock)} ${row.unit}${asOf}${by}. The Director corrects it, with a reason.`;
 }
 
-/** What Head Office holds of an item, by name (0 when none). */
-export function inHandOf(items: readonly HeadOfficeItem[], name: string, aliases: Record<string, string> = {}): number {
-  const key = mergedItemKey(name, aliases);
-  return items.find((i) => i.key === key)?.inHand ?? 0;
+/** An item as one store holds it. With no store, the first store that holds the item. */
+export function stockItemOf<I extends Pick<HeadOfficeItem, 'key' | 'nameKey' | 'inHand'>>(
+  items: readonly I[],
+  name: string,
+  aliases: Record<string, string> = {},
+  store?: StoreId
+): I | undefined {
+  const nameKey = mergedItemKey(name, aliases);
+  if (store) return items.find((i) => i.key === storeItemKey(nameKey, store));
+  const named = STORES.map((st) => items.find((i) => i.key === storeItemKey(nameKey, st))).filter((i): i is I => Boolean(i));
+  return named.find((i) => i.inHand > 0) ?? named[0];
+}
+
+/** What Head Office holds of an item, by name (0 when none), in one store or the first that has it. */
+export function inHandOf(items: readonly HeadOfficeItem[], name: string, aliases: Record<string, string> = {}, store?: StoreId): number {
+  return stockItemOf(items, name, aliases, store)?.inHand ?? 0;
 }
 
 /**
- * The first line of new challans that would take more out of Head Office stock than it holds, with what is in hand.
+ * The first line of new challans that would take more out of a store than it holds, with what is in hand.
  * Lines are counted together, so two lines of the same item add up.
  */
 export function overIssued(
   items: readonly HeadOfficeItem[],
-  lines: readonly { item_name: string; qty_sent_site: number }[],
+  lines: readonly { item_name: string; qty_sent_site: number; stock_store?: StoreId }[],
   aliases: Record<string, string> = {}
 ): { item: string; asked: number; inHand: number; unit: string } | undefined {
   const taken = new Map<string, number>();
   for (const line of lines) {
-    const key = mergedItemKey(line.item_name, aliases);
+    const held = stockItemOf(items, line.item_name, aliases, line.stock_store);
+    const key = held?.key ?? mergedItemKey(line.item_name, aliases);
     const total = sumQty([taken.get(key) ?? 0, line.qty_sent_site]);
     taken.set(key, total);
-    const held = items.find((i) => i.key === key);
     const inHand = held?.inHand ?? 0;
     if (total > inHand + 1e-9) return { item: line.item_name, asked: total, inHand, unit: held?.unit ?? '' };
   }

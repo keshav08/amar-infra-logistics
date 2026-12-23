@@ -15,7 +15,7 @@ export const TD_PERSON_NAME = 'Transport Department';
 /** The Transport Dept site, where T.D's own requirements are raised and its purchases received (case 4). */
 export const TRANSPORT_SITE_ID = TRANSPORT_DEPT_SITE.id;
 
-export type TDFlags = Pick<UserProfile, 'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock' | 'full_rights'>;
+export type TDFlags = Pick<UserProfile, 'transport_department' | 'may_issue_from_stock' | 'approves_td_requirements' | 'may_enter_opening_stock' | 'full_rights' | 'mess_store'>;
 type Account = Pick<UserProfile, 'id' | 'role'> & Partial<Pick<UserProfile, 'name' | 'account_status' | 'deleted_at'>> & Partial<TDFlags>;
 
 const isActive = (u: Account) => (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at;
@@ -57,6 +57,16 @@ export function mayCountStock(u: Account | undefined | null): boolean {
   return u.role === 'director' || mayIssueFromStock(u) || (isTransportAccount(u) && mayEnterOpeningStock(u));
 }
 
+/**
+ * The one store an account keeps (Sunny, 23 Dec: T.D, Mess and Piyush each have their own stock): T.D's, the mess's, or
+ * the main store. The Director has them all (undefined).
+ */
+export function storeOfAccount(u: Account | undefined | null): 'T.D' | 'Mess' | 'Main' | undefined {
+  if (!u || u.role === 'director' || u.role === 'viewer') return undefined;
+  if (isTransportAccount(u)) return 'T.D';
+  return takesTDSettings(u) && u.mess_store ? 'Mess' : 'Main';
+}
+
 /** Who sees Head Office stock (decision F): everyone but Site Engineers. */
 export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): boolean {
   return Boolean(u && u.role !== 'site_engineer');
@@ -64,7 +74,7 @@ export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): bool
 
 /** The Head Office stock card (T.D note 2): the Director, Purchase Heads and T.D see it; engineers do not. */
 export function seesStockCard(u: Account | undefined | null): boolean {
-  return Boolean(u && (u.role === 'director' || u.role === 'purchase_head' || isTransportAccount(u)));
+  return Boolean(u && (u.role === 'director' || u.role === 'viewer' || u.role === 'purchase_head' || isTransportAccount(u) || (takesTDSettings(u) && u.mess_store)));
 }
 
 /**
@@ -151,6 +161,7 @@ export function tdBadges(u: Account): string[] {
   if (!takesTDSettings(u)) return [];
   return [
     u.transport_department ? (u.may_issue_from_stock ? 'T.D, issues from stock' : 'T.D') : u.may_issue_from_stock ? 'Issues from stock' : '',
+    u.mess_store && !u.transport_department ? 'Mess store' : '',
     u.approves_td_requirements ? "Approves T.D's requirements" : '',
     u.may_enter_opening_stock ? 'Enters opening stock' : '',
   ].filter(Boolean);

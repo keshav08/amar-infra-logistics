@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { isViewOnly } from '@/lib/view-only';
 import { posOfRequirement } from '@/lib/requirement-pos';
 import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
 import { DirectorSelect } from './DirectorSelect';
@@ -82,7 +83,7 @@ export function RequirementLifecycleModal({
 }: RequirementLifecycleModalProps) {
   const { currentUser } = useAuth();
   // Raising a PO and logging an invoice are the purchase team's work; a Site Engineer follows the trail only
-  const purchaseTeam = currentUser.role !== 'site_engineer';
+  const purchaseTeam = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
   const onCreatePO = purchaseTeam ? onCreatePOProp : undefined;
   const onOpenInvoiceUpload = purchaseTeam ? onOpenInvoiceUploadProp : undefined;
   const { openLightbox } = useLightbox();

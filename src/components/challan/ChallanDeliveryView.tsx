@@ -2,8 +2,8 @@
 
 import { defaultSiteNeeds, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
 import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
-import { mayIssueFromStock } from '@/lib/transport-dept';
-import { wrongStoreLine } from '@/lib/stock-rights';
+import { mayIssueFromStock, storeOfAccount } from '@/lib/transport-dept';
+import { withStores, wrongStoreLine } from '@/lib/stock-rights';
 import React, { useState } from 'react';
 import { useDiscardGuard } from '@/lib/modal-stack';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
@@ -68,7 +68,9 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const allUsers = dbStore.getUsers();
   // Only T.D accounts the Director allowed, and the Director, send out of Head Office stock (T.D note, decision C)
   const canIssueFromStock = mayIssueFromStock(allUsers.find((u) => u.id === currentUser.id) ?? currentUser);
-  const headOfficeInHand = (itemName: string) => inHandOf(dbStore.getHeadOfficeStock(), itemName, dbStore.stockAliases());
+  // Its own store's stock only (Sunny, 23 Dec); the Director's comes from whichever store has it
+  const ownStore = storeOfAccount(allUsers.find((u) => u.id === currentUser.id) ?? currentUser);
+  const headOfficeInHand = (itemName: string) => inHandOf(dbStore.getHeadOfficeStock(), itemName, dbStore.stockAliases(), ownStore);
   const sites = dbStore.getSites().filter((s) => isSiteVisibleToUser(s.id, currentUser));
   const allPOs = dbStore
     .getPOs()
@@ -376,7 +378,11 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         setErrorMsg(wrong);
         return;
       }
-      const over = overIssued(dbStore.getHeadOfficeStock(), currentLines, dbStore.stockAliases());
+      const over = overIssued(
+        dbStore.getHeadOfficeStock(),
+        withStores(dbStore.getHeadOfficeStock(), currentLines, allUsers.find((u) => u.id === currentUser.id) ?? currentUser, dbStore.stockAliases()),
+        dbStore.stockAliases()
+      );
       if (over) {
         setErrorMsg(overIssueMessage(over, formatQty));
         return;

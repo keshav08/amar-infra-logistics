@@ -578,7 +578,7 @@ describe('devices syncing through the API', () => {
     // Two tyres of opening stock, which receipts leave as entered, and a Head Office stock ledger row the kept balance adds to
     server.db.put('siteprocure_stock', {
       id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
-      opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-03T08:00:00.000Z',
+      opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, stock_group: 'T.D', minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-03T08:00:00.000Z',
     });
     server.db.put('siteprocure_stock', {
       id: 'HO-LEDGER-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Spare Parts', item_name: 'QA Tyre 1112', unit: 'Nos',
@@ -657,7 +657,7 @@ describe('devices syncing through the API', () => {
     server.db.put('siteprocure_users', { ...yogesh, pin: undefined, account_status: 'Approved', transport_department: true, may_issue_from_stock: true, updated_at: at });
     server.db.put('siteprocure_stock', {
       id: 'HO-OPEN-TYRE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'QA Tyre 1112', unit: 'Nos',
-      opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: at,
+      opening_stock: 2, received_qty: 0, issued_qty: 0, closing_stock: 2, stock_group: 'T.D', minimum_threshold: 0, opening_date: '2026-12-01T00:00:00.000Z', updated_at: at,
     });
     server.db.put('siteprocure_requirements', {
       id: 'REQ-2026-091', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],

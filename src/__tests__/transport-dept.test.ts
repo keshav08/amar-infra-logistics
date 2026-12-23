@@ -254,7 +254,7 @@ describe('T.D buys for itself (case 4)', () => {
       actorRole: 'purchase_head',
     });
     expect(grn).toMatchObject({ site_id: TRANSPORT_SITE_ID, qty_received: 6 });
-    const tyre = dbStore.getHeadOfficeStock().find((i) => i.key === 'tyre 10.00-20')!;
+    const tyre = dbStore.getHeadOfficeStock().find((i) => i.key === 'tyre 10.00-20@T.D')!;
     expect(tyre).toMatchObject({ inHand: 6, unit: 'Nos' });
     // Invoice and payment follow: the receipt raised the vendor's payment task
     expect(dbStore.getPayments().filter((p) => p.po_id === po.id)).toHaveLength(1);

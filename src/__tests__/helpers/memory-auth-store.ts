@@ -8,6 +8,7 @@ export function memoryAuthStore(users: UserProfile[] = []) {
   const credentials = new Map<string, Credential>();
   const throttle = new Map<string, { start: number; failures: number }>();
   const notifications: NotificationRecord[] = [];
+  const settings: { sign_up_open?: boolean } = {};
 
   const store: AuthStore = {
     async usersByPhone(digits) {
@@ -43,6 +44,9 @@ export function memoryAuthStore(users: UserProfile[] = []) {
     async addNotifications(records) {
       notifications.push(...records);
     },
+    async settings() {
+      return settings;
+    },
   };
-  return { store, userMap, credentials, notifications };
+  return { store, userMap, credentials, notifications, settings };
 }

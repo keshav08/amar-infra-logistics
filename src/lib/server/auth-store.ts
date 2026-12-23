@@ -1,7 +1,9 @@
 import { getNeonSql } from '@/lib/neon-postgres';
-import type { NotificationRecord, UserProfile } from '@/types';
+import { APP_SETTINGS_ID } from '@/lib/requirement-date';
+import type { AppSettings, NotificationRecord, UserProfile } from '@/types';
 
 export const USERS_COLLECTION = 'siteprocure_users';
+const SETTINGS_COLLECTION = 'siteprocure_settings';
 export const NOTIFICATIONS_COLLECTION = 'siteprocure_app_notifications';
 
 export interface Credential {
@@ -25,6 +27,8 @@ export interface AuthStore {
   recordFailure(bucket: string, windowSeconds: number, now: Date): Promise<void>;
   clearFailures(bucket: string): Promise<void>;
   addNotifications(records: NotificationRecord[]): Promise<void>;
+  /** The Director's settings, if the store keeps them. */
+  settings?(): Promise<Pick<AppSettings, 'sign_up_open'> | null>;
 }
 
 export function lastTenDigits(phone: string): string {
@@ -191,5 +195,13 @@ export const neonAuthStore: AuthStore = {
         ON CONFLICT (collection, record_id) DO NOTHING
       `;
     }
+  },
+
+  async settings() {
+    const sql = await db();
+    const rows = (await sql`
+      SELECT payload FROM public.siteprocure_entities WHERE collection = ${SETTINGS_COLLECTION} AND record_id = ${APP_SETTINGS_ID}
+    `) as Array<{ payload: AppSettings }>;
+    return rows[0]?.payload ?? null;
   },
 };

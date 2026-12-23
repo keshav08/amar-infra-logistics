@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { billingCompanies } from '@/lib/billing-company';
 import { PurchaseOrder, POLineItem, POCharge } from '@/types';
 import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
@@ -52,6 +53,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
   });
 
   const [deliveryDate, setDeliveryDate] = useState(po.delivery_date);
+  const [billingCompanyId, setBillingCompanyId] = useState(po.billing_company_id ?? '');
+  const companies = billingCompanies(dbStore.getAppSettings());
   const [remarks, setRemarks] = useState(po.remarks || '');
   const [vehicleNumber, setVehicleNumber] = useState(po.vehicle_number || '');
   const [terms, setTerms] = useState(po.terms_and_conditions || '');
@@ -75,8 +78,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
   // A line the revision may not take off, with why, shown under that line
   const [removeRefused, setRemoveRefused] = useState<{ lineId: string; message: string } | null>(null);
   // Escape, Back, the X and Cancel ask before throwing away changes (client 15 Dec, item 5)
-  const [startedAs] = useState(() => JSON.stringify([po.delivery_date, po.remarks || '', po.vehicle_number || '', '', po.items, chargeRowsOf(po), [], po.terms_and_conditions || '', po.challan_required !== false]));
-  const changed = JSON.stringify([deliveryDate, remarks, vehicleNumber, reason, items, chargeRows, addedLines, terms, challanRequired]) !== startedAs;
+  const [startedAs] = useState(() => JSON.stringify([po.delivery_date, po.remarks || '', po.vehicle_number || '', '', po.items, chargeRowsOf(po), [], po.terms_and_conditions || '', po.challan_required !== false, po.billing_company_id ?? '']));
+  const changed = JSON.stringify([deliveryDate, remarks, vehicleNumber, reason, items, chargeRows, addedLines, terms, challanRequired, billingCompanyId]) !== startedAs;
   const askThenClose = useDiscardGuard(`po-edit-modal-${po.id}`, isOpen && changed ? `Discard your changes to ${po.po_number}?` : null);
   const requestClose = () => askThenClose(onClose);
 
@@ -172,6 +175,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
           ...(terms.trim() !== (po.terms_and_conditions || '') ? { terms_and_conditions: terms.trim() } : {}),
           ...(challanRequired !== (po.challan_required !== false) ? { challan_required: challanRequired } : {}),
           ...(needsVehicle ? { vehicle_number: vehicleNumber } : {}),
+          ...(billingCompanyId && billingCompanyId !== po.billing_company_id ? { billing_company_id: billingCompanyId } : {}),
         },
         reason.trim(),
         currentUser.id,
@@ -361,6 +365,28 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
 
           {/* Delivery Date & Remarks */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            {(companies.length > 1 || po.billing_company_id) && (
+              <div>
+                <label htmlFor="po-edit-billing-company" className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Bill to (company)
+                </label>
+                <select
+                  id="po-edit-billing-company"
+                  value={billingCompanyId}
+                  onChange={(e) => setBillingCompanyId(e.target.value)}
+                  data-testid="po-edit-billing-company"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {!po.billing_company_id && <option value="">Not chosen</option>}
+                  {po.billing_company_id && !companies.some((c) => c.id === po.billing_company_id) && <option value={po.billing_company_id}>{po.billing_company_name}</option>}
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label htmlFor="po-edit-delivery-date" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Expected Delivery Date <span className="font-normal text-slate-500">(optional)</span>

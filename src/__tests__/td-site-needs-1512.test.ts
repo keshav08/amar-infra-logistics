@@ -86,7 +86,7 @@ describe('client 15 Dec, item 9: a T.D challan counts against what the site need
       'purchase_head'
     );
     expect(challan.lines[0]).toMatchObject({ qty_site_needs: 1, outstanding_qty: 0, stock_qty: 4 });
-    expect(dbStore.getHeadOfficeStock().find((i) => i.key === stockItemKey('DAI FOAM'))?.inHand).toBe(4);
+    expect(dbStore.getHeadOfficeStock().find((i) => i.nameKey === stockItemKey('DAI FOAM'))?.inHand).toBe(4);
     // The PO's own outstanding stays as before: 5 ordered, 1 on its way to the site and 4 kept, nothing left to come
     expect(dbStore.getPODeliveryMatrix(po.id)[0]).toMatchObject({ ordered: 5, sent: 5, outstandingToSend: 0 });
     expect(sentToSiteBefore(dbStore.getChallans(), po.id, { po_line_id: 'foam', item_name: 'DAI FOAM' })).toBe(1);

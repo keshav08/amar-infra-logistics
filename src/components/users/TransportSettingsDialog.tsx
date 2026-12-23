@@ -11,7 +11,8 @@ const ROLE_LABEL: Partial<Record<UserProfile['role'], string>> = { purchase_head
 
 const COLUMNS: { key: keyof TDFlags; label: string; help: string }[] = [
   { key: 'transport_department', label: 'In T.D', help: 'Sees and serves the requirements sent to the Transport Department' },
-  { key: 'may_issue_from_stock', label: 'Issues from stock', help: 'May issue from Head Office stock: T.D, or a store such as Piyush Sir\'s' },
+  { key: 'may_issue_from_stock', label: 'Issues from stock', help: 'May issue from its own store: T.D\'s, the mess\'s, or the main store (Piyush Sir\'s)' },
+  { key: 'mess_store', label: 'Mess store', help: 'Keeps the mess\'s own stock: sees and issues only that. Without this or In T.D, an account that issues from stock keeps the main store' },
   { key: 'approves_td_requirements', label: "Approves T.D's requirements", help: 'Approves what T.D buys for itself, at Transport Dept' },
   { key: 'may_enter_opening_stock', label: 'Enters opening stock', help: 'May enter the opening stock at Head Office' },
   {
@@ -27,6 +28,7 @@ const flagsOf = (u: UserProfile): TDFlags => ({
   approves_td_requirements: Boolean(u.approves_td_requirements),
   may_enter_opening_stock: Boolean(u.may_enter_opening_stock),
   full_rights: Boolean(u.full_rights),
+  mess_store: Boolean(u.mess_store),
 });
 
 /**
@@ -53,6 +55,9 @@ export function TransportSettingsDialog({
   const toggle = (userId: string, key: keyof TDFlags) =>
     setFlags((prev) => {
       const next = { ...prev[userId], [key]: !prev[userId][key] };
+      // One store each
+      if (key === 'mess_store' && next.mess_store) next.transport_department = false;
+      if (key === 'transport_department' && next.transport_department) next.mess_store = false;
       return { ...prev, [userId]: next };
     });
 
@@ -84,7 +89,7 @@ export function TransportSettingsDialog({
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold flex items-center gap-2">
             <Truck className="w-4 h-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-            Transport Department
+            Transport Department and stores
           </h2>
           <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
             <X className="w-4 h-4" />

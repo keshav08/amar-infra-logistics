@@ -1,5 +1,6 @@
-import type { Challan, PurchaseOrder, Vehicle } from '@/types';
-import { roundRate } from './amounts';
+import type { Challan, PurchaseOrder, StockLedgerEntry, Vehicle } from '@/types';
+import { roundMoney, roundRate, subtractQty, sumMoney } from './amounts';
+import { acceptedQty, mergedItemKey, storeOfRow } from './head-office-stock';
 import { parseDelimited } from './opening-stock-import';
 import { vehicleNumberProblem } from './utils';
 
@@ -115,53 +116,129 @@ export interface VehicleHistoryRow {
   item: string;
   qty: number;
   unit?: string;
+  /** Before GST. Absent when no rate is known, or when the PO's own row already carries the cost. */
   rate?: number;
+  /** Where an issue's rate came from: the item's last purchase, or its opening stock when it was never bought. */
+  rateFrom?: string;
+  /** Quantity × rate, before GST. */
+  amount?: number;
+  /** The PO that already counts this challan's goods for the vehicle, so they are not counted twice. */
+  costOnPO?: string;
   ref: string;
   by: string;
 }
 
+/** What the cost of stock issued to a vehicle is read from, besides the POs. */
+export interface VehicleRateSources {
+  /** Opening stock rows, for an item never bought on a PO. */
+  opening?: readonly (Pick<StockLedgerEntry, 'item_name' | 'unit' | 'opening_rate' | 'stock_group'> & { deleted_at?: string })[];
+  aliases?: Record<string, string>;
+}
+
+const dayOf = (at: string | undefined) => String(at ?? '').slice(0, 10);
+const unitKey = (u: string | undefined) => (u ?? '').trim().toLowerCase();
+
 /**
- * Everything issued or bought for a vehicle, newest first: challan lines picked for it, and older challans and diesel
- * POs whose typed vehicle number reads the same (nothing on them is rewritten).
+ * The rate stock is issued to a vehicle at: the last purchase rate (Sunny, 23 Dec), that is the newest PO of the item
+ * on or before the day it was issued, else the opening stock's rate. A later purchase never changes an older issue.
+ * A PO in another unit is passed over: a rate per box is not a rate per piece.
  */
-export function vehicleHistory(vehicle: Pick<Vehicle, 'id' | 'number'>, challans: readonly Challan[], pos: readonly PurchaseOrder[]): VehicleHistoryRow[] {
+export function purchaseRates(pos: readonly PurchaseOrder[], { opening = [], aliases = {} }: VehicleRateSources = {}) {
+  const bought = new Map<string, { day: string; at: string; rate: number; unit: string; po: string }[]>();
+  for (const po of pos) {
+    if (po.status === 'Cancelled' || (po as { deleted_at?: string }).deleted_at) continue;
+    for (const l of po.items ?? []) {
+      if (!(l.rate > 0)) continue;
+      const key = mergedItemKey(l.item_name, aliases);
+      const at = String(po.created_at ?? '');
+      const entry = { day: dayOf(po.po_date) || dayOf(at), at, rate: l.rate, unit: unitKey(l.unit), po: po.po_number };
+      const list = bought.get(key);
+      if (list) list.push(entry);
+      else bought.set(key, [entry]);
+    }
+  }
+  for (const list of bought.values()) list.sort((a, b) => b.day.localeCompare(a.day) || b.at.localeCompare(a.at));
+  return (item: string, unit: string | undefined, on: string, store?: string): { rate: number; from: string } | undefined => {
+    const key = mergedItemKey(item, aliases);
+    const sameUnit = (u: string | undefined) => !unitKey(unit) || !unitKey(u) || unitKey(u) === unitKey(unit);
+    const last = bought.get(key)?.find((e) => e.day <= dayOf(on) && sameUnit(e.unit));
+    if (last) return { rate: roundRate(last.rate), from: last.po };
+    const rows = opening.filter((r) => !r.deleted_at && Number(r.opening_rate) > 0 && sameUnit(r.unit) && mergedItemKey(r.item_name, aliases) === key);
+    const row = rows.find((r) => store && storeOfRow(r) === store) ?? rows[0];
+    return row ? { rate: roundRate(Number(row.opening_rate)), from: 'Opening stock' } : undefined;
+  };
+}
+
+/**
+ * Everything issued or bought for a vehicle, newest first, with what each cost: challan lines picked for it, and older
+ * challans and diesel POs whose typed vehicle number reads the same (nothing on them is rewritten). Stock is counted
+ * at what the site accepted: what it sent back or refused is in stock again.
+ */
+export function vehicleHistory(
+  vehicle: Pick<Vehicle, 'id' | 'number'>,
+  challans: readonly Challan[],
+  pos: readonly PurchaseOrder[],
+  sources: VehicleRateSources = {},
+  rateOf = purchaseRates(pos, sources)
+): VehicleHistoryRow[] {
   const key = vehicleKey(vehicle.number);
   const rows: VehicleHistoryRow[] = [];
+  const names = (l: { for_vehicle_id?: string; for_vehicle_number?: string }) =>
+    l.for_vehicle_id === vehicle.id || (Boolean(l.for_vehicle_number) && vehicleKey(l.for_vehicle_number) === key);
+  // A PO for the vehicle (diesel) counts whole; on any other, the lines picked for it
+  const wholePO = (po: PurchaseOrder) => po.vehicle_id === vehicle.id || (Boolean(po.vehicle_number) && vehicleKey(po.vehicle_number) === key);
+  const live = pos.filter((po) => po.status !== 'Cancelled' && !(po as { deleted_at?: string }).deleted_at);
+  const posById = new Map(live.map((po) => [po.id, po]));
   for (const c of challans) {
     if (c.status === 'Rejected' || (c as { deleted_at?: string }).deleted_at) continue;
-    const linesForIt = c.lines.filter((l) => l.for_vehicle_id === vehicle.id || (l.for_vehicle_number && vehicleKey(l.for_vehicle_number) === key));
+    const linesForIt = c.lines.filter(names);
     // A challan from before item 3 names no vehicle on its lines: its truck number counts when it matches
     const lines = linesForIt.length > 0 ? linesForIt : c.lines.every((l) => !l.for_vehicle_number) && c.stock_issue && vehicleKey(c.vehicle_number) === key ? c.lines : [];
     for (const l of lines) {
+      const date = c.challan_date || c.date || c.created_at;
+      const qty = c.stock_issue ? acceptedQty(c, l) : l.qty_sent_site;
+      const po = c.stock_issue ? undefined : posById.get(l.po_id ?? c.po_id);
+      const poLine = po?.items?.find((i) => i.id === l.po_line_id) ?? po?.items?.find((i) => i.item_name === l.item_name);
+      const costOnPO = po && poLine && (wholePO(po) || names(poLine)) ? po.po_number : undefined;
+      const found = costOnPO ? undefined : po && poLine && poLine.rate > 0 ? { rate: roundRate(poLine.rate), from: po.po_number } : rateOf(l.item_name, l.unit, date, l.stock_store);
       rows.push({
-        date: c.challan_date || c.date || c.created_at,
+        date,
         kind: c.stock_issue ? 'Issue from stock' : 'Challan',
         item: l.item_name,
-        qty: l.qty_sent_site,
-        unit: l.unit,
+        qty,
+        unit: l.unit ?? poLine?.unit,
+        ...(costOnPO ? { costOnPO } : {}),
+        ...(found ? { rate: found.rate, rateFrom: found.from, amount: roundMoney(qty * found.rate) } : {}),
         ref: c.challan_number,
         by: c.created_by_name,
       });
     }
   }
-  for (const po of pos) {
-    if (po.status === 'Cancelled' || (po as { deleted_at?: string }).deleted_at) continue;
-    // A line picked for the vehicle counts on its own; a PO for the vehicle (diesel) counts whole
-    const forLine = (l: PurchaseOrder['items'][number]) => l.for_vehicle_id === vehicle.id || (Boolean(l.for_vehicle_number) && vehicleKey(l.for_vehicle_number) === key);
-    const wholePO = po.vehicle_id === vehicle.id || (Boolean(po.vehicle_number) && vehicleKey(po.vehicle_number) === key);
-    const lines = (po.items ?? []).filter((l) => wholePO || forLine(l));
+  for (const po of live) {
+    const lines = (po.items ?? []).filter((l) => wholePO(po) || names(l));
     for (const l of lines) {
+      // A line the vendor will not send all of costs what came
+      const short = (po.short_closures ?? []).filter((s) => s.po_line_id === l.id).reduce((sum, s) => sum + (Number(s.qty) || 0), 0);
+      const qty = Math.max(0, subtractQty(l.quantity, short));
       rows.push({
         date: po.po_date || po.created_at,
         kind: /diesel|hsd/i.test(l.item_name) ? 'Diesel PO' : 'PO',
         item: l.item_name,
-        qty: l.quantity,
+        qty,
         unit: l.unit,
-        rate: roundRate(l.rate),
+        ...(l.rate > 0 ? { rate: roundRate(l.rate), amount: roundMoney(qty * l.rate) } : {}),
         ref: po.po_number,
         by: po.created_by_name ?? '',
       });
     }
   }
   return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+/** What a vehicle has cost, before GST, and how many of its rows have no rate and so are not in it. */
+export function vehicleTotal(rows: readonly VehicleHistoryRow[]): { amount: number; noRate: number } {
+  return {
+    amount: sumMoney(rows.map((r) => r.amount ?? 0)),
+    noRate: rows.filter((r) => r.amount === undefined && !r.costOnPO && r.qty > 0).length,
+  };
 }

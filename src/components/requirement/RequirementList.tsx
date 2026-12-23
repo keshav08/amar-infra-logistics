@@ -1,5 +1,6 @@
 'use client';
 
+import { isViewOnly } from '@/lib/view-only';
 import type { VehicleRestLine } from '@/lib/stock-issue';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useEffect, useState } from 'react';
@@ -262,7 +263,7 @@ export function RequirementList({
                     Cancel
                   </button>
                 </div>
-              ) : (
+              ) : isViewOnly(currentUser) ? null : (
                 <button
                   type="button"
                   onClick={() => {

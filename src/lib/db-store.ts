@@ -35,7 +35,7 @@ import {
   UserProfile,
   NotificationRecord,
   NotificationType,
-  AppSettings,
+  AppSettings, BillingCompany,
   WaitsFor,
   ChallanEditChanges,
   ChallanEditRecord,
@@ -45,7 +45,9 @@ import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
-import { fleetNumberProblem, previewFleetImport, vehicleHistory, vehicleKey, type FleetImportPreview, type VehicleHistoryRow } from './fleet';
+import { asksBillingCompany, billingCompanies, billingCompanyFields, cleanBillingCompanies } from './billing-company';
+import { STORE_CHANGES, ViewOnlyError, isViewOnly } from './view-only';
+import { fleetNumberProblem, previewFleetImport, purchaseRates, vehicleHistory, vehicleKey, vehicleTotal, type FleetImportPreview, type VehicleHistoryRow } from './fleet';
 import { allocateBillPayment, billGroupOutstanding, billGroupProblem, billGroupRows, newBillGroupId, splitByReceivedValue } from './invoice-group';
 import { billPayment, deliveriesAwaitingInvoice, deliveriesCoveredBy, deliveryValueOf, foldDeliveries, splitForPartBill } from './invoice-billing';
 import {
@@ -113,6 +115,7 @@ import { highestRecordNumbers, mergeHighestNumbers, plainRecordNumber } from './
 import { deleteRefusal, keptCreditRow, planEntryDeletion, type DeletableKind, type DeletePlan } from './entry-delete';
 import { withPaymentPart } from './payment-parts';
 import {
+  STORES,
   HEAD_OFFICE_FROM,
   HEAD_OFFICE_SITE_ID,
   HEAD_OFFICE_STOCK_VENDOR_ID,
@@ -122,7 +125,12 @@ import {
   challanLineReturn,
   headOfficeSiteIds,
   headOfficeStock,
+  STORE_NAME,
+  isStoreId,
   mergedItemKey,
+  storeItemKey,
+  storeOfReceipt,
+  storeOfRow,
   openingStockIndex,
   openingStockOf,
   openingTakenMessage,
@@ -131,6 +139,7 @@ import {
   stockCountDetail,
   takesFromHeadOfficeStock,
   type HeadOfficeItem,
+  type StoreId,
 } from './head-office-stock';
 import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
 import { challanGroupProblem, nextChallanNumber, nextMergedChallanNumber } from './challan-group';
@@ -166,6 +175,7 @@ import {
   mayCountStock,
   mayEnterOpeningStock,
   mayIssueFromStock,
+  storeOfAccount,
   receivesAtSite,
   purchaseHeadReceivesOn,
   takesTDSettings,
@@ -177,7 +187,7 @@ import {
 import { headsToSave, itemHeadsOf } from './item-heads';
 import { itemNameSuggestions, tidyUnit, unitsFrom } from './po-units';
 import { lowStockText, newlyLow } from './stock-view';
-import { wrongStoreLine } from './stock-rights';
+import { seesStore, withStores, wrongStoreLine } from './stock-rights';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 import { deliveryDateProblem, mayBackDate, poDateOf, poDateProblem, stepBeforeApproval, stepBeforePayment, stepBeforePODate, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 
@@ -777,6 +787,11 @@ class DatabaseStore {
   private deviceUser(): UserProfile | undefined {
     const id = typeof window !== 'undefined' ? localStorage.getItem(DEVICE_OWNER_KEY) : null;
     return id ? this.users.find((u) => u.id === id) : undefined;
+  }
+
+  /** Whether the login on this device is view only. */
+  public isViewOnlyDevice(): boolean {
+    return isViewOnly(this.deviceUser());
   }
 
   /** The signed-in account's role on this device. */
@@ -1967,6 +1982,16 @@ class DatabaseStore {
     return this.changeAppSettings({ grn_verifier_ids: chosen, grn_verify_from: from }, actor);
   }
 
+  /** Whether people may ask for an account from the sign-in page, or only the Director makes logins (Sunny, 23 Dec). */
+  public setSignUpOpen(open: boolean, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ sign_up_open: open }, actor);
+  }
+
+  /** The companies vendors bill (Sunny, 23 Dec). POs already made keep the company they were made with. */
+  public setBillingCompanies(list: BillingCompany[], actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    return this.changeAppSettings({ billing_companies: cleanBillingCompanies(list) }, actor);
+  }
+
   /** One of the two named people verifies the goods on a receipt, for themselves only. */
   public verifyGRN(grnId: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): GoodsReceiptNote {
     this.init();
@@ -2061,6 +2086,8 @@ class DatabaseStore {
         | 'allow_purchase_head_grn'
         | 'grn_verifier_ids'
         | 'grn_verify_from'
+        | 'sign_up_open'
+        | 'billing_companies'
         | 'stock_count_turned_on_by'
         | 'stock_count_turned_on_at'
       >
@@ -2833,6 +2860,9 @@ class DatabaseStore {
         return `Purchase Order cannot be created: Requirement ${linkedReq.id} is "${linkedReq.status}" and must be approved by the Purchase Head first.`;
       }
     }
+    if (asksBillingCompany(this.getAppSettings()) && !billingCompanies(this.getAppSettings()).some((c) => c.id === poData.billing_company_id)) {
+      return 'Choose the company this PO is billed to.';
+    }
     return poVehicleNumberProblem(poData);
   }
 
@@ -2953,6 +2983,8 @@ class DatabaseStore {
       id,
       po_number: poNumber,
       ...orderData,
+      // The company as it is in Settings now, copied so the paper keeps it
+      ...billingCompanyFields(billingCompanies(this.getAppSettings()).find((c) => c.id === orderData.billing_company_id)),
       ...person,
       ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
       ...(tdApprover && !orderData.td_approver_name ? { td_approver_name: tdApprover } : {}),
@@ -3374,6 +3406,16 @@ class DatabaseStore {
     return grn;
   }
 
+  /** The store a receipt goes into (Sunny, 23 Dec: each has its own stock); undefined when it is not into Head Office stock. */
+  private receiptStore(grn: Omit<GoodsReceiptNote, 'id' | 'created_at'>): StoreId | undefined {
+    const po = this.pos.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
+    if (!headOfficeSiteIds(this.sites).has(grn.site_id) && !po?.is_inhouse_store) return undefined;
+    if (po && this.isTDPO(po)) return 'T.D';
+    const byItem = storeOfReceipt(grn, po, this.sites);
+    const receiver = this.users.find((u) => u.id === grn.received_by_id);
+    return byItem === 'Main' && storeOfAccount(receiver) === 'Mess' ? 'Mess' : byItem;
+  }
+
   public createGRN(
     grnData: Omit<GoodsReceiptNote, 'id' | 'created_at'>,
     actorName: string = 'Ramesh Mohanty',
@@ -3381,9 +3423,11 @@ class DatabaseStore {
   ): GoodsReceiptNote {
     const id = this.nextNumber('GRN-2026-', this.grns.map((g) => g.id), 4, this.grns.length + 105);
 
+    const intoStore = this.receiptStore(grnData);
     const newGRN: GoodsReceiptNote = {
       id,
       ...grnData,
+      ...(intoStore ? { stock_store: intoStore } : {}),
       received_date: grnData.received_date || todayDateKey(),
       created_at: new Date().toISOString(),
     };
@@ -4142,6 +4186,8 @@ class DatabaseStore {
       // T.D's spare parts only by T.D, a store's items only by that store (Karan, 21 Dec evening)
       const wrong = wrongStoreLine(stockBefore, entry.lines, actor, this.stockAliases());
       if (wrong) throw new Error(wrong);
+      // Each line says the store it comes from (Sunny, 23 Dec)
+      entry = { ...entry, lines: withStores(stockBefore, entry.lines, actor, this.stockAliases()) };
       const over = overIssued(stockBefore, entry.lines, this.stockAliases());
       if (over) throw new Error(overIssueMessage(over, formatQty));
     }
@@ -4248,16 +4294,20 @@ class DatabaseStore {
     if (low.length === 0) return;
     const active = (u: UserProfile) => (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && u.id !== actorId;
     const directors = this.users.filter((u) => u.role === 'director' && active(u)).map((u) => u.id);
-    const td = transportAccounts(this.users).filter(active).map((u) => u.id);
-    const note = {
+    const noteOf = (low: HeadOfficeItem[]) => ({
       type: 'STOCK_LOW' as const,
       title: low.length === 1 ? `Low stock: ${low[0].item}` : `Low stock: ${low.length} items`,
       message: `After challan ${challan.challan_number}: ${low.map((i) => lowStockText(i, levels)).join('; ')}.`,
       data: { id: challan.id },
       waitsFor: { collection: STORAGE_KEYS.CHALLANS, id: challan.id },
-    };
-    if (directors.length > 0) this.broadcastNotification({ ...note, targetRoles: ['director'], targetUserIds: directors, actorId });
-    if (td.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: td, actorId });
+    });
+    if (directors.length > 0) this.broadcastNotification({ ...noteOf(low), targetRoles: ['director'], targetUserIds: directors, actorId });
+    // Each store's low stock is told to that store's people only (Sunny, 23 Dec): T.D's to T.D, the others' to who issues them
+    for (const store of STORES) {
+      const items = low.filter((i) => i.store === store);
+      const keepers = this.users.filter((u) => active(u) && u.role !== 'director' && storeOfAccount(u) === store && (store === 'T.D' || mayIssueFromStock(u))).map((u) => u.id);
+      if (items.length > 0 && keepers.length > 0) this.broadcastNotification({ ...noteOf(items), targetRoles: ['purchase_head', 'purchaser'], targetUserIds: keepers, actorId });
+    }
   }
 
   /** Only the Site Engineer of the destination site, a Purchase Head or the Director may receive or reject a challan. */
@@ -4958,6 +5008,9 @@ class DatabaseStore {
     });
     const problem = billGroupProblem(resolved.map((r) => ({ po_id: r.po.id, vendor_id: r.po.vendor_id, vendor_name: r.po.vendor_name, received: r.received })));
     if (problem) throw new Error(problem);
+    // One bill is made to one company (Sunny, 23 Dec)
+    const billedTo = [...new Set(resolved.map((r) => r.po.billing_company_name).filter(Boolean))];
+    if (billedTo.length > 1) throw new Error(`These POs are billed to different companies (${billedTo.join(', ')}): one invoice cannot cover them.`);
     const first = resolved[0].po;
     const bill = { vendor_id: first.vendor_id, vendor_name: first.vendor_name, invoice_number: common.invoice_number, date: common.date };
     const earlier = findDuplicateInvoice(bill, loggedBills(this.invoices, this.payments));
@@ -5636,6 +5689,12 @@ class DatabaseStore {
       const text = (required: boolean | undefined) => (required === false ? 'Not required' : 'Required');
       changes.push({ field: 'Delivery challan', old_value: text(oldPO.challan_required), new_value: text(updatedPO.challan_required) });
     }
+    if (updatedPO.billing_company_id !== undefined && updatedPO.billing_company_id !== oldPO.billing_company_id) {
+      const company = billingCompanies(this.getAppSettings()).find((c) => c.id === updatedPO.billing_company_id);
+      if (!company) throw new Error('Choose one of the companies in Settings.');
+      updatedPO = { ...updatedPO, ...billingCompanyFields(company) };
+      changes.push({ field: 'Bill to', old_value: oldPO.billing_company_name ?? 'Not chosen', new_value: company.name });
+    }
     if (updatedPO.items) changes.push(...lineChanges(oldPO.items, updatedPO.items));
     if (updatedPO.charges !== undefined) {
       const before = chargesText(oldPO);
@@ -6085,6 +6144,7 @@ class DatabaseStore {
         f.approves_td_requirements ? "approves T.D's requirements" : '',
         f.may_enter_opening_stock ? 'enters opening stock' : '',
         f.full_rights ? 'full rights A to Z' : '',
+        f.mess_store ? 'keeps the mess store' : '',
       ].filter(Boolean).join(', ') || 'none';
     for (const change of changes) {
       const user = this.users.find((u) => u.id === change.userId);
@@ -6097,6 +6157,8 @@ class DatabaseStore {
         approves_td_requirements: Boolean(change.approves_td_requirements),
         may_enter_opening_stock: Boolean(change.may_enter_opening_stock),
         full_rights: Boolean(change.full_rights),
+        // One store each: T.D's comes first
+        mess_store: Boolean(change.mess_store) && !inTD,
       };
       const before: TDFlags = {
         transport_department: Boolean(user.transport_department),
@@ -6104,6 +6166,7 @@ class DatabaseStore {
         approves_td_requirements: Boolean(user.approves_td_requirements),
         may_enter_opening_stock: Boolean(user.may_enter_opening_stock),
         full_rights: Boolean(user.full_rights),
+        mess_store: Boolean(user.mess_store),
       };
       if ((Object.keys(next) as (keyof TDFlags)[]).every((k) => next[k] === before[k])) continue;
       Object.assign(user, next, { updated_at: now });
@@ -6397,7 +6460,11 @@ class DatabaseStore {
     if (account.role === 'director') return true;
     if (this.isTDPO(po)) return isTransportAccount(account as UserProfile);
     // Only a PO delivering to a Head Office site (the in-house stores), so a site's own PO is not taken into stock
-    return mayIssueFromStock(account as UserProfile) && headOfficeSiteIds(this.sites).has(po.site_id);
+    if (!mayIssueFromStock(account as UserProfile) || !headOfficeSiteIds(this.sites).has(po.site_id)) return false;
+    // Each store receives its own (Sunny, 23 Dec): mess items for the mess, the rest for the main store
+    const full = po as Partial<PurchaseOrder>;
+    const isMess = [full.material, ...(full.items ?? []).map((l) => l.category)].some((c) => /\bmess\b/i.test(c ?? ''));
+    return storeOfAccount(account) === (isMess ? 'Mess' : 'Main');
   }
 
   /** Whether T.D serves this requirement: sent to the Transport Department or a T.D account, or T.D's own. */
@@ -6593,14 +6660,26 @@ class DatabaseStore {
     this.init();
     const vehicle = this.vehicles.find((v) => v.id === id);
     if (!vehicle) return [];
-    return vehicleHistory(vehicle, this.challans, this.pos);
+    return vehicleHistory(vehicle, this.challans, this.pos, this.vehicleRateSources());
+  }
+
+  private vehicleRateSources() {
+    return { opening: this.getOpeningStock(), aliases: this.stockAliases() };
+  }
+
+  /** What each vehicle has cost so far, before GST, by vehicle id (Sunny, 23 Dec: rates and totals per vehicle). */
+  public getVehicleTotals(): Map<string, ReturnType<typeof vehicleTotal>> {
+    this.init();
+    const sources = this.vehicleRateSources();
+    const rateOf = purchaseRates(this.pos, sources);
+    return new Map(this.getVehicles().map((v) => [v.id, vehicleTotal(vehicleHistory(v, this.challans, this.pos, sources, rateOf))]));
   }
 
   public issueFromStock(
     input: {
       requirementId: string;
       /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
-      lines: { itemName: string; unit: string; qty: number; forVehicleId?: string }[];
+      lines: { itemName: string; unit: string; qty: number; forVehicleId?: string; store?: StoreId }[];
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
       vehicleNumber: string;
@@ -6623,7 +6702,7 @@ class DatabaseStore {
     if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
     const lines = input.lines.filter((l) => l.itemName.trim());
     if (lines.length === 0) throw new Error('Pick at least one item from Head Office stock.');
-    const wrongStore = wrongStoreLine(this.getHeadOfficeStock(), lines.map((l) => ({ item_name: l.itemName })), account, this.stockAliases());
+    const wrongStore = wrongStoreLine(this.getHeadOfficeStock(), lines.map((l) => ({ item_name: l.itemName, ...(l.store ? { stock_store: l.store } : {}) })), account, this.stockAliases());
     if (wrongStore) throw new Error(wrongStore);
     for (const line of lines) {
       if (!(line.qty > 0)) throw new Error(`${line.itemName}: enter the quantity to send.`);
@@ -6657,6 +6736,7 @@ class DatabaseStore {
       qty_sent_site: line.qty,
       outstanding_qty: 0,
       stock_qty: 0,
+      ...(line.store ? { stock_store: line.store } : {}),
       ...(lineVehicles[i] ? { for_vehicle_id: lineVehicles[i]!.id, for_vehicle_number: lineVehicles[i]!.number } : {}),
     }));
     const covered =
@@ -6756,9 +6836,11 @@ class DatabaseStore {
     actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>
   ): StockLedgerEntry {
     this.init();
-    this.assertEntersOpening(actor);
+    this.assertEntersOpening(actor, entry.group);
     const hoIds = headOfficeSiteIds(this.sites);
-    const row = this.openingRow(entry, actor, hoIds, this.openingUnits(), (name) => openingStockOf(this.stockLedger, name, hoIds, this.stockAliases()));
+    const row = this.openingRow(entry, actor, hoIds, this.openingUnits(), (name) =>
+      openingStockOf(this.stockLedger, name, hoIds, this.stockAliases(), undefined, storeOfRow({ stock_group: entry.group?.trim() }))
+    );
     this.stockLedger = [row, ...this.stockLedger];
     this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     this.logAudit({
@@ -6774,11 +6856,13 @@ class DatabaseStore {
     return row;
   }
 
-  private assertEntersOpening(actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>): void {
+  private assertEntersOpening(actor: Pick<UserProfile, 'name' | 'role'> & Partial<Pick<UserProfile, 'id'>>, group?: string): void {
     const account = (actor.id && this.users.find((u) => u.id === actor.id)) || actor;
     if (!mayEnterOpeningStock({ id: actor.id ?? '', ...account })) {
       throw new Error('Only the Director, or whom the Director allows, enters the opening stock.');
     }
+    const store = storeOfRow({ stock_group: group?.trim() });
+    if (!seesStore(store, { id: actor.id ?? '', ...account })) throw new Error(`You enter opening stock for your own store, not the ${STORE_NAME[store]}.`);
   }
 
   /** The units already used at Head Office, so "nos" typed is saved as the "Nos" in use. */
@@ -6818,7 +6902,8 @@ class DatabaseStore {
       opening_date: entry.date ? `${entry.date}T00:00:00.000Z` : now,
       opening_entered_by: actor.name,
       ...(entry.rate ? { opening_rate: roundMoney(entry.rate) } : {}),
-      ...(group ? { stock_group: group } : {}),
+      ...(group && group !== 'Main' ? { stock_group: group } : {}),
+      own_store: true,
       updated_at: now,
     };
   }
@@ -6849,7 +6934,7 @@ class DatabaseStore {
     const rows: StockLedgerEntry[] = [];
     for (const { itemKey, counted } of counts) {
       const item = items.get(itemKey);
-      if (!item) throw new Error('That item is not in Head Office stock.');
+      if (!item || !seesStore(item.store, { ...account, id: actor.id })) throw new Error('That item is not in your store.');
       if (!Number.isFinite(counted) || counted < 0) throw new Error(`${item.item}: the count cannot be below 0.`);
       const countedQty = roundQty(counted);
       const book = roundQty(item.inHand);
@@ -6875,7 +6960,8 @@ class DatabaseStore {
         counted_by_id: actor.id,
         counted_by_name: actor.name,
         counted_at: now,
-        ...(item.td ? { stock_group: 'T.D' } : {}),
+        ...(item.store !== 'Main' ? { stock_group: item.store } : {}),
+        own_store: true,
         updated_at: now,
       });
     }
@@ -6897,6 +6983,68 @@ class DatabaseStore {
     return rows;
   }
 
+  /**
+   * The Director moves stock from one store to another (Sunny, 23 Dec): what was in the wrong store when each got its
+   * own. Two rows, out of one and into the other, so both trails show it and nothing already entered is changed.
+   */
+  public moveStock(itemKey: string, to: StoreId, qty: number, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): StockLedgerEntry[] {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director moves stock between stores.');
+    const item = this.getHeadOfficeStock().find((i) => i.key === itemKey);
+    if (!item) throw new Error('That item is not in Head Office stock.');
+    if (item.store === to) throw new Error(`${item.item} is already in the ${STORE_NAME[to]}.`);
+    if (!(qty > 0)) throw new Error('Enter the quantity to move.');
+    if (roundQty(qty) !== qty) throw new Error('The quantity can have up to 3 decimals.');
+    if (qty > item.inHand + 1e-9) throw new Error(`Only ${formatQty(item.inHand)} ${item.unit} of ${item.item} is in the ${STORE_NAME[item.store]}.`);
+    const hoIds = headOfficeSiteIds(this.sites);
+    const site = this.sites.find((s) => hoIds.has(s.id));
+    const now = new Date().toISOString();
+    const moveId = `MOVE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const held = this.getHeadOfficeStock().find((i) => i.key === storeItemKey(item.nameKey, to))?.inHand ?? 0;
+    const row = (store: StoreId, change: number, book: number, note: string): StockLedgerEntry => ({
+      id: `HO-${moveId}-${change < 0 ? 'OUT' : 'IN'}`,
+      site_id: site?.id ?? HEAD_OFFICE_SITE_ID,
+      site_name: site?.name ?? 'Head Office',
+      item_category: STOCK_COUNT_CATEGORY,
+      item_name: item.item,
+      unit: item.unit,
+      opening_stock: 0,
+      received_qty: 0,
+      issued_qty: 0,
+      closing_stock: sumQty([book, change]),
+      minimum_threshold: 0,
+      counted_qty: sumQty([book, change]),
+      book_qty: book,
+      adjustment_qty: change,
+      count_reason: 'Moved',
+      count_note: note,
+      counted_by_id: actor.id,
+      counted_by_name: actor.name,
+      counted_at: now,
+      ...(store !== 'Main' ? { stock_group: store } : {}),
+      own_store: true,
+      stock_move_id: moveId,
+      updated_at: now,
+    });
+    const rows = [
+      row(item.store, -qty, item.inHand, `to the ${STORE_NAME[to]}`),
+      row(to, qty, held, `from the ${STORE_NAME[item.store]}`),
+    ];
+    this.stockLedger = [...rows, ...this.stockLedger];
+    this.save(STORAGE_KEYS.STOCK, this.stockLedger);
+    this.logAudit({
+      entity_type: 'site',
+      entity_id: rows[0].site_id,
+      action: 'STOCK_MOVED',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${formatQty(qty)} ${item.unit} ${item.item} moved from the ${STORE_NAME[item.store]} to the ${STORE_NAME[to]}.`,
+    });
+    this.notify();
+    return rows;
+  }
+
   /** Every stock count adjustment, newest first, for the Director's review. */
   public getStockCounts(): StockLedgerEntry[] {
     this.init();
@@ -6913,8 +7061,10 @@ class DatabaseStore {
     if (!remark.trim()) throw new Error('Write why this count is deleted.');
     const row = this.stockLedger.find((r) => r.id === id && r.item_category === STOCK_COUNT_CATEGORY);
     if (!row) throw new Error('That stock count no longer exists.');
-    this.stockLedger = this.stockLedger.filter((r) => r.id !== id);
-    this.removeRecords(STORAGE_KEYS.STOCK, [row]);
+    // Stock moved between stores is two rows, out of one and into the other: both go
+    const gone = row.stock_move_id ? this.stockLedger.filter((r) => r.stock_move_id === row.stock_move_id) : [row];
+    this.stockLedger = this.stockLedger.filter((r) => !gone.includes(r));
+    this.removeRecords(STORAGE_KEYS.STOCK, gone);
     this.save(STORAGE_KEYS.STOCK, this.stockLedger);
     this.logAudit({
       entity_type: 'site',
@@ -6929,12 +7079,12 @@ class DatabaseStore {
   }
 
   /** What a file of opening stock would add (decision G): nothing is written until importOpeningStock. */
-  public previewOpeningImport(text: string, asOf: string): OpeningImportPreview {
+  public previewOpeningImport(text: string, asOf: string, group = ''): OpeningImportPreview {
     this.init();
     const hoIds = headOfficeSiteIds(this.sites);
     const aliases = this.stockAliases();
     const index = openingStockIndex(this.stockLedger, hoIds, aliases);
-    return previewOpeningImport(text, { existing: (name) => index.get(mergedItemKey(name, aliases)), asOf, today: todayDateKey(), aliases });
+    return previewOpeningImport(text, { existing: (name) => index.get(storeItemKey(mergedItemKey(name, aliases), storeOfRow({ stock_group: group }))), asOf, today: todayDateKey(), aliases });
   }
 
   /**
@@ -6948,19 +7098,20 @@ class DatabaseStore {
     { group, fileName }: { group?: string; fileName?: string } = {}
   ): { saved: StockLedgerEntry[]; refused: { row: OpeningImportRow; reason: string }[] } {
     this.init();
-    this.assertEntersOpening(actor);
+    this.assertEntersOpening(actor, group);
     const hoIds = headOfficeSiteIds(this.sites);
     const aliases = this.stockAliases();
     const index = openingStockIndex(this.stockLedger, hoIds, aliases);
     const units = this.openingUnits();
+    const keyOf = (name: string) => storeItemKey(mergedItemKey(name, aliases), storeOfRow({ stock_group: group?.trim() }));
     const saved: StockLedgerEntry[] = [];
     const refused: { row: OpeningImportRow; reason: string }[] = [];
     for (const row of rows) {
       try {
         const made = this.openingRow({ itemName: row.itemName, unit: row.unit, qty: row.qty, date: row.date, rate: row.rate, group }, actor, hoIds, units, (name) =>
-          index.get(mergedItemKey(name, aliases))
+          index.get(keyOf(name))
         );
-        index.set(mergedItemKey(made.item_name, aliases), made);
+        index.set(keyOf(made.item_name), made);
         if (!units.some((u) => u.toLowerCase() === made.unit.toLowerCase())) units.push(made.unit);
         saved.push(made);
       } catch (err) {
@@ -6994,6 +7145,7 @@ class DatabaseStore {
     const wanted = new Set(ids);
     const now = new Date().toISOString();
     const tag = group.trim();
+    if (tag && !isStoreId(tag)) throw new Error('Pick one of the stores.');
     let changed = 0;
     this.stockLedger = this.stockLedger.map((r) => {
       if (!wanted.has(r.id) || r.item_category !== OPENING_STOCK_CATEGORY || (r.stock_group ?? '') === tag) return r;
@@ -7023,12 +7175,15 @@ class DatabaseStore {
   }
 
   /** The Director sets an item's minimum level (0 takes it off): at or below it the item shows as low. */
-  public setStockMinLevel(itemName: string, level: number, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+  public setStockMinLevel(itemName: string, level: number, actor: Pick<UserProfile, 'name' | 'role'>, store: StoreId = 'Main'): AppSettings {
     this.init();
     if (!(level >= 0)) throw new Error('The minimum level cannot be below 0.');
-    const key = mergedItemKey(itemName, this.stockAliases());
+    const nameKey = mergedItemKey(itemName, this.stockAliases());
+    const key = storeItemKey(nameKey, store);
     const next = { ...this.stockMinLevels() };
     if (level > 0) next[key] = roundQty(level);
+    // A level kept by name alone from before counts for every store: 0 takes it off this one
+    else if (store !== 'Main' && next[nameKey]) next[key] = 0;
     else delete next[key];
     return this.changeAppSettings({ stock_min_levels: next }, actor);
   }
@@ -7510,6 +7665,16 @@ class DatabaseStore {
     return user;
   }
 
+}
+
+// A view-only login changes nothing (Sunny, 23 Dec): each method that changes records refuses it before doing anything
+for (const name of STORE_CHANGES) {
+  const methods = DatabaseStore.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const change = methods[name];
+  methods[name] = function (this: DatabaseStore, ...args: unknown[]) {
+    if (this.isViewOnlyDevice()) throw new ViewOnlyError();
+    return change.apply(this, args);
+  };
 }
 
 export const dbStore = new DatabaseStore();

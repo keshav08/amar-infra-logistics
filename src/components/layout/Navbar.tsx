@@ -127,6 +127,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
         return 'bg-teal-500/15 text-teal-400 border-teal-500/30';
       case 'purchaser':
         return 'bg-blue-500/15 text-blue-400 border-blue-500/30';
+      case 'viewer':
+        return 'bg-slate-500/15 text-slate-500 dark:text-slate-300 border-slate-500/30';
     }
   };
 
@@ -140,6 +142,8 @@ export function Navbar({ onOpenAdmin, onOpenSearch, onOpenNotification, onOpenUs
         return t('role_purchase_head');
       case 'purchaser':
         return t('role_purchaser');
+      case 'viewer':
+        return t('role_viewer');
     }
   };
 

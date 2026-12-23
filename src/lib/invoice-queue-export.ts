@@ -1,5 +1,6 @@
 import type { VendorMaster } from '@/types';
 import { sumMoney } from './amounts';
+import { NO_COMPANY_LABEL } from './billing-company';
 import { ageingDays } from './finance';
 import type { InvoiceQueueRow } from './invoice-queue';
 import { generateListPDF, listPdfMoney, type ListPDFColumn, type ListPDFRow } from './pdf-generator';
@@ -56,15 +57,16 @@ function receivedText(row: InvoiceQueueRow): string {
 const daysWaiting = (row: InvoiceQueueRow, now: Date) => (row.firstReceivedAt ? ageingDays(row.firstReceivedAt, now) : 0);
 const posText = (n: number) => (n === 1 ? '1 PO' : `${n} POs`);
 
-/** The CSV: a row per PO under its owner, a subtotal row after each owner, and the total. */
-export function invoiceQueueCsv(rows: InvoiceQueueRow[], ownerOf: (row: InvoiceQueueRow) => string | undefined, now = new Date()) {
-  const headers = ['Creditor Owner', 'Vendor', 'PO Number', 'Site', 'Material Received', 'Amount To Invoice', 'Received On', 'Days Waiting'];
+/** The CSV: a row per PO under its owner, a subtotal row after each owner, and the total; the company billed last, when used. */
+export function invoiceQueueCsv(rows: InvoiceQueueRow[], ownerOf: (row: InvoiceQueueRow) => string | undefined, now = new Date(), companyOf?: (row: InvoiceQueueRow) => string | undefined) {
+  const headers = ['Creditor Owner', 'Vendor', 'PO Number', 'Site', 'Material Received', 'Amount To Invoice', 'Received On', 'Days Waiting', ...(companyOf ? ['Billed To'] : [])];
+  const blank = companyOf ? [''] : [];
   const groups = groupByOwner(rows, ownerOf);
   const lines: (string | number)[][] = groups.flatMap((g) => [
-    ...g.rows.map((r) => [g.owner, r.po.vendor_name, r.po.po_number, r.po.site_name, r.material, r.balanceToInvoice, receivedText(r), daysWaiting(r, now)]),
-    [`Subtotal: ${g.owner}`, posText(g.count), '', '', '', g.amount, '', ''],
+    ...g.rows.map((r) => [g.owner, r.po.vendor_name, r.po.po_number, r.po.site_name, r.material, r.balanceToInvoice, receivedText(r), daysWaiting(r, now), ...(companyOf ? [companyOf(r) ?? NO_COMPANY_LABEL] : [])]),
+    [`Subtotal: ${g.owner}`, posText(g.count), '', '', '', g.amount, '', '', ...blank],
   ]);
-  lines.push(['Total', posText(rows.length), '', '', '', sumMoney(groups.map((g) => g.amount)), '', '']);
+  lines.push(['Total', posText(rows.length), '', '', '', sumMoney(groups.map((g) => g.amount)), '', '', ...blank]);
   return { headers, rows: lines };
 }
 

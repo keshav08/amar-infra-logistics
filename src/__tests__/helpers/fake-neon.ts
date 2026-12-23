@@ -129,8 +129,8 @@ export function fakeNeon({ dailyDigest = false }: { dailyDigest?: boolean } = {}
       const [collection, field, value] = values as [string, string, string];
       return rows().filter((r) => r.collection === collection && String(r.payload[field]) === value);
     }
-    if (q.includes("collection IN ('siteprocure_sites', 'siteprocure_users')")) {
-      return rows().filter((r) => r.collection === 'siteprocure_sites' || r.collection === 'siteprocure_users');
+    if (q.includes("collection IN ('siteprocure_sites', 'siteprocure_users', 'siteprocure_settings')")) {
+      return rows().filter((r) => ['siteprocure_sites', 'siteprocure_users', 'siteprocure_settings'].includes(r.collection));
     }
     if (q.includes('IS NULL OR collection =')) {
       const [collection, , since] = values as [string | null, string | null, string | null];

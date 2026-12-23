@@ -1,5 +1,5 @@
 import type { Challan, GoodsReceiptNote, PurchaseOrder, SiteMaster, StockLedgerEntry, UserProfile } from '@/types';
-import { wrongStoreLine } from '@/lib/stock-rights';
+import { withStores, wrongStoreLine } from '@/lib/stock-rights';
 import { formatQty } from '@/lib/amounts';
 import {
   OPENING_STOCK_CATEGORY,
@@ -11,6 +11,7 @@ import {
   overIssued,
   stockChangeWithout,
   stockDeleteProblem,
+  storeOfRow,
   takesFromHeadOfficeStock,
 } from '@/lib/head-office-stock';
 
@@ -50,8 +51,9 @@ export function stockRefusals(records: StockRecords, newChallans: Challan[], use
   for (const challan of newChallans) {
     const items = headOfficeStock({ ...records, challans: [...records.challans.filter((c) => c.id !== challan.id), ...accepted] });
     // T.D's spare parts only by T.D, a store's items only by that store (Karan, 21 Dec evening)
+    const lines = user ? withStores(items, challan.lines ?? [], user, records.aliases) : (challan.lines ?? []);
     const wrong = user ? wrongStoreLine(items, challan.lines ?? [], user, records.aliases) : undefined;
-    const over = overIssued(items, challan.lines ?? [], records.aliases);
+    const over = overIssued(items, lines, records.aliases);
     if (wrong) refusals.set(challan.id, wrong);
     else if (over) refusals.set(challan.id, overIssueMessage(over, formatQty));
     else accepted.push(challan);
@@ -74,7 +76,7 @@ export function openingRefusals(records: StockRecords, newRows: StockLedgerEntry
   const accepted: StockLedgerEntry[] = [];
   for (const row of newRows) {
     if (!hoIds.has(row.site_id)) continue;
-    const earlier = openingStockOf([...records.stock, ...accepted], row.item_name, hoIds, records.aliases, row.id);
+    const earlier = openingStockOf([...records.stock, ...accepted], row.item_name, hoIds, records.aliases, row.id, storeOfRow(row));
     if (earlier) refusals.set(row.id, openingTakenMessage(earlier, formatQty));
     else accepted.push(row);
   }

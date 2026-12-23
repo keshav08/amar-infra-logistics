@@ -4,6 +4,7 @@ import { POQuotesView } from './POQuotesEditor';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { PurchaseOrder, SiteRequirement } from '@/types';
+import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
 import { poStage } from '@/lib/lifecycle';
@@ -149,7 +150,7 @@ export function POList({
   );
   const canApprovePO = currentUser.role === 'director' || currentUser.role === 'purchase_head';
   /** Editing, invoicing and returning a PO is the purchase team's work; a Site Engineer only receives against it. */
-  const canManagePO = currentUser.role !== 'site_engineer';
+  const canManagePO = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
 
   // Both sections keep the same chosen sort
   const filteredPOs = sort.apply(poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {

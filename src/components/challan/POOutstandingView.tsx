@@ -306,7 +306,8 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                         className="p-3 max-md:p-0 max-md:[grid-area:action] max-md:self-center max-md:justify-self-end text-center"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <button
+                        {!dbStore.isViewOnlyDevice() && (
+<button
                           onClick={() => handleSendReminder(r)}
                           title={reminded ? `Last reminded ${formatRelativeTime(reminded.at)} by ${reminded.by_name}` : 'Send the party a WhatsApp reminder'}
                           className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 mx-auto transition-all ${
@@ -318,6 +319,7 @@ export function POOutstandingView({ onSelectPO }: POOutstandingViewProps) {
                           <Send className="w-3 h-3" />
                           <span>{reminded ? 'Remind again' : 'Send Reminder'}</span>
                         </button>
+)}
                         {reminded && (
                           <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                             {formatRelativeTime(reminded.at)} · {reminded.by_name}
