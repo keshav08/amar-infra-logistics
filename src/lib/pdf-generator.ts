@@ -1,4 +1,3 @@
-import { challanParties } from './challan-group';
 import { jsPDF } from 'jspdf';
 import {
   PurchaseOrder,
@@ -15,6 +14,7 @@ import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
 import { formatQty, poTotals, roundMoney } from './amounts';
 import { chargeRowsOf } from './po-charges';
+import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME } from './head-office-stock';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 import { requirementSubject } from './purchase-person';
 import { poDateOf } from './step-dates';
@@ -403,7 +403,13 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
 
     doc.text(formatQty(item.quantity), 96, y + 6, { align: 'right' });
     doc.text(item.unit, 102, y + 6);
-    doc.text(pdfMoney(item.rate), 140, y + 6, { align: 'right' });
+    // Quoted with GST in it (Karan, 23 Dec): the rate before GST, and under it the rate the party gave
+    doc.text(pdfMoney(item.rate), 140, y + (item.rate_incl_gst ? 4.2 : 6), { align: 'right' });
+    if (item.rate_incl_gst) {
+      doc.setFontSize(6.5);
+      doc.text(`${pdfMoney(item.rate_incl_gst)} incl. GST`, 140, y + 7.4, { align: 'right' });
+      doc.setFontSize(8);
+    }
     doc.text(`${item.gst_percent}%`, 160, y + 6, { align: 'right' });
     doc.text(pdfMoney(item.amount), pageWidth - 16, y + 6, { align: 'right' });
 
@@ -766,7 +772,8 @@ export function typedChallanRemarks(challan: Challan, blocks: { challan: Challan
 }
 
 /**
- * The delivery challan, as Karan marked it (22 Dec): the PO's plain letterhead, a From and a Deliver To box, then
+ * The delivery challan, as Karan marked it (22 Dec): the PO's plain letterhead, an Against PO box (From, when it leaves
+ * our own store) and a Deliver To box, never the party's name (Karan, 23 Dec), then
  * Item, Unit, Requirement, Sent and an empty Received for the site to write in; a remarks box, and the signatures of
  * whoever dispatched and whoever receives. The PO quantity and the outstanding stay on screen. No filled blocks, as
  * on the PO: it is printed on paper.
@@ -791,17 +798,19 @@ export function generateDeliveryChallanPDF(
   // requirement, with no PO behind it
   const fromStock = Boolean(challan.stock_issue);
   const blocks = members && members.length > 1 ? members : [{ challan, po }];
-  // POs of different parties on one challan (Sunny, 22 Dec): all are named here, and each over its own lines
-  const parties = challanParties((members ?? []).map((m) => m.challan));
+  // No party's name anywhere on the paper (Karan, 23 Dec): a PO's goods go by the PO number. Only our own store is named.
+  const fromOwnStore = !fromStock && (challan.site_from_name === HEAD_OFFICE_FROM || challan.site_from_name === INHOUSE_STORE_NAME);
+  const poNumbers = challan.po_id && challan.po_number ? (challan.group_po_numbers?.length ? challan.group_po_numbers : [challan.po_number]).join(', ') : '';
+  // One requirement is not every PO's on a challan for several
+  const requirement = challan.requirement_id && blocks.length < 2 ? `Requirement: ${challan.requirement_id}` : '';
   const fromLines = fromStock
     ? [
         challan.requirement_id ? `For requirement: ${challan.requirement_id}` : '',
         challan.issued_by_department ? `Issued by: ${challan.issued_by_department}` : '',
       ]
     : [
-        parties.length > 1 ? parties.join(', ') : challan.vendor_name && challan.vendor_name !== challan.site_from_name ? `Party: ${challan.vendor_name}` : '',
-        challan.po_number && challan.po_id ? `Against PO: ${challan.group_po_numbers?.length ? challan.group_po_numbers.join(', ') : challan.po_number}` : '',
-        challan.requirement_id && parties.length < 2 ? `Requirement: ${challan.requirement_id}` : '',
+        fromOwnStore && poNumbers ? `Against PO: ${poNumbers}` : '',
+        requirement,
       ];
   const toLines = [
     po?.site_incharge_name ? `Incharge: ${po.site_incharge_name}${po.site_incharge_mobile ? ` (${po.site_incharge_mobile})` : ''}` : '',
@@ -814,8 +823,8 @@ export function generateDeliveryChallanPDF(
   let y =
     drawInfoBoxes(doc, 36, [
       {
-        heading: 'FROM (DISPATCHED BY):',
-        title: fromStock ? 'Issued from Head Office stock' : parties.length > 1 ? `${parties.length} parties` : challan.site_from_name || challan.vendor_name,
+        heading: fromStock || fromOwnStore ? 'FROM (DISPATCHED BY):' : 'AGAINST PO:',
+        title: fromStock ? 'Issued from Head Office stock' : fromOwnStore ? challan.site_from_name : poNumbers || 'No PO',
         lines: asLines(fromLines),
       },
       { heading: 'DELIVER TO (SITE):', title: challan.site_to_name, lines: asLines(toLines) },
@@ -860,7 +869,7 @@ export function generateDeliveryChallanPDF(
     if (blocks.length > 1) {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.5);
-      const label = doc.splitTextToSize(`${block.challan.po_number}${parties.length > 1 ? `   ${block.challan.vendor_name}` : ''}`, pageWidth - 34) as string[];
+      const label = doc.splitTextToSize(block.challan.po_number, pageWidth - 34) as string[];
       const height = 3 + label.length * 4;
       // Never a PO's heading alone at the foot of a page
       room(height + 9);

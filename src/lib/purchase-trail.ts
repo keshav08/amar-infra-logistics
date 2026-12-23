@@ -3,6 +3,7 @@ import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
 import { billCreditNotes, deliveredValueOfPO, isCommittedPO, outstandingAmountOf, paidAmountOf, resolveMaterialCategory, vendorOwesBackOnPO } from './finance';
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
+import { poDateOf } from './step-dates';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
 import { subtractMoney, sumMoney } from './amounts';
 import { poChargesWithGst } from './po-charges';
@@ -27,7 +28,7 @@ export interface PurchaseRow {
   materials: string[];
   raisedAt: string;
   stage: RequirementStage;
-  /** Still in progress or still owed: shown whatever the period, because it still needs someone. */
+  /** Still in progress or still owed: from an earlier period it is counted apart, because it still needs someone. */
   open: boolean;
   vendorNames: string[];
   ordered: number;
@@ -158,9 +159,15 @@ export function isPurchaseOpen(
   return Boolean(requirement) && !stages.includes('Settled');
 }
 
-/** The purchases the Owner sees for a period: every open one, whenever raised, and the finished ones raised in it. */
-export function purchaseRowsForPeriod(rows: PurchaseRow[], isDateInRange: (date: string) => boolean): PurchaseRow[] {
-  return rows.filter((row) => row.open || isDateInRange(row.raisedAt));
+/**
+ * The purchases of a period: raised in it, or with a PO dated in it, so "Today" is what was bought today even for an
+ * older requirement. Those still open from outside it are apart: with them in the list, "Today" showed every open
+ * purchase and today's were lost among them (Karan, 23 Dec).
+ */
+export function purchaseRowsForPeriod(rows: PurchaseRow[], isDateInRange: (date: string) => boolean): { inPeriod: PurchaseRow[]; openFromOutside: PurchaseRow[] } {
+  const inPeriod = rows.filter((row) => isDateInRange(row.raisedAt) || row.pos.some((po) => po.status !== 'Cancelled' && isDateInRange(poDateOf(po))));
+  const shown = new Set(inPeriod);
+  return { inPeriod, openFromOutside: rows.filter((row) => row.open && !shown.has(row)) };
 }
 
 /** Every purchase, newest first: each requirement with its POs, then POs raised without a requirement. */

@@ -192,7 +192,7 @@ describe('which purchases the Owner sees for a period', () => {
     expect(isPurchaseOpen(undefined, [po('po-1', 'Cancelled')], none, 0)).toBe(false);
   });
 
-  it('an open requirement from an earlier month still shows; a finished one shows only in its own period', () => {
+  it('an open requirement from an earlier month is counted apart from the period; a finished one shows only in its own (Karan, 23 Dec)', () => {
     const earlier = addDaysToDateKey(monthStartOf(todayDateKey()), -20);
     dbStore.setAllowPastRequirementDates(true, { name: 'Karan', role: 'director' });
     const waiting = dbStore.createRequirement({
@@ -212,11 +212,12 @@ describe('which purchases the Owner sees for a period', () => {
     const thisMonth = (date: string) => date.slice(0, 10) >= monthStartOf(todayDateKey());
 
     let shown = purchaseRowsForPeriod(buildPurchaseRows(allData()), thisMonth);
-    expect(shown.find((r) => r.id === waiting.id)?.open).toBe(true);
+    expect(shown.inPeriod.some((r) => r.id === waiting.id)).toBe(false);
+    expect(shown.openFromOutside.some((r) => r.id === waiting.id)).toBe(true);
 
     dbStore.updateRequirementStatus(waiting.id, 'Rejected', 'Not needed', 'Yogesh Sir', 'purchase_head', { id: 'user-karan', name: 'Karan' });
     shown = purchaseRowsForPeriod(buildPurchaseRows(allData()), thisMonth);
-    expect(shown.some((r) => r.id === waiting.id)).toBe(false);
-    expect(purchaseRowsForPeriod(buildPurchaseRows(allData()), (d) => d.slice(0, 10) === earlier).some((r) => r.id === waiting.id)).toBe(true);
+    expect([...shown.inPeriod, ...shown.openFromOutside].some((r) => r.id === waiting.id)).toBe(false);
+    expect(purchaseRowsForPeriod(buildPurchaseRows(allData()), (d) => d.slice(0, 10) === earlier).inPeriod.some((r) => r.id === waiting.id)).toBe(true);
   });
 });

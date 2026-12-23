@@ -62,6 +62,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const [search, setSearch] = useState('');
   const [groupBy, setGroupBy] = useState<GroupBy>('all');
   const [shown, setShown] = useState(PAGE);
+  const [showOpen, setShowOpen] = useState(false);
   const [trailFor, setTrailFor] = useState<SiteRequirement | null>(null);
   const [openRowId, setOpenRowId] = useState<string | null>(null);
   const sort = useListSort(PURCHASE_SORT_COLUMNS, 'raised');
@@ -77,9 +78,9 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     creditNotes: dbStore.getCreditNotes(),
   };
   const everyRow = buildPurchaseRows(data);
-  // Open purchases show whatever the period, because they still need someone; finished ones by the day raised
-  const allRows = purchaseRowsForPeriod(everyRow, isDateInRange);
-  const openFromEarlier = allRows.filter((row) => !isDateInRange(row.raisedAt)).length;
+  // The period's own purchases; those still open from other days are one tick away (Karan, 23 Dec)
+  const { inPeriod, openFromOutside } = purchaseRowsForPeriod(everyRow, isDateInRange);
+  const allRows = showOpen ? [...inPeriod, ...openFromOutside] : inPeriod;
   // Read from the current records on every render, so the trail stays live while it is open
   const openRow = openRowId ? everyRow.find((r) => r.id === openRowId) : undefined;
 
@@ -131,10 +132,23 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">All purchases</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Every purchase still open, and those raised in {presetLabel}
-            {openFromEarlier > 0 ? ` (${openFromEarlier} open from earlier)` : ''}. Tap one to see its trail from
-            requirement to payment.
+            Raised or ordered in {presetLabel}. Tap one to see its trail from requirement to payment.
           </p>
+          {openFromOutside.length > 0 && (
+            <label className="mt-1.5 inline-flex items-center gap-2 min-h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showOpen}
+                onChange={(e) => {
+                  setShowOpen(e.target.checked);
+                  setShown(PAGE);
+                }}
+                data-testid="purchases-show-open"
+                className="w-4 h-4 accent-teal-600 shrink-0"
+              />
+              <span>Also show {openFromOutside.length} still open from other dates</span>
+            </label>
+          )}
         </div>
         <div role="radiogroup" aria-label="Group purchases" className="inline-flex p-1 rounded-xl bg-surface-muted border border-line self-start">
           {(
@@ -218,7 +232,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
 
       {rows.length === 0 ? (
         <div className="rounded-2xl border border-line bg-surface p-10 text-center">
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">No purchases match these filters.</p>
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{isFiltered ? 'No purchases match these filters.' : `No purchases raised or ordered in ${presetLabel}.`}</p>
           {isFiltered && (
             <button
               type="button"

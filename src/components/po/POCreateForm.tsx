@@ -24,8 +24,8 @@ import { FileSpreadsheet, Minus, Plus, X, AlertCircle, Loader2, ClipboardList, B
 import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import confetti from 'canvas-confetti';
 import { requirementDateOf } from '@/lib/requirement-date';
-import { lineAmount, subtractMoney } from '@/lib/amounts';
-import { emptyPOLine } from '@/lib/po-lines';
+import { subtractMoney } from '@/lib/amounts';
+import { emptyPOLine, withGstInRate, withLineChange } from '@/lib/po-lines';
 import { chargesToSave, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { requirementSubject } from '@/lib/purchase-person';
@@ -459,16 +459,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const updateLineItem = (index: number, field: keyof POLineItem, val: unknown) => {
     const lineId = draft.lineItems[index]?.id;
     updateActive({
-      lineItems: draft.lineItems.map((line, i) => {
-        if (i !== index) return line;
-        const item = { ...line, [field]: val };
-        item.amount = lineAmount(item.quantity, item.rate);
-        return item;
-      }),
+      lineItems: draft.lineItems.map((line, i) => (i === index ? withLineChange(line, field, val) : line)),
       // GST picked on this line: it no longer shows "Select GST" (client 11 Dec, item 6)
       ...(field === 'gst_percent' && lineId && !draft.gstPicked.includes(lineId) ? { gstPicked: [...draft.gstPicked, lineId] } : {}),
     });
   };
+  const setGstInRate = (index: number, included: boolean) =>
+    updateActive({ lineItems: draft.lineItems.map((line, i) => (i === index ? withGstInRate(line, included) : line)) });
   const gstPicked = new Set(draft.gstPicked);
   const pickChargeGst = (id: string) => update(activeIndex, { gstPicked: [...new Set([...draft.gstPicked, id])] });
   const addLineItem = () => updateActive({ lineItems: [...draft.lineItems, ...withMaterial([emptyPOLine(`item-${Date.now()}`)], draft.material)] });
@@ -1277,6 +1274,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             <POLinesEditor
               lines={lineItems}
               onChange={updateLineItem}
+              onGstInRate={setGstInRate}
               onRemove={removeLineItem}
               units={units}
               suggestions={dbStore.getItemNameSuggestions(draft.material)}

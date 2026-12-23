@@ -24,6 +24,12 @@ export const roundQty = (value: number): number => roundTo(value, QTY_DECIMALS);
 /** A rate to the paisa. */
 export const roundRate = (value: number): number => roundTo(value, RATE_DECIMALS);
 
+/**
+ * The rate before GST in a rate quoted with GST in it (Karan, 23 Dec): 118 at 18% is 100. Kept to 6 decimals, not the
+ * paisa: 1,000 at 140 with 18% in it must come back to 1,40,000, and a rate of 118.64 would make it 1,39,995.20.
+ */
+export const rateBeforeGst = (rateInclGst: number, gstPercent: number): number => roundTo(((rateInclGst || 0) * 100) / (100 + (gstPercent || 0)), 6);
+
 /** Whole paise in an amount of money. */
 export const toPaise = (value: number): number => Math.round(roundMoney(value) * 100);
 

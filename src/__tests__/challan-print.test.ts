@@ -41,9 +41,19 @@ const challan: Challan = {
 describe('the delivery challan PDF', () => {
   it('has the Amar letterhead title, the number, the sites, the vehicle and the PO', () => {
     const text = generateDeliveryChallanPDF(challan, po).output();
-    for (const part of ['DELIVERY CHALLAN', 'DC-2026-0007', 'OD-01 Narbhangpur Odisha', 'Vehicle No.: CG 04 AB 1234', 'Against PO: PO-2026-0042-AQ', 'Incharge: Ramesh Mohanty', '9826100099']) {
+    for (const part of ['DELIVERY CHALLAN', 'DC-2026-0007', 'OD-01 Narbhangpur Odisha', 'Vehicle No.: CG 04 AB 1234', '(AGAINST PO:)', '(PO-2026-0042-AQ)', 'Incharge: Ramesh Mohanty', '9826100099']) {
       expect(text).toContain(part);
     }
+  });
+
+  it('never names the party (Karan, 23 Dec); our own store is still named', () => {
+    const text = generateDeliveryChallanPDF(challan, po).output();
+    expect(text).not.toContain('Bajaj Trading');
+    expect(text).not.toContain('DISPATCHED BY');
+    const from = (site_from_name: string) =>
+      generateDeliveryChallanPDF({ ...challan, po_id: '', po_number: 'IN-HOUSE-STORE', vendor_name: site_from_name, site_from_name, requirement_id: 'REQ-1' }).output();
+    expect(from('Bajaj Trading Co.')).not.toContain('Bajaj Trading');
+    expect(from('In-House Central Store')).toContain('(In-House Central Store)');
   });
 
   it('prints the quantity sent as typed, with the unit from the PO line', () => {
@@ -73,7 +83,7 @@ describe('the delivery challan PDF', () => {
   it('prints without a PO, for an in-house store challan', () => {
     const text = generateDeliveryChallanPDF({ ...challan, po_id: '', po_number: 'IN-HOUSE-STORE', requirement_id: 'REQ-2026-011' }).output();
     expect(text).toContain('Requirement: REQ-2026-011');
-    expect(text).not.toContain('Against PO');
+    expect(text).toContain('(No PO)');
   });
 
   it('a stock challan prints as the Transport Department issued it: Item, Unit, Sent, no PO columns (client 11 Dec, item 2.4)', () => {
