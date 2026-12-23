@@ -805,7 +805,7 @@ export function LoginModal({ variant }: LoginModalProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="login-modal-title"
-        className="fixed inset-0 z-70 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
+        className="fixed inset-0 z-70 bg-slate-950/85 backdrop-blur-md flex items-center-safe justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
       >
         <div className="w-full max-w-lg rounded-3xl bg-surface border border-line shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 my-4">
           <div className="p-4 sm:p-5 border-b border-line bg-surface-muted flex items-center justify-between gap-2">

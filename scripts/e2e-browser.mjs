@@ -1417,6 +1417,9 @@ try {
   await sleep(800);
   const nextRev = await owner.ev(`document.querySelector('[data-testid="po-edit-next-rev"]')?.textContent ?? null`);
   const added = (keepPO?.items?.length ?? 0) + 1;
+  // A window taller than the phone starts at its top: centred, its title and first rate could not be scrolled to (demo test, 23 Dec)
+  const editTop = await owner.ev(`(() => { const t = document.querySelector('[data-testid="po-edit-next-rev"]'); const w = t.closest('.fixed'); w.scrollTop = 0; return { titleTop: Math.round(t.getBoundingClientRect().top), taller: w.scrollHeight > w.clientHeight }; })()`);
+  check('Edit PO on a phone scrolls up to its title', editTop.taller && editTop.titleTop >= 0, JSON.stringify(editTop));
   await owner.click('Add material item'); await sleep(400);
   const addedStart = await owner.ev(`(() => { const q = (l) => document.querySelector('[aria-label="Line ${added} ' + l + '"]'); return q('item name') && { name: q('item name').value, qty: q('quantity').value, unit: q('unit').value, rate: q('rate').value, gst: q('GST').value }; })()`);
   await owner.type(`input[aria-label="Line ${added} item name"]`, 'River Sand');
