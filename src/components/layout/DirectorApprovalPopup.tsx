@@ -9,13 +9,12 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDateTime } from '@/lib/utils';
-import { billRefOf } from '@/lib/finance';
+import { billRefOf, paymentApprovalSettled } from '@/lib/finance';
 import { paymentAgainstPO } from '@/lib/invoice-difference';
 import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
 import {
   Check,
   X,
-  MessageSquare,
   ZoomIn,
   MapPin,
   User,
@@ -40,8 +39,6 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
 
-  const [comment, setComment] = useState('');
-  const [showCommentBox, setShowCommentBox] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [approvedByDirector, setApprovedByDirector] = useState<string>(() => {
     if (currentUser.role === 'director') {
@@ -79,6 +76,15 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     return unsub;
   }, [isRequirement, req, onDismiss]);
 
+  // Approved from the Payments tab, or on another phone, while this was open: nothing is left to ask
+  useEffect(() => {
+    if (!pay) return;
+    return dbStore.subscribe(() => {
+      const now = dbStore.getPayments().find((p) => p.id === pay.id);
+      if (!isSubmitting && (!now || paymentApprovalSettled(now))) onDismiss();
+    });
+  }, [pay, isSubmitting, onDismiss]);
+
   if (!item || type !== 'payment') return null;
 
   const handleApprove = () => {
@@ -96,9 +102,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     }
 
     if (isRequirement && req) {
-      const approvalNote = comment
-        ? `${comment} (Approved by Director ${approvedByDirector})`
-        : `Approved by Director ${approvedByDirector}`;
+      const approvalNote = `Approved by Director ${approvedByDirector}`;
       dbStore.updateRequirementStatus(req.id, 'Approved', approvalNote, currentUser.name, currentUser.role);
     } else if (pay) {
       dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
@@ -110,53 +114,11 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     }, 400);
   };
 
-  const handleReject = () => {
-    setIsSubmitting(true);
-    playChime('reject');
-
-    if (isRequirement && req) {
-      dbStore.updateRequirementStatus(
-        req.id,
-        'Rejected',
-        comment || 'Rejected by Director',
-        currentUser.name,
-        currentUser.role
-      );
-    }
-    setTimeout(() => {
-      setIsSubmitting(false);
-      onDismiss();
-    }, 300);
-  };
-
-  const handleQuery = () => {
-    if (!comment) {
-      setShowCommentBox(true);
-      return;
-    }
-    setIsSubmitting(true);
-    playChime('notification');
-
-    if (isRequirement && req) {
-      dbStore.updateRequirementStatus(
-        req.id,
-        'Query',
-        comment,
-        currentUser.name,
-        currentUser.role
-      );
-    }
-    setTimeout(() => {
-      setIsSubmitting(false);
-      onDismiss();
-    }, 300);
-  };
-
   const handleDragEnd = (_: unknown, info: { offset: { x: number } }) => {
     if (info.offset.x > 100) {
       handleApprove();
     } else if (info.offset.x < -100) {
-      handleReject();
+      onDismiss();
     }
   };
 
@@ -479,66 +441,27 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
               </div>
             )}
 
-            {/* Comment / Query Box Toggle */}
-            <div>
-              {showCommentBox ? (
-                <div className="space-y-1.5">
-                  <label className="text-xs text-slate-300 font-medium flex items-center justify-between">
-                    <span>{t('send_back_query')} / Notes:</span>
-                    <button
-                      onClick={() => setShowCommentBox(false)}
-                      className="text-xs text-slate-500 hover:text-slate-300"
-                    >
-                      Hide
-                    </button>
-                  </label>
-                  <textarea
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder={t('approval_comment_placeholder')}
-                    rows={2}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 p-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-              ) : (
-                <button
-                  onClick={() => setShowCommentBox(true)}
-                  className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>+ Add query or approval comment</span>
-                </button>
-              )}
-            </div>
-
             {/* Mobile Swipe Guide Banner */}
             <div className="sm:hidden text-center py-1 border-t border-b border-slate-800 text-xs text-slate-400 flex items-center justify-between px-2">
-              <span className="flex items-center gap-1 text-rose-400">
-                <ArrowLeft className="w-3 h-3" /> Swipe Left (Reject)
+              <span className="flex items-center gap-1">
+                <ArrowLeft className="w-3 h-3" /> Swipe Left (Not now)
               </span>
               <span className="flex items-center gap-1 text-emerald-400">
                 Swipe Right (Approve) <ArrowRight className="w-3 h-3" />
               </span>
             </div>
 
-            {/* Action Buttons */}
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            {/* A payment is approved or left waiting: there is no reject or query on one, so none is offered (demo test, 23 Dec) */}
+            <p className="text-xs text-slate-400">If you leave it, the bill stays on the Payments tab, waiting for your approval.</p>
+            <div className="grid grid-cols-2 gap-2 pt-1">
               <button
+                type="button"
                 disabled={isSubmitting}
-                onClick={handleReject}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all min-h-[44px]"
+                onClick={onDismiss}
+                data-testid="payment-popup-later"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all min-h-[44px]"
               >
-                <X className="w-4 h-4" />
-                <span>{t('reject_request')}</span>
-              </button>
-
-              <button
-                disabled={isSubmitting}
-                onClick={handleQuery}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold transition-all min-h-[44px]"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>Query</span>
+                <span>Not now</span>
               </button>
 
               <button

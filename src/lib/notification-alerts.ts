@@ -35,19 +35,23 @@ export function arrivalsFor(
   mine: NotificationRecord[],
   role: UserRole,
   paymentExists: (paymentId: string) => boolean,
-  announceSince?: string
+  announceSince?: string,
+  /** Whether a payment on this phone still waits for the Director: one approved already is not asked about again. */
+  awaitsApproval: (paymentId: string) => boolean = () => true
 ): Arrivals {
   const now = new Set(mine.map((n) => n.id));
   if (!seen) return { seen: now, paymentPopup: null, alerts: [], waitingForPayment: [] };
   const fresh = mine.filter((n) => !seen.has(n.id) && (!announceSince || n.created_at >= announceSince));
   // The payment pop-up approves a payment, so it is only ever opened for the Director
-  const dues = role === 'director' ? fresh.filter(asksToApprovePayment) : [];
+  const asked = role === 'director' ? fresh.filter(asksToApprovePayment) : [];
+  const settled = asked.filter((n) => paymentExists(n.entity_id!) && !awaitsApproval(n.entity_id!));
+  const dues = asked.filter((n) => !settled.includes(n));
   const paymentPopup = dues.find((n) => paymentExists(n.entity_id!)) ?? null;
   const waitingForPayment = paymentPopup ? [] : dues.filter((n) => !paymentExists(n.entity_id!));
   return {
     seen: now,
     paymentPopup,
-    alerts: fresh.filter((n) => n !== paymentPopup && !waitingForPayment.includes(n)),
+    alerts: fresh.filter((n) => n !== paymentPopup && !waitingForPayment.includes(n) && !settled.includes(n)),
     waitingForPayment,
   };
 }

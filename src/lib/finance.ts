@@ -234,6 +234,11 @@ export function awaitsPaymentApproval(payment: Pick<PaymentRecord, 'status'> & P
   return payment.status === 'Pending' && !isAwaitingInvoice(payment);
 }
 
+/** The Director has settled it already (approved, part paid or paid): there is nothing left to ask, billed yet or not. */
+export function paymentApprovalSettled(payment: Pick<PaymentRecord, 'status'>): boolean {
+  return payment.status === 'Approved' || payment.status === 'Partially Paid' || payment.status === 'Paid';
+}
+
 /**
  * Whether money can be released against a bill: only once the Director has approved it. A bill already part paid
  * was approved before its first payment (or paid before approval was asked for), so the rest can follow.
