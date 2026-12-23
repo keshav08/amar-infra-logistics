@@ -1417,6 +1417,9 @@ try {
   await sleep(800);
   const nextRev = await owner.ev(`document.querySelector('[data-testid="po-edit-next-rev"]')?.textContent ?? null`);
   const added = (keepPO?.items?.length ?? 0) + 1;
+  // A window taller than the phone starts at its top: centred, its title and first rate could not be scrolled to (demo test, 23 Dec)
+  const editTop = await owner.ev(`(() => { const t = document.querySelector('[data-testid="po-edit-next-rev"]'); const w = t.closest('.fixed'); w.scrollTop = 0; return { titleTop: Math.round(t.getBoundingClientRect().top), taller: w.scrollHeight > w.clientHeight }; })()`);
+  check('Edit PO on a phone scrolls up to its title', editTop.taller && editTop.titleTop >= 0, JSON.stringify(editTop));
   await owner.click('Add material item'); await sleep(400);
   const addedStart = await owner.ev(`(() => { const q = (l) => document.querySelector('[aria-label="Line ${added} ' + l + '"]'); return q('item name') && { name: q('item name').value, qty: q('quantity').value, unit: q('unit').value, rate: q('rate').value, gst: q('GST').value }; })()`);
   await owner.type(`input[aria-label="Line ${added} item name"]`, 'River Sand');
@@ -1447,11 +1450,9 @@ try {
     JSON.stringify({ editOpened, nextRev, addedStart, editGstRefused, po: revisedPO && { n: revisedPO.po_number, rev: revisedPO.revision_number, items: revisedPO.items?.map((l) => [l.item_name, l.quantity, l.unit, l.rate, l.gst_percent]) }, rev: rev && { reason: rev.reason, prev: rev.previous_items?.length, changes: rev.changes_json }, historyText }));
 
   // ---- 11b. Karan, 23 Dec evening: the GST of an item already on the PO is changed in Edit PO, and its rate can include GST ----
-  const editTop = () => owner.ev(`(() => { const e = document.querySelector('[aria-label="River Sand rate"]'); const o = e?.closest('.fixed'); if (!o) return null; o.scrollTop = 0; return Math.round(o.firstElementChild.getBoundingClientRect().top); })()`);
   const gstLine = revisedPO?.items?.[added - 1];
   const gstEditOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.offsetParent && e.textContent.trim() === 'Edit'); b?.click(); return !!b; })()`);
   await sleep(800);
-  const formTop = await editTop();
   await owner.type('input[aria-label="River Sand rate"]', '1180');
   await owner.set(`document.querySelector('[aria-label="River Sand GST"]')`, '0'); await sleep(200);
   await owner.ev(`[...document.querySelectorAll('[aria-label="River Sand: GST in the rate"] button')].find((b) => b.textContent === 'Incl. GST')?.click(); true`); await sleep(200);
@@ -1465,11 +1466,11 @@ try {
   await owner.click('Save Revision'); await sleep(2500);
   const gstPO = fake.db.payload('siteprocure_pos', keepPO?.id);
   const gstFixed = gstPO?.items?.find((l) => l.id === gstLine?.id);
-  check('23 Dec evening: Edit PO changes the GST of an item already on the PO, and takes its rate with GST in it; the form scrolls up to its first item',
-    gstEditOpened && formTop !== null && formTop >= 0 && /not 0%/.test(zeroGstRefused ?? '') && /₹1,000 \+ 18% GST/.test(backRate) && gstPO?.revision_number === 2 &&
+  check('23 Dec evening: Edit PO changes the GST of an item already on the PO, and takes its rate with GST in it',
+    gstEditOpened && /not 0%/.test(zeroGstRefused ?? '') && /₹1,000 \+ 18% GST/.test(backRate) && gstPO?.revision_number === 2 &&
       gstFixed?.rate === 1000 && gstFixed?.rate_incl_gst === 1180 && gstFixed?.gst_percent === 18 &&
       gstPO?.revisions?.[0]?.changes_json?.some((c) => c.field === 'Line changed' && /GST 18%/.test(String(c.new_value))),
-    JSON.stringify({ gstEditOpened, formTop, zeroGstRefused, backRate, rev: gstPO?.revision_number, gstFixed, changes: gstPO?.revisions?.[0]?.changes_json }));
+    JSON.stringify({ gstEditOpened, zeroGstRefused, backRate, rev: gstPO?.revision_number, gstFixed, changes: gstPO?.revisions?.[0]?.changes_json }));
 
   // ---- 12. Client 11 Dec, item 2: Head Office stock moves quantities only (2.1); Issue from stock is full screen on a
   // phone, lists what is in hand A to Z and shows Stock after (2.2); the saved screen offers the PO for the rest (2.3) ----
