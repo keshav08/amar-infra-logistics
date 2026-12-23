@@ -151,7 +151,10 @@ export interface POLineItem {
   specifications_auto?: string;
   quantity: number;
   unit: string;
+  /** Before GST. To the paisa when typed; worked back from rate_incl_gst it keeps more decimals, so the total holds. */
   rate: number;
+  /** The rate as the shop quoted it, GST included (Karan, 23 Dec); absent on a line whose rate was typed before GST. */
+  rate_incl_gst?: number;
   gst_percent: number;
   amount: number;
   /**

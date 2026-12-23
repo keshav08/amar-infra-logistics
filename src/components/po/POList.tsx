@@ -464,7 +464,7 @@ export function POList({
                                         <span>{it.item_name}</span>
                                         <span>{formatINR(it.amount)}</span>
                                       </div>
-                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: ₹{it.rate.toLocaleString('en-IN')}/{it.unit}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
+                                      <span className="text-xs text-slate-500 block mb-1.5">Rate: {formatINR(it.rate)}/{it.unit}{it.rate_incl_gst ? ` (${formatINR(it.rate_incl_gst)} incl. GST)` : ''}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
                                       <div className="grid grid-cols-4 gap-1 text-xs text-center">
                                         {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], [lot.movedLabel, lot.moved, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">

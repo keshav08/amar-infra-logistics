@@ -6,6 +6,8 @@ import { AlertCircle, Plus, Trash2 } from 'lucide-react';
 import type { ItemMaster, POLineItem, PurchaseOrder } from '@/types';
 import { ADD_OPTION_VALUE } from '@/lib/party-add';
 import { itemSuggestionsFor, tidyUnit } from '@/lib/po-units';
+import { lineAmount, lineTax, sumMoney } from '@/lib/amounts';
+import { rateIncludesGst, typedRate } from '@/lib/po-lines';
 import { pastRateFor } from '@/lib/past-rate';
 import type { LineField } from '@/lib/po-drafts';
 import { calculateRateVariance, formatDate, formatINR } from '@/lib/utils';
@@ -37,6 +39,9 @@ interface LineStyles {
   newUnit: string;
   newUnitAdd: string;
   hint: string;
+  gstMode: string;
+  gstModeOn: string;
+  gstModeOff: string;
   variance: string;
   varianceIcon: string;
   add: string;
@@ -60,6 +65,9 @@ const STYLES: Record<Variant, LineStyles> = {
     newUnit: 'min-w-0 flex-1 h-7 rounded bg-slate-950 border border-amber-500/50 px-2 text-slate-100',
     newUnitAdd: 'px-2 h-7 rounded bg-amber-500 text-slate-950 font-bold',
     hint: 'mt-0.5 text-xs text-slate-400',
+    gstMode: 'inline-flex p-0.5 rounded-lg bg-slate-950 border border-slate-800',
+    gstModeOn: 'bg-amber-500 text-slate-950',
+    gstModeOff: 'text-slate-400 hover:text-slate-100',
     variance: 'p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-1.5 font-semibold',
     varianceIcon: 'w-3.5 h-3.5 text-amber-400 shrink-0',
     add: 'px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-1',
@@ -81,6 +89,9 @@ const STYLES: Record<Variant, LineStyles> = {
     newUnit: 'min-w-0 flex-1 h-7 rounded border border-teal-500/50 bg-white dark:bg-slate-900 px-2 text-slate-900 dark:text-slate-100',
     newUnitAdd: 'px-2 h-7 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold',
     hint: 'mt-0.5 text-xs text-slate-500 dark:text-slate-400',
+    gstMode: 'inline-flex p-0.5 rounded-lg bg-white dark:bg-slate-950 border border-line',
+    gstModeOn: 'bg-teal-600 text-white',
+    gstModeOff: 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100',
     variance: 'p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5 font-semibold',
     varianceIcon: 'w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0',
     add: 'px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1',
@@ -126,6 +137,8 @@ function ItemNameBox({
 interface POLinesEditorProps {
   lines: POLineItem[];
   onChange: (index: number, field: keyof POLineItem, value: unknown) => void;
+  /** Says whether the rate typed on a line has GST in it (Karan, 23 Dec). */
+  onGstInRate: (index: number, included: boolean) => void;
   onRemove: (index: number) => void;
   units: string[];
   suggestions: string[];
@@ -156,6 +169,7 @@ interface POLinesEditorProps {
 export function POLinesEditor({
   lines,
   onChange,
+  onGstInRate,
   onRemove,
   units,
   suggestions,
@@ -281,7 +295,7 @@ export function POLinesEditor({
                 <label className={s.label}>{rateLabel}</label>
                 <NumberField
                   decimals={2}
-                  value={item.rate}
+                  value={typedRate(item)}
                   onValueChange={(v) => onChange(idx, 'rate', v ?? 0)}
                   aria-label={`Line ${lineNo(idx)} rate`}
                   aria-invalid={missing.includes('rate') || undefined}
@@ -290,7 +304,7 @@ export function POLinesEditor({
                 />
                 {pastRate && (
                   <p className={s.hint} data-testid="past-rate">
-                    Last {formatINR(pastRate.rate)}/{pastRate.unit || 'unit'} on {formatDate(pastRate.date)}
+                    Last {formatINR(pastRate.rate)}{rateIncludesGst(item) ? ' + GST' : ''}/{pastRate.unit || 'unit'} on {formatDate(pastRate.date)}
                   </p>
                 )}
               </div>
@@ -313,6 +327,39 @@ export function POLinesEditor({
                   ))}
                 </select>
               </div>
+            </div>
+            {/* A shop often quotes the rate with GST in it: the rate before GST is worked back from it (Karan, 23 Dec) */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <div role="radiogroup" aria-label={`Line ${lineNo(idx)}: GST in the rate`} className={s.gstMode}>
+                {([[false, 'Excl. GST'], [true, 'Incl. GST']] as const).map(([included, label]) => {
+                  const on = rateIncludesGst(item) === included;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => {
+                        if (!on) onGstInRate(idx, included);
+                      }}
+                      className={`px-2.5 h-7 rounded-md text-xs font-bold ${on ? s.gstModeOn : s.gstModeOff}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {rateIncludesGst(item) && (
+                <p className={s.hint} data-testid="po-line-back-rate">
+                  {item.gst_percent > 0 && item.rate > 0
+                    ? `${formatINR(item.rate)} + ${item.gst_percent}% GST${
+                        item.quantity > 0
+                          ? `. Line total ${formatINR(sumMoney([lineAmount(item.quantity, item.rate), lineTax(item.quantity, item.rate, item.gst_percent)]))}`
+                          : ''
+                      }`
+                    : 'Select the GST % that is in the rate'}
+                </p>
+              )}
             </div>
             {missing.length > 0 && (
               <p role="alert" className="text-xs font-bold text-rose-500" data-testid="po-line-missing">

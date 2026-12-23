@@ -17,6 +17,7 @@ export const HEAD_OFFICE_SITE_ID = 'site-head-office';
 export const HEAD_OFFICE_FROM = 'Head Office (H.O.)';
 /** The In-House Central Store, as the challan form names it. */
 export const INHOUSE_STORE_VENDOR_ID = 'inhouse-central-store';
+export const INHOUSE_STORE_NAME = 'In-House Central Store';
 /** The "vendor" of a challan issued from Head Office stock (T.D case 1): no party, no PO. */
 export const HEAD_OFFICE_STOCK_VENDOR_ID = 'head-office-stock';
 /** A stock row holding the opening stock, as the first movement of its item. */

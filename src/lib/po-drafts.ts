@@ -3,7 +3,7 @@ import { quotesNeeded, quotesProblem } from './po-quotes';
 import { advanceAmountFor, advanceRequestProblem } from './finance';
 import { poVehicleNumberProblem } from './diesel-po';
 import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
-import { emptyPOLine, linesGstProblem, poLinesProblem } from './po-lines';
+import { emptyPOLine, linesGstProblem, poLinesProblem, rateIncludesGst } from './po-lines';
 import { sortNamesAZ } from './sort-az';
 import { EMPTY_ADVANCE_DETAILS, advanceFormProblem, type AdvanceDetails } from './advance-record';
 import { deliveryDateProblem } from './step-dates';
@@ -242,7 +242,7 @@ export function lineFieldProblems(lines: POLineItem[], gstPicked: ReadonlySet<st
     if (!(line.quantity > 0)) missing.push('qty');
     if (!(line.unit ?? '').trim()) missing.push('unit');
     if (!(line.rate > 0)) missing.push('rate');
-    if (!gstPicked.has(line.id)) missing.push('gst');
+    if (!gstPicked.has(line.id) || (rateIncludesGst(line) && !(line.gst_percent > 0))) missing.push('gst');
     if (missing.length > 0) out.set(i, missing);
   });
   return out;

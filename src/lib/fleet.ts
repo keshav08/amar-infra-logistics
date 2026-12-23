@@ -1,4 +1,5 @@
 import type { Challan, PurchaseOrder, Vehicle } from '@/types';
+import { roundRate } from './amounts';
 import { parseDelimited } from './opening-stock-import';
 import { vehicleNumberProblem } from './utils';
 
@@ -156,7 +157,7 @@ export function vehicleHistory(vehicle: Pick<Vehicle, 'id' | 'number'>, challans
         item: l.item_name,
         qty: l.quantity,
         unit: l.unit,
-        rate: l.rate,
+        rate: roundRate(l.rate),
         ref: po.po_number,
         by: po.created_by_name ?? '',
       });

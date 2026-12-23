@@ -10,10 +10,10 @@ import { formatDate, formatINR } from '@/lib/utils';
 import { poDateOf } from '@/lib/step-dates';
 import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
-import { formatQty, lineAmount, subtractMoney } from '@/lib/amounts';
+import { formatQty, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
-import { emptyPOLine, linesGstProblem, poLinesProblem, typedSpecification } from '@/lib/po-lines';
+import { emptyPOLine, linesGstProblem, poLinesProblem, rateIncludesGst, typedRate, typedSpecification, withGstInRate, withLineChange } from '@/lib/po-lines';
 import { DEFAULT_TERMS, withMaterial } from '@/lib/po-drafts';
 import { lineRemovalProblem } from '@/lib/po-revision';
 import { POLinesEditor } from './POLinesEditor';
@@ -102,28 +102,15 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
 
   const updateAddedLine = (index: number, field: keyof POLineItem, value: unknown) => {
     const lineId = addedLines[index]?.id;
-    setAddedLines((prev) =>
-      prev.map((line, i) => {
-        if (i !== index) return line;
-        const next = { ...line, [field]: value } as POLineItem;
-        next.amount = lineAmount(next.quantity, next.rate);
-        return next;
-      })
-    );
+    setAddedLines((prev) => prev.map((line, i) => (i === index ? withLineChange(line, field, value) : line)));
     if (field === 'gst_percent' && lineId) setAddedGstPicked((prev) => new Set([...prev, lineId]));
   };
   const addLine = () => setAddedLines((prev) => [...prev, emptyPOLine(`item-${Date.now()}`)]);
   const removeAddedLine = (index: number) => setAddedLines((prev) => prev.filter((_, i) => i !== index));
 
   const handleItemChange = (index: number, field: keyof POLineItem, value: number) => {
-    setItems((prev) => {
-      const next = [...prev];
-      const target = { ...next[index], [field]: value };
-      // A line's amount is quantity × rate, as when the PO was raised; GST and the charges are totalled below
-      target.amount = lineAmount(target.quantity, target.rate);
-      next[index] = target;
-      return next;
-    });
+    // A line's amount is quantity × rate, as when the PO was raised; GST and the charges are totalled below
+    setItems((prev) => prev.map((line, i) => (i === index ? withLineChange(line, field, value) : line)));
   };
 
   // Recalculate totals
@@ -278,10 +265,10 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
                     )}
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
+                    <label className="block text-xs text-slate-400">Rate (₹/{item.unit}){rateIncludesGst(item) ? `, incl. ${item.gst_percent}% GST` : ''}</label>
                     <NumberField
                       decimals={2}
-                      value={item.rate}
+                      value={typedRate(item)}
                       onValueChange={(v) => handleItemChange(idx, 'rate', v ?? 0)}
                       placeholder="Enter rate"
                       aria-label={`${item.item_name} rate`}
@@ -316,6 +303,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
               variant="form"
               lines={addedLines}
               onChange={updateAddedLine}
+              onGstInRate={(index, included) => setAddedLines((prev) => prev.map((line, i) => (i === index ? withGstInRate(line, included) : line)))}
               onRemove={removeAddedLine}
               units={dbStore.getUnits()}
               suggestions={dbStore.getItemNameSuggestions(material)}

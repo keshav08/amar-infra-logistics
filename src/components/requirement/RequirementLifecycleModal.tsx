@@ -1153,7 +1153,7 @@ export function RequirementLifecycleModal({
                                   {it.quantity} {it.unit}
                                 </td>
                                 <td className="p-2 text-right font-mono">
-                                  ₹{it.rate.toLocaleString('en-IN')}
+                                  {formatINR(it.rate)}
                                 </td>
                                 <td className="p-2 text-right font-mono text-slate-500">
                                   {it.gst_percent}%

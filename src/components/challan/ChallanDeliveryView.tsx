@@ -1,7 +1,7 @@
 'use client';
 
 import { defaultSiteNeeds, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
-import { HEAD_OFFICE_FROM, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
+import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
 import { mayIssueFromStock } from '@/lib/transport-dept';
 import { wrongStoreLine } from '@/lib/stock-rights';
 import React, { useState } from 'react';
@@ -118,7 +118,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
       return [
         {
           id: 'inhouse-central-store',
-          name: 'In-House Central Store',
+          name: INHOUSE_STORE_NAME,
           category: activeInHouseReq.item_category,
           assigned_owner: 'Central Store',
           gstin: '',

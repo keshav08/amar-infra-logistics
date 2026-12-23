@@ -168,8 +168,10 @@ describe('one challan for several POs', () => {
     expect(mergedChallanRefusals([saved[0], { ...saved[1], site_to_id: 'other' }]).size).toBe(2);
 
     const pdf = generateDeliveryChallanPDF(saved[0], a, saved.map((s, i) => ({ challan: s, po: [a, poOf][i] }))).output();
-    expect(pdf).toContain('2 parties');
+    // Each PO by its number, no party named (Karan, 23 Dec)
+    expect(pdf).toContain(a.po_number);
     expect(pdf).toContain(b.po_number);
+    for (const name of [a.vendor_name, other.name, '2 parties']) expect(pdf).not.toContain(name);
 
     dbStore.receiveChallanGroup(saved[0].challan_group_id!, {
       lines: saved.flatMap((s) => s.lines.map((l) => ({ line_id: l.id, qty_received: l.qty_sent_site }))),

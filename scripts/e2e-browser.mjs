@@ -482,6 +482,14 @@ try {
   check('item 6: GST on a PO line starts as "Select GST", and the PO is refused naming the line until it is picked',
     gstStart === '' && /Line 1\b[^:]*: select the GST\./.test(gstRefused) && notIssuedYet, JSON.stringify({ gstStart, gstRefused, notIssuedYet }));
   await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  // Karan, 23 Dec: a rate quoted with GST in it is worked back to the rate before GST; the box keeps what was typed
+  await head.type('input[aria-label="Line 1 rate"]', '118'); await sleep(200);
+  await head.click('Incl. GST'); await sleep(200);
+  const incl = await head.ev(`({ note: document.querySelector('[data-testid="po-line-back-rate"]')?.textContent ?? '', box: document.querySelector('input[aria-label="Line 1 rate"]')?.value })`);
+  await head.shot('05-po-rate-incl-gst');
+  check('23 Dec: a rate of 118 with 18% GST in it is ₹100 + GST, and the box keeps 118', /^₹100 \+ 18% GST/.test(incl.note) && incl.box === '118', JSON.stringify(incl));
+  await head.click('Excl. GST'); await sleep(200);
+  await head.type('input[aria-label="Line 1 rate"]', '57800.50'); await sleep(200);
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]');
   await sleep(3000);
   await head.shot('9-head-po-issued');
@@ -905,13 +913,16 @@ try {
     creditorsTab.filters === 3 && creditorsTab.pdf && creditorsAll === afterInvoice.dashboard && creditorsPending === creditorsAll && creditorsApproved === 0 && /matches your filters/.test(pendingNote),
     JSON.stringify({ ...creditorsTab, creditorsAll, creditorsPending, creditorsApproved, pendingNote, owed: afterInvoice.dashboard }));
 
-  // The same long-ago period on the dashboard: "All purchases" still lists this purchase, because it is still open
+  // The same long-ago period on the dashboard: "All purchases" keeps to the period, and lists this purchase, which is
+  // still open, once the open ones from other dates are ticked (Karan, 23 Dec)
   await owner.go('/?from=2020-01-01&to=2020-01-31');
   await owner.ev(`[...document.querySelectorAll('button[role="tab"]')].find((b) => b.offsetParent && b.textContent.trim().startsWith('All'))?.click(); true`);
   await sleep(1000);
+  const inOldPeriod = await owner.ev(`[...document.querySelectorAll('li > button')].some((e) => e.offsetParent && e.textContent.includes(${JSON.stringify(poNumber)}))`);
+  await owner.ev(`document.querySelector('[data-testid="purchases-show-open"]')?.click(); true`); await sleep(500);
   const openInOldPeriod = await owner.ev(`[...document.querySelectorAll('li > button')].some((e) => e.offsetParent && e.textContent.includes(${JSON.stringify(poNumber)}))`);
   await owner.shot('12c-owner-purchases-old-period');
-  check('the Director sees an open purchase on "All purchases" whatever the period', openInOldPeriod === true, String(openInOldPeriod));
+  check('23 Dec: "All purchases" keeps to the period, and shows an open purchase from other dates when asked', inOldPeriod === false && openInOldPeriod === true, JSON.stringify({ inOldPeriod, openInOldPeriod }));
 
   // The head logged the invoice, so is not told "Ready to pay" for it (QA 1313: nobody is told what they just did);
   // where tapping that notice goes is checked in the unit tests. The head opens the payment from the Payments tab.
