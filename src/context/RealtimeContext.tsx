@@ -7,6 +7,7 @@ import { playChime } from '@/lib/utils';
 import { startChangeSignal } from '@/lib/realtime-signal';
 import { useAuth } from '@/context/AuthContext';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
+import { paymentApprovalSettled } from '@/lib/finance';
 import { arrivalsFor } from '@/lib/notification-alerts';
 import { SiteRequirement, PaymentRecord, UserRole, NotificationType, NotificationRecord } from '@/types';
 
@@ -156,7 +157,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     const announceNew = () => {
       const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser));
       const paymentExists = (id: string) => dbStore.getPayments().some((p) => p.id === id);
-      const arrivals = arrivalsFor(seenIdsRef.current, mine, currentUser.role, paymentExists, announceSince);
+      const awaitsApproval = (id: string) => dbStore.getPayments().some((p) => p.id === id && !paymentApprovalSettled(p));
+      const arrivals = arrivalsFor(seenIdsRef.current, mine, currentUser.role, paymentExists, announceSince, awaitsApproval);
       const firstLook = seenIdsRef.current === null;
       seenIdsRef.current = arrivals.seen;
       if (firstLook) return;
@@ -173,7 +175,9 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         timers.add(timer);
       }
       for (const [id, { note, since }] of waiting) {
-        if (!paymentPopup && paymentExists(note.entity_id!)) {
+        if (paymentExists(note.entity_id!) && !awaitsApproval(note.entity_id!)) {
+          waiting.delete(id);
+        } else if (!paymentPopup && paymentExists(note.entity_id!)) {
           paymentPopup = note;
           waiting.delete(id);
         } else if (Date.now() - since >= PAYMENT_WAIT_MS) {

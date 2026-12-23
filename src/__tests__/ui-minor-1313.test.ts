@@ -52,6 +52,12 @@ describe('the Director\'s pop-up keeps the page behind it (QA 1312)', () => {
     expect(popup).toMatch(/z-\[95\][^"]*bg-black\/40/);
     expect(source('src/app/globals.css')).not.toMatch(/bg-black\\\/40/);
   });
+
+  it('offers only what works on a payment: approve it, or leave it waiting (demo test, 23 Dec)', () => {
+    const popup = source('src/components/layout/DirectorApprovalPopup.tsx');
+    expect(popup).toContain('Not now');
+    expect(popup).not.toMatch(/reject_request|>Query<|Swipe Left \(Reject\)/);
+  });
 });
 
 describe('the requirements list on a tablet (QA 1313)', () => {

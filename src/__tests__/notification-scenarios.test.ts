@@ -521,6 +521,9 @@ describe('on screen: three phones (site engineer, Purchase Head, Director)', () 
     // Once it is there, the pop-up opens
     const later = arrivalsFor(new Set(others.map((n) => n.id)), [...others, due], 'director', () => true);
     expect(later.paymentPopup?.id).toBe(due.id);
+    // Approved already (on another phone, say): it stays on the bell and is not asked about again (demo test, 23 Dec)
+    const approved = arrivalsFor(new Set(others.map((n) => n.id)), [...others, due], 'director', () => true, undefined, () => false);
+    expect([approved.paymentPopup, approved.alerts, approved.waitingForPayment]).toEqual([null, [], []]);
   });
 
   it('nothing pops up for notifications that were already there when the phone signed in', () => {

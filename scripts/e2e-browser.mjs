@@ -1871,6 +1871,29 @@ try {
     firstVerify.pressed && firstVerify.wide && firstVerify.by.join() === 'user-karan' && /Yogesh/.test(refusedAgain.body) && !/by Karan/.test(refusedAgain.body) &&
       secondVerify.pressed && secondVerify.wide && secondVerify.by.join() === 'user-karan,user-yogesh' && released && fake.db.payload('siteprocure_payments', 'PAY-E2E-VERIFY').status === 'Paid',
     JSON.stringify({ firstVerify, refusedAgain: refusedAgain.body.slice(0, 160), secondVerify, released, paid: paidNow.body.slice(0, 160) }));
+
+  // Demo test, 23 Dec: the Director's pop-up offers only what works on a payment, and never asks about one already approved
+  await owner.go('/'); await sleep(4000);
+  const askAbout = (id, status) => {
+    const at = new Date().toISOString();
+    fake.db.put('siteprocure_payments', { ...paidBill, id, grn_ids: [], status, amount_paid: 0, balance_outstanding: paidBill.amount_to_pay, payment_parts: undefined, created_at: at, updated_at: at });
+    fake.db.put('siteprocure_app_notifications', { id: `NOTIF-${id}`, type: 'PAYMENT_DUE', title: `Approve payment ${id}`, message: 'E2E', entity_id: id, targetRoles: ['director'], created_at: at, updated_at: at });
+  };
+  const popup = () => owner.ev(`document.querySelector('[data-testid="director-popup-scrim"]')?.innerText ?? null`);
+  askAbout('PAY-E2E-DONE', 'Approved');
+  await sleep(28000);
+  const askedAgain = await popup();
+  const doneArrived = (await owner.store('siteprocure_payments')).some((p) => p.id === 'PAY-E2E-DONE');
+  askAbout('PAY-E2E-ASK', 'Pending');
+  for (let t = 0; t < 70 && !(await popup()); t++) await sleep(500);
+  await sleep(600);
+  const asked = await popup();
+  await owner.shot('35-director-payment-popup');
+  await owner.clickSel('[data-testid="payment-popup-later"]'); await sleep(800);
+  check('demo test 23 Dec: the payment pop-up offers Approve or Not now, leaves the bill waiting, and does not come up for a bill already approved',
+    doneArrived && askedAgain === null && /PAY-E2E-ASK/.test(asked ?? '') && /Not now/.test(asked ?? '') && !/Reject|Query/i.test(asked ?? '') && (await popup()) === null &&
+      fake.db.payload('siteprocure_payments', 'PAY-E2E-ASK').status === 'Pending',
+    JSON.stringify({ doneArrived, askedAgain, asked: (asked ?? '').slice(0, 300) }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
