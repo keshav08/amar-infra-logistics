@@ -1,5 +1,7 @@
 'use client';
 
+import { NO_COMPANY, NO_COMPANY_LABEL, billingCompanies, companyOfPO } from '@/lib/billing-company';
+import { isViewOnly } from '@/lib/view-only';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, PaymentRecord } from '@/types';
@@ -210,10 +212,20 @@ export function InvoiceUploadPanel({
     numberColumn('balance', 'Balance', (inv) => invoiceSettlement(inv, allPayments).balance),
     textColumn('status', 'Status', (inv) => invoiceSettlement(inv, allPayments).status),
   ];
+  // The company each bill is made to, from its PO (Sunny, 23 Dec: sort the invoices by it); away until a PO names one
+  const companies = billingCompanies(dbStore.getAppSettings());
+  const poById = new Map(dbStore.getPOs().map((p) => [p.id, p]));
+  const companyOfInvoice = (inv: Pick<Invoice, 'po_id'>) => companyOfPO(poById.get(inv.po_id), companies);
+  const companiesBilled = [...new Set(allInvoices.flatMap((inv) => companyOfInvoice(inv) ?? []))].sort((a, b) => a.localeCompare(b));
+  const byCompany = companiesBilled.length > 0;
+  const [logCompany, setLogCompany] = useState('all');
+  if (byCompany) invoiceSortColumns.push(textColumn('company', 'Billed to', (inv) => companyOfInvoice(inv) ?? ''));
   const invoiceSort = useListSort(invoiceSortColumns, 'date');
   // The log follows the header's period, by the invoice's own date (QA 1112, K2)
   const invoicesInPeriod = allInvoices.filter((inv) => isDateInRange(inv.date || inv.created_at));
-  const sortedInvoices = invoiceSort.apply(invoicesInPeriod);
+  const sortedInvoices = invoiceSort
+    .apply(invoicesInPeriod)
+    .filter((inv) => !byCompany || logCompany === 'all' || (companyOfInvoice(inv) ?? NO_COMPANY) === logCompany);
   // Goods returned after a PO's bills were paid: its newest invoice says what the vendor owes back (Changes.pdf 3.2)
   const allReturns = dbStore.getPurchaseReturns();
   const newestInvoiceOfPO = new Map<string, string>();
@@ -422,6 +434,7 @@ export function InvoiceUploadPanel({
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                         {inv.vendor_name}
                       </td>
+                      {byCompany && <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{companyOfInvoice(inv) ?? NO_COMPANY_LABEL}</td>}
                       <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
                         {inv.site_name}
                       </td>
@@ -597,7 +610,7 @@ export function InvoiceUploadPanel({
           </div>
         )}
 
-        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} />
+        <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} companyOf={(row) => companyOfPO(row.po, companies)} />
 
         {!severalPOs && (
           <div className="flex justify-end">
@@ -641,7 +654,8 @@ export function InvoiceUploadPanel({
         {/* 2-Column Layout: Left = Upload Form, Right = Bundled PO & Challan Documents */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Fields */}
-          <form
+          {!isViewOnly(currentUser) && (
+<form
             id={isModal ? 'invoice-form-modal' : 'invoice-form'}
             onSubmit={handleSubmit}
             className="lg:col-span-7 space-y-3.5 text-xs scroll-mt-24"
@@ -1050,6 +1064,7 @@ export function InvoiceUploadPanel({
               </button>
             </div>
           </form>
+)}
 
           {/* Right Column: Bundled Side-by-Side View (PO + Challan / Kata proofs) */}
           <div className="lg:col-span-5 space-y-3 text-xs border-t lg:border-t-0 lg:border-l border-line pt-4 lg:pt-0 lg:pl-5">
@@ -1182,6 +1197,17 @@ export function InvoiceUploadPanel({
             <PeriodEmptyState message={`No invoices dated in ${presetLabel}. ${allInvoices.length} in other periods.`} showAllTime />
           ) : (
             <div className="overflow-x-auto">
+              {byCompany && (
+                <select value={logCompany} onChange={(e) => setLogCompany(e.target.value)} aria-label="Company billed" data-testid="invoice-log-company" className="mb-2 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-semibold">
+                  <option value="all">All companies</option>
+                  {companiesBilled.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                  <option value={NO_COMPANY}>{NO_COMPANY_LABEL}</option>
+                </select>
+              )}
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-line text-slate-500 dark:text-slate-400">
@@ -1189,6 +1215,7 @@ export function InvoiceUploadPanel({
                     <SortableTh sort={invoiceSort} column="po" className="py-2 px-3" />
                     <SortableTh sort={invoiceSort} column="grn" className="py-2 px-3" />
                     <SortableTh sort={invoiceSort} column="vendor" className="py-2 px-3" />
+                    {byCompany && <SortableTh sort={invoiceSort} column="company" className="py-2 px-3" />}
                     <SortableTh sort={invoiceSort} column="site" className="py-2 px-3" />
                     <SortableTh sort={invoiceSort} column="date" className="py-2 px-3" />
                     <SortableTh sort={invoiceSort} column="amount" className="py-2 px-3 text-right" />
@@ -1227,6 +1254,7 @@ export function InvoiceUploadPanel({
                           <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">{members.map((m) => m.po_number).join(', ')}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{members.map((m) => grnIdsOfInvoice(m)).filter(Boolean).join(', ') || '—'}</td>
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{first.vendor_name}</td>
+                          {byCompany && <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{companyOfInvoice(first) ?? NO_COMPANY_LABEL}</td>}
                           <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{[...new Set(members.map((m) => m.site_name))].join(', ')}</td>
                           <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{formatDate(first.date)}</td>
                           <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">{formatINR(sumMoney(members.map((m) => m.amount)))}</td>

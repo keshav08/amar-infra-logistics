@@ -1,4 +1,5 @@
-export type UserRole = 'director' | 'site_engineer' | 'purchase_head' | 'purchaser';
+/** `viewer` (Sunny, 23 Dec): sees everything, payments included, and changes nothing. */
+export type UserRole = 'director' | 'site_engineer' | 'purchase_head' | 'purchaser' | 'viewer';
 
 export type SeedDirector = 'CBR' | 'MR' | 'NR' | 'SR' | 'Sushil B.' | 'Raghav B.';
 export const SEED_DIRECTORS: SeedDirector[] = ['CBR', 'MR', 'NR', 'SR', 'Sushil B.', 'Raghav B.'];
@@ -31,6 +32,8 @@ export interface UserProfile {
   may_issue_from_stock?: boolean;
   approves_td_requirements?: boolean;
   may_enter_opening_stock?: boolean;
+  /** Keeps the mess's store: sees and issues the mess's stock only (Sunny, 23 Dec). Not with transport_department. */
+  mess_store?: boolean;
   /**
    * "Full rights: A to Z" (client 15 Dec, item 10), set by the Director per account, not per role: a Purchase
    * Associate (or Head) who may also approve requirements (naming the Director who approved), receive goods (GRN) at
@@ -196,6 +199,11 @@ export interface PurchaseOrder {
   po_set_index?: number;
   po_set_size?: number;
   po_number: string;
+  /** The company the vendor bills (Sunny, 23 Dec), copied as it was when chosen. Absent on a PO from before it, or while there is only one. */
+  billing_company_id?: string;
+  billing_company_name?: string;
+  billing_company_gstin?: string;
+  billing_company_address?: string;
   site_id: string;
   site_name: string;
   site_address: string;
@@ -389,6 +397,8 @@ export interface GoodsReceiptNote {
   po_id: string;
   po_number: string;
   requirement_id?: string;
+  /** Received into Head Office stock: the store it went into (Sunny, 23 Dec). Absent on older receipts. */
+  stock_store?: 'T.D' | 'Mess' | 'Main';
   site_id: string;
   site_name: string;
   item_name: string;
@@ -785,6 +795,10 @@ export interface StockLedgerEntry {
   opening_correction_reason?: string;
   /** Which store's list an opening stock row belongs to: "T.D" for the Transport Department's spare parts. */
   stock_group?: string;
+  /** Written since each store has its own stock (23 Dec): challans from before, which name no store, never draw on it. */
+  own_store?: boolean;
+  /** The two rows of one move of stock between stores share this. */
+  stock_move_id?: string;
   /**
    * A stock count (client 15 Dec, item 4), on a row of category "Stock count": what was counted, what the book said,
    * and the adjustment (counted − book) it adds. It never edits a past movement.
@@ -861,6 +875,8 @@ export interface ChallanLine {
    * outstanding is what the requirement still needs sent to site. Absent: outstanding counts against the PO.
    */
   qty_requirement?: number;
+  /** On a challan out of Head Office stock: the store it came from (Sunny, 23 Dec). Absent on older challans. */
+  stock_store?: 'T.D' | 'Mess' | 'Main';
   /** On a challan issued from Head Office stock (case 1): the item's unit. */
   unit?: string;
   /**
@@ -1094,6 +1110,14 @@ export interface CompanySettings {
 }
 
 /** Settings the Director sets for everyone: one record, synced to every phone. */
+/** A company of the client's that vendors bill: the Director types its name, GSTIN and address in Settings. */
+export interface BillingCompany {
+  id: string;
+  name: string;
+  gstin?: string;
+  address?: string;
+}
+
 export interface AppSettings {
   id: string;
   /** On: a requirement may be dated any day up to today. Off: only from the 1st of the current month. */
@@ -1103,6 +1127,13 @@ export interface AppSettings {
    * having none. Off: the PDF is optional. (Named for the separate photos it first controlled.)
    */
   grn_photos_required?: boolean;
+  /**
+   * Off: the sign-in page offers no "New User Request", so every login is made by the Director (Sunny, 23 Dec). On, or
+   * unset: a person may still ask for an account, which waits for approval.
+   */
+  sign_up_open?: boolean;
+  /** The companies vendors bill (Sunny, 23 Dec), chosen on each PO. One or none: the PO form does not ask. */
+  billing_companies?: BillingCompany[];
   /**
    * Directors without a login, offered with the Director accounts when an approval names which Director approved
    * (Changes.pdf 2.0). The Director keeps the list in Settings.

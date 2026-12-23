@@ -31,7 +31,7 @@ import { dateKeyDaysFromToday } from '@/lib/utils';
 const karan = { id: 'user-karan', name: 'Karan', role: 'director' as const };
 const src = (p: string) => readFileSync(p, 'utf8');
 
-const item = (name: string, td = false): HeadOfficeItem => ({ key: name.toLowerCase(), item: name, unit: 'Nos', inHand: 5, movements: [], ...(td ? { td: true } : {}) });
+const item = (name: string, td = false): HeadOfficeItem => ({ key: name.toLowerCase() + (td ? '@T.D' : ''), nameKey: name.toLowerCase(), store: td ? 'T.D' : 'Main', item: name, unit: 'Nos', inHand: 5, movements: [], ...(td ? { td: true } : {}) });
 const sandeep = { id: 'u-s', role: 'purchaser' as const, transport_department: true, may_issue_from_stock: true };
 const tdNoTick = { id: 'u-t', role: 'purchaser' as const, transport_department: true, may_issue_from_stock: false };
 const piyush = { id: 'u-p', role: 'purchase_head' as const, transport_department: false, may_issue_from_stock: true };
@@ -47,7 +47,9 @@ describe('Karan 21 Dec evening (voice note): who sees and issues which stock', (
     expect(seesTDStock(piyush)).toBe(false);
     expect(seesTDStock(yogesh)).toBe(false);
     expect(visibleStock(items, piyush).map((i) => i.item)).toEqual(['Gas cylinder']);
-    expect(visibleStock(items, sandeep)).toHaveLength(2);
+    // Each store has its own stock since 23 Dec, so T.D sees only its own
+    expect(visibleStock(items, sandeep).map((i) => i.item)).toEqual(['Clutch plate']);
+    expect(visibleStock(items, karan)).toHaveLength(2);
   });
 
   it('only a ticked T.D account (or the Director) issues T.D items; Piyush\'s store issues only the others; Yogesh nothing', () => {

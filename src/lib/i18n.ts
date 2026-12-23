@@ -42,6 +42,7 @@ export const translations = {
     role_site_engineer: 'Site Engineer',
     role_purchase_head: 'Purchase Head',
     role_purchaser: 'Purchase Associate',
+    role_viewer: 'View only',
 
     // Statuses
     status_draft: 'Draft',
@@ -266,6 +267,7 @@ export const translations = {
     role_site_engineer: 'साइट इंजीनियर',
     role_purchase_head: 'परचेज हेड (PO अनुमोदन)',
     role_purchaser: 'परचेज एसोसिएट',
+    role_viewer: 'केवल देखें',
 
     // Statuses
     status_draft: 'ड्राफ्ट',

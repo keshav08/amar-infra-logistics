@@ -300,13 +300,15 @@ export function PendingApprovalsWidget({
 
             {/* Quick Action */}
             <div className="self-end sm:self-auto">
-              <button
+              {!dbStore.isViewOnlyDevice() && (
+<button
                 onClick={(e) => handleQuickApprovePay(e, pay)}
                 className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all shadow min-h-[38px] flex items-center gap-1 active:scale-95"
               >
                 <Check className="w-3.5 h-3.5 stroke-[3]" />
                 <span>Authorise Payment</span>
               </button>
+)}
             </div>
           </div>
         ))}

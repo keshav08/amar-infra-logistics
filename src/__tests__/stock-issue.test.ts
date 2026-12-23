@@ -68,7 +68,7 @@ const issue = (req: SiteRequirement, lines: { itemName: string; unit?: string; q
     by
   );
 
-const inHand = (name: string) => dbStore.getHeadOfficeStock().find((i) => i.key === stockItemKey(name))?.inHand ?? 0;
+const inHand = (name: string) => dbStore.getHeadOfficeStock().find((i) => i.nameKey === stockItemKey(name))?.inHand ?? 0;
 /** Receives a stock challan; a line short of what was sent says the rest will come (client 11 Dec, item 10b). */
 const receive = (challan: Challan, qty: number[]) =>
   dbStore.receiveChallan(challan.id, {
@@ -87,7 +87,7 @@ beforeEach(() => {
   dbStore.approveUser(sandeep.id, 'Karan', 'director');
   dbStore.setTransportSettings([{ userId: sandeep.id, transport_department: true, may_issue_from_stock: true }], karan);
   sandeep = dbStore.getUsers().find((u) => u.id === sandeep.id)!;
-  dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-3) }, karan);
+  dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-3), group: 'T.D' }, karan);
 });
 
 describe('issuing from Head Office stock', () => {

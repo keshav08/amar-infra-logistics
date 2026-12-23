@@ -34,6 +34,8 @@ interface PurchaseOverviewHeroProps {
   siteCount: number;
   linesAwaitingChallan: number;
   pending: PendingCounts;
+  /** A view-only login (Sunny, 23 Dec) sees what waits, but it is not theirs to approve, and it has no Users tab. */
+  viewOnly?: boolean;
   approvalsOpen: boolean;
   trackingOpen: boolean;
   onOpenReceipts: () => void;
@@ -255,7 +257,7 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
 
         <div className="p-5 sm:px-7 flex flex-wrap items-center justify-between gap-3 border-t lg:border-t-0 border-line">
           <div>
-            <p className="text-sm text-fg-muted">Waiting for your approval</p>
+            <p className="text-sm text-fg-muted">{props.viewOnly ? 'Waiting for approval' : 'Waiting for your approval'}</p>
             <p className={`text-2xl font-extrabold tabular-nums ${totalPending > 0 ? 'text-lane-fg' : 'text-fg'}`}>
               {totalPending > 0 ? totalPending : 'Nothing'}
             </p>
@@ -277,7 +279,7 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
                   {plural(pending.advances, 'advance', 'advances')}
                 </ActionChip>
               )}
-              {pending.users > 0 && (
+              {pending.users > 0 && !props.viewOnly && (
                 <ActionChip tone="lane" onClick={props.onOpenUsers}>
                   {plural(pending.users, 'new user', 'new users')}
                 </ActionChip>

@@ -141,7 +141,7 @@ const receive = (challan: Challan, qty: number[]) =>
     receivedById: 'user-engineer',
     receivedByName: 'Ramesh Mohanty',
   });
-const inHand = (name: string) => dbStore.getHeadOfficeStock().find((i) => i.key === stockItemKey(name))?.inHand ?? 0;
+const inHand = (name: string) => dbStore.getHeadOfficeStock().find((i) => i.nameKey === stockItemKey(name))?.inHand ?? 0;
 const paidQty = (po: PurchaseOrder) =>
   dbStore
     .getPayments()
@@ -180,7 +180,7 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
   });
 
   it('has the kept balance, its payment task, notices and history lines wait for the challan to be saved (13 Dec)', () => {
-    const opening = dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2) }, karan);
+    const opening = dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
     const po = order(req, [{ id: 'tyre', item: 'Tyre 10.00-20', qty: 10, rate: 18000 }]);
     const challan = dispatch(po, [{ lineId: 'tyre', fromVendor: 10, toSite: 4 }]);
@@ -239,7 +239,7 @@ describe('stock lacks it: T.D orders, and keeps the balance (case 2)', () => {
 
 describe('opening stock stays as the Director entered it (13 Dec)', () => {
   it('a receipt into stock, a return of it and deleting it count in Head Office stock, and never change the opening stock row', () => {
-    const opening = dbStore.addOpeningStock({ itemName: 'Battery 12V', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2) }, karan);
+    const opening = dbStore.addOpeningStock({ itemName: 'Battery 12V', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     const row = () => dbStore.getStockLedger().find((r) => r.id === opening.id)!;
     // As a row earlier receipts by the Director added to (before 13 Dec): those figures stay as they are
     Object.assign(row(), { received_qty: 4, closing_stock: 6 });
@@ -272,7 +272,7 @@ describe('opening stock stays as the Director entered it (13 Dec)', () => {
 
 describe('both ways on one requirement (case 3)', () => {
   it('shows every stock challan and PO, asked / from stock / ordered / left per line, in either order, until all is sent', () => {
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 3, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 3, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     const req = raise([
       { name: 'Tyre 10.00-20', qty: 8 },
       { name: 'Grease', qty: 2 },
@@ -329,8 +329,8 @@ describe('both ways on one requirement (case 3)', () => {
 
 describe('the Director merges stock items the names cannot tell are one (T.D note)', () => {
   it('counts one name as the other, movements and all, refuses others, and separates them again', () => {
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 6, date: dateKeyDaysFromToday(-2) }, karan);
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00x20', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 6, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00x20', unit: 'Nos', qty: 2, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     // "tyre 10.00 - 20" is the same item without a merge
     expect(stockItemKey('tyre 10.00 - 20')).toBe(stockItemKey('Tyre 10.00-20'));
     expect(dbStore.getHeadOfficeStock()).toHaveLength(2);
@@ -430,7 +430,7 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
   });
 
   it('lets the stock challan itself be deleted, saying it came from stock, with no amount', () => {
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     const challan = sendFromStock(raise([{ name: 'Tyre 10.00-20', qty: 6 }]), 'Tyre 10.00-20', 6);
     dbStore.setAllowDeletingEntries(true, karan);
     const plan = dbStore.planDeletion('challan', challan.id);
@@ -441,7 +441,7 @@ describe('deleting what Head Office stock was fed from or sent out (QA 1112, T17
   });
 
   it("takes a requirement's stock challans with it, and their receipts at site", () => {
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     const req = raise([{ name: 'Tyre 10.00-20', qty: 4 }]);
     const challan = sendFromStock(req, 'Tyre 10.00-20', 4);
     dbStore.receiveChallan(challan.id, {

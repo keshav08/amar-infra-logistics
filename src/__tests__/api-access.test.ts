@@ -387,6 +387,13 @@ describe('signing in and up through the API', () => {
     expect(list.sites.map((s: { id: string }) => s.id).sort()).toEqual(['site-cg3', 'site-odi']);
     expect(list.purchaseHeads).toEqual([{ id: 'user-yogesh', name: 'Yogesh', assigned_materials: ['Cement'] }]);
     expect(JSON.stringify(list)).not.toMatch(/phone|pin|9826/);
+    expect(list.signUpOpen).toBe(true);
+  });
+
+  it('lets only a signed-in Director make a login (Sunny, 23 Dec)', async () => {
+    const accounts = await import('@/app/api/auth/accounts/route');
+    const body = { name: 'Asha', phone: '9826177778', role: 'viewer', pin: '4826' };
+    expect((await accounts.POST(post('/api/auth/accounts', body))).status).toBe(401);
   });
 });
 

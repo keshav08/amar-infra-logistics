@@ -38,7 +38,8 @@ export type AuthFailure = {
     | 'REJECTED'
     | 'PIN_RESET_REQUIRED'
     | 'WEAK_PIN'
-    | 'ALREADY_REGISTERED';
+    | 'ALREADY_REGISTERED'
+    | 'SIGN_UP_CLOSED';
   message: string;
   retryAfterSeconds?: number;
 };
@@ -214,6 +215,10 @@ export async function registerAccount(
   input: RegistrationInput & { ip: string },
   now = new Date()
 ): Promise<{ ok: true; user: PublicUser } | AuthFailure> {
+  // The Director makes the logins and has turned sign-up off (Sunny, 23 Dec)
+  if (await signUpClosed(store)) {
+    return { ok: false, status: 403, code: 'SIGN_UP_CLOSED', message: 'New logins are made by the Director. Ask the Director for one.' };
+  }
   const name = shortText(input.name, 80);
   const phoneText = shortText(input.phone, 20) ?? '';
   const phone = lastTenDigits(phoneText);
@@ -224,6 +229,7 @@ export async function registerAccount(
     return { ok: false, status: 400, code: 'WEAK_PIN', message: 'Choose a PIN that is not 1234, one repeated digit, or a straight run.' };
   }
   const role: UserRole = input.role;
+  if (role === 'viewer') return { ok: false, status: 400, code: 'BAD_REQUEST', message: 'A view-only login is made by the Director.' };
 
   const ipBucket = `register-ip:${input.ip}`;
   if ((await store.failures(ipBucket, 3600, now)) >= REGISTER_MAX_PER_HOUR) return throttled(3600);
@@ -282,6 +288,70 @@ export async function registerAccount(
   if (role === 'purchaser') notes.push(note(['purchase_head'], 'head', user.reports_to_head_name ? [user.reports_to_head_name] : undefined));
   await store.addNotifications(notes);
 
+  return { ok: true, user: publicUser(user) };
+}
+
+/** Whether the Director turned off "New User Request" on the sign-in page. A store without settings leaves it on. */
+export async function signUpClosed(store: AuthStore): Promise<boolean> {
+  return (await store.settings?.())?.sign_up_open === false;
+}
+
+/**
+ * The Director makes someone's login (Sunny, 23 Dec: "Director" creates everyone's logins): approved at once, with the
+ * PIN the Director chose, stored only as a hash. One account per phone number and role, as when signing up; an
+ * account that was declined, or whose request waits, is this one from now on.
+ */
+export async function createAccount(
+  store: AuthStore,
+  input: RegistrationInput,
+  director: Pick<UserProfile, 'id' | 'name' | 'role'>,
+  now = new Date()
+): Promise<{ ok: true; user: PublicUser } | AuthFailure> {
+  const refuse = (message: string, code: AuthFailure['code'] = 'BAD_REQUEST', status: AuthFailure['status'] = 400): AuthFailure => ({ ok: false, status, code, message });
+  if (director.role !== 'director') return refuse('Only the Director creates logins.', 'BAD_REQUEST', 403);
+  const name = shortText(input.name, 80);
+  const phone = lastTenDigits(shortText(input.phone, 20) ?? '');
+  if (!name) return refuse('Enter the person’s name.');
+  if (phone.length !== 10) return refuse('Enter a 10-digit phone number.');
+  if (!isUserRole(input.role)) return refuse('Choose what this person does.');
+  if (!isValidPinFormat(input.pin)) return refuse('A PIN is 4 digits.');
+  if (isWeakPin(input.pin)) return refuse('Choose a PIN that is not 1234, one repeated digit, or a straight run.', 'WEAK_PIN');
+  const role: UserRole = input.role;
+  const siteIds = role === 'site_engineer' ? stringList(input.assigned_site_ids) : undefined;
+  if (role === 'site_engineer' && !siteIds?.length) return refuse('Choose the sites this engineer looks after.');
+
+  const existing = (await store.usersByPhone(phone)).find((u) => u.role === role);
+  if (existing && isApproved(existing)) {
+    return refuse(`${existing.name} already has this login: same phone number and role. Use Reset PIN to give a new PIN.`, 'ALREADY_REGISTERED', 409);
+  }
+
+  const at = now.toISOString();
+  const user: UserProfile = {
+    ...(existing ? publicUser(existing) : {}),
+    id: existing?.id ?? `user-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    phone,
+    role,
+    account_status: 'Approved',
+    approved_by_name: director.name,
+    approved_at: at,
+    assigned_site_ids: siteIds,
+    site_id: siteIds?.[0],
+    assigned_materials: role === 'purchase_head' || role === 'purchaser' ? stringList(input.assigned_materials) : undefined,
+    reports_to_head_id: role === 'purchaser' ? shortText(input.reports_to_head_id) : undefined,
+    reports_to_head_name: role === 'purchaser' ? shortText(input.reports_to_head_name) : undefined,
+    updated_at: at,
+  };
+  const previous = existing ? await store.credential(existing.id) : null;
+  // The PIN first: an account saved without one could not sign in, and could not be made again
+  await store.saveCredential({
+    userId: user.id,
+    pinHash: await hashPin(input.pin),
+    pinVersion: (previous?.pinVersion ?? 0) + 1,
+    failedAttempts: 0,
+    lockedUntil: null,
+  });
+  await store.saveUser(user);
   return { ok: true, user: publicUser(user) };
 }
 

@@ -7,11 +7,15 @@ import { xlsxToCsv } from '@/lib/xlsx-reader';
 import { downloadXlsx } from '@/lib/xlsx-writer';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, formatINR } from '@/lib/utils';
-import { VEHICLE_TYPES, vehicleKey, type FleetImportPreview } from '@/lib/fleet';
+import { VEHICLE_TYPES, vehicleKey, vehicleTotal, type VehicleHistoryRow, type FleetImportPreview } from '@/lib/fleet';
 import type { UserProfile, Vehicle } from '@/types';
 
 const INPUT = 'h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs';
 const SHOWN = 20;
+
+/** Where a row's rate came from, or why it has none. */
+const rateNote = (h: VehicleHistoryRow) =>
+  h.costOnPO ? `Cost is on ${h.costOnPO}` : h.rate === undefined ? 'No purchase rate found' : h.rateFrom ? (h.rateFrom === 'Opening stock' ? 'Opening stock rate' : `Rate of ${h.rateFrom}`) : '';
 
 /**
  * Vehicles (client 15 Dec, item 3): the fleet list, and for each vehicle everything issued or bought for it, newest
@@ -35,6 +39,8 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
   const listed = vehicles.filter((v) => !key || vehicleKey(v.number).includes(key) || (v.type ?? '').toUpperCase().includes(search.trim().toUpperCase()));
   const vehicle = chosen ? vehicles.find((v) => v.id === chosen) : undefined;
   const history = vehicle ? dbStore.getVehicleHistory(vehicle.id) : [];
+  const totals = dbStore.getVehicleTotals();
+  const total = vehicleTotal(history);
   const toCheck = vehicles.filter((v) => v.added_from_issue).length;
 
   const add = (e: React.FormEvent) => {
@@ -88,12 +94,13 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
     downloadXlsx(`AmarInfra_Vehicle_${vehicle.number}.xlsx`, [
       {
         name: vehicle.number,
-        boldRows: [0],
+        boldRows: [0, history.length + 1],
         rows: [
-          ['Date', 'What', 'Item', 'Qty', 'Unit', 'Rate', 'Challan / PO', 'By'],
-          ...history.map((h) => [formatDate(h.date), h.kind, h.item, h.qty, h.unit ?? '', h.rate ?? '', h.ref, h.by]),
+          ['Date', 'What', 'Item', 'Qty', 'Unit', 'Rate', 'Amount before GST', 'Rate from', 'Challan / PO', 'By'],
+          ...history.map((h) => [formatDate(h.date), h.kind, h.item, h.qty, h.unit ?? '', h.rate ?? '', h.amount ?? '', rateNote(h), h.ref, h.by]),
+          ['Total', '', '', '', '', '', total.amount, total.noRate > 0 ? `${total.noRate} without a rate, not in the total` : '', '', ''],
         ],
-        widths: [12, 16, 36, 10, 8, 10, 22, 18],
+        widths: [12, 16, 36, 10, 8, 10, 18, 26, 22, 18],
       },
     ]);
   };
@@ -190,6 +197,7 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
                 {!v.active && <span className="font-sans ml-1 text-slate-400">(not in use)</span>}
                 {v.added_from_issue && <span className="font-sans ml-1 text-amber-700 dark:text-amber-300">added from an issue by {v.created_by_name}</span>}
               </button>
+              <span className="ml-auto font-mono font-bold" data-testid="fleet-vehicle-total">{formatINR(totals.get(v.id)?.amount ?? 0)}</span>
               {isDirector && (
                 <span className="flex gap-1">
                   {v.added_from_issue && (
@@ -208,7 +216,13 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
       {vehicle && (
         <div className="space-y-2" data-testid="fleet-history">
           <div className="flex items-center justify-between">
-            <h4 className="font-bold">Sent or bought for {vehicle.number}</h4>
+            <div>
+              <h4 className="font-bold">Sent or bought for {vehicle.number}</h4>
+              <p data-testid="fleet-history-total">
+                Total <span className="font-mono font-bold">{formatINR(total.amount)}</span> before GST
+                {total.noRate > 0 && <span className="text-amber-700 dark:text-amber-300">, {total.noRate} {total.noRate === 1 ? 'entry has' : 'entries have'} no rate and {total.noRate === 1 ? 'is' : 'are'} not in it</span>}
+              </p>
+            </div>
             <button type="button" onClick={exportHistory} disabled={history.length === 0} className="h-8 px-2.5 rounded-lg border border-line font-bold flex items-center gap-1 disabled:opacity-50">
               <FileDown className="w-3.5 h-3.5" aria-hidden="true" /> Export .xlsx
             </button>
@@ -216,7 +230,8 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
           {history.length === 0 ? (
             <p className="text-slate-500">Nothing issued or bought for it yet.</p>
           ) : (
-            <table className="w-full">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px]">
               <thead className="text-left text-slate-500">
                 <tr>
                   <th className="py-1">Date</th>
@@ -224,6 +239,7 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
                   <th>Item</th>
                   <th className="text-right">Qty</th>
                   <th className="text-right">Rate</th>
+                  <th className="text-right pr-3">Amount</th>
                   <th>Challan / PO</th>
                   <th>By</th>
                 </tr>
@@ -235,13 +251,18 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
                     <td>{h.kind}</td>
                     <td>{h.item}</td>
                     <td className="text-right font-mono">{formatQty(h.qty)} {h.unit}</td>
-                    <td className="text-right font-mono">{h.rate !== undefined ? formatINR(h.rate) : '—'}</td>
+                    <td className="text-right font-mono">
+                      {h.rate !== undefined ? formatINR(h.rate) : '—'}
+                      {rateNote(h) && <span className="block font-sans text-slate-500">{rateNote(h)}</span>}
+                    </td>
+                    <td className="text-right font-mono pr-3">{h.amount !== undefined ? formatINR(h.amount) : '—'}</td>
                     <td className="font-mono">{h.ref}</td>
                     <td>{h.by}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}

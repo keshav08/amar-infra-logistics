@@ -10,6 +10,8 @@ import { seesStockCard } from '@/lib/transport-dept';
 /** T.D note 2: the stock card's movements, named, with the balance after each, and its PDF and Excel exports. */
 const tyre: HeadOfficeItem = {
   key: 'tyre 10.00-20',
+  nameKey: 'tyre 10.00-20',
+  store: 'Main',
   item: 'Tyre 10.00-20',
   unit: 'Nos',
   inHand: 7.5,

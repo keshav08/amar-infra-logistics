@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { CheckCircle2, Layers, ShieldCheck } from 'lucide-react';
+import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatINR, todayDateKey } from '@/lib/utils';
@@ -123,7 +124,7 @@ export function BillGroupPanel({ payments }: { payments: PaymentRecord[] }) {
                     </button>
                   ) : !allApproved ? (
                     <span className="px-2.5 py-1 rounded-full font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30">Awaiting approval</span>
-                  ) : (
+                  ) : isViewOnly(currentUser) ? null : (
                     <button
                       type="button"
                       onClick={() => openPay(g.id, g.owed)}

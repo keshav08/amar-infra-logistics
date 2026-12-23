@@ -1,5 +1,6 @@
 'use client';
 
+import { asksBillingCompany, billingCompanies } from '@/lib/billing-company';
 import type { VehicleRestLine } from '@/lib/stock-issue';
 import { POQuotesEditor } from './POQuotesEditor';
 import { chosenNotLowest, cleanQuotes, quotesNeeded, quotesThreshold } from '@/lib/po-quotes';
@@ -201,6 +202,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const [inchargeName, setInchargeName] = useState<string>(initialSite?.incharge_name || '');
   const [inchargeMobile, setInchargeMobile] = useState<string>(initialSite?.incharge_phone || '');
   const [triedSubmit, setTriedSubmit] = useState(false);
+  // The company the vendor bills (Sunny, 23 Dec): asked once the Director lists two or more in Settings
+  const [billingCompanyId, setBillingCompanyId] = useState('');
   // The PO's own date, one for every PO of the set (Karan, 21 Dec): any day of this month up to today, like the
   // requirement date; the Director with past dates on, any past day (QA 1112, K1)
   const poDateBackDating = mayBackDate(currentUser, dbStore.getAppSettings());
@@ -577,6 +580,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
       setErrorMsg(drafts.length > 1 ? '' : problem.message);
       return;
     }
+    if (asksBillingCompany(appSettings) && !billingCompanyId) {
+      setErrorMsg('Choose the company this PO is billed to.');
+      return;
+    }
     const repeated = repeatedParties(drafts, vendorName);
     if (repeated.length > 0 && !repeatConfirmed) {
       setRepeatAsk(repeated);
@@ -599,6 +606,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         site_incharge_name: inchargeName,
         site_incharge_mobile: inchargeMobile,
         ...(poNeedsVehicleNumber({ items }) ? { vehicle_number: d.vehicleNumber } : {}),
+        ...(billingCompanyId ? { billing_company_id: billingCompanyId } : {}),
         vendor_id: vendor.id,
         vendor_name: vendor.name,
         vendor_gstin: vendor.gstin,
@@ -1238,6 +1246,30 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
                 hint={person ? `${person.name}'s item heads, then ${miscellaneousOf(person.name)}` : 'No purchase person account: every material'}
               />
             </MissingRing>
+          )}
+
+          {asksBillingCompany(appSettings) && (
+            <label className="block text-xs font-bold text-slate-400">
+              Bill to (company) *
+              <select
+                value={billingCompanyId}
+                onChange={(e) => {
+                  setBillingCompanyId(e.target.value);
+                  setErrorMsg('');
+                }}
+                aria-invalid={triedSubmit && !billingCompanyId}
+                data-testid="po-billing-company"
+                className="mt-1 w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
+              >
+                <option value="">Choose the company the vendor bills</option>
+                {billingCompanies(appSettings).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              {drafts.length > 1 && <span className="font-normal">The same for every PO here.</span>}
+            </label>
           )}
 
           <MissingRing issue={issueOf('vendor')}>

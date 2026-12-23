@@ -342,6 +342,18 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
 
   y = 36;
 
+  // The company the vendor makes the bill to (Sunny, 23 Dec), when the PO names one
+  if (po.billing_company_name) {
+    const billTo = [po.billing_company_name, po.billing_company_gstin && `GSTIN: ${po.billing_company_gstin}`, po.billing_company_address].filter(Boolean).join(', ');
+    doc.setFontSize(9);
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.text('BILL TO:', 14, y + 2);
+    const lines = doc.splitTextToSize(billTo, pageWidth - 28 - 20) as string[];
+    doc.text(lines, 34, y + 2);
+    y += 4 + lines.length * 4;
+  }
+
   y = drawInfoBoxes(doc, y, [
     {
       heading: 'VENDOR / SUPPLIER DETAILS:',

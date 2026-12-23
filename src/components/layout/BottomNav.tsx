@@ -33,6 +33,8 @@ export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
   site_engineer: ['requirements', 'grn'],
   purchase_head: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
+  // Sees everything, payments included, and changes nothing (Sunny, 23 Dec); accounts stay the Director's
+  viewer: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
 };
 
 /** The tabs one account sees: its role's, less Stock for anyone who does not see Head Office stock. */

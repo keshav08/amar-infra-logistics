@@ -7,7 +7,7 @@ export const SESSION_COOKIE_NAME = '__session';
 /** How long a sign-in lasts. After this the person signs in again with their PIN. */
 export const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
-const ROLES: readonly UserRole[] = ['director', 'purchase_head', 'purchaser', 'site_engineer'];
+const ROLES: readonly UserRole[] = ['director', 'purchase_head', 'purchaser', 'site_engineer', 'viewer'];
 
 export function isUserRole(value: unknown): value is UserRole {
   return typeof value === 'string' && (ROLES as readonly string[]).includes(value);

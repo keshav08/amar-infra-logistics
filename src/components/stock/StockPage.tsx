@@ -7,9 +7,9 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
-import { TD_STOCK_GROUP, mergedItemKey, type HeadOfficeItem } from '@/lib/head-office-stock';
-import { seesTDStock, visibleStock } from '@/lib/stock-rights';
-import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard } from '@/lib/transport-dept';
+import { STORES, STORE_NAME, mergedItemKey, storeItemKey, storeOfRow, type HeadOfficeItem, type StoreId } from '@/lib/head-office-stock';
+import { visibleRows, visibleStock } from '@/lib/stock-rights';
+import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard, storeOfAccount } from '@/lib/transport-dept';
 import { StockCountForm, StockCountList } from './StockCountPanel';
 import { FleetPanel } from './FleetPanel';
 import { unitsFrom } from '@/lib/po-units';
@@ -17,6 +17,7 @@ import {
   COMMON_UNITS,
   FILTER_LABEL,
   STOCK_PAGE_SIZE,
+  LIST_OF_STORE,
   STORE_LABEL,
   belowZeroAt,
   currentStockRows,
@@ -66,7 +67,7 @@ const ALWAYS_SHOWN = new Set<StockFilter>(['all', 'inHand', 'nil']);
 
 /** The opening stock row of an item, merges counted. */
 const openingRowOf = (rows: readonly StockLedgerEntry[], item: Pick<HeadOfficeItem, 'key'>, aliases: Record<string, string>) =>
-  rows.find((r) => mergedItemKey(r.item_name, aliases) === item.key);
+  rows.find((r) => storeItemKey(mergedItemKey(r.item_name, aliases), storeOfRow(r)) === item.key);
 
 /**
  * The Stock page (client 11 Dec, item 2.5): "Where do I see the stock?" The current stock at Head Office, one row
@@ -112,14 +113,15 @@ export function StockPage() {
     [tick]
   );
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
-  // T.D's spare parts are seen only by T.D and the Director (Karan, 21 Dec evening)
-  const tdVisible = seesTDStock(account);
-  const { aliases, levels, countRows, countOn } = data;
-  const items = useMemo(() => (tdVisible ? data.items : visibleStock(data.items, account)), [data.items, tdVisible]); // eslint-disable-line react-hooks/exhaustive-deps
-  const openingRows = useMemo(() => (tdVisible ? data.openingRows : data.openingRows.filter((r) => r.stock_group !== TD_STOCK_GROUP)), [data.openingRows, tdVisible]);
-  const hasTD = useMemo(() => items.some((i) => i.td), [items]);
-  // T.D opens on its own spare parts; everyone else on all of Head Office
-  const activeStore: StockStore = hasTD ? (store ?? (isTransportAccount(account) ? 'td' : 'all')) : 'all';
+  // Each store sees its own stock; the Director and a view-only account see them all (Sunny, 23 Dec)
+  const own = storeOfAccount(account);
+  const { aliases, levels, countOn } = data;
+  const items = useMemo(() => visibleStock(data.items, account), [data.items, own]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openingRows = useMemo(() => visibleRows(data.openingRows, account), [data.openingRows, own]); // eslint-disable-line react-hooks/exhaustive-deps
+  const countRows = data.countRows;
+  const lists: StockStore[] = own ? [] : ['all', ...STORES.filter((st) => items.some((i) => i.store === st)).map((st) => LIST_OF_STORE[st])];
+  const severalStores = lists.length > 2;
+  const activeStore: StockStore = own ? LIST_OF_STORE[own] : severalStores ? (store ?? 'all') : 'all';
   const storeItems = useMemo(() => items.filter((i) => inStore(i, activeStore)), [items, activeStore]);
   const counts = useMemo(() => filterCounts(storeItems, levels), [storeItems, levels]);
   const rows = useMemo(
@@ -181,7 +183,7 @@ export function StockPage() {
     ...(filter !== 'all' ? [`Showing: ${FILTER_LABEL[filter]}`] : []),
     ...(query.trim() ? [`Search: "${query.trim()}"`] : []),
   ];
-  const fileName = `AmarInfra_${activeStore === 'td' ? 'TD_Spare_Parts' : activeStore === 'ho' ? 'Head_Office_Other' : 'Head_Office'}_Stock${
+  const fileName = `AmarInfra_${activeStore === 'td' ? 'TD_Spare_Parts' : activeStore === 'mess' ? 'Mess_Store' : activeStore === 'ho' ? 'Main_Store' : 'Head_Office'}_Stock${
     filter !== 'all' ? `_${fileSafe(FILTER_LABEL[filter])}` : ''
   }_${fileDay()}`;
   const exportListPdf = () => {
@@ -199,7 +201,7 @@ export function StockPage() {
         <div className="min-w-0">
           <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Warehouse className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
-            {activeStore === 'td' ? 'T.D spare parts' : 'Head Office stock'}
+            {activeStore === 'all' ? 'Head Office stock' : STORE_LABEL[activeStore]}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="stock-count">
             {inHandCount === 1 ? '1 item' : `${inHandCount} items`} in hand
@@ -240,9 +242,9 @@ export function StockPage() {
         )}
       </div>
 
-      {hasTD && (
+      {severalStores && (
         <div role="tablist" aria-label="Which list" className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-950" data-testid="stock-store">
-          {(['all', 'td', 'ho'] as StockStore[]).map((s) => (
+          {lists.map((s) => (
             <button
               key={s}
               type="button"
@@ -394,6 +396,10 @@ export function StockPage() {
                         <button type="button" className="text-left font-semibold text-teal-700 dark:text-teal-300 hover:underline" aria-label={`${i.item}: open its trail`}>
                           {i.item}
                         </button>
+                        {activeStore === 'all' && severalStores && ' '}
+                        {activeStore === 'all' && severalStores && (
+                          <span className={`${badge} bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300`}>{i.store}</span>
+                        )}
                         {isLow(i, levels) && ' '}
                         {isLow(i, levels) && <span className={`${badge} bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300`}>Low</span>}
                         {isLow(i, levels) && mayRaise && ' '}
@@ -517,7 +523,7 @@ function ItemTrail({
                 )}
               </>
             )}
-            {item.td && <span className={`${badge} bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300`}>{TD_STOCK_GROUP}</span>}
+            <span className={`${badge} bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300`}>{STORE_NAME[item.store]}</span>
           </p>
         </div>
         <div className="flex gap-2">
@@ -541,6 +547,7 @@ function ItemTrail({
       {(isDirector || onCorrect) && (
         <div className="flex flex-wrap items-end gap-2">
           {isDirector && <MinLevelForm key={item.key} item={item} level={minLevel} actor={actor} />}
+          {isDirector && item.inHand > 0 && <MoveStockForm key={`move-${item.key}-${item.inHand}`} item={item} actor={actor} />}
           {onCorrect && (
             <button type="button" onClick={onCorrect} className={button} data-testid="stock-trail-correct">
               Correct opening stock
@@ -617,7 +624,7 @@ function MinLevelForm({ item, level, actor }: { item: HeadOfficeItem; level: num
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      dbStore.setStockMinLevel(item.item, value, actor);
+      dbStore.setStockMinLevel(item.item, value, actor, item.store);
       setMessage(value > 0 ? 'Saved.' : 'Minimum taken off.');
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not save the minimum.');
@@ -641,6 +648,49 @@ function MinLevelForm({ item, level, actor }: { item: HeadOfficeItem; level: num
   );
 }
 
+/** The Director moves an item, or part of it, to another store (Sunny, 23 Dec: each store has its own stock). */
+function MoveStockForm({ item, actor }: { item: HeadOfficeItem; actor: UserProfile }) {
+  const others = STORES.filter((st) => st !== item.store);
+  const [to, setTo] = useState<StoreId>(others[0]);
+  const [qty, setQty] = useState(item.inHand);
+  const [error, setError] = useState('');
+  const move = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    try {
+      dbStore.moveStock(item.key, to, qty, actor);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not move the stock.');
+    }
+  };
+  return (
+    <form onSubmit={move} className="flex flex-wrap items-end gap-2" data-testid="stock-move-form">
+      <label className="text-xs font-bold w-28">
+        Move to store
+        <select value={to} onChange={(e) => setTo(e.target.value as StoreId)} className={field} data-testid="stock-move-to">
+          {others.map((st) => (
+            <option key={st} value={st}>
+              {STORE_NAME[st]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="text-xs font-bold w-24">
+        Quantity
+        <NumberField value={qty} onValueChange={(v) => setQty(v ?? 0)} decimals={3} aria-label="Quantity to move" className={field} data-testid="stock-move-qty" />
+      </label>
+      <button type="submit" className={button} data-testid="stock-move-save">
+        Move
+      </button>
+      {error && (
+        <span role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400 self-center">
+          {error}
+        </span>
+      )}
+    </form>
+  );
+}
+
 /** Opening stock, one item at a time: what Head Office held before the app (the Director, or whom he allows). */
 function OpeningStockForm({
   actor,
@@ -653,7 +703,8 @@ function OpeningStockForm({
   onCancel: () => void;
   onDone: (message: string) => void;
 }) {
-  const [group, setGroup] = useState(() => (isTransportAccount(actor) ? TD_STOCK_GROUP : ''));
+  const own = storeOfAccount(actor);
+  const [group, setGroup] = useState<string>(() => (own && own !== 'Main' ? own : ''));
   const [itemName, setItemName] = useState('');
   const [unit, setUnit] = useState('');
   const [qty, setQty] = useState(0);
@@ -699,10 +750,13 @@ function OpeningStockForm({
         <DateField value={asOf} max={todayDateKey()} onChange={setAsOf} aria-label="Opening stock as of" className={`${field} pr-9`} />
       </label>
       <label className="font-bold">
-        List
+        Store
         <select value={group} onChange={(e) => setGroup(e.target.value)} className={field} data-testid="opening-group">
-          <option value="">Head Office</option>
-          <option value={TD_STOCK_GROUP}>T.D spare parts</option>
+          {STORES.filter((st) => !own || own === st).map((st) => (
+            <option key={st} value={st === 'Main' ? '' : st}>
+              {STORE_NAME[st]}
+            </option>
+          ))}
         </select>
       </label>
       <div className="flex gap-2">
@@ -875,7 +929,7 @@ function MergeItems({
   const keep = keepKey === second?.key ? second : first;
   const other = keep === first ? second : first;
   const preview = keep && other ? mergePreview(keep, other) : undefined;
-  const options = useMemo(() => items.map((i) => ({ key: i.key, name: i.item, label: itemLabel(i) })), [items]);
+  const options = useMemo(() => items.map((i) => ({ key: i.key, name: i.item, label: `${itemLabel(i)}${i.store === 'Main' ? '' : `, ${STORE_NAME[i.store]}`}` })), [items]);
 
   const merge = () => {
     if (!keep || !other || !preview) return;
@@ -901,7 +955,7 @@ function MergeItems({
         <ItemPicker label="First item" options={options} value={firstKey} onChange={(k) => pick(k, setFirstKey)} testId="stock-merge-first" />
         <ItemPicker
           label="Second item"
-          options={options.filter((o) => o.key !== firstKey)}
+          options={options.filter((o) => !first || items.some((i) => i.key === o.key && i.store === first.store && i.key !== firstKey))}
           value={secondKey}
           onChange={(k) => pick(k, setSecondKey)}
           testId="stock-merge-second"
@@ -978,7 +1032,7 @@ function MergedNames({
   onDone: (message: string) => void;
 }) {
   const [error, setError] = useState('');
-  const nameOf = (key: string) => items.find((i) => i.key === mergedItemKey(key, aliases))?.item ?? key;
+  const nameOf = (key: string) => items.find((i) => i.nameKey === mergedItemKey(key, aliases))?.item ?? key;
   const separate = (alias: string) => {
     setError('');
     try {

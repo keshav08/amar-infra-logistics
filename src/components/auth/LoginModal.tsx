@@ -68,6 +68,13 @@ const ROLE_OPTIONS: {
     approvalRule: 'System Admin',
     icon: Crown,
   },
+  {
+    role: 'viewer',
+    label: 'View only',
+    subtitle: 'Sees all, changes nothing',
+    approvalRule: '',
+    icon: Eye,
+  },
 ];
 
 interface LoginModalProps {
@@ -79,6 +86,8 @@ export function LoginModal({ variant }: LoginModalProps) {
   const { isLoggedIn, isLoginModalOpen, setIsLoginModalOpen, loginWithPhone, demoUsers } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  // Off when the Director makes every login (Sunny, 23 Dec)
+  const [signUpOpen, setSignUpOpen] = useState(true);
   const [name, setName] = useState(SHOW_DEMO_LOGIN ? 'Karan' : '');
   const [phone, setPhone] = useState(SHOW_DEMO_LOGIN ? '9876543210' : '');
   const [selectedRole, setSelectedRole] = useState<UserRole>('director');
@@ -125,8 +134,12 @@ export function LoginModal({ variant }: LoginModalProps) {
     let cancelled = false;
     apiFetch('/api/auth/directory', { cache: 'no-store' })
       .then((res) => res.json())
-      .then((json: { sites?: Array<Pick<SiteMaster, 'id' | 'code' | 'name'>>; purchaseHeads?: Array<Pick<UserProfile, 'id' | 'name' | 'assigned_materials'>> }) => {
+      .then((json: { sites?: Array<Pick<SiteMaster, 'id' | 'code' | 'name'>>; purchaseHeads?: Array<Pick<UserProfile, 'id' | 'name' | 'assigned_materials'>>; signUpOpen?: boolean }) => {
         if (cancelled) return;
+        if (json.signUpOpen === false) {
+          setSignUpOpen(false);
+          setMode('login');
+        }
         if (Array.isArray(json.sites)) setAvailableSites(json.sites);
         if (Array.isArray(json.purchaseHeads)) setPurchaseHeads(json.purchaseHeads);
       })
@@ -212,6 +225,8 @@ export function LoginModal({ variant }: LoginModalProps) {
     setError('');
     setPendingNotice('');
     if (nextMode === 'register') {
+      // A view-only login is made by the Director, never asked for
+      if (selectedRole === 'viewer') setSelectedRole('site_engineer');
       setName('');
       setPhone('');
       setPinDigits(['', '', '', '']);
@@ -307,7 +322,8 @@ export function LoginModal({ variant }: LoginModalProps) {
     // Signing in still goes on Enter (client 15 Dec, item 6 is about data entry)
     <form onSubmit={handleSubmit} data-enter-submits className="space-y-4 text-xs">
       {/* Mode Switcher */}
-      <div
+      {signUpOpen ? (
+<div
         role="tablist"
         aria-label="Authentication mode"
         className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800"
@@ -341,6 +357,9 @@ export function LoginModal({ variant }: LoginModalProps) {
           <span>New User Request</span>
         </button>
       </div>
+) : (
+        <p className="text-center text-slate-500 dark:text-slate-400" data-testid="sign-up-closed">New here? The Director makes your login.</p>
+      )}
 
       {error && (
         <div
@@ -420,7 +439,7 @@ export function LoginModal({ variant }: LoginModalProps) {
           Select Role <span className="text-rose-500">*</span>
         </span>
         <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
-          {ROLE_OPTIONS.map((opt) => {
+          {ROLE_OPTIONS.filter((opt) => mode === 'login' || opt.role !== 'viewer').map((opt) => {
             const Icon = opt.icon;
             const active = selectedRole === opt.role;
             return (

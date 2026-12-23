@@ -1,5 +1,6 @@
 'use client';
 
+import { isViewOnly } from '@/lib/view-only';
 import type { VehicleRestLine } from '@/lib/stock-issue';
 import React, { useState, useEffect, useSyncExternalStore, useRef, useCallback, Suspense } from 'react';
 import dynamic from 'next/dynamic';
@@ -610,7 +611,7 @@ function AppContent() {
           badges={{ pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
-        {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director') && (
+        {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director' || isViewOnly(currentUser)) && (
           <OwnerDashboard
             selectedSiteId={selectedSiteId}
             onSelectSite={setSelectedSiteId}
@@ -643,7 +644,8 @@ function AppContent() {
                 </p>
               </div>
 
-              <button
+              {!isViewOnly(currentUser) && (
+<button
                 onClick={() => {
                   setRequirementPrefill(null);
                   setIsCreatingRequirement(!isCreatingRequirement);
@@ -662,6 +664,7 @@ function AppContent() {
                   </>
                 )}
               </button>
+)}
             </div>
 
             {/* A Purchase Head's or T.D's first screen also shows what Head Office holds (Changes.pdf point 9, T.D note 2) */}
@@ -1013,7 +1016,7 @@ function AppContent() {
       {/* Floating Action Button (FAB) on Mobile */}
       {!isCreatingRequirement && !isCreatingPO && !isCreatingGRN && (
         <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 sm:hidden z-30">
-          {activeTab === 'requirements' && (
+          {activeTab === 'requirements' && !isViewOnly(currentUser) && (
             <button
               onClick={() => {
                 setRequirementPrefill(null);

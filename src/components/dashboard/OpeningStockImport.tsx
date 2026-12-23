@@ -6,8 +6,8 @@ import { X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, todayDateKey } from '@/lib/utils';
-import { TD_STOCK_GROUP } from '@/lib/head-office-stock';
-import { isTransportAccount } from '@/lib/transport-dept';
+import { STORES, STORE_NAME, mergedItemKey, storeOfRow } from '@/lib/head-office-stock';
+import { storeOfAccount } from '@/lib/transport-dept';
 import type { OpeningImportPreview } from '@/lib/opening-stock-import';
 import type { UserProfile } from '@/types';
 
@@ -25,15 +25,16 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [group, setGroup] = useState(() => (isTransportAccount(actor) ? TD_STOCK_GROUP : ''));
-  const preview: OpeningImportPreview | undefined = useMemo(() => (text ? dbStore.previewOpeningImport(text, asOf) : undefined), [text, asOf]);
+  const [group, setGroup] = useState<string>(() => { const own = storeOfAccount(actor); return own && own !== 'Main' ? own : ''; });
+  const preview: OpeningImportPreview | undefined = useMemo(() => (text ? dbStore.previewOpeningImport(text, asOf, group) : undefined), [text, asOf, group]);
   const isDirector = actor.role === 'director';
   const entered = useMemo(() => {
+    // Rows of the file whose item another store has opening stock of: the Director may move those here instead of
+    // entering them a second time
     if (!preview || !isDirector) return [];
-    const rows = new Map(dbStore.getOpeningStock().map((r) => [r.id, r]));
-    return [...new Set(preview.matches.map((m) => m.existingId).filter((id): id is string => Boolean(id)))].filter(
-      (id) => (rows.get(id)?.stock_group ?? '') !== group
-    );
+    const aliases = dbStore.stockAliases();
+    const names = new Set(preview.added.map((r) => mergedItemKey(r.itemName, aliases)));
+    return dbStore.getOpeningStock().filter((r) => names.has(mergedItemKey(r.item_name, aliases))).map((r) => r.id);
   }, [preview, isDirector, group]);
 
   const readFile = async (file: File | undefined) => {
@@ -71,7 +72,7 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
           setText('');
           return;
         }
-        onDone(`Opening stock added for ${saved.length} ${saved.length === 1 ? 'item' : 'items'} from ${fileName}${group ? `, listed under ${group}` : ''}.`);
+        onDone(`Opening stock added for ${saved.length} ${saved.length === 1 ? 'item' : 'items'} from ${fileName}${group ? `, in the ${STORE_NAME[storeOfRow({ stock_group: group })]}` : ''}.`);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not add the opening stock.');
       } finally {
@@ -84,7 +85,7 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
     setError('');
     try {
       const changed = dbStore.setOpeningGroup(entered, group, actor);
-      onDone(group ? `${changed} items already entered are now listed under ${group}.` : `${changed} items already entered are now listed under Head Office.`);
+      onDone(`${changed} ${changed === 1 ? 'item' : 'items'} already entered ${changed === 1 ? 'is' : 'are'} now in the ${STORE_NAME[storeOfRow({ stock_group: group })]}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not change the list.');
     }
@@ -134,13 +135,19 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
           </label>
         </div>
         <fieldset className="flex flex-wrap items-center gap-3">
-          <legend className="font-bold mb-1">List these items under</legend>
-          <label className="inline-flex items-center gap-1.5">
-            <input type="radio" name="opening-group" checked={group === ''} onChange={() => setGroup('')} data-testid="opening-import-group-ho" /> Head Office
-          </label>
-          <label className="inline-flex items-center gap-1.5">
-            <input type="radio" name="opening-group" checked={group === TD_STOCK_GROUP} onChange={() => setGroup(TD_STOCK_GROUP)} data-testid="opening-import-group-td" /> T.D spare parts
-          </label>
+          <legend className="font-bold mb-1">Which store are these in?</legend>
+          {STORES.filter((st) => isDirector || (storeOfAccount(actor) ?? st) === st).map((st) => (
+            <label key={st} className="inline-flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="opening-group"
+                checked={storeOfRow({ stock_group: group }) === st}
+                onChange={() => setGroup(st === 'Main' ? '' : st)}
+                data-testid={`opening-import-group-${st === 'Main' ? 'ho' : st === 'T.D' ? 'td' : 'mess'}`}
+              />{' '}
+              {STORE_NAME[st]}
+            </label>
+          ))}
         </fieldset>
 
         {preview?.problem && (
@@ -162,6 +169,22 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
                 {more(preview.added.length)}
               </ul>
             </section>
+            {entered.length > 0 && (
+              <section className={box}>
+                <h3 className="font-bold text-amber-700 dark:text-amber-400">
+                  Another store already has opening stock of {entered.length === 1 ? '1 of these items' : `${entered.length} of these items`}
+                </h3>
+                <p>If it is the same stock, move it here. If this store has its own as well, press Add and it is entered separately.</p>
+                <button
+                  type="button"
+                  onClick={markEntered}
+                  data-testid="opening-import-mark"
+                  className="mt-1 h-8 px-2.5 rounded-lg border border-amber-400 dark:border-amber-700 font-bold hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                >
+                  Move the {entered.length} already entered to the {STORE_NAME[storeOfRow({ stock_group: group })]}
+                </button>
+              </section>
+            )}
             {preview.matches.length > 0 && (
               <section className={box}>
                 <h3 className="font-bold text-amber-700 dark:text-amber-400">Matches an item already entered: {preview.matches.length} (not added)</h3>
@@ -173,16 +196,6 @@ export function OpeningStockImport({ actor, onClose, onDone }: { actor: UserProf
                   ))}
                   {more(preview.matches.length)}
                 </ul>
-                {entered.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={markEntered}
-                    data-testid="opening-import-mark"
-                    className="mt-1 h-8 px-2.5 rounded-lg border border-amber-400 dark:border-amber-700 font-bold hover:bg-amber-50 dark:hover:bg-amber-950/40"
-                  >
-                    List the {entered.length} already entered under {group || 'Head Office'}
-                  </button>
-                )}
               </section>
             )}
             {preview.unreadable.length > 0 && (

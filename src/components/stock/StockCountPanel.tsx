@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { STORE_NAME } from '@/lib/head-office-stock';
 import { dbStore } from '@/lib/db-store';
 import { formatQty, subtractQty } from '@/lib/amounts';
 import { formatDate } from '@/lib/utils';
@@ -58,6 +59,8 @@ export function StockCountForm({
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  // The Director counts any store: each item says which
+  const severalStores = new Set(items.map((i) => i.store)).size > 1;
   const byKey = useMemo(() => new Map(items.map((i) => [i.key, i])), [items]);
   const taken = new Set(rows.map((r) => r.itemKey).filter(Boolean));
 
@@ -66,7 +69,7 @@ export function StockCountForm({
       ? items
           .filter((i) => !taken.has(i.key) && matchesSearch(i, query))
           .slice(0, 60)
-          .map((i) => ({ key: i.key, label: i.item, hint: `book ${formatQty(i.inHand)} ${i.unit}` }))
+          .map((i) => ({ key: i.key, label: severalStores ? `${i.item}, ${STORE_NAME[i.store]}` : i.item, hint: `book ${formatQty(i.inHand)} ${i.unit}` }))
       : [];
   const change = (id: string, patch: Partial<CountRow>) => setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const addRow = () => setRows((prev) => [...prev, { id: `c-${Date.now()}`, query: '' }]);
@@ -104,6 +107,7 @@ export function StockCountForm({
                 {item ? (
                   <p className="mt-1 h-9 flex items-center px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-semibold">
                     {item.item}
+                    {severalStores && <span className="font-normal text-slate-500">{STORE_NAME[item.store]}</span>}
                     <button type="button" onClick={() => change(r.id, { itemKey: undefined, query: '' })} className="ml-auto text-teal-700 dark:text-teal-300">
                       Change
                     </button>

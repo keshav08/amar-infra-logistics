@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { CreateLoginDialog } from '@/components/users/CreateLoginDialog';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -8,6 +9,7 @@ import { playChime, formatDateTime } from '@/lib/utils';
 import { UserProfile, UserRole } from '@/types';
 import {
   UserCheck,
+  UserPlus,
   UserX,
   Clock,
   CheckCircle2,
@@ -18,6 +20,7 @@ import {
   Briefcase,
   ShoppingCart,
   Crown,
+  Eye,
   Search,
   Pencil,
   Check,
@@ -42,6 +45,7 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'purchase_head', label: 'Purchase Head' },
   { value: 'purchaser', label: 'Purchase Associate' },
   { value: 'director', label: 'Admin / Director' },
+  { value: 'viewer', label: 'View only' },
 ];
 
 const ROLE_META: Record<
@@ -52,6 +56,7 @@ const ROLE_META: Record<
   purchase_head: { label: 'Purchase Head', icon: Briefcase },
   purchaser: { label: 'Purchase Associate', icon: ShoppingCart },
   director: { label: 'Admin / Director', icon: Crown },
+  viewer: { label: 'View only', icon: Eye },
 };
 
 const STATUS_TEXT: Record<'Pending' | 'Approved' | 'Rejected', string> = {
@@ -89,6 +94,7 @@ export function UserApprovalsView() {
   // The Director sets a Purchase Head's item heads (Changes.pdf point 7)
   const [headsFor, setHeadsFor] = useState<UserProfile | null>(null);
   const [transportOpen, setTransportOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
 
@@ -209,6 +215,7 @@ export function UserApprovalsView() {
           onDone={(message) => showToast(message, 'success')}
         />
       )}
+      {creating && <CreateLoginDialog roles={ROLE_OPTIONS} onClose={() => setCreating(false)} onDone={(message) => showToast(message, 'success')} />}
       {transportOpen && (
         <TransportSettingsDialog actor={currentUser} onClose={() => setTransportOpen(false)} onDone={(message) => showToast(message, 'success')} />
       )}
@@ -230,12 +237,23 @@ export function UserApprovalsView() {
           {isDirector && (
             <button
               type="button"
+              onClick={() => setCreating(true)}
+              data-testid="create-login-open"
+              className="ml-auto px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              Create login
+            </button>
+          )}
+          {isDirector && (
+            <button
+              type="button"
               onClick={() => setTransportOpen(true)}
               data-testid="transport-settings-open"
               className="px-3 py-1.5 rounded-xl border border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-bold flex items-center gap-1.5"
             >
               <Truck className="w-3.5 h-3.5" aria-hidden="true" />
-              Transport Department
+              Transport Department and stores
             </button>
           )}
           {pendingUsers.length > 0 && (

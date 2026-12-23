@@ -21,7 +21,7 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { dbStore } from '@/lib/db-store';
-import { previewFleetImport, vehicleHistory, vehicleKey } from '@/lib/fleet';
+import { previewFleetImport, vehicleHistory, vehicleKey, vehicleTotal } from '@/lib/fleet';
 import { vehicleWrite } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
 import { TD_PERSON_ID, TD_PERSON_NAME } from '@/lib/transport-dept';
@@ -63,7 +63,7 @@ beforeEach(() => {
   dbStore.approveUser(sandeep.id, 'Karan', 'director');
   dbStore.setTransportSettings([{ userId: sandeep.id, transport_department: true, may_issue_from_stock: true }], karan);
   sandeep = dbStore.getUsers().find((u) => u.id === sandeep.id)!;
-  dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-3) }, karan);
+  dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-3), group: 'T.D' }, karan);
 });
 
 describe('the fleet list', () => {
@@ -210,5 +210,50 @@ describe('T.D lines and the diesel PO', () => {
     ]);
     expect(dbStore.getVehicleHistory(a.id).map((h) => h.item)).toEqual(['Tyre 10.00-20']);
     expect(dbStore.getVehicleHistory(b.id).map((h) => `${h.kind} ${h.item} ${h.rate}`)).toEqual(['PO Tube 10.00-20 1200']);
+  });
+});
+
+describe('what a vehicle has cost (Sunny, 23 Dec: last purchase rate)', () => {
+  const van = { id: 'v1', number: 'CG07LY4441' };
+  const po = (number: string, date: string, items: object[], over: object = {}) => ({ id: number, po_number: number, status: 'Issued', po_date: date, created_at: `${date}T06:00:00.000Z`, items, ...over }) as never;
+  const issued = (date: string, line: object, over: object = {}) =>
+    ({ id: `c-${date}`, challan_number: `CHAL/HO/${date}`, stock_issue: true, status: 'Dispatched', date, created_at: date, created_by_name: 'T.D', lines: [{ id: 'l1', unit: 'Nos', for_vehicle_id: 'v1', ...line }], ...over }) as never;
+  const tyre = (rate: number, unit = 'Nos') => ({ id: 't', item_name: 'Tyre 10.00-20', quantity: 10, unit, rate });
+
+  it('takes the newest PO on or before the issue, never a later, cancelled or other-unit one', () => {
+    const pos = [
+      po('PO-1', '2026-11-01', [tyre(100)]),
+      po('PO-2', '2026-12-01', [tyre(120)]),
+      po('PO-3', '2026-12-20', [tyre(150)]),
+      po('PO-4', '2026-12-05', [tyre(999)], { status: 'Cancelled' }),
+      po('PO-5', '2026-12-06', [tyre(4000, 'Set')]),
+    ];
+    const [row] = vehicleHistory(van, [issued('2026-12-10', { item_name: 'TYRE 10.00 - 20', qty_sent_site: 3 })], pos);
+    expect(row).toMatchObject({ rate: 120, rateFrom: 'PO-2', amount: 360 });
+  });
+
+  it('falls back to the opening stock rate, then says there is none and leaves it out of the total', () => {
+    const rows = vehicleHistory(
+      van,
+      [issued('2026-12-10', { item_name: 'Fan belt', qty_sent_site: 2 }), issued('2026-12-11', { item_name: 'Oil seal', qty_sent_site: 1 })],
+      [],
+      { opening: [{ item_name: 'Fan belt', unit: 'Nos', opening_rate: 45.5 }] }
+    );
+    expect(rows.map((r) => [r.item, r.rate, r.amount])).toEqual([['Oil seal', undefined, undefined], ['Fan belt', 45.5, 91]]);
+    expect(vehicleTotal(rows)).toEqual({ amount: 91, noRate: 1 });
+  });
+
+  it('counts what the site accepted, and a PO line for the vehicle once, not again on its challan', () => {
+    const line = { ...tyre(100), for_vehicle_id: 'v1' };
+    const pos = [po('PO-1', '2026-12-01', [line])];
+    const sent = { id: 'c2', challan_number: 'CHAL/PO-1/1', status: 'Received', po_id: 'PO-1', date: '2026-12-02', created_at: '', created_by_name: 'Yogesh', lines: [{ id: 'x', po_line_id: 't', item_name: 'Tyre 10.00-20', qty_sent_site: 10, for_vehicle_id: 'v1' }] } as never;
+    const back = issued('2026-12-03', { item_name: 'Tyre 10.00-20', qty_sent_site: 4, qty_received_site: 3 }, { status: 'Discrepancy' });
+    const rows = vehicleHistory(van, [sent, back], pos);
+    expect(rows.map((r) => [r.kind, r.qty, r.amount, r.costOnPO])).toEqual([
+      ['Issue from stock', 3, 300, undefined],
+      ['Challan', 10, undefined, 'PO-1'],
+      ['PO', 10, 1000, undefined],
+    ]);
+    expect(vehicleTotal(rows)).toEqual({ amount: 1300, noRate: 0 });
   });
 });

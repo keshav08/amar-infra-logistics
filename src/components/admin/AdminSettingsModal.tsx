@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { BillingCompaniesSetting } from '@/components/admin/BillingCompaniesSetting';
 import { grnVerifierIds, verifierChoices } from '@/lib/grn-verify';
 import { dbStore } from '@/lib/db-store';
 import { grnPhotosRequired } from '@/lib/grn-rules';
@@ -101,6 +102,19 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
       dbStore.setAllowDeletingEntries(!deletingOn, currentUser);
       setErrorMsg('');
       setSaveMsg(!deletingOn ? 'Deleting is on. Turn it off when the wrong entries are gone.' : 'Deleting is off.');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
+    }
+  };
+
+  // Who makes logins (Sunny, 23 Dec): people may ask for one, unless the Director turns that off
+  const signUpOpen = pastDatesSetting.sign_up_open !== false;
+  const toggleSignUp = () => {
+    try {
+      dbStore.setSignUpOpen(!signUpOpen, currentUser);
+      setErrorMsg('');
+      setSaveMsg(!signUpOpen ? 'People can ask for an account on the sign-in page.' : 'Only you make logins now.');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
@@ -954,6 +968,37 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                 </button>
               )}
             </div>
+          </div>
+        )}
+
+        {/* The companies vendors bill, and who makes logins (Sunny, 23 Dec; Director only) */}
+        {currentUser.role === 'director' && <BillingCompaniesSetting actor={currentUser} />}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4" data-testid="sign-up-setting">
+            <div className="space-y-1">
+              <span id="sign-up-open-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
+                People may ask for an account themselves
+              </span>
+              <p id="sign-up-open-help" className="text-xs text-slate-500 dark:text-slate-400">
+                {signUpOpen
+                  ? 'On: the sign-in page offers “New User Request”, and you approve each one. Turn it off to make every login yourself on the Users tab.'
+                  : 'Off: only you make logins, with “Create login” on the Users tab.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={signUpOpen}
+              aria-labelledby="sign-up-open-label"
+              aria-describedby="sign-up-open-help"
+              data-testid="sign-up-open-switch"
+              onClick={toggleSignUp}
+              className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
+                signUpOpen ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span aria-hidden="true" className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${signUpOpen ? 'translate-x-5' : ''}`} />
+            </button>
           </div>
         )}
 

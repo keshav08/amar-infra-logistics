@@ -55,7 +55,7 @@ const items = headOfficeStock({
   sites,
   pos: [],
   stock: [
-    { id: 'os', site_id: 'site-transport-dept', item_name: 'QA Tyre 1112', unit: 'Nos', item_category: 'Opening stock', opening_stock: 8, opening_date: '2026-12-01', opening_entered_by: 'Karan', updated_at: '2026-12-01T04:00:00.000Z' },
+    { id: 'os', site_id: 'site-transport-dept', item_name: 'QA Tyre 1112', unit: 'Nos', item_category: 'Opening stock', stock_group: 'T.D', opening_stock: 8, opening_date: '2026-12-01', opening_entered_by: 'Karan', updated_at: '2026-12-01T04:00:00.000Z' },
     { id: 'os2', site_id: 'site-transport-dept', item_name: 'Bolt M16', unit: 'PC', item_category: 'Opening stock', opening_stock: 120, opening_date: '2026-11-20', updated_at: '2026-11-20T04:00:00.000Z' },
   ] as never,
   grns: [

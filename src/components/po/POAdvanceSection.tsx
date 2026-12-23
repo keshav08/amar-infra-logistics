@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { isAdvanceOpen } from '@/lib/finance';
@@ -51,7 +52,7 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
   const { currentUser } = useAuth();
   const advances = dbStore.getAdvancesForPO(po.id);
   const isDirector = currentUser.role === 'director';
-  const canAsk = currentUser.role !== 'site_engineer' && STAGES_TAKING_ADVANCE.includes(po.status) && !advances.some(isAdvanceOpen);
+  const canAsk = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser) && STAGES_TAKING_ADVANCE.includes(po.status) && !advances.some(isAdvanceOpen);
   const actor = { id: currentUser.id, name: currentUser.name, role: currentUser.role };
 
   const [mode, setMode] = useState<'idle' | 'record' | 'reject' | 'pay'>('idle');

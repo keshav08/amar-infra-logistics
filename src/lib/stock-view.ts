@@ -1,5 +1,5 @@
 import { formatQty, subtractQty, sumQty } from './amounts';
-import { addsToStock, inOutOf, movementOrder, type HeadOfficeItem, type StockMovement } from './head-office-stock';
+import { addsToStock, inOutOf, movementOrder, type HeadOfficeItem, type StockMovement, type StoreId } from './head-office-stock';
 import { generateListPDF, type ListPDFColumn } from './pdf-generator';
 import { formatDate, toLocalDateKey } from './utils';
 import type { XlsxSheet } from './xlsx-writer';
@@ -85,13 +85,14 @@ export function currentStockRows<I extends Pick<HeadOfficeItem, 'item'> & Partia
     .sort((a, b) => a.item.localeCompare(b.item, 'en', { sensitivity: 'base', numeric: true }));
 }
 
-/** Which store's items the list shows: all of Head Office, T.D's spare parts, or the rest. */
-export type StockStore = 'all' | 'td' | 'ho';
+/** Which store's items the list shows: all of Head Office, or one store's own (Sunny, 23 Dec). */
+export type StockStore = 'all' | 'td' | 'mess' | 'ho';
 
-export const STORE_LABEL: Record<StockStore, string> = { all: 'All', td: 'T.D spare parts', ho: 'Other H.O. items' };
+export const STORE_LABEL: Record<StockStore, string> = { all: 'All', td: 'T.D spare parts', mess: 'Mess store', ho: 'Main store' };
+export const LIST_OF_STORE: Record<StoreId, Exclude<StockStore, 'all'>> = { 'T.D': 'td', Mess: 'mess', Main: 'ho' };
 
-export function inStore(item: Pick<HeadOfficeItem, 'td'>, store: StockStore): boolean {
-  return store === 'all' || (store === 'td' ? Boolean(item.td) : !item.td);
+export function inStore(item: Pick<HeadOfficeItem, 'store'>, store: StockStore): boolean {
+  return store === 'all' || LIST_OF_STORE[item.store] === store;
 }
 
 /** The list's quick filters. */
@@ -106,11 +107,15 @@ export const FILTER_LABEL: Record<StockFilter, string> = {
   noRate: 'No rate',
 };
 
-/** An item's minimum level, by its key (0: none set). */
-export const minLevelOf = (item: Pick<HeadOfficeItem, 'key'>, levels: Record<string, number> = {}) => levels[item.key] ?? 0;
+/**
+ * An item's minimum level in its store (0: none set). A level set before each store had its own stock is kept by the
+ * item's name alone, and counts until one is set for the store.
+ */
+export const minLevelOf = (item: Pick<HeadOfficeItem, 'key'> & Partial<Pick<HeadOfficeItem, 'nameKey'>>, levels: Record<string, number> = {}) =>
+  levels[item.key] ?? levels[item.nameKey ?? item.key] ?? 0;
 
 /** Low: a minimum level is set and what is in hand is at or below it. */
-export function isLow(item: Pick<HeadOfficeItem, 'key' | 'inHand'>, levels: Record<string, number> = {}): boolean {
+export function isLow(item: Pick<HeadOfficeItem, 'key' | 'inHand'> & Partial<Pick<HeadOfficeItem, 'nameKey'>>, levels: Record<string, number> = {}): boolean {
   const min = minLevelOf(item, levels);
   return min > 0 && item.inHand <= min + 1e-9;
 }
@@ -179,7 +184,7 @@ export function newlyLow(
 }
 
 /** "Tyre 10.00-20: 2 Nos in hand (minimum 5)". */
-export function lowStockText(item: Pick<HeadOfficeItem, 'key' | 'item' | 'unit' | 'inHand'>, levels: Record<string, number> = {}): string {
+export function lowStockText(item: Pick<HeadOfficeItem, 'key' | 'item' | 'unit' | 'inHand'> & Partial<Pick<HeadOfficeItem, 'nameKey'>>, levels: Record<string, number> = {}): string {
   return `${item.item}: ${formatQty(item.inHand)}${unitText(item.unit)} in hand (minimum ${formatQty(minLevelOf(item, levels))})`;
 }
 
@@ -246,7 +251,7 @@ export interface StockListOptions {
   store?: StockStore;
 }
 
-const listTitle = (store: StockStore = 'all') => (store === 'td' ? 'T.D SPARE PARTS STOCK' : store === 'ho' ? 'HEAD OFFICE STOCK (WITHOUT T.D)' : 'HEAD OFFICE STOCK');
+const listTitle = (store: StockStore = 'all') => (store === 'td' ? 'T.D SPARE PARTS STOCK' : store === 'mess' ? 'MESS STORE STOCK' : store === 'ho' ? 'MAIN STORE STOCK' : 'HEAD OFFICE STOCK');
 
 /** The stock listed as an Excel sheet: Item | Unit | In hand | Last movement, with Minimum and Low when levels are set. */
 export function stockListSheet(items: readonly HeadOfficeItem[], { levels = {} }: StockListOptions = {}): XlsxSheet {

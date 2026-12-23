@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { ViewOnlyError } from '@/lib/view-only';
 import { CheckCircle2, AlertTriangle, Info, X, ShieldAlert } from 'lucide-react';
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error';
@@ -52,6 +53,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     },
     [dismiss]
   );
+
+  // A button a view-only login presses that nothing hid: the store refuses it, and this says why
+  useEffect(() => {
+    const onError = (e: ErrorEvent) => {
+      if (e.error instanceof ViewOnlyError) showToast(e.error.message, 'warning');
+    };
+    window.addEventListener('error', onError);
+    return () => window.removeEventListener('error', onError);
+  }, [showToast]);
 
   const iconFor = (type: ToastType) => {
     switch (type) {

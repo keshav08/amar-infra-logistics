@@ -142,7 +142,7 @@ const issue = (reqId: string, qty: number, by: Pick<UserProfile, 'id' | 'name' |
 
 describe('T.D notices reach T.D, not the other purchase people (client note, checked 11 Dec)', () => {
   beforeEach(() => {
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     seen = dbStore.getNotifications().length;
   });
 
@@ -211,7 +211,7 @@ describe('T.D notices reach T.D, not the other purchase people (client note, che
 describe('with nobody in T.D, the Director hears what T.D would (decision B)', () => {
   beforeEach(() => {
     dbStore.setTransportSettings([{ userId: sandeep.id, transport_department: false, may_issue_from_stock: false }], karan);
-    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2) }, karan);
+    dbStore.addOpeningStock({ itemName: 'Tyre 10.00-20', unit: 'Nos', qty: 10, date: dateKeyDaysFromToday(-2), group: 'T.D' }, karan);
     seen = dbStore.getNotifications().length;
   });
 
