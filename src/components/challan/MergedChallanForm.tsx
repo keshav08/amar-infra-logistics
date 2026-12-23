@@ -14,6 +14,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { sortAZ } from '@/lib/sort-az';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { SameAsPO } from './SameAsPO';
 import type { Challan, ChallanLine, PurchaseOrder } from '@/types';
 
 /**
@@ -116,13 +117,16 @@ export function MergedChallanForm({
       });
       return { outstanding: f.outstanding, stock: f.keptAtHeadOffice };
     }
-    const matrix = dbStore.getPODeliveryMatrix(po.id);
-    const sent = sumQty([matrix.find((row) => row.lineId === line.po_line_id)?.sent ?? 0, line.qty_sent_site]);
+    const row = dbStore.getPODeliveryMatrix(po.id).find((r) => r.lineId === line.po_line_id);
+    // Sent, or said by the site that it will not come: neither is outstanding
+    const settled = sumQty([row?.sent ?? 0, row?.closedShort ?? 0, line.qty_sent_site]);
+    // What left the shop is not in stock, even where the site received it short (Karan, 23 Dec)
+    const leftShop = sumQty([row?.leftShop ?? 0, line.qty_sent_site]);
     const received = sumQty([receivedFromShopBefore(challans, po.id, line), line.qty_received_shop]);
     // As on a challan of one PO: a Requirement typed is what outstanding counts against, else the PO
     return {
-      outstanding: line.needs !== undefined ? requirementOutstanding(line.needs, sent) : Math.max(0, subtractQty(line.qty_required_po, sent)),
-      stock: Math.max(0, subtractQty(received, sent)),
+      outstanding: line.needs !== undefined ? requirementOutstanding(line.needs, settled) : Math.max(0, subtractQty(line.qty_required_po, settled)),
+      stock: Math.max(0, subtractQty(received, leftShop)),
     };
   };
 
@@ -273,6 +277,12 @@ export function MergedChallanForm({
                 Fill Remaining Qty
               </button>
             </div>
+            <SameAsPO
+              label="Requirement same as PO, all items"
+              ariaLabel={`Requirement same as ${po.po_number}, all items`}
+              pairs={(lines[po.id] ?? []).map((l) => ({ needs: l.needs, ordered: l.qty_required_po }))}
+              onFill={(same) => setLines((prev) => ({ ...prev, [po.id]: (prev[po.id] ?? []).map((l) => ({ ...l, needs: same ? l.qty_required_po : undefined })) }))}
+            />
             <ul className="space-y-2">
               {(lines[po.id] ?? []).map((l, i) => {
                 const f = figures(po, l);
@@ -281,6 +291,12 @@ export function MergedChallanForm({
                     <span className="col-span-2 sm:col-span-1 font-semibold">
                       {l.item_name}
                       <span className="block text-slate-500 dark:text-slate-400 font-normal">Ordered {formatQty(l.qty_required_po)}</span>
+                      <SameAsPO
+                        label="Requirement same as PO"
+                        ariaLabel={`Same as ${po.po_number}: ${l.item_name}`}
+                        pairs={[{ needs: l.needs, ordered: l.qty_required_po }]}
+                        onFill={(same) => change(po.id, i, { needs: same ? l.qty_required_po : undefined })}
+                      />
                     </span>
                     <label className="font-bold">
                       Requirement{td ? ' *' : ''}

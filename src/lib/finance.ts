@@ -1114,6 +1114,11 @@ export interface DeliveryMatrixLine {
   ordered: number;
   /** Everything dispatched on challans, whether or not it has arrived yet. */
   sent: number;
+  /**
+   * Everything that left the shop's stock: like `sent`, but a challan that arrived short still counts in full. The
+   * shortfall was loaded on the vehicle, so it is not in stock (Karan, 23 Dec: a stock of 0.007 with nothing kept).
+   */
+  leftShop: number;
   /** What the Site Engineer has received (from GRNs). */
   received: number;
   /** Dispatched but not yet received at site. */
@@ -1144,6 +1149,7 @@ export function poDeliveryMatrix(
     unit: item.unit,
     ordered: item.quantity,
     sent: 0,
+    leftShop: 0,
     received: 0,
     inTransit: 0,
     outstandingToSend: 0,
@@ -1169,6 +1175,7 @@ export function poDeliveryMatrix(
         // to send again, or closed below; a receipt from before the choice keeps counting all of it as sent
         const arrivedShort = challan.status !== 'Dispatched' && line.short_choice !== undefined && line.qty_received_site !== undefined;
         row.sent = sumQty([row.sent, arrivedShort ? Math.min(line.qty_sent_site, line.qty_received_site!) : line.qty_sent_site]);
+        row.leftShop = sumQty([row.leftShop, line.qty_sent_site]);
         if (challan.status === 'Dispatched') row.inTransit = sumQty([row.inTransit, line.qty_sent_site]);
       })
     );
@@ -1180,7 +1187,10 @@ export function poDeliveryMatrix(
       if (!row) return;
       row.received = sumQty([row.received, grn.qty_received]);
       // What a challan kept in Head Office stock came from the vendor too: it is delivered, not still to send
-      if (grn.kept_from_challan_id) row.sent = sumQty([row.sent, grn.qty_received]);
+      if (grn.kept_from_challan_id) {
+        row.sent = sumQty([row.sent, grn.qty_received]);
+        row.leftShop = sumQty([row.leftShop, grn.qty_received]);
+      }
     });
 
   // What the site said will not come is closed on its line
@@ -1222,7 +1232,7 @@ export function invoiceSettlement(
   return { settled, balance, status };
 }
 
-/** The quantities a new challan proposes for each PO line: whatever has not been sent on earlier challans. */
+/** The quantities a new challan proposes for each PO line: whatever earlier challans have not sent, less what the site said will not come. */
 export function defaultChallanLines(
   po: Pick<PurchaseOrder, 'items'>,
   matrix: DeliveryMatrixLine[]
@@ -1234,8 +1244,7 @@ export function defaultChallanLines(
   qty_sent_site: number;
 }[] {
   return po.items.map((item) => {
-    const alreadySent = matrix.find((row) => row.lineId === item.id)?.sent ?? 0;
-    const remaining = Math.max(0, subtractQty(item.quantity, alreadySent));
+    const remaining = matrix.find((row) => row.lineId === item.id)?.outstandingToSend ?? item.quantity;
     return {
       po_line_id: item.id,
       item_name: item.item_name,
