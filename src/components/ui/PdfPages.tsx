@@ -72,14 +72,14 @@ export function PdfPages({ bytes, scale, onFail }: { bytes: Uint8Array; scale: n
     };
   }, [bytes]);
 
-  if (!doc) return <p className="text-sm text-slate-300">Opening the PDF…</p>;
+  if (!doc) return <p className="text-sm text-zinc-300">Opening the PDF…</p>;
   const shown = Math.min(doc.numPages, MAX_PAGES);
   return (
     <div className="mx-auto space-y-3" style={{ width: `${scale * 100}%`, maxWidth: `${scale * 56}rem` }}>
       {Array.from({ length: shown }, (_, i) => (
         <PdfPage key={i} doc={doc} number={i + 1} />
       ))}
-      {doc.numPages > shown && <p className="text-center text-sm text-slate-300">Showing {shown} of {doc.numPages} pages. Download the file to read the rest.</p>}
+      {doc.numPages > shown && <p className="text-center text-sm text-zinc-300">Showing {shown} of {doc.numPages} pages. Download the file to read the rest.</p>}
     </div>
   );
 }

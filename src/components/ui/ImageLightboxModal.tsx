@@ -259,7 +259,7 @@ export function ImageLightboxModal() {
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-100 bg-slate-950/95 backdrop-blur-md flex flex-col justify-between select-none overflow-hidden text-slate-100"
+      className="fixed inset-0 z-100 bg-zinc-950/95 backdrop-blur-md flex flex-col justify-between select-none overflow-hidden text-zinc-100"
       onWheel={handleWheel}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
@@ -267,7 +267,7 @@ export function ImageLightboxModal() {
       onTouchEnd={handleTouchEnd}
     >
       {/* Top Header Bar */}
-      <div className="relative z-20 flex items-center justify-between px-3 sm:px-6 py-3 bg-slate-900/90 border-b border-slate-800/80 backdrop-blur-lg">
+      <div className="relative z-20 flex items-center justify-between px-3 sm:px-6 py-3 bg-zinc-900/90 border-b border-zinc-800/80 backdrop-blur-lg">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
             <FileText className="w-4 h-4" />
@@ -282,7 +282,7 @@ export function ImageLightboxModal() {
               )}
             </h3>
             {(currentImage.subtitle || currentImage.timestamp) && (
-              <div className="flex items-center gap-2 text-xs text-slate-400 truncate">
+              <div className="flex items-center gap-2 text-xs text-zinc-400 truncate">
                 {currentImage.subtitle && <span>{currentImage.subtitle}</span>}
                 {currentImage.subtitle && currentImage.timestamp && <span>•</span>}
                 {currentImage.timestamp && (
@@ -300,21 +300,21 @@ export function ImageLightboxModal() {
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             onClick={toggleFullscreen}
-            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition-all hidden sm:flex items-center justify-center"
+            className="p-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-all hidden sm:flex items-center justify-center"
             title="Toggle Fullscreen"
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
           <button
             onClick={handleDownload}
-            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition-all flex items-center justify-center"
+            className="p-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-all flex items-center justify-center"
             title="Download Document"
           >
             <Download className="w-4 h-4" />
           </button>
           <button
             onClick={closeLightbox}
-            className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all flex items-center gap-1.5"
+            className="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold transition-all flex items-center gap-1.5"
             title="Back (Esc)"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -331,15 +331,15 @@ export function ImageLightboxModal() {
       </div>
 
       {files.length > 1 && (
-        <div className="relative z-20 flex items-center justify-center gap-3 py-2 text-sm text-slate-200" data-testid="viewer-files">
-          <button type="button" onClick={() => showFile(fileIndex - 1)} disabled={fileIndex === 0} aria-label="Previous file" className="p-2 rounded-xl bg-slate-800 disabled:opacity-40">
+        <div className="relative z-20 flex items-center justify-center gap-3 py-2 text-sm text-zinc-200" data-testid="viewer-files">
+          <button type="button" onClick={() => showFile(fileIndex - 1)} disabled={fileIndex === 0} aria-label="Previous file" className="p-2 rounded-xl bg-zinc-800 disabled:opacity-40">
             <ChevronLeft className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="truncate max-w-[60vw]">
             File {fileIndex + 1} of {files.length}
             {opened?.files?.[fileIndex]?.name ? `: ${opened.files[fileIndex].name}` : ''}
           </span>
-          <button type="button" onClick={() => showFile(fileIndex + 1)} disabled={fileIndex === files.length - 1} aria-label="Next file" className="p-2 rounded-xl bg-slate-800 disabled:opacity-40">
+          <button type="button" onClick={() => showFile(fileIndex + 1)} disabled={fileIndex === files.length - 1} aria-label="Next file" className="p-2 rounded-xl bg-zinc-800 disabled:opacity-40">
             <ChevronRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
@@ -347,7 +347,7 @@ export function ImageLightboxModal() {
 
       {/* Main Viewport Stage */}
       {current?.problem ? (
-        <div role="alert" data-testid="viewer-problem" className="flex-1 flex items-center justify-center p-6 text-center text-sm text-slate-200">
+        <div role="alert" data-testid="viewer-problem" className="flex-1 flex items-center justify-center p-6 text-center text-sm text-zinc-200">
           <p className="max-w-sm">{current.problem}</p>
         </div>
       ) : isPdf || !kind ? (
@@ -355,7 +355,7 @@ export function ImageLightboxModal() {
           {current?.bytes ? (
             <PdfPages key={current.url} bytes={current.bytes} scale={scale} onFail={() => setFile({ url: current.url, problem: PROBLEM.unreadable })} />
           ) : (
-            <p className="text-center text-sm text-slate-300">Opening the file…</p>
+            <p className="text-center text-sm text-zinc-300">Opening the file…</p>
           )}
         </div>
       ) : (
@@ -379,7 +379,7 @@ export function ImageLightboxModal() {
             src={currentImage.url}
             alt={currentImage.title || 'Site slip evidence'}
             onError={() => void photoFailed()}
-            className="max-h-[75vh] max-w-[90vw] object-contain rounded-lg shadow-2xl pointer-events-none select-none border border-slate-800"
+            className="max-h-[75vh] max-w-[90vw] object-contain rounded-lg shadow-2xl pointer-events-none select-none border border-zinc-800"
             draggable={false}
           />
         </div>
@@ -388,12 +388,12 @@ export function ImageLightboxModal() {
 
       {/* Floating Toolbar Controls */}
       <div className="relative z-20 pb-4 pt-2 flex flex-col items-center gap-2 px-3">
-        <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-2xl backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-2xl backdrop-blur-md">
           {/* Zoom Out */}
           <button
             onClick={handleZoomOut}
             disabled={scale <= 0.5}
-            className="p-2 rounded-xl hover:bg-slate-800 disabled:opacity-40 text-slate-300 hover:text-white transition-all active:scale-95"
+            className="p-2 rounded-xl hover:bg-zinc-800 disabled:opacity-40 text-zinc-300 hover:text-white transition-all active:scale-95"
             title="Zoom Out (-)"
           >
             <ZoomOut className="w-4 h-4" />
@@ -412,7 +412,7 @@ export function ImageLightboxModal() {
           <button
             onClick={handleZoomIn}
             disabled={scale >= 5}
-            className="p-2 rounded-xl hover:bg-slate-800 disabled:opacity-40 text-slate-300 hover:text-white transition-all active:scale-95"
+            className="p-2 rounded-xl hover:bg-zinc-800 disabled:opacity-40 text-zinc-300 hover:text-white transition-all active:scale-95"
             title="Zoom In (+)"
           >
             <ZoomIn className="w-4 h-4" />
@@ -420,12 +420,12 @@ export function ImageLightboxModal() {
 
           {!isPdf && (
             <>
-          <div className="h-5 w-px bg-slate-800 mx-1" />
+          <div className="h-5 w-px bg-zinc-800 mx-1" />
 
           {/* Rotate Counter-Clockwise */}
           <button
             onClick={handleRotateCcw}
-            className="p-2 rounded-xl hover:bg-slate-800 text-slate-300 hover:text-white transition-all active:scale-95"
+            className="p-2 rounded-xl hover:bg-zinc-800 text-zinc-300 hover:text-white transition-all active:scale-95"
             title="Rotate Left 90°"
           >
             <RotateCcw className="w-4 h-4" />
@@ -434,13 +434,13 @@ export function ImageLightboxModal() {
           {/* Rotate Clockwise */}
           <button
             onClick={handleRotateCw}
-            className="p-2 rounded-xl hover:bg-slate-800 text-slate-300 hover:text-white transition-all active:scale-95"
+            className="p-2 rounded-xl hover:bg-zinc-800 text-zinc-300 hover:text-white transition-all active:scale-95"
             title="Rotate Right 90° (R)"
           >
             <RotateCw className="w-4 h-4" />
           </button>
 
-          <div className="h-5 w-px bg-slate-800 mx-1" />
+          <div className="h-5 w-px bg-zinc-800 mx-1" />
 
           {/* Carbon Copy Contrast Filter Toggle */}
           <button
@@ -448,7 +448,7 @@ export function ImageLightboxModal() {
             className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all active:scale-95 ${
               filterMode !== 'normal'
                 ? 'bg-amber-500/20 text-amber-400 border-amber-500/40 shadow-sm'
-                : 'hover:bg-slate-800 text-slate-300 border-transparent hover:border-slate-700'
+                : 'hover:bg-zinc-800 text-zinc-300 border-transparent hover:border-zinc-700'
             }`}
             title="Toggle Slip Filter (Carbon Copy, Invert, Brightness)"
           >
@@ -466,7 +466,7 @@ export function ImageLightboxModal() {
           {/* Reset All */}
           <button
             onClick={handleReset}
-            className="px-2.5 py-1.5 rounded-xl text-xs text-slate-400 hover:text-white hover:bg-slate-800 transition-all active:scale-95"
+            className="px-2.5 py-1.5 rounded-xl text-xs text-zinc-400 hover:text-white hover:bg-zinc-800 transition-all active:scale-95"
             title="Reset Transform (0)"
           >
             Reset
@@ -474,7 +474,7 @@ export function ImageLightboxModal() {
         </div>
 
         {/* Helpful Hint on desktop */}
-        <p className="text-xs text-slate-500 hidden sm:block">
+        <p className="text-xs text-zinc-400 hidden sm:block">
           {isPdf ? 'Scroll to read the pages • + and - to zoom • Esc to close' : 'Use mouse wheel to zoom • Drag to pan when zoomed • R to rotate • C to cycle filters • Esc to close'}
         </p>
       </div>

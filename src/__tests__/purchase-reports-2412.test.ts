@@ -85,4 +85,15 @@ describe('monthly report by creditor owner', () => {
     expect(bills.rows).toHaveLength(3);
     expect(shortMonth('2026-12')).toBe('Dec 2026');
   });
+
+  it('prints the first row of a new page like the rows before it', () => {
+    const vendorsMany = Array.from({ length: 90 }, (_, i) => ({ id: `m${i}`, name: `Party ${i}`, assigned_owner: 'Piyush Sir' }));
+    const payments = vendorsMany.map((v, i) => bill(`m${i}`, 1, '2026-12-02', 1000, { vendor_id: v.id, vendor_name: v.name, status: 'Partially Paid', amount_paid: 200, paid_amount: 200, balance_outstanding: 800 }));
+    const doc = monthlyByOwnerPdf(monthlyByOwner({ vendors: vendorsMany, returns: [], advances: [], payments }, '2026-12'), { withBills: false });
+    expect(doc.getNumberOfPages()).toBeGreaterThan(1);
+    // Each printed text with the font and size set for it
+    const fonts = [...text(doc).matchAll(/\/(F\d+) ([\d.]+) Tf[^()]*\(Party \d+\) Tj/g)].map((m) => `${m[1]} ${m[2]}`);
+    expect(fonts).toHaveLength(90);
+    expect(new Set(fonts).size).toBe(1);
+  });
 });
