@@ -92,8 +92,8 @@ export function InvoiceUploadPanel({
 
   const allPOs = dbStore
     .getPOs(selectedSiteId)
-    // Invoices are logged once goods have been received at site (after the GRN)
-    .filter((p) => p.status === 'Partially Received' || p.status === 'Received');
+    // Invoices are logged once goods have been received at site (after the GRN); a diesel PO has none, so once issued
+    .filter((p) => dbStore.isDirectBill(p) || p.status === 'Partially Received' || p.status === 'Received');
   const allChallans = dbStore.getChallans();
   const allInvoices = dbStore.getInvoices(selectedSiteId);
   const allPayments = dbStore.getPayments();
@@ -103,6 +103,7 @@ export function InvoiceUploadPanel({
     grns: dbStore.getGRNs(),
     invoices: dbStore.getInvoices(),
     returns: dbStore.getPurchaseReturns(),
+    challans: allChallans,
   });
   const allVendors = dbStore.getVendors();
   const ownerOfParty = creditorOwnerLookup(allVendors);
@@ -110,6 +111,7 @@ export function InvoiceUploadPanel({
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
   const [openBillGroups, setOpenBillGroups] = useState<ReadonlySet<string>>(new Set());
   const activePO = allPOs.find((p) => p.id === selectedPOId);
+  const directBill = Boolean(activePO && dbStore.isDirectBill(activePO));
   const activeChallans = allChallans.filter((c) => c.po_id === activePO?.id);
   // An invoice can be tied to one of the challans that has been received at site
   const receivedChallans = activeChallans.filter((c) => c.status !== 'Dispatched' && c.status !== 'Rejected');
@@ -337,7 +339,7 @@ export function InvoiceUploadPanel({
     setSuccessBanner('');
 
     if (!activePO) {
-      setErrorMsg('Choose the PO this invoice is for from the list above. POs are listed once their goods are received at site.');
+      setErrorMsg('Choose the PO this invoice is for from the list above. POs are listed once their goods are received at site, diesel POs once issued.');
       return;
     }
 
@@ -408,7 +410,7 @@ export function InvoiceUploadPanel({
           ...(needsReason && differenceReason ? { difference_reason: differenceReason } : {}),
           ...(needsReason && differenceNote.trim() ? { difference_note: differenceNote.trim() } : {}),
           status: 'Payment Ready',
-          ...(waitingDeliveries.length > 0 ? { grn_ids: coveredDeliveries.flatMap((d) => d.grn_ids) } : {}),
+          ...(waitingDeliveries.length > 0 && !directBill ? { grn_ids: coveredDeliveries.flatMap((d) => d.grn_ids) } : {}),
           files: filesPayload,
           uploaded_by_id: currentUser.id,
           uploaded_by_name: currentUser.name,
@@ -724,6 +726,14 @@ export function InvoiceUploadPanel({
                 </div>
               </div>
 
+              {directBill && (
+                <p className="p-2.5 rounded-xl bg-teal-500/5 border border-teal-500/30 text-xs text-slate-700 dark:text-slate-200" data-testid="invoice-direct-bill">
+                  Diesel PO: no challan or GRN. This invoice is held against the PO amount
+                  {activeQueueRow && activeQueueRow.invoicedSoFar > 0 ? ` still to bill, ${formatINR(poAmount)}` : ''}.
+                </p>
+              )}
+
+              {!directBill && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Against challan (optional)
@@ -752,8 +762,9 @@ export function InvoiceUploadPanel({
                   ))}
                 </select>
               </div>
+              )}
 
-              {waitingDeliveries.length > 0 && (
+              {waitingDeliveries.length > 0 && !directBill && (
                 <InvoiceDeliveriesPicker
                   deliveries={waitingDeliveries}
                   grnsById={grnsById}
@@ -904,7 +915,7 @@ export function InvoiceUploadPanel({
                     {differenceReason === 'part_bill'
                       ? `The PO stays under "POs waiting for an invoice" for the rest, ${formatINR(Math.abs(difference))}, until the vendor bills it or someone closes it.`
                       : differenceReason
-                        ? 'This invoice closes these deliveries for invoicing: the amount owed is the invoice amount.'
+                        ? `This invoice closes ${directBill ? 'the PO' : 'these deliveries'} for invoicing: the amount owed is the invoice amount.`
                         : 'The amount owed is the invoice amount.'}
                   </p>
                 </div>
@@ -1154,7 +1165,9 @@ export function InvoiceUploadPanel({
 
               {activeChallans.length === 0 ? (
                 <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-400 text-xs">
-                  {activePO?.challan_required === false
+                  {directBill
+                    ? 'A diesel PO takes no challan or GRN.'
+                    : activePO?.challan_required === false
                     ? 'Challan not required for this PO (Direct Invoice).'
                     : 'No delivery challans recorded yet for this PO.'}
                 </div>

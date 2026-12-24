@@ -453,6 +453,7 @@ export function POList({
                                 <span className="text-slate-400 block text-xs font-bold">Items & Lot Tracking</span>
                                 {po.items.map((it) => {
                                   const lot = lineLotTracking(po, it, allChallans, allGRNs);
+                                  const directBill = dbStore.isDirectBill(po);
                                   const netLine = net?.lines.find((l) => l.lineId === it.id);
                                   return (
                                     <div key={it.id} className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -461,6 +462,11 @@ export function POList({
                                         <span>{formatINR(it.amount)}</span>
                                       </div>
                                       <span className="text-xs text-slate-500 block mb-1.5">Rate: {formatRate(it.rate)}/{it.unit}{it.rate_incl_gst ? ` (${formatRate(it.rate_incl_gst)} incl. GST)` : ''}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
+                                      {directBill ? (
+                                        <p className="text-xs text-slate-600 dark:text-slate-300" data-testid="po-direct-bill">
+                                          Ordered <strong>{formatQty(it.quantity)} {it.unit}</strong>. Diesel needs no challan or GRN: upload the invoice.
+                                        </p>
+                                      ) : (
                                       <div className="grid grid-cols-4 gap-1 text-xs text-center">
                                         {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], [lot.movedLabel, lot.moved, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
@@ -469,6 +475,7 @@ export function POList({
                                           </div>
                                         ))}
                                       </div>
+                                      )}
                                       {netLine && netLine.delivered > 0 && (
                                         <div className="grid grid-cols-3 gap-1 text-xs text-center mt-1" aria-label={`Net position of ${it.item_name}`}>
                                           {[['Delivered', netLine.delivered, 'text-emerald-600 dark:text-emerald-400'], ['Returned', netLine.returned, netLine.returned > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'], ['Net kept', netLine.net, 'text-slate-900 dark:text-slate-100']].map(([label, val, cls]) => (
@@ -586,7 +593,7 @@ export function POList({
                                             <Edit className="w-3.5 h-3.5" /><span>Edit</span>
                                           </button>
                                         )}
-                                        {po.status !== 'Received' && po.challan_required !== false && onSelectPOForGRN && (
+                                        {po.status !== 'Received' && po.challan_required !== false && !dbStore.isDirectBill(po) && onSelectPOForGRN && (
                                           <button onClick={() => onSelectPOForGRN(po)} className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1 shadow active:scale-95">
                                             <span>Receive (GRN)</span>
                                           </button>

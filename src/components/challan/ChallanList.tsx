@@ -225,8 +225,8 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
   const ownerOf = creditorOwnerLookup(dbStore.getVendors());
   const allPOs = dbStore
     .getPOs()
-    // Received POs stay listed for their challan history; "Challan not required" POs never take one.
-    .filter((po) => po.challan_required !== false && po.status !== 'Pending Approval' && po.status !== 'Cancelled')
+    // Received POs stay listed for their challan history; "Challan not required" and diesel POs never take one.
+    .filter((po) => po.challan_required !== false && !dbStore.isDirectBill(po) && po.status !== 'Pending Approval' && po.status !== 'Cancelled')
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
   const challans = sortRows(
     dbStore.getChallans().filter((c) => isChallanVisibleToUser(c, currentUser)),

@@ -188,7 +188,7 @@ export function OwnerDashboard({
   // records in place, so memoising on its array references would show stale totals.
   const totalCommittedPOValue = posInPeriod.reduce((sum, p) => sum + p.grand_total, 0);
   const allReturns = dbStore.getPurchaseReturns();
-  const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns, allReturns), 0);
+  const totalDeliveredValue = posInPeriod.reduce((sum, p) => sum + deliveredValueOfPO(p, allGrns, allReturns, dbStore.isDirectBill(p)), 0);
   const totalPaidAmount = paymentsInPeriod.reduce((sum, p) => sum + paidAmountOf(p), 0);
   // Owed to creditors: invoiced less settled. The same function, over the same records, as the Payments screen and
   // the Creditors tab, so the three always agree.
@@ -206,13 +206,14 @@ export function OwnerDashboard({
     grns: dbStore.getGRNs(),
     invoices: dbStore.getInvoices(),
     returns: dbStore.getPurchaseReturns(),
+    challans: dbStore.getChallans(),
   });
 
   // 5. PO Outstanding Metrics
   const poOutstandingLines = useMemo(() => {
     let pendingLotsCount = 0;
     allPOs.forEach((po) => {
-      if (!isChallanPO(po)) return;
+      if (!isChallanPO(po) || dbStore.isDirectBill(po)) return;
       const poChallans = allChallans.filter((c) => c.po_id === po.id);
       po.items.forEach((item) => {
         let sent = 0;
@@ -587,6 +588,8 @@ export function OwnerDashboard({
           requirements: dbStore.getRequirements(),
           pos: dbStore.getPOs(),
           payments: dbStore.getPayments(),
+          challans: dbStore.getChallans(),
+          invoices: dbStore.getInvoices(),
           advances: dbStore.getAdvancePayments(),
           vendors: dbStore.getVendors(),
           awaitsOrder: (req) => dbStore.awaitsOrder(req),
@@ -604,6 +607,7 @@ export function OwnerDashboard({
               invoices: dbStore.getInvoices(),
               returns: dbStore.getPurchaseReturns(),
               payments: dbStore.getPayments(),
+              challans: dbStore.getChallans(),
             },
             period
           )

@@ -7,6 +7,7 @@ import { formatINR } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import type { DirectorChoice } from '@/lib/directors';
+import { isDieselOnlyPO } from '@/lib/diesel-po';
 import { AdvanceDetailsFields } from './AdvanceDetailsFields';
 
 /** One PO's delivery date, remarks, challan, advance and terms: each PO of a set has its own. */
@@ -38,6 +39,8 @@ export function POPartyTerms({
   deliveryIssue?: string;
 }) {
   const box = 'w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500';
+  // Diesel alone: no challan or GRN, so nothing to choose (Karan's PDF of 24 Dec, point 5)
+  const directBill = isDieselOnlyPO({ items: draft.lineItems });
   const pill = (on: boolean, onClass: string) =>
     `px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${on ? onClass : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`;
   return (
@@ -69,7 +72,13 @@ export function POPartyTerms({
         </div>
       </div>
 
-      {!inhouse && (
+      {!inhouse && directBill && (
+        <p className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-300" data-testid="po-direct-bill-note">
+          <span className="font-bold text-amber-400">6. No challan or GRN for diesel.</span> Once this PO is issued, upload the
+          vendor&apos;s invoice against it, and it moves to payment.
+        </p>
+      )}
+      {!inhouse && !directBill && (
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>

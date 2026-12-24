@@ -444,7 +444,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
                     : 'No challan: the material is received straight against the PO on the GRN tab.')}
               </p>
               {/* The PO's challans: add one, change or cancel one (a change waits for the Director), Sunny 20 Dec */}
-              {po.challan_required !== false && (
+              {po.challan_required !== false && !dbStore.isDirectBill(po) && (
                 <div className="pt-2 space-y-1.5 border-t border-line" data-testid="po-edit-challans">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-700 dark:text-slate-300">Challans on this PO ({poChallans.length})</span>

@@ -1,5 +1,6 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn } from '@/types';
 import { deliveredValueOfPO, outstandingAmountOf, paidAmountOf, poDeliveryMatrix, type DeliveryMatrixLine } from './finance';
+import { isDirectBillPO } from './diesel-po';
 import { subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { THREE_WAY_MATCH_TOLERANCE_PCT } from './match-tolerance';
 import { formatINR } from './utils';
@@ -59,7 +60,8 @@ export function poEndToEnd(po: PurchaseOrder, data: POCheckData): POEndToEnd {
     return { ...row, returned, kept: subtractQty(row.received, returned) };
   });
 
-  const received = deliveredValueOfPO(po, grns, returns);
+  const directBill = isDirectBillPO(po, challans);
+  const received = deliveredValueOfPO(po, grns, returns, directBill);
   const invoiced = sumMoney(invoices.map((i) => i.amount));
   const paid = sumMoney(payments.map(paidAmountOf));
   const owed = sumMoney(payments.map(outstandingAmountOf));
@@ -79,7 +81,8 @@ export function poEndToEnd(po: PurchaseOrder, data: POCheckData): POEndToEnd {
   const sentChallans = challans.filter((c) => c.status !== 'Rejected');
   const inTransit = challans.filter((c) => c.status === 'Dispatched');
   const waitingEdit = challans.filter((c) => c.pending_edit);
-  if (!needsChallan) add('Challan', 'Challan', 'na', 'Challan not required: received straight against the PO.');
+  if (directBill) add('Challan', 'Challan', 'na', 'A diesel PO takes no challan.');
+  else if (!needsChallan) add('Challan', 'Challan', 'na', 'Challan not required: received straight against the PO.');
   else if (sentChallans.length === 0) add('Challan', 'Challan entered', po.status === 'Pending Approval' ? 'na' : 'warn', 'No challan yet.');
   else {
     const over = lines.find((l) => l.sent > l.ordered + 1e-9);
@@ -93,7 +96,8 @@ export function poEndToEnd(po: PurchaseOrder, data: POCheckData): POEndToEnd {
 
   // Receipt
   const anyReceived = lines.some((l) => l.received > 0);
-  if (!anyReceived) add('Receipt', 'Goods received', po.status === 'Pending Approval' || po.status === 'Cancelled' ? 'na' : 'warn', 'Nothing received at site yet.');
+  if (directBill) add('Receipt', 'Goods received', 'na', 'A diesel PO takes no GRN: its invoice is held against the PO amount.');
+  else if (!anyReceived) add('Receipt', 'Goods received', po.status === 'Pending Approval' || po.status === 'Cancelled' ? 'na' : 'warn', 'Nothing received at site yet.');
   else {
     const short = lines.filter((l) => subtractQty(l.ordered, sumQty([l.received, l.closedShort])) > 1e-9);
     const over = lines.filter((l) => l.received > l.ordered + 1e-9);
@@ -105,20 +109,21 @@ export function poEndToEnd(po: PurchaseOrder, data: POCheckData): POEndToEnd {
   }
 
   // Invoice
-  if (!anyReceived) add('Invoice', 'Invoice', 'na', 'Comes after the goods are received.');
-  else if (invoices.length === 0) add('Invoice', 'Invoice uploaded', 'warn', 'Goods received, no invoice yet.');
+  if (!anyReceived && !directBill) add('Invoice', 'Invoice', 'na', 'Comes after the goods are received.');
+  else if (invoices.length === 0) add('Invoice', 'Invoice uploaded', 'warn', directBill ? 'PO issued, no invoice yet.' : 'Goods received, no invoice yet.');
   else {
     const noFile = invoices.filter((i) => !i.files || i.files.length === 0);
     add('Invoice', 'Invoice file attached', noFile.length > 0 ? 'warn' : 'ok', noFile.length > 0 ? `${noFile.map((i) => i.invoice_number).join(', ')}: no file.` : `${invoices.length} invoice(s), each with its file.`);
+    const against = directBill ? 'on the PO' : 'received';
     const diff = subtractMoney(invoiced, received);
     const pct = received > 0 ? (Math.abs(diff) / received) * 100 : 0;
     add(
       'Invoice',
-      'Invoice matches what was received',
+      directBill ? 'Invoice matches the PO' : 'Invoice matches what was received',
       pct <= THREE_WAY_MATCH_TOLERANCE_PCT ? 'ok' : diff > 0 ? 'fail' : 'warn',
       pct <= THREE_WAY_MATCH_TOLERANCE_PCT
-        ? `Invoiced ${formatINR(invoiced)} for ${formatINR(received)} received.`
-        : `Invoiced ${formatINR(invoiced)} for ${formatINR(received)} received: ${formatINR(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} (${pct.toFixed(1)}%).`
+        ? `Invoiced ${formatINR(invoiced)} for ${formatINR(received)} ${against}.`
+        : `Invoiced ${formatINR(invoiced)} for ${formatINR(received)} ${against}: ${formatINR(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} (${pct.toFixed(1)}%).`
     );
   }
 

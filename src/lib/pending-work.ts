@@ -1,4 +1,4 @@
-import type { GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn } from '@/types';
+import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn } from '@/types';
 import { ageingDays, isAwaitingInvoice, outstandingAmountOf, paymentAgeDays } from './finance';
 import { posAwaitingInvoice } from './invoice-queue';
 import { receivedAtOf } from './step-dates';
@@ -63,6 +63,7 @@ export interface PendingWork {
 }
 
 interface PendingWorkData {
+  challans?: (Pick<Challan, 'po_id' | 'status'> & Partial<Pick<Challan, 'po_ids' | 'lines'>>)[];
   pos: PurchaseOrder[];
   grns: (Pick<GoodsReceiptNote, 'id' | 'po_id' | 'item_name' | 'unit' | 'qty_received' | 'created_at'> & Partial<Pick<GoodsReceiptNote, 'received_date'>>)[];
   invoices: Pick<Invoice, 'po_id' | 'amount'>[];
