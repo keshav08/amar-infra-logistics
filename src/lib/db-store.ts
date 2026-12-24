@@ -1121,13 +1121,14 @@ class DatabaseStore {
         full?: boolean;
         scope?: string;
         rows?: number;
+        user?: string;
       } | null = null;
 
       // The first download of a session starts from the copy this device kept of an earlier one (server-copy.ts), so
       // only what changed since is fetched; from there on it is the same as if everything had been downloaded
-      const isFullDownload = !this.lastHydratedAt;
+      const startsAfresh = !this.lastHydratedAt;
       const owner = localStorage.getItem(DEVICE_OWNER_KEY);
-      const kept = isFullDownload && owner ? await loadServerCopy(owner, this.deviceRole() === 'site_engineer' ? ENGINEER_MAX_AGE_MS : MAX_AGE_MS) : null;
+      const kept = startsAfresh && owner ? await loadServerCopy(owner, this.deviceRole() === 'site_engineer' ? ENGINEER_MAX_AGE_MS : MAX_AGE_MS) : null;
       const since = kept ? resumeFrom(kept) : this.lastHydratedAt;
       const url = kept
         ? `/api/neon/sync?since=${encodeURIComponent(since!)}&scope=${encodeURIComponent(kept.scope)}&rows=${kept.rows}`
@@ -1142,16 +1143,19 @@ class DatabaseStore {
       if (res.ok) json = await res.json().catch(() => null);
 
       if (!json?.success || !json.collections) return false;
-      // Another account signed in while this was on its way: it is not theirs
-      if (localStorage.getItem(DEVICE_OWNER_KEY) !== owner) return false;
+      // Another account signed in while this was on its way. Its data starts empty, so only a full download made for
+      // that account will do (on a new device the account is known only once this has been asked for)
+      const ownerNow = localStorage.getItem(DEVICE_OWNER_KEY);
+      if (ownerNow !== owner && !(json.full && json.user === ownerNow)) return this.hydrateFromNeon();
+      const isFullDownload = !this.lastHydratedAt;
 
       if (json.latestUpdatedAt) {
         this.lastHydratedAt = json.latestUpdatedAt;
       }
       this.rememberHighestNumbers(json.numbering);
 
-      const collections = kept && json.full !== true ? withChanges(kept.collections, json.collections) : json.collections;
-      if (owner) void keepServerCopy(owner, since, json);
+      const collections = kept && !json.full ? withChanges(kept.collections, json.collections) : json.collections;
+      if (ownerNow) void keepServerCopy(ownerNow, since, json);
       // Neon's copy of each downloaded record: a local record equal to it has nothing to upload
       for (const [key, remoteRecords] of Object.entries(collections)) {
         const synced = (this.syncedJson[key] ??= new Map());

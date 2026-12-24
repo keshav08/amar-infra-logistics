@@ -210,10 +210,39 @@ describe("one account's records on a shared device", () => {
       server.beforeAnswer = null;
       store.beginSession('user-engineer');
     };
-    expect(await store.hydrateFromNeon()).toBe(false);
+    // The phone's session is the engineer's from here on
+    const engineer = DEMO_USERS.find((u) => u.id === 'user-engineer')!;
+    const change = server.beforeAnswer;
+    server.beforeAnswer = () => {
+      change();
+      device.cookie = `__session=${encodeURIComponent(signSession({ uid: engineer.id, role: engineer.role, pv: 1 }))}`;
+    };
+    server.downloads.length = 0;
+    expect(await store.hydrateFromNeon()).toBe(true);
     await vi.advanceTimersByTimeAsync(50);
+    expect(server.downloads.map((x) => x.full)).toEqual([false, true]);
     expect(store.getVendors()).toEqual([]);
-    expect(d.parts.size).toBe(0);
+    expect(meta(d).owner).toBe('user-engineer');
+    expect([...d.parts.keys()]).not.toContain('records:siteprocure_vendors');
+  });
+
+  it('a new device uses the first download, asked for before the account was known', async () => {
+    const d = newDevice();
+    device.storage = d.storage;
+    device.parts = d.parts;
+    device.cookie = `__session=${encodeURIComponent(signSession({ uid: 'user-karan', role: 'director', pv: 1 }))}`;
+    vi.resetModules();
+    const { dbStore } = await import('@/lib/db-store');
+    server.downloads.length = 0;
+    server.beforeAnswer = () => {
+      server.beforeAnswer = null;
+      dbStore.beginSession('user-karan');
+    };
+    expect(await dbStore.hydrateFromNeon()).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(server.downloads).toHaveLength(1);
+    expect(dbStore.getVendors().some((v) => v.id === 'v-7')).toBe(true);
+    expect(meta(d).owner).toBe('user-karan');
   });
 });
 

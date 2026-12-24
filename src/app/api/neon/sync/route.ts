@@ -159,6 +159,7 @@ export async function GET(request: Request) {
       full: since === null,
       scope,
       rows: total,
+      user: user.id,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
