@@ -14,6 +14,7 @@ type Load = () => Promise<unknown>;
 export const SCREENS = {
   GlobalSearchModal: () => import('@/components/common/GlobalSearchModal').then((m) => m.GlobalSearchModal),
   DirectorApprovalPopup: () => import('@/components/layout/DirectorApprovalPopup').then((m) => m.DirectorApprovalPopup),
+  DirectorHome: () => import('@/components/dashboard/DirectorHome').then((m) => m.DirectorHome),
   OwnerDashboard: () => import('@/components/dashboard/OwnerDashboard').then((m) => m.OwnerDashboard),
   UserApprovalsView: () => import('@/components/users/UserApprovalsView').then((m) => m.UserApprovalsView),
   RequirementForm: () => import('@/components/requirement/RequirementForm').then((m) => m.RequirementForm),
@@ -46,6 +47,7 @@ const ON_EVERY_SCREEN: Load[] = [SCREENS.GlobalSearchModal, SCREENS.ImageLightbo
 /** What each tab opens, its windows included. A screen added to SCREENS must be added here: demo-test-fixes-23dec.test.ts checks. */
 const BY_TAB: Record<ActiveTab, Load[]> = {
   dashboard: [
+    SCREENS.DirectorHome,
     SCREENS.OwnerDashboard,
     SCREENS.PendingApprovalsWidget,
     SCREENS.OwnerPurchasesTab,

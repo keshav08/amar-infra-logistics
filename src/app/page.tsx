@@ -45,6 +45,10 @@ const DirectorApprovalPopup = dynamic(
   SCREENS.DirectorApprovalPopup,
   { ssr: false }
 );
+const DirectorHome = dynamic(
+  SCREENS.DirectorHome,
+  { ssr: false, loading: TabLoader }
+);
 const OwnerDashboard = dynamic(
   SCREENS.OwnerDashboard,
   { ssr: false, loading: TabLoader }
@@ -619,22 +623,27 @@ function AppContent() {
         />
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
         {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director' || isViewOnly(currentUser)) && (
-          <OwnerDashboard
-            selectedSiteId={selectedSiteId}
-            onSelectSite={setSelectedSiteId}
-            onOpenAddSite={() => setShowAdminModal(true)}
+          <DirectorHome
             onNavigateTab={navigateToTab}
-            onOpenRequirementPopup={handleOpenRequirement}
-            onOpenPaymentPopup={openPopupForPayment}
-            onNavigateToPO={handleNavigateToPO}
-            onOpenInvoiceFor={(poId) => {
-              setPreselectedPOForInvoice(poId);
-              navigateToTab('invoice');
-            }}
-            onOpenPaymentRow={(paymentId) => {
-              setFocusPaymentId(paymentId);
-              navigateToTab('payments');
-            }}
+            overview={
+              <OwnerDashboard
+                selectedSiteId={selectedSiteId}
+                onSelectSite={setSelectedSiteId}
+                onOpenAddSite={() => setShowAdminModal(true)}
+                onNavigateTab={navigateToTab}
+                onOpenRequirementPopup={handleOpenRequirement}
+                onOpenPaymentPopup={openPopupForPayment}
+                onNavigateToPO={handleNavigateToPO}
+                onOpenInvoiceFor={(poId) => {
+                  setPreselectedPOForInvoice(poId);
+                  navigateToTab('invoice');
+                }}
+                onOpenPaymentRow={(paymentId) => {
+                  setFocusPaymentId(paymentId);
+                  navigateToTab('payments');
+                }}
+              />
+            }
           />
         )}
 
