@@ -85,7 +85,7 @@ describe('the screens start with empty boxes and show hints as hints', () => {
     expect(challan).toContain("useState<string>('')");
     expect(challan).not.toContain("useState<string>('CG-04-JB-8821')");
     expect(challan).toContain('emptyQuantities(defaultChallanLines(activePO, deliveryMatrix))');
-    expect(challan).toContain('setCurrentLines(defaultChallanLines(activePO, deliveryMatrix));');
+    expect(challan).toContain('setCurrentLines(leftOfPO);');
     expect(challan).toContain('placeholder="e.g. CG07LY4441 or Auto - 1234"');
   });
 

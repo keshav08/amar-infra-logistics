@@ -1,15 +1,13 @@
 'use client';
 
 import { isViewOnly } from '@/lib/view-only';
-import type { VehicleRestLine } from '@/lib/stock-issue';
 import React, { useState } from 'react';
-import { CheckCircle2, PackageOpen, XCircle } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { formatQty } from '@/lib/amounts';
 import { isTDOwnRequirement, mayApproveTDRequirement, mayIssueFromStock, tdApproverText } from '@/lib/transport-dept';
-import { StockIssueDialog } from './StockIssueDialog';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import type { Challan, SiteRequirement } from '@/types';
 
@@ -53,19 +51,15 @@ function StockChallanRow({ challan }: { challan: Challan }) {
  *    "which Director" question;
  *  - once approved, T.D issues it from stock (case 1), orders it (case 2) or both (case 3): every stock challan with
  *    its stage, and per typed line what was asked, sent from stock, ordered and left, until it is served in full or
- *    marked complete.
+ *    marked complete. Issuing itself is on the Challan tab (Karan, 24 Dec evening).
  */
 export function TransportRequirementPanel({
   req,
-  onRaisePO,
 }: {
   req: SiteRequirement;
-  /** Issue PO on this requirement, offered after a stock challan that leaves some still to find (client 11 Dec, item 2.3). */
-  onRaisePO?: (req: SiteRequirement, vehicleRest?: VehicleRestLine[]) => void;
 }) {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
-  const [issuing, setIssuing] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [note, setNote] = useState('');
   const users = dbStore.getUsers();
@@ -183,17 +177,6 @@ export function TransportRequirementPanel({
               </span>
             ) : (
               <>
-                {mayIssueFromStock(users.find((u) => u.id === currentUser.id) ?? currentUser) && (
-                  <button
-                    type="button"
-                    onClick={() => setIssuing(true)}
-                    data-testid="issue-from-stock"
-                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95"
-                  >
-                    <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                    Issue from stock
-                  </button>
-                )}
                 {purchaseSide && (serving.stockChallans.length > 0 || serving.pos.length > 0) &&
                   (completing ? (
                     <span className="flex flex-wrap items-center gap-1.5">
@@ -224,7 +207,6 @@ export function TransportRequirementPanel({
           </div>
         </>
       )}
-      {issuing && <StockIssueDialog req={req} onClose={() => setIssuing(false)} onRaisePO={onRaisePO} />}
     </div>
   );
 }

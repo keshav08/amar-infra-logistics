@@ -1235,10 +1235,20 @@ export function invoiceSettlement(
   return { settled, balance, status };
 }
 
+/**
+ * What is still to be taken from the shop to send what is left: goods an earlier challan took and did not send are in
+ * stock already (Karan, 24 Dec evening: 30 taken and 9 sent, then "Rest of PO" took 21 again and showed 21 in stock).
+ */
+export function leftToTake(leftToSend: number, receivedBefore: number, leftShop: number): number {
+  return Math.max(0, subtractQty(leftToSend, Math.max(0, subtractQty(receivedBefore, leftShop))));
+}
+
 /** The quantities a new challan proposes for each PO line: whatever earlier challans have not sent, less what the site said will not come. */
 export function defaultChallanLines(
   po: Pick<PurchaseOrder, 'items'>,
-  matrix: DeliveryMatrixLine[]
+  matrix: DeliveryMatrixLine[],
+  /** What earlier challans took from the shop for a line. What of it was not sent yet is not taken again. */
+  receivedBefore?: (line: { po_line_id: string; item_name: string }) => number
 ): {
   po_line_id: string;
   item_name: string;
@@ -1247,12 +1257,13 @@ export function defaultChallanLines(
   qty_sent_site: number;
 }[] {
   return po.items.map((item) => {
-    const remaining = matrix.find((row) => row.lineId === item.id)?.outstandingToSend ?? item.quantity;
+    const row = matrix.find((r) => r.lineId === item.id);
+    const remaining = row?.outstandingToSend ?? item.quantity;
     return {
       po_line_id: item.id,
       item_name: item.item_name,
       qty_required_po: item.quantity,
-      qty_received_shop: remaining,
+      qty_received_shop: receivedBefore ? leftToTake(remaining, receivedBefore({ po_line_id: item.id, item_name: item.item_name }), row?.leftShop ?? 0) : remaining,
       qty_sent_site: remaining,
     };
   });

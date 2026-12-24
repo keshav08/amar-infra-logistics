@@ -144,7 +144,7 @@ import {
   type StoreId,
 } from './head-office-stock';
 import { awaitsOrder, requirementServing, type Serving } from './stock-issue';
-import { challanGroupProblem, nextChallanNumber, nextMergedChallanNumber } from './challan-group';
+import { FROM_STOCK, challanGroupProblem, nextChallanNumber, nextMergedChallanNumber } from './challan-group';
 import { previewOpeningImport, type OpeningImportPreview, type OpeningImportRow } from './opening-stock-import';
 import { cleanDirectorNames, directorChoices, type DirectorChoice } from './directors';
 import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from './advance-record';
@@ -294,6 +294,16 @@ function newestNotifications(
 }
 
 type StoreListener = () => void;
+/** What goes out of Head Office stock on one challan. */
+interface StockIssueInput {
+  /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
+  lines: { itemName: string; unit: string; qty: number; forVehicleId?: string; store?: StoreId }[];
+  vehicleNumber: string;
+  /** Who took the goods, optional (Sunny, 22 Dec). */
+  takenByName?: string;
+  date: string;
+  remarks?: string;
+}
 type NoticePayload = Parameters<DatabaseStore['broadcastNotification']>[0];
 
 type RealtimeNotificationListener = (payload: {
@@ -6776,30 +6786,69 @@ class DatabaseStore {
   }
 
   public issueFromStock(
-    input: {
+    input: StockIssueInput & {
       requirementId: string;
-      /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
-      lines: { itemName: string; unit: string; qty: number; forVehicleId?: string; store?: StoreId }[];
       /** For a requirement with no typed lines: whether this sends all of it. Counted from the lines otherwise. */
       sendsAll?: boolean;
-      vehicleNumber: string;
-      /** Who took the goods, optional (Sunny, 22 Dec). */
-      takenByName?: string;
-      date: string;
-      remarks?: string;
     },
     actor: Pick<UserProfile, 'id' | 'name' | 'role'>
   ): Challan {
     this.init();
-    const account = this.users.find((u) => u.id === actor.id) ?? actor;
-    if (!mayIssueFromStock(account)) {
-      throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
-    }
+    this.assertIssuesFromStock(actor);
     const req = this.requirements.find((r) => r.id === input.requirementId);
     if (!req) throw new Error('Requirement not found.');
     // Not only T.D's requirements: an account allowed to issue from stock (Piyush Sir's store, client 14 Dec) serves any approved requirement from stock
     if (req.status !== 'Approved') throw new Error('Approve the requirement before issuing it from stock.');
     if (this.getServing(req).complete) throw new Error(`${req.id} has been served in full.`);
+    const covered =
+      (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)
+        ? undefined // counted from the typed lines
+        : input.sendsAll;
+    const entry = this.stockIssueEntry(input, { req, siteId: req.site_id, siteName: req.site_name, reference: req.id }, actor);
+    const challan = this.addChallan({ ...entry, ...(covered ? { completes_requirement: true } : {}) }, actor.name, actor.role);
+    this.logStockIssue(challan, req.id, actor);
+    return challan;
+  }
+
+  /**
+   * "Issue from store" on a PO's challan (Karan, 24 Dec evening): the PO's items and what our own store sends go on
+   * one challan, one vehicle. The store's part is a stock issue of its own inside it: stock falls, nothing is billed.
+   * With nothing of the PO on the vehicle (`poEntry` left out) it is a challan from the store alone. The PO's
+   * requirement can be ordered in full already: the store sends beside the PO, not in place of it.
+   */
+  public addChallanWithStock(
+    poEntry: Omit<Challan, 'id' | 'created_at'> | null,
+    poId: string,
+    stock: StockIssueInput,
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Challan[] {
+    this.init();
+    this.assertIssuesFromStock(actor);
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po) throw new Error('PO not found.');
+    const req = po.requirement_id ? this.requirements.find((r) => r.id === po.requirement_id) : undefined;
+    const entry = this.stockIssueEntry(stock, { req, siteId: po.site_id, siteName: po.site_name, reference: req?.id ?? po.po_number }, actor);
+    const saved = poEntry
+      ? this.addChallanGroup([poEntry, { ...entry, date: poEntry.date, vehicle_number: poEntry.vehicle_number }], actor.name, actor.role)
+      : [this.addChallan(entry, actor.name, actor.role)];
+    const fromStore = saved.find((c) => c.stock_issue)!;
+    this.logStockIssue(fromStore, req?.id, actor);
+    return saved;
+  }
+
+  private assertIssuesFromStock(actor: Pick<UserProfile, 'id' | 'name' | 'role'>): void {
+    if (!mayIssueFromStock(this.users.find((u) => u.id === actor.id) ?? actor)) {
+      throw new Error('Only the Transport Department, as the Director allows, or the Director issues from Head Office stock.');
+    }
+  }
+
+  /** The challan of an issue from Head Office stock, checked but not saved. */
+  private stockIssueEntry(
+    input: StockIssueInput,
+    to: { req?: SiteRequirement; siteId: string; siteName: string; reference: string },
+    actor: Pick<UserProfile, 'id' | 'name' | 'role'>
+  ): Omit<Challan, 'id' | 'created_at'> {
+    const account = this.users.find((u) => u.id === actor.id) ?? actor;
     const lines = input.lines.filter((l) => l.itemName.trim());
     if (lines.length === 0) throw new Error('Pick at least one item from Head Office stock.');
     const wrongStore = wrongStoreLine(this.getHeadOfficeStock(), lines.map((l) => ({ item_name: l.itemName, ...(l.store ? { stock_store: l.store } : {}) })), account, this.stockAliases());
@@ -6811,7 +6860,7 @@ class DatabaseStore {
     const vehicleProblem = vehicleNumberProblem(input.vehicleNumber);
     if (vehicleProblem) throw new Error(vehicleProblem);
     // A store outside T.D (Piyush's) issues in its own name, not the Transport Department's (Karan, 17 Dec)
-    const byTD = isTransportAccount(account as UserProfile) || this.isForTD(req);
+    const byTD = isTransportAccount(account as UserProfile) || Boolean(to.req && this.isForTD(to.req));
     const forVehicle = (id?: string) => {
       if (!id) return undefined;
       const vehicle = this.vehicles.find((v) => v.id === id && !v.deleted_at);
@@ -6822,8 +6871,7 @@ class DatabaseStore {
 
     const hoIds = headOfficeSiteIds(this.sites);
     const fromId = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites))?.id ?? HEAD_OFFICE_SITE_ID;
-    const site = this.sites.find((s) => s.id === req.site_id);
-    const challanNumber = nextChallanNumber(this.challans.map((c) => c.challan_number), req.id, 'CHAL/HO');
+    const site = this.sites.find((s) => s.id === to.siteId);
     const stamp = Date.now();
     const challanLines: ChallanLine[] = lines.map((line, i) => ({
       id: `cl-stock-${stamp}-${i}`,
@@ -6839,52 +6887,47 @@ class DatabaseStore {
       ...(line.store ? { stock_store: line.store } : {}),
       ...(lineVehicles[i] ? { for_vehicle_id: lineVehicles[i]!.id, for_vehicle_number: lineVehicles[i]!.number } : {}),
     }));
-    const covered =
-      (req.items ?? []).some((l) => l.item_name?.trim() && l.quantity > 0)
-        ? undefined // counted from the typed lines
-        : input.sendsAll;
-    const challan = this.addChallan(
-      {
-        challan_number: challanNumber,
-        po_id: '',
-        po_number: 'From stock',
-        requirement_id: req.id,
-        vendor_id: HEAD_OFFICE_STOCK_VENDOR_ID,
-        vendor_name: HEAD_OFFICE_FROM,
-        site_from_id: fromId,
-        site_from_name: HEAD_OFFICE_FROM,
-        site_to_id: req.site_id,
-        site_to_name: site?.name ?? req.site_name,
-        date: input.date || todayDateKey(),
-        challan_date: input.date || todayDateKey(),
-        vehicle_number: formatVehicleNumber(input.vehicleNumber),
-        ...(input.takenByName?.trim() ? { taken_by_name: input.takenByName.trim() } : {}),
-        actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
-        lines: challanLines,
-        attachments: {},
-        remarks: input.remarks?.trim() || `Issued from Head Office stock for ${req.id}`,
-        stock_issue: true,
-        issued_by_department: byTD ? TD_PERSON_NAME : actor.name,
-        ...(covered ? { completes_requirement: true } : {}),
-        created_by_id: actor.id,
-        created_by_name: actor.name,
-      },
-      actor.name,
-      actor.role
-    );
+    return {
+      challan_number: nextChallanNumber(this.challans.map((c) => c.challan_number), to.reference, 'CHAL/HO'),
+      po_id: '',
+      po_number: FROM_STOCK,
+      ...(to.req ? { requirement_id: to.req.id } : {}),
+      vendor_id: HEAD_OFFICE_STOCK_VENDOR_ID,
+      vendor_name: HEAD_OFFICE_FROM,
+      site_from_id: fromId,
+      site_from_name: HEAD_OFFICE_FROM,
+      site_to_id: to.siteId,
+      site_to_name: site?.name ?? to.siteName,
+      date: input.date || todayDateKey(),
+      challan_date: input.date || todayDateKey(),
+      vehicle_number: formatVehicleNumber(input.vehicleNumber),
+      ...(input.takenByName?.trim() ? { taken_by_name: input.takenByName.trim() } : {}),
+      actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
+      lines: challanLines,
+      attachments: {},
+      remarks: input.remarks?.trim() || `Issued from Head Office stock for ${to.reference}`,
+      stock_issue: true,
+      issued_by_department: byTD ? TD_PERSON_NAME : actor.name,
+      created_by_id: actor.id,
+      created_by_name: actor.name,
+    };
+  }
+
+  /** The history line of an issue from stock, on its requirement (or on the challan, when there is none). */
+  private logStockIssue(challan: Challan, requirementId: string | undefined, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): void {
+    const by = challan.issued_by_department === TD_PERSON_NAME ? `the Transport Department (${actor.name})` : actor.name;
     this.logAudit({
-      entity_type: 'requirement',
-      entity_id: req.id,
+      entity_type: requirementId ? 'requirement' : 'grn',
+      entity_id: requirementId ?? challan.id,
       action: 'ISSUED_FROM_STOCK',
       actor_id: actor.id,
       actor_name: actor.name,
       actor_role: actor.role,
-      comment: `Issued from Head Office stock on ${challan.challan_number} by ${byTD ? `the Transport Department (${actor.name})` : actor.name}: ${challanLines
+      comment: `Issued from Head Office stock on ${challan.challan_number} by ${by}: ${challan.lines
         .map((l) => `${formatQty(l.qty_sent_site)} ${l.unit ?? ''} ${l.item_name}`.replace(/\s+/g, ' '))
         .join(', ')}. Quantity only.`,
       waits_for: { collection: STORAGE_KEYS.CHALLANS, id: challan.id },
     });
-    return challan;
   }
 
   /**

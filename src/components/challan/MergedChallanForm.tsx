@@ -97,7 +97,7 @@ export function MergedChallanForm({
 
   /** What each line has left to send, as on a challan of one PO; the requirement typed stays. */
   const fillRemaining = (po: PurchaseOrder) => {
-    const left = defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id));
+    const left = defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id), (l) => receivedFromShopBefore(challans, po.id, l));
     setLines((prev) => ({
       ...prev,
       [po.id]: (prev[po.id] ?? []).map((l) => {
@@ -259,8 +259,9 @@ export function MergedChallanForm({
       {pickedPOs.map((po) => {
         const td = dbStore.isTDPO(po);
         // What the PO still has to send, per line: what "Same as PO" fills in the two quantity boxes
-        const leftOfPO = defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id));
+        const leftOfPO = defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id), (l) => receivedFromShopBefore(challans, po.id, l));
         const leftOf = (line: LineState): number => leftOfPO.find((r) => r.po_line_id === line.po_line_id)?.qty_sent_site ?? 0;
+        const toTake = (line: LineState): number => leftOfPO.find((r) => r.po_line_id === line.po_line_id)?.qty_received_shop ?? 0;
         return (
           <fieldset key={po.id} className="rounded-xl border border-line p-3 space-y-2" data-testid="merged-challan-po">
             <legend className="px-1 text-xs font-black font-mono flex items-center gap-2">
@@ -283,11 +284,11 @@ export function MergedChallanForm({
             <SameAsPO
               label="Same as PO, all items"
               ariaLabel={`Same as ${po.po_number}, all items`}
-              pairs={(lines[po.id] ?? []).flatMap((l) => sameAsPOPairs(l, l.needs, leftOf(l)))}
+              pairs={(lines[po.id] ?? []).flatMap((l) => sameAsPOPairs(l, l.needs, leftOf(l), toTake(l)))}
               onFill={(same) =>
                 setLines((prev) => ({
                   ...prev,
-                  [po.id]: (prev[po.id] ?? []).map((l) => ({ ...fillSameAsPO(l, leftOf(l), same), needs: same ? l.qty_required_po : undefined })),
+                  [po.id]: (prev[po.id] ?? []).map((l) => ({ ...fillSameAsPO(l, leftOf(l), same, toTake(l)), needs: same ? l.qty_required_po : undefined })),
                 }))
               }
             />
@@ -333,8 +334,9 @@ export function MergedChallanForm({
                         box={`${po.po_number} From shop`}
                         itemName={l.item_name}
                         value={l.qty_received_shop}
-                        left={leftOf(l)}
+                        left={toTake(l)}
                         ordered={l.qty_required_po}
+                        inStock={subtractQty(leftOf(l), toTake(l))}
                         onFill={(qty) => change(po.id, i, { qty_received_shop: qty })}
                       />
                     </div>

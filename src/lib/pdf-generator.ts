@@ -1,3 +1,4 @@
+import { FROM_STOCK } from './challan-group';
 import { jsPDF } from 'jspdf';
 import {
   PurchaseOrder,
@@ -835,7 +836,7 @@ export function generateDeliveryChallanPDF(
   const blocks = members && members.length > 1 ? members : [{ challan, po }];
   // No party's name anywhere on the paper (Karan, 23 Dec): a PO's goods go by the PO number. Only our own store is named.
   const fromOwnStore = !fromStock && (challan.site_from_name === HEAD_OFFICE_FROM || challan.site_from_name === INHOUSE_STORE_NAME);
-  const poNumbers = challan.po_id && challan.po_number ? (challan.group_po_numbers?.length ? challan.group_po_numbers : [challan.po_number]).join(', ') : '';
+  const poNumbers = challan.po_id && challan.po_number ? (challan.group_po_numbers?.length ? challan.group_po_numbers.filter((n) => n !== FROM_STOCK) : [challan.po_number]).join(', ') : '';
   // One requirement is not every PO's on a challan for several
   const requirement = challan.requirement_id && blocks.length < 2 ? `Requirement: ${challan.requirement_id}` : '';
   const fromLines = fromStock
@@ -904,7 +905,7 @@ export function generateDeliveryChallanPDF(
     if (blocks.length > 1) {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.5);
-      const label = doc.splitTextToSize(block.challan.po_number, pageWidth - 34) as string[];
+      const label = doc.splitTextToSize(block.challan.stock_issue ? 'From our store' : block.challan.po_number, pageWidth - 34) as string[];
       const height = 3 + label.length * 4;
       // Never a PO's heading alone at the foot of a page
       room(height + 9);

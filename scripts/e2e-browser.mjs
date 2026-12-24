@@ -1523,10 +1523,13 @@ try {
   });
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await owner.go('/'); await sleep(2500);
-  await owner.tab('Requests'); await sleep(1200);
-  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
-  await sleep(600);
-  const issueOpened = await owner.ev(`(() => { const b = [...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent); b?.click(); return !!b; })()`);
+    // Karan, 24 Dec evening: it starts on the Challan tab, not on the requirement
+  const issueFor080 = async () => {
+    await owner.tab('Challan'); await sleep(1200);
+    await owner.clickSel('[data-testid="challan-issue-from-store"]'); await sleep(500);
+    return owner.clickSel('[data-testid="issue-from-store-REQ-2026-080"]');
+  };
+  const issueOpened = await issueFor080();
   await sleep(800);
   // Client 15 Dec, item 7: "+ Add item" at the bottom adds a row whose own box offers the items in hand, A to Z
   await owner.clickSel('[data-testid="stock-add-item"]'); await sleep(400);
@@ -1570,10 +1573,7 @@ try {
   await escKey(); await sleep(300);
   const escOnAskKeeps = await owner.ev(`!!document.querySelector('[data-testid="stock-issue-dialog"]') && !document.querySelector('[data-testid="discard-confirm"]')`);
   await owner.go('/'); await sleep(2500);
-  await owner.tab('Requests'); await sleep(1200);
-  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
-  await sleep(600);
-  await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
+    await issueFor080();
   await sleep(800);
   const restored = await owner.ev(`(() => {
     const d = document.querySelector('[data-testid="stock-issue-dialog"]');
@@ -1799,10 +1799,7 @@ try {
     Object.values(notSavedOn).every((list) => list.length === 0), JSON.stringify(notSavedOn));
   // The Director issues 2 more tyres for REQ-2026-080 while the 17 left were just sent from another device
   await owner.go('/'); await sleep(2500);
-  await owner.tab('Requests'); await sleep(1200);
-  await owner.ev(`[...document.querySelectorAll('button[aria-expanded="false"]')].find((b) => b.offsetParent && b.textContent.includes('REQ-2026-080'))?.click(); true`);
-  await sleep(600);
-  await owner.ev(`[...document.querySelectorAll('[data-testid="issue-from-stock"]')].find((e) => e.offsetParent)?.click(); true`);
+    await issueFor080();
   await sleep(800);
   await owner.type('input[aria-label="Quantity of QA Tyre 1112 to send"]', '2'); await sleep(300);
   await owner.type('[data-testid="stock-issue-dialog"] input[placeholder^="e.g. CG07LY4441"]', 'CG04JB8822');
@@ -2039,6 +2036,50 @@ try {
   check('Karan 24 Dec: a diesel PO is billed with no challan or GRN, and its payment waits for the Director',
     dieselInvoice.note && !dieselInvoice.deliveries && dieselInvoice.po === dieselPO.grand_total && dieselPayment()?.bill_amount === dieselPO.grand_total && dieselPayment()?.status === 'Pending' && dieselPayment()?.grn_ids.length === 0,
     JSON.stringify({ dieselInvoice, total: dieselPO.grand_total, status: dieselPO.status, payment: dieselPayment() && { bill: dieselPayment().bill_amount, status: dieselPayment().status }, alert: await owner.alert() }));
+
+  // Karan, 24 Dec evening: 30 cones taken from the shop and 9 sent. "Same as PO" on the next challan takes nothing more
+  // from the shop (it took 21 again, and showed 21 in stock), and "Issue from store" adds bolts to the same challan
+  const coneAt = new Date().toISOString();
+  const conePO = { ...severalPOs[0], id: 'PO-E2E-CONE', po_number: 'PO-2026-0990', status: 'Dispatched', created_at: coneAt, updated_at: coneAt,
+    items: [{ ...severalPOs[0].items[0], id: 'cone', item_name: 'QA Safety Cone', unit: 'Nos', quantity: 30 }] };
+  fake.db.put('siteprocure_pos', conePO);
+  fake.db.put('siteprocure_challans', { id: 'CHAL-E2E-CONE', challan_number: 'CHAL/2026-0990/1', po_id: conePO.id, po_number: conePO.po_number, vendor_id: conePO.vendor_id, vendor_name: conePO.vendor_name,
+    site_from_id: 'shop-vendor', site_from_name: conePO.vendor_name, site_to_id: conePO.site_id, site_to_name: conePO.site_name, date: todayKey(), vehicle_number: 'CG07LY4441', actual_qty: 9, attachments: {}, status: 'Dispatched',
+    lines: [{ id: 'cone-1', challan_id: 'CHAL-E2E-CONE', po_line_id: 'cone', item_name: 'QA Safety Cone', qty_received_shop: 30, qty_required_po: 30, qty_sent_site: 9, outstanding_qty: 0, stock_qty: 21, qty_requirement: 9 }],
+    created_by_id: 'user-karan', created_by_name: 'Karan', created_at: coneAt, updated_at: coneAt });
+  await owner.go('/'); await sleep(3000);
+  await owner.tab('Challan'); await sleep(1200);
+  for (let t = 0; t < 30 && !(await owner.ev(`Boolean(document.getElementById('challan-po-PO-E2E-CONE'))`)); t++) await sleep(500);
+  await owner.ev(`[...document.getElementById('challan-po-PO-E2E-CONE').querySelectorAll('button')].find((b) => b.textContent.includes('New challan'))?.click(); true`);
+  await sleep(1200);
+  await owner.clickSel('[data-testid="same-as-po-all"]'); await sleep(400);
+  const seen = (sel) => `[...document.querySelectorAll('${sel}')].find((e) => e.offsetParent)`;
+  const coneLook = await owner.ev(`({ needs: ${seen('input[aria-label="QA Safety Cone requirement"]')}?.value, shop: ${seen('input[aria-label="QA Safety Cone received from shop"]')}?.value, sent: ${seen('input[aria-label="QA Safety Cone sent to site"]')}?.value, outstanding: ${seen('[data-testid="challan-line-outstanding"]')}?.innerText, stock: ${seen('[data-testid="challan-line-stock"]')}?.innerText, ticked: document.querySelector('[data-testid="same-as-po-all"]').checked })`);
+  check('Karan 24 Dec evening: "Same as PO" after 30 taken and 9 sent takes 0 more from the shop, sends 21, and leaves 0 outstanding and 0 in stock',
+    JSON.stringify(coneLook) === JSON.stringify({ needs: '30', shop: '', sent: '21', outstanding: 'Outstanding: 0', stock: 'Stock: 0', ticked: true }), JSON.stringify(coneLook));
+  await owner.clickSel('[data-testid="challan-store-add"]'); await sleep(400);
+  await owner.type('[data-testid="challan-store-items"] input', 'bolt'); await sleep(400);
+  await owner.shot('36d-store-item-search-phone');
+  await key('ArrowDown', 'ArrowDown', 40); await key('Enter', 'Enter', 13, '\r'); await sleep(400);
+  await owner.type('input[aria-label="Bolt M16 sent from store"]', '20'); await sleep(300);
+  const boltLeft = await owner.ev(`document.querySelector('[data-testid="challan-store-left"]')?.innerText`);
+  await owner.type('input[placeholder^="e.g. CG07LY4441"]', 'CG04JB8833'); await sleep(200);
+  const coneFits = await owner.ev('document.documentElement.scrollWidth <= window.innerWidth');
+  await owner.ev(`document.querySelector('[data-testid="challan-store-items"]').scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await owner.shot('36e-po-and-store-phone');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 2, mobile: false }); await sleep(600);
+  await owner.ev(`document.querySelector('[data-testid="challan-store-items"]').scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await owner.shot('36f-po-and-store-tablet');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(600);
+  await owner.click('Save Delivery Challan', 'button[type=submit]');
+  const coneSaved = () => [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_challans' && r.payload.vehicle_number?.replace(/\W/g, '') === 'CG04JB8833').map((r) => r.payload);
+  for (let t = 0; t < 20 && coneSaved().length < 2; t++) await sleep(500);
+  await owner.shot('36g-po-and-store-saved');
+  const [conePart, storePart] = [coneSaved().find((c) => c.po_id), coneSaved().find((c) => c.stock_issue)];
+  check('Karan 24 Dec evening: the PO\'s cones and 20 bolts from store are saved as one challan, one number',
+    boltLeft === '100' && coneFits && coneSaved().length === 2 && conePart?.lines[0].qty_sent_site === 21 && conePart.lines[0].stock_qty === 0 && storePart?.lines[0].qty_sent_site === 20 &&
+      conePart.challan_group_id === storePart.challan_group_id && conePart.challan_number === storePart.challan_number,
+    JSON.stringify({ boltLeft, coneFits, saved: coneSaved().map((c) => [c.challan_number, c.po_number, c.lines.map((l) => [l.item_name, l.qty_sent_site, l.stock_qty])]), alert: await owner.alert() }));
 
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all

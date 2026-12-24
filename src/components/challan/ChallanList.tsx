@@ -17,7 +17,7 @@ import { useAuth } from '@/context/AuthContext';
 import { formatDate, formatINR } from '@/lib/utils';
 import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
-import type { Challan, PurchaseOrder } from '@/types';
+import type { Challan, PurchaseOrder, SiteRequirement } from '@/types';
 import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Truck, Warehouse } from 'lucide-react';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
@@ -27,6 +27,8 @@ import { challanSource } from '@/lib/challan-edit';
 import { headOfficeSiteIds } from '@/lib/head-office-stock';
 import { ChallanEditButton, ChallanEditHistory, PendingChallanEdit, PendingChallanEditsPanel } from './ChallanEditDialog';
 import { POCheckButton } from './POCheckModal';
+import { IssueFromStoreButton } from './IssueFromStore';
+import type { VehicleRestLine } from '@/lib/stock-issue';
 
 /** A challan's PDF: a merged challan (client 15 Dec, item 1) prints every PO's lines on one challan. */
 function downloadChallan(challan: Challan, po?: PurchaseOrder) {
@@ -51,6 +53,8 @@ interface ChallanListProps {
   /** Opens the form of one challan for several POs. */
   onMergeChallan: () => void;
   onNewChallan: (po: PurchaseOrder | null) => void;
+  /** Issue PO on a requirement, offered after an issue from store that leaves some still to find. */
+  onRaisePO?: (req: SiteRequirement, vehicleRest?: VehicleRestLine[]) => void;
   /** Records goods from a delivered challan going back to the vendor (purchase team only). */
   onReturnGoods?: (poId: string, challanId: string) => void;
   /** A challan to bring into view (its PO opened), from a notification. */
@@ -182,7 +186,7 @@ function ChallanRow({
  * Challans grouped by the PO they fulfil, like the PO list is grouped by requirement. Each PO shows its
  * delivery matrix (ordered / sent / in transit / received / still to send) and every challan raised against it.
  */
-export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
+export function ChallanList({ onNewChallan, onMergeChallan, onRaisePO, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
   const { currentUser } = useAuth();
   const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -324,6 +328,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
           Standalone challan
         </button>
 )}
+        <IssueFromStoreButton onRaisePO={onRaisePO} />
       </div>
 
       {view === 'store' ? (
