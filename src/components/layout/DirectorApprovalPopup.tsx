@@ -11,6 +11,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime, formatINR, formatDateTime } from '@/lib/utils';
 import { billRefOf, paymentApprovalSettled } from '@/lib/finance';
 import { paymentAgainstPO } from '@/lib/invoice-difference';
+import { sumMoney } from '@/lib/amounts';
 import { THREE_WAY_MATCH_TOLERANCE_PCT } from '@/lib/match-tolerance';
 import {
   Check,
@@ -81,11 +82,23 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     if (!pay) return;
     return dbStore.subscribe(() => {
       const now = dbStore.getPayments().find((p) => p.id === pay.id);
-      if (!isSubmitting && (!now || paymentApprovalSettled(now))) onDismiss();
+      const settled = pay.bill_group_id
+        ? !dbStore.getBillGroupRows(pay.bill_group_id).some((p) => p.status === 'Pending')
+        : !now || paymentApprovalSettled(now);
+      if (!isSubmitting && settled) onDismiss();
     });
   }, [pay, isSubmitting, onDismiss]);
 
   if (!item || type !== 'payment') return null;
+
+  // One vendor invoice for several POs is asked about, and approved, whole (demo test, 23 Dec: the pop-up showed and
+  // approved one PO's share of it, without saying there was more)
+  const groupRows = pay?.bill_group_id ? dbStore.getBillGroupRows(pay.bill_group_id) : [];
+  const groupInvoice = pay?.bill_group_id ? dbStore.getInvoices().find((i) => i.bill_group_id === pay.bill_group_id) : undefined;
+  const isGroup = groupRows.length > 1 || (groupInvoice?.group_po_numbers?.length ?? 0) > 1;
+  const groupPending = groupRows.filter((r) => r.status === 'Pending');
+  // A PO of the bill with no row here (deleted, or not on this phone yet) is named: approving does not cover it
+  const groupMissing = (groupInvoice?.group_po_numbers ?? []).filter((n) => !groupRows.some((r) => r.po_number === n));
 
   const handleApprove = () => {
     setIsSubmitting(true);
@@ -105,7 +118,11 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
       const approvalNote = `Approved by Director ${approvedByDirector}`;
       dbStore.updateRequirementStatus(req.id, 'Approved', approvalNote, currentUser.name, currentUser.role);
     } else if (pay) {
-      dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
+      if (isGroup) {
+        if (groupPending.length > 0) dbStore.approveBillGroup(pay.bill_group_id!, currentUser.name, currentUser.role);
+      } else {
+        dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
+      }
     }
 
     setTimeout(() => {
@@ -193,7 +210,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
 
                 {pay && (
                   <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30">
-                    PO: {pay.po_number}
+                    {isGroup ? `One bill, ${groupRows.length} PO${groupRows.length === 1 ? '' : 's'}` : `PO: ${pay.po_number}`}
                   </span>
                 )}
               </div>
@@ -357,9 +374,38 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                   <span className="text-slate-400">Net Payable for Release:</span>
                   <span className="text-lg font-bold text-emerald-400">
-                    {formatINR(pay.amount_to_pay)}
+                    {formatINR(isGroup ? sumMoney(groupPending.map((r) => r.amount_to_pay)) : pay.amount_to_pay)}
                   </span>
                 </div>
+                {isGroup && (
+                  <div className="space-y-1.5 text-slate-300" data-testid="approval-bill-group">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">Invoice {groupInvoice?.invoice_number ?? billRefOf(pay) ?? ''}</span>
+                      <span className="font-semibold">{formatINR(groupInvoice?.group_amount ?? sumMoney(groupRows.map((r) => r.bill_amount)))}</span>
+                    </div>
+                    {groupRows.map((r) => {
+                      const against = paymentAgainstPO(r);
+                      return (
+                        <div key={r.id} className="rounded-xl bg-slate-900 border border-slate-800 p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold">{r.po_number}</span>
+                            <span className="font-semibold">{formatINR(r.amount_to_pay)}</span>
+                          </div>
+                          {r.advance_adjusted > 0 && <span className="block text-amber-400">Advance adjusted: -{formatINR(r.advance_adjusted)}</span>}
+                          {r.status !== 'Pending' && <span className="block text-emerald-400">Already approved</span>}
+                          {against && <span className={`block ${against.overTolerance ? 'text-amber-400' : 'text-slate-400'}`}>{against.text}</span>}
+                          {r.receipt_without_photo && <NoPhotoTag reason={r.receipt_without_photo} />}
+                        </div>
+                      );
+                    })}
+                    <p className="text-slate-400">
+                      {groupMissing.length === 0
+                        ? 'Approving covers the whole bill, every PO above.'
+                        : `Approving covers the POs above, not ${groupMissing.join(', ')}, which this bill also names.`}
+                    </p>
+                  </div>
+                )}
+                {!isGroup && (
                 <div className="grid grid-cols-2 gap-2 text-slate-300 pt-1">
                   <div>
                     <span className="text-slate-500 block text-xs">PO Total:</span>
@@ -401,7 +447,8 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     );
                   })()}
                 </div>
-                {pay.receipt_without_photo && <NoPhotoTag reason={pay.receipt_without_photo} />}
+                )}
+                {!isGroup && pay.receipt_without_photo && <NoPhotoTag reason={pay.receipt_without_photo} />}
               </div>
             )}
 

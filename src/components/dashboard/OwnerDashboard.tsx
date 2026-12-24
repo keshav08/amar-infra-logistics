@@ -3,6 +3,7 @@
 import { HeadOfficeStockCard } from './HeadOfficeStockCard';
 import React, { useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+import { SCREENS } from '@/lib/offline-screens';
 import { motion } from 'framer-motion';
 import { dbStore } from '@/lib/db-store';
 import { useLanguage } from '@/context/LanguageContext';
@@ -52,15 +53,15 @@ import {
 } from 'lucide-react';
 
 const OwnerAnalyticsCharts = dynamic(
-  () => import('./OwnerAnalyticsCharts').then((m) => m.OwnerAnalyticsCharts),
+  SCREENS.OwnerAnalyticsCharts,
   { ssr: false }
 );
 const OwnerCreditorsTab = dynamic(
-  () => import('./OwnerCreditorsTab').then((m) => m.OwnerCreditorsTab),
+  SCREENS.OwnerCreditorsTab,
   { ssr: false }
 );
 const OwnerPurchasesTab = dynamic(
-  () => import('./OwnerPurchasesTab').then((m) => m.OwnerPurchasesTab),
+  SCREENS.OwnerPurchasesTab,
   { ssr: false }
 );
 import { PendingWorkChecklist } from './PendingWorkChecklist';
@@ -77,7 +78,7 @@ import { pendingWork } from '@/lib/pending-work';
 import { challanDateOf, poDateOf } from '@/lib/step-dates';
 
 const PendingApprovalsWidget = dynamic(
-  () => import('./PendingApprovalsWidget').then((m) => m.PendingApprovalsWidget),
+  SCREENS.PendingApprovalsWidget,
   { ssr: false }
 );
 

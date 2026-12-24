@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
+import { SCREENS } from '@/lib/offline-screens';
 import { dbStore } from '@/lib/db-store';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
@@ -22,10 +23,10 @@ import type { ActiveTab } from '../layout/BottomNav';
 import type { SiteRequirement } from '@/types';
 import { Download, Search, ChevronRight } from 'lucide-react';
 
-const PurchaseTrailModal = dynamic(() => import('./PurchaseTrailModal').then((m) => m.PurchaseTrailModal), { ssr: false });
+const PurchaseTrailModal = dynamic(SCREENS.PurchaseTrailModal, { ssr: false });
 
 const RequirementLifecycleModal = dynamic(
-  () => import('@/components/requirement/RequirementLifecycleModal').then((m) => m.RequirementLifecycleModal),
+  SCREENS.RequirementLifecycleModal,
   { ssr: false }
 );
 

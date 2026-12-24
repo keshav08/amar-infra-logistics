@@ -18,6 +18,7 @@ import { DiscardConfirmHost } from '@/components/common/DiscardConfirmHost';
 import { installEnterMovesOn } from '@/lib/keyboard-entry';
 import { StorageFullBanner } from '@/components/common/StorageFullBanner';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
+import { SCREENS, keepScreensForOffline } from '@/lib/offline-screens';
 import { Navbar } from '@/components/layout/Navbar';
 import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
 import { StockPage } from '@/components/stock/StockPage';
@@ -37,88 +38,88 @@ const TabLoader = () => (
 );
 
 const GlobalSearchModal = dynamic(
-  () => import('@/components/common/GlobalSearchModal').then((m) => m.GlobalSearchModal),
+  SCREENS.GlobalSearchModal,
   { ssr: false }
 );
 const DirectorApprovalPopup = dynamic(
-  () => import('@/components/layout/DirectorApprovalPopup').then((m) => m.DirectorApprovalPopup),
+  SCREENS.DirectorApprovalPopup,
   { ssr: false }
 );
 const OwnerDashboard = dynamic(
-  () => import('@/components/dashboard/OwnerDashboard').then((m) => m.OwnerDashboard),
+  SCREENS.OwnerDashboard,
   { ssr: false, loading: TabLoader }
 );
 const UserApprovalsView = dynamic(
-  () => import('@/components/users/UserApprovalsView').then((m) => m.UserApprovalsView),
+  SCREENS.UserApprovalsView,
   { ssr: false, loading: TabLoader }
 );
 const RequirementForm = dynamic(
-  () => import('@/components/requirement/RequirementForm').then((m) => m.RequirementForm),
+  SCREENS.RequirementForm,
   { ssr: false, loading: TabLoader }
 );
 const RequirementList = dynamic(
-  () => import('@/components/requirement/RequirementList').then((m) => m.RequirementList),
+  SCREENS.RequirementList,
   { ssr: false, loading: TabLoader }
 );
 const POCreateForm = dynamic(
-  () => import('@/components/po/POCreateForm').then((m) => m.POCreateForm),
+  SCREENS.POCreateForm,
   { ssr: false, loading: TabLoader }
 );
 const POList = dynamic(
-  () => import('@/components/po/POList').then((m) => m.POList),
+  SCREENS.POList,
   { ssr: false, loading: TabLoader }
 );
 const GRNList = dynamic(
-  () => import('@/components/grn/GRNList').then((m) => m.GRNList),
+  SCREENS.GRNList,
   { ssr: false, loading: TabLoader }
 );
 const ChallanList = dynamic(
-  () => import('@/components/challan/ChallanList').then((m) => m.ChallanList),
+  SCREENS.ChallanList,
   { ssr: false, loading: TabLoader }
 );
 const ChallanReceiveView = dynamic(
-  () => import('@/components/grn/ChallanReceiveView').then((m) => m.ChallanReceiveView),
+  SCREENS.ChallanReceiveView,
   { ssr: false }
 );
 
 const ChallanDeliveryView = dynamic(
-  () => import('@/components/challan/ChallanDeliveryView').then((m) => m.ChallanDeliveryView),
+  SCREENS.ChallanDeliveryView,
   { ssr: false, loading: TabLoader }
 );
 const POOutstandingView = dynamic(
-  () => import('@/components/challan/POOutstandingView').then((m) => m.POOutstandingView),
+  SCREENS.POOutstandingView,
   { ssr: false, loading: TabLoader }
 );
 const InvoiceUploadModal = dynamic(
-  () => import('@/components/invoice/InvoiceUploadModal').then((m) => m.InvoiceUploadModal),
+  SCREENS.InvoiceUploadModal,
   { ssr: false }
 );
 const InvoiceUploadPanel = dynamic(
-  () => import('@/components/invoice/InvoiceUploadPanel').then((m) => m.InvoiceUploadPanel),
+  SCREENS.InvoiceUploadPanel,
   { ssr: false, loading: TabLoader }
 );
 const PurchaseReturnModal = dynamic(
-  () => import('@/components/returns/PurchaseReturnModal').then((m) => m.PurchaseReturnModal),
+  SCREENS.PurchaseReturnModal,
   { ssr: false }
 );
 const PaymentTaskQueue = dynamic(
-  () => import('@/components/payment/PaymentTaskQueue').then((m) => m.PaymentTaskQueue),
+  SCREENS.PaymentTaskQueue,
   { ssr: false, loading: TabLoader }
 );
 const AdminSettingsModal = dynamic(
-  () => import('@/components/admin/AdminSettingsModal').then((m) => m.AdminSettingsModal),
+  SCREENS.AdminSettingsModal,
   { ssr: false }
 );
 const LoginModal = dynamic(
-  () => import('@/components/auth/LoginModal').then((m) => m.LoginModal),
+  SCREENS.LoginModal,
   { ssr: false }
 );
 const ImageLightboxModal = dynamic(
-  () => import('@/components/ui/ImageLightboxModal').then((m) => m.ImageLightboxModal),
+  SCREENS.ImageLightboxModal,
   { ssr: false }
 );
 const AuditLogDrawer = dynamic(
-  () => import('@/components/audit/AuditLogDrawer').then((m) => m.AuditLogDrawer),
+  SCREENS.AuditLogDrawer,
   { ssr: false }
 );
 import { offlineSyncManager } from '@/lib/offline-sync';
@@ -375,6 +376,12 @@ function AppContent() {
       unsubStore();
     };
   }, []);
+
+  // Every screen this account can open is fetched once online, so a tab not opened before opens with no signal too
+  useEffect(() => {
+    if (!mounted || !isLoggedIn) return;
+    return keepScreensForOffline(tabsForAccount(currentUser.role));
+  }, [mounted, isLoggedIn, currentUser.role]);
 
   // Redirect unauthenticated users to /login
   useEffect(() => {

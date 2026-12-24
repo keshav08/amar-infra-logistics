@@ -382,6 +382,6 @@ function startLines(po: PurchaseOrder, challans: Challan[]): LineState[] {
     ...l,
     qty_received_shop: 0,
     qty_sent_site: 0,
-    needs: defaultSiteNeeds({ po_line_id: l.po_line_id, item_name: l.item_name }, challans, po.id, requirement),
+    needs: defaultSiteNeeds({ po_line_id: l.po_line_id, item_name: l.item_name }, challans, po.id, requirement, dbStore.stockAliases()),
   }));
 }

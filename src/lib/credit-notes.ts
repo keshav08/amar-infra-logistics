@@ -69,6 +69,29 @@ export function creditNoteFormProblem(input: CreditNoteInput, today: string): st
 }
 
 /**
+ * The most a new credit note on a bill can be (demo test, 23 Dec: ₹99,999 was taken on an ₹11,800 bill): the bill's own
+ * amount, less the credit notes already on it. What is left to pay does not limit it: on a bill already paid, the
+ * vendor owes the credit back. For one invoice over several POs it is the whole invoice, as the vendor's note is.
+ */
+export function creditNoteRoom(
+  bills: readonly Pick<PaymentRecord, 'id' | 'bill_amount'>[],
+  notes: readonly Pick<VendorCreditNote, 'payment_id' | 'amount' | 'status'>[]
+): { bill: number; credited: number; room: number } {
+  const ids = new Set(bills.map((b) => b.id));
+  const bill = sumMoney(bills.map((b) => b.bill_amount));
+  const credited = sumMoney(notes.filter((n) => isCreditNoteActive(n) && ids.has(n.payment_id)).map((n) => n.amount));
+  return { bill, credited, room: Math.max(0, subtractMoney(bill, credited)) };
+}
+
+/** Why a credit note of this amount is more than its bill allows (₹1 rounding aside), or null. */
+export function creditNoteTooBig(amount: number, limit: ReturnType<typeof creditNoteRoom>): string | null {
+  if (!(amount > limit.room + 1)) return null;
+  return limit.credited > 0
+    ? `The bill is ${formatINR(limit.bill)} and credit notes of ${formatINR(limit.credited)} are already on it: this one can be at most ${formatINR(limit.room)}.`
+    : `The credit note cannot be more than the bill, ${formatINR(limit.bill)}. Check the amount.`;
+}
+
+/**
  * What a credit note does to its bill. For returned goods it replaces that return's debit note, which already counts,
  * so only the difference changes anything (never the same goods twice). The rest comes off what is left on the bill,
  * and anything beyond it the vendor owes back. A vendor figure below our debit note adds the difference back to the

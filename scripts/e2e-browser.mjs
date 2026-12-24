@@ -1947,6 +1947,45 @@ try {
     doneArrived && askedAgain === null && /PAY-E2E-ASK/.test(popupAsked ?? '') && /Not now/.test(popupAsked ?? '') && !/Reject|Query/i.test(popupAsked ?? '') && (await popup()) === null &&
       fake.db.payload('siteprocure_payments', 'PAY-E2E-ASK').status === 'Pending',
     JSON.stringify({ doneArrived, askedAgain, popupAsked: (popupAsked ?? '').slice(0, 300) }));
+
+  // Demo test, 23 Dec: one invoice for two POs is shown and approved whole from the pop-up
+  const groupAt = new Date().toISOString();
+  const groupRow = (n, amount) => ({ ...paidBill, id: `PAY-E2E-GRP-${n}`, po_id: `PO-E2E-GRP-${n}`, po_number: `PO-2026-90${n}`, grn_ids: [], status: 'Pending', invoice_number: 'E2E-GRP', bill_number: 'E2E-GRP',
+    bill_group_id: 'BILL-E2E', bill_amount: amount, amount_to_pay: amount, net_payable: amount, advance_adjusted: 0, amount_paid: 0, balance_outstanding: amount, payment_parts: undefined, created_at: groupAt, updated_at: groupAt });
+  for (const [n, amount] of [[1, 224], [2, 3386]]) {
+    fake.db.put('siteprocure_invoices', { id: `INV-E2E-GRP-${n}`, invoice_number: 'E2E-GRP', po_id: `PO-E2E-GRP-${n}`, po_number: `PO-2026-90${n}`, vendor_id: paidBill.vendor_id, vendor_name: paidBill.vendor_name,
+      site_id: paidBill.site_id, site_name: paidBill.site_name, date: groupAt.slice(0, 10), amount, group_amount: 3610, bill_group_id: 'BILL-E2E', group_po_numbers: ['PO-2026-901', 'PO-2026-902'], status: 'Payment Ready', files: [], created_at: groupAt, updated_at: groupAt });
+    fake.db.put('siteprocure_payments', groupRow(n, amount));
+  }
+  fake.db.put('siteprocure_app_notifications', { id: 'NOTIF-E2E-GRP', type: 'PAYMENT_DUE', title: 'Approve payment E2E-GRP', message: 'E2E', entity_id: 'PAY-E2E-GRP-1', targetRoles: ['director'], created_at: groupAt, updated_at: groupAt });
+  for (let t = 0; t < 70 && !(await popup()); t++) await sleep(500);
+  await sleep(600);
+  const groupAsked = (await popup()) ?? '';
+  await owner.shot('36-director-popup-one-bill-two-pos');
+  await owner.ev(`[...document.querySelectorAll('[data-testid="director-popup-scrim"] button')].find((b) => /Approve/i.test(b.textContent))?.click(); true`);
+  await sleep(3500);
+  const groupStatus = [1, 2].map((n) => fake.db.payload('siteprocure_payments', `PAY-E2E-GRP-${n}`).status);
+  check('demo test 23 Dec: the pop-up shows a two-PO invoice whole (₹3,610, both POs) and approves both',
+    /3,610/.test(groupAsked) && /PO-2026-901/.test(groupAsked) && /PO-2026-902/.test(groupAsked) && groupStatus.join() === 'Approved,Approved',
+    JSON.stringify({ groupStatus, groupAsked: groupAsked.slice(0, 400) }));
+
+  // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
+  // worker, so what counts is that opening the tab asks for no file at all
+  const field = await phone('field');
+  await field.go('/login');
+  await field.signIn('9826100099', 'Site Engineer', '5820');
+  await sleep(15000);
+  const filesLoaded = () => field.ev(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/_next/static/')).length`);
+  const filesBefore = await filesLoaded();
+  const kept = await field.ev(`(async () => { let n = 0; for (const c of await caches.keys()) n += (await (await caches.open(c)).keys()).filter((r) => r.url.includes('/_next/static/')).length; return n; })()`);
+  await field.s('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+  await field.tab('GRN'); await sleep(1500);
+  await field.shot('37-grn-first-opened-offline');
+  const offlineText = await field.text();
+  const filesAfter = await filesLoaded();
+  check('demo test 23 Dec: with no signal, the GRN tab opens the first time it is tapped, and the app files are kept on the phone',
+    !/couldn.t load|Loading view/.test(offlineText) && /GRN/.test(offlineText) && filesAfter === filesBefore && kept > 10,
+    JSON.stringify({ filesBefore, filesAfter, kept, text: offlineText.slice(0, 200) }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
