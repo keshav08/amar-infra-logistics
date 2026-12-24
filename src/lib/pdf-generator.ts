@@ -250,10 +250,16 @@ export function generateListPDF({
     y += 7;
   };
   const room = (height: number) => {
-    if (y + height > bottom) {
-      doc.addPage();
-      startPage();
-    }
+    if (y + height <= bottom) return;
+    // The new page's heading is bold: the row that moved over keeps the font it was measured in
+    const { fontName, fontStyle } = doc.getFont();
+    const size = doc.getFontSize();
+    const colour = doc.getTextColor();
+    doc.addPage();
+    startPage();
+    doc.setFont(fontName, fontStyle);
+    doc.setFontSize(size);
+    doc.setTextColor(colour);
   };
 
   startPage();

@@ -106,6 +106,15 @@ export function DateChoice({ any, testId }: { any?: { on: boolean; set: (on: boo
   );
 }
 
+/** Takes every filter of a list off again. Shown only while one is on. */
+export function ClearFilters({ onClick, testId }: { onClick: () => void; testId: string }) {
+  return (
+    <button type="button" onClick={onClick} data-testid={`${testId}-clear`} className="inline-flex items-center gap-1 min-h-8 text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline">
+      <X className="w-3.5 h-3.5" aria-hidden="true" /> Clear filters
+    </button>
+  );
+}
+
 /**
  * One filter bar for the PO, Challan, GRN and Invoice lists (Karan's PDF of 24 Dec, point 12): search, date, creditor
  * owner, party, site, material and status, in the same order everywhere. A phone shows the search and a "Filters"
@@ -178,9 +187,7 @@ export function ListFilterBar<T>({
         {extra}
       </div>
       {(on > 0 || state.search.trim() !== '') && (
-        <button type="button" onClick={filter.clear} data-testid={`${testId}-clear`} className="inline-flex items-center gap-1 min-h-8 font-bold text-teal-700 dark:text-teal-300 hover:underline">
-          <X className="w-3.5 h-3.5" aria-hidden="true" /> Clear filters
-        </button>
+        <ClearFilters onClick={filter.clear} testId={testId} />
       )}
     </div>
   );
