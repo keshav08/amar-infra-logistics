@@ -5,7 +5,7 @@ import { AlertTriangle, FileDown, Truck, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { defaultChallanLines } from '@/lib/finance';
-import { defaultSiteNeeds, receivedFromShopBefore, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
+import { defaultSiteNeeds, extraForStore, receivedFromShopBefore, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
 import { challanGroupProblem } from '@/lib/challan-group';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { formatDate, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
@@ -14,6 +14,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { sortAZ } from '@/lib/sort-az';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { ExtraToStore } from './ExtraToStore';
 import { SameAsPO, SameAsPOQty, fillSameAsPO, sameAsPOPairs } from './SameAsPO';
 import type { Challan, ChallanLine, PurchaseOrder } from '@/types';
 
@@ -115,18 +116,25 @@ export function MergedChallanForm({
         sentSite: line.qty_sent_site,
         sentToSiteBefore: sentToSiteBefore(challans, po.id, line),
       });
-      return { outstanding: f.outstanding, stock: f.keptAtHeadOffice };
+      return { outstanding: f.outstanding, stock: f.keptAtHeadOffice, extra: 0 };
     }
     const row = dbStore.getPODeliveryMatrix(po.id).find((r) => r.lineId === line.po_line_id);
     // Sent, or said by the site that it will not come: neither is outstanding
     const settled = sumQty([row?.sent ?? 0, row?.closedShort ?? 0, line.qty_sent_site]);
     // What left the shop is not in stock, even where the site received it short (Karan, 23 Dec)
     const leftShop = sumQty([row?.leftShop ?? 0, line.qty_sent_site]);
-    const received = sumQty([receivedFromShopBefore(challans, po.id, line), line.qty_received_shop]);
+    const receivedBefore = receivedFromShopBefore(challans, po.id, line);
+    const received = sumQty([receivedBefore, line.qty_received_shop]);
+    const toStore = dbStore.sendsExtraToStore(po, { site_from_id: 'shop-vendor', site_from_name: po.vendor_name, vendor_id: po.vendor_id, site_to_id: po.site_id });
     // As on a challan of one PO: a Requirement typed is what outstanding counts against, else the PO
     return {
-      outstanding: line.needs !== undefined ? requirementOutstanding(line.needs, settled) : Math.max(0, subtractQty(line.qty_required_po, settled)),
+      outstanding: line.needs !== undefined ? requirementOutstanding(line.needs, subtractQty(settled, row?.keptInStore ?? 0)) : Math.max(0, subtractQty(line.qty_required_po, settled)),
       stock: Math.max(0, subtractQty(received, leftShop)),
+      // Bought over the requirement: into the store's stock once saved (Sunny, 24 Dec)
+      extra:
+        toStore && row && line.needs !== undefined
+          ? extraForStore({ requirement: line.needs, row, receivedBefore, receivedShop: line.qty_received_shop, sentSite: line.qty_sent_site })
+          : 0,
     };
   };
 
@@ -367,6 +375,7 @@ export function MergedChallanForm({
                     <span className="font-bold">
                       {td ? 'Kept at H.O.' : 'Stock'}
                       <span className="block h-9 leading-9 font-mono">{formatQty(f.stock)}</span>
+                      <ExtraToStore qty={f.extra} />
                     </span>
                   </li>
                 );

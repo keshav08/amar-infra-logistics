@@ -31,9 +31,9 @@ export function challanEditProblem(members: readonly Challan[]): string | null {
   return null;
 }
 
-/** Lines whose quantity cannot change: a T.D PO's challan that kept a balance at Head Office has a receipt behind it. */
+/** Lines whose quantity cannot change: a balance kept at Head Office, or extra goods put into the store's stock, has a receipt behind it. */
 export function quantityLocked(line: Challan['lines'][number]): boolean {
-  return (line.stock_qty ?? 0) > 0 && line.qty_site_needs !== undefined;
+  return ((line.stock_qty ?? 0) > 0 && line.qty_site_needs !== undefined) || (line.qty_kept_store ?? 0) > 0;
 }
 
 /** Whether a change asks for anything at all. */
@@ -158,7 +158,7 @@ export function changeSummary(members: readonly Challan[], changes: ChallanEditC
 
 /** The fields of a challan that change only with the Director's approval (checked by the server too). */
 const LOCKED_FIELDS = ['vehicle_number', 'taken_by_name', 'date', 'challan_date', 'eway_bill_number', 'remarks', 'po_id', 'site_to_id', 'challan_group_id', 'group_po_numbers', 'edit_history'] as const;
-const LOCKED_LINE_FIELDS = ['po_line_id', 'item_name', 'qty_sent_site', 'qty_received_shop', 'qty_required_po'] as const;
+const LOCKED_LINE_FIELDS = ['po_line_id', 'item_name', 'qty_sent_site', 'qty_received_shop', 'qty_required_po', 'qty_kept_store'] as const;
 
 type Rec = Record<string, unknown>;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

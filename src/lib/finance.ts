@@ -1130,6 +1130,8 @@ export interface DeliveryMatrixLine {
   outstandingToSend: number;
   /** Short at receipt and closed: the site said it will not come (client 11 Dec, item 10b). */
   closedShort: number;
+  /** Received into our own store's stock from a challan, not sent to the site: counted in `sent` and `leftShop` too. */
+  keptInStore: number;
 }
 
 /**
@@ -1157,6 +1159,7 @@ export function poDeliveryMatrix(
     inTransit: 0,
     outstandingToSend: 0,
     closedShort: 0,
+    keptInStore: 0,
   }));
   const rowFor = (lineId: string | undefined, itemName: string) => {
     const byId = rows.find((row) => row.lineId === lineId);
@@ -1192,6 +1195,7 @@ export function poDeliveryMatrix(
       // What a challan kept in Head Office stock came from the vendor too: it is delivered, not still to send
       if (grn.kept_from_challan_id) {
         row.sent = sumQty([row.sent, grn.qty_received]);
+        row.keptInStore = sumQty([row.keptInStore, grn.qty_received]);
         row.leftShop = sumQty([row.leftShop, grn.qty_received]);
       }
     });

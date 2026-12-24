@@ -2,6 +2,7 @@ import type { Challan, ChallanLine, SiteRequirement } from '@/types';
 import { subtractQty, sumQty } from './amounts';
 import { sameItemName } from './past-rate';
 import { requirementServing } from './stock-issue';
+import type { DeliveryMatrixLine } from './finance';
 
 /**
  * A T.D PO's challan (client 15 Dec, item 9). "Required" on such a challan was the PO's quantity, so when T.D bought
@@ -17,6 +18,28 @@ import { requirementServing } from './stock-issue';
  */
 export function requirementOutstanding(requirement: number, sentToSiteInAll: number): number {
   return Math.max(0, subtractQty(requirement, sentToSiteInAll));
+}
+
+/**
+ * The part of a challan's goods bought over the requirement, which goes into the store's stock when the challan is
+ * saved (Sunny, 24 Dec: 30 cones bought and taken, 9 needed and sent, so 21 into stock). Goods taken that the
+ * requirement still needs stay on the PO for its next challan. Never more than the PO has left, so a quantity entered
+ * twice on an older challan does not become stock.
+ */
+export function extraForStore(input: {
+  requirement: number;
+  /** The PO line before this challan. */
+  row: Pick<DeliveryMatrixLine, 'ordered' | 'sent' | 'leftShop' | 'closedShort' | 'keptInStore'>;
+  receivedBefore: number;
+  receivedShop: number;
+  sentSite: number;
+}): number {
+  const { requirement, row, receivedBefore, receivedShop, sentSite } = input;
+  if (!(receivedShop > 0) && !(sentSite > 0)) return 0; // nothing of this line moves on the challan
+  const stillNeeded = Math.max(0, subtractQty(requirement, sumQty([subtractQty(row.sent, row.keptInStore), row.closedShort, sentSite])));
+  const held = subtractQty(sumQty([receivedBefore, receivedShop]), sumQty([row.leftShop, sentSite]));
+  const leftOfPO = subtractQty(row.ordered, sumQty([row.sent, row.closedShort, sentSite]));
+  return Math.max(0, subtractQty(Math.min(held, leftOfPO), stillNeeded));
 }
 
 export function tdChallanFigures(input: {

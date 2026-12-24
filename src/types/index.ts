@@ -873,6 +873,11 @@ export interface ChallanLine {
    * outstanding is what the requirement still needs sent to site. Absent: outstanding counts against the PO.
    */
   qty_requirement?: number;
+  /**
+   * Bought over the requirement on a PO that is not T.D's, and so received into the store's stock when the challan was
+   * saved (Sunny, 24 Dec: "Extra goods will in store stock"). Its receipt names the challan (kept_from_challan_id).
+   */
+  qty_kept_store?: number;
   /** On a challan out of Head Office stock: the store it came from (Sunny, 23 Dec). Absent on older challans. */
   stock_store?: 'T.D' | 'Mess' | 'Main';
   /** On a challan issued from Head Office stock (case 1): the item's unit. */
