@@ -104,11 +104,13 @@ describe('the POs typed for one submit', () => {
     expect(repeatedParties([complete('1', 'vendor-a'), complete('2', 'vendor-b'), complete('3', 'vendor-a')], name)).toEqual(['BAJAJ TRADING']);
   });
 
-  it('carry the material on every line, so a diesel PO asks for its vehicle', () => {
+  it('carry the material on every line, so a diesel PO checks the vehicle typed on it', () => {
     const lines = withMaterial([line('HSD', 100, 90, 'Litres')], 'Diesel');
     expect(lines[0].category).toBe('Diesel');
     const diesel = complete('po-1', 'vendor-a', { material: 'Diesel', lineItems: [line('HSD', 100, 90, 'Litres')] });
-    expect(firstDraftProblem([diesel], opts)?.message).toMatch(/vehicle/);
+    // The vehicle may be left empty (Karan, 24 Dec); text with no number in it is refused
+    expect(firstDraftProblem([diesel], opts)).toBeNull();
+    expect(firstDraftProblem([{ ...diesel, vehicleNumber: 'TRUCK' }], opts)?.message).toMatch(/Add the vehicle number/);
   });
 });
 
@@ -200,8 +202,8 @@ describe('issuing several POs in one submit', () => {
 
   it('creates none of them when one cannot be issued', () => {
     const before = dbStore.getPOs().length;
-    const diesel = order(1, { items: [{ ...line('HSD', 100, 90, 'Litres'), category: 'Diesel' }] });
-    expect(() => dbStore.createPOSet([order(0), diesel], 'Yogesh Sir', 'purchase_head')).toThrow(/^PO 2: A diesel PO needs the vehicle/);
+    const diesel = order(1, { vehicle_number: 'TRUCK', items: [{ ...line('HSD', 100, 90, 'Litres'), category: 'Diesel' }] });
+    expect(() => dbStore.createPOSet([order(0), diesel], 'Yogesh Sir', 'purchase_head')).toThrow(/^PO 2: Vehicle the diesel is for: Add the vehicle number/);
     expect(dbStore.getPOs().length).toBe(before);
   });
 

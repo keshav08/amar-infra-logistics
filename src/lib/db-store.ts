@@ -60,7 +60,7 @@ import {
 import { posAwaitingInvoice } from './invoice-queue';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
-import { poNeedsVehicleNumber, poVehicleNumberProblem } from './diesel-po';
+import { poTakesVehicleNumber, poVehicleNumberProblem } from './diesel-po';
 import { chargesText } from './po-charges';
 import { poLinesProblem } from './po-lines';
 import { changeText, lineChanges, lineRemovalProblem } from './po-revision';
@@ -2852,7 +2852,7 @@ class DatabaseStore {
     );
   }
 
-  /** What stops a PO being created, or null: a site PO needs its approved requirement, a diesel PO its vehicle. */
+  /** What stops a PO being created, or null: a site PO needs its approved requirement, a vehicle typed on a diesel PO must be a usable one. */
   private poDataProblem(poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>): string | null {
     if (!this.isInHousePOData(poData)) {
       if (!poData.requirement_id) return 'Purchase Order cannot be created without an approved requirement.';
@@ -2968,7 +2968,7 @@ class DatabaseStore {
     const id = this.nextNumber('PO-2026-', this.pos.flatMap((p) => [p.id, p.po_number]), 4, this.pos.length + 42);
     const poNumber = plainRecordNumber(id);
 
-    // Only a diesel PO carries a vehicle number
+    // Only a diesel PO carries a vehicle number, and it may be left empty
     const { vehicle_number: vehicleNumber, ...orderData } = poData;
     // The Director who approved the requirement is printed on the PO (Changes.pdf 2.0)
     const sourceRequirement = this.requirements.find((r) => r.id === poData.requirement_id);
@@ -2990,7 +2990,7 @@ class DatabaseStore {
       ...person,
       ...(approvingDirector && !orderData.approving_director_name ? { approving_director_name: approvingDirector } : {}),
       ...(tdApprover && !orderData.td_approver_name ? { td_approver_name: tdApprover } : {}),
-      ...(poNeedsVehicleNumber(poData) ? { vehicle_number: formatVehicleNumber(vehicleNumber!), ...this.dieselVehicleIdOf(vehicleNumber) } : {}),
+      ...(poTakesVehicleNumber(poData) && vehicleNumber?.trim() ? { vehicle_number: formatVehicleNumber(vehicleNumber), ...this.dieselVehicleIdOf(vehicleNumber) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
       challan_required: isInHousePurchase ? false : tdOwn && poData.challan_required === undefined ? false : poData.challan_required,
       po_date: poDate,
@@ -5716,8 +5716,8 @@ class DatabaseStore {
       const vehicleProblem = poVehicleNumberProblem({ items: updatedPO.items ?? oldPO.items, vehicle_number: updatedPO.vehicle_number });
       if (vehicleProblem) throw new Error(vehicleProblem);
       updatedPO = { ...updatedPO, vehicle_number: formatVehicleNumber(updatedPO.vehicle_number), ...this.dieselVehicleIdOf(updatedPO.vehicle_number) };
-      if (updatedPO.vehicle_number !== oldPO.vehicle_number) {
-        changes.push({ field: 'Vehicle', old_value: oldPO.vehicle_number ?? '', new_value: updatedPO.vehicle_number });
+      if (updatedPO.vehicle_number !== (oldPO.vehicle_number ?? '')) {
+        changes.push({ field: 'Vehicle', old_value: oldPO.vehicle_number || 'Not set', new_value: updatedPO.vehicle_number || 'Not set' });
       }
     }
 
@@ -6508,6 +6508,7 @@ class DatabaseStore {
    * that the typed number stands alone, as it did.
    */
   private dieselVehicleIdOf(number: string | undefined): { vehicle_id?: string } {
+    if (!number?.trim()) return { vehicle_id: undefined };
     const fleet = this.vehicles.filter((v) => !v.deleted_at && v.active);
     if (fleet.length === 0) return {};
     const vehicle = fleet.find((v) => vehicleKey(v.number) === vehicleKey(number));

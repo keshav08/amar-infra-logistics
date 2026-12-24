@@ -209,7 +209,7 @@ export interface PurchaseOrder {
   site_address: string;
   site_incharge_name: string;
   site_incharge_mobile: string;
-  /** The vehicle (gaadi) a diesel PO fuels, as CG-04-JB-8821; required when any line is diesel. */
+  /** The vehicle (gaadi) a diesel PO fuels, as CG-04-JB-8821; may be left empty (Karan, 24 Dec). */
   vehicle_number?: string;
   /** That vehicle in the fleet list, when picked from it (client 15 Dec, item 3); vehicle_number still holds the number. */
   vehicle_id?: string;
