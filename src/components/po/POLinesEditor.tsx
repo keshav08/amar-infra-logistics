@@ -141,7 +141,8 @@ export function GstInRateChoice({ line, label, variant, onChange }: { line: POLi
 
 /**
  * The item-name box with its own suggestion list (client 11 Dec, item 6): the shared SuggestBox, which Issue from
- * stock's rows use too (15 Dec, item 7). Picking fills the name only, never the rate.
+ * stock's rows use too (15 Dec, item 7). Picking fills the name only, never the rate. The list stays shut until
+ * something is typed: people type the name (Karan, 11 Dec), with help while typing (8 Dec).
  */
 function ItemNameBox({
   index,
@@ -162,7 +163,8 @@ function ItemNameBox({
     <SuggestBox
       value={value}
       onType={onChange}
-      options={itemSuggestionsFor(value, names).map((name) => ({ key: name, label: name }))}
+      options={value.trim() ? itemSuggestionsFor(value, names).map((name) => ({ key: name, label: name })) : []}
+      openOnFocus={false}
       onPick={(option) => onChange(option.key)}
       ariaLabel={`Line ${index + 1} item name`}
       listLabel={`Items for line ${index + 1}`}

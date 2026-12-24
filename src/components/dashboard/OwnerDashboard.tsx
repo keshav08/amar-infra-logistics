@@ -1,5 +1,6 @@
 'use client';
 
+import { MaterialPurchases } from './MaterialPurchases';
 import { HeadOfficeStockCard } from './HeadOfficeStockCard';
 import React, { useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
@@ -1673,7 +1674,7 @@ export function OwnerDashboard({
                   </button>
                   <div>
                     <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">
-                      {drilldownMaterialData?.category} — Site Split & Consumption
+                      {drilldownMaterialData?.category} — Site Split, Vendors & Purchases
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {drilldownMaterialData?.label} • Lead: <span className="font-bold text-teal-600 dark:text-teal-400">{drilldownMaterialData?.responsiblePerson}</span> • Overall: {drilldownMaterialData?.totalQty.toLocaleString()}{' '}
@@ -1798,6 +1799,18 @@ export function OwnerDashboard({
                   </table>
                 </div>
               </div>
+
+              {/* Who it was bought from before, and at what rate (Karan, 3 Dec) */}
+              {drilldownMaterialData && (
+                <MaterialPurchases
+                  key={drilldownMaterialData.category}
+                  category={drilldownMaterialData.category}
+                  pos={allPOs}
+                  isDateInRange={isDateInRange}
+                  presetLabel={presetLabel}
+                  onOpenPO={onNavigateToPO}
+                />
+              )}
             </motion.div>
           )}
         </div>

@@ -120,7 +120,7 @@ describe('getTabBadges', () => {
     expect(getTabBadges(user('director'), data, routed).requirements).toBe(2);
   });
 
-  it('the Director counts receipts only at sites with no Site Engineer, and no challans to dispatch', () => {
+  it('the Director counts the deliveries every site is waiting for, and no challans to dispatch', () => {
     const line = [{ id: 'l', item_name: 'Steel', quantity: 10, unit: 'MT' }];
     const users = [user('site_engineer', { assigned_site_ids: ['site-a'] })] as never[];
     const challans = [
@@ -132,7 +132,7 @@ describe('getTabBadges', () => {
       { id: 'po2', status: 'Issued', site_id: 'head-office', items: line },
     ] as never[];
     const director = getTabBadges(user('director'), { ...empty, users, challans, pos });
-    expect(director.grn).toBe(1);
+    expect(director.grn).toBe(2);
     expect(director.challan).toBe(0);
     expect(getTabBadges(user('purchaser'), { ...empty, users, challans, pos }).challan).toBe(2);
   });

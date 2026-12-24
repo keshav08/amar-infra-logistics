@@ -131,13 +131,13 @@ export function awaitsOrder(
   return !requirementServing(req, records, aliases).complete;
 }
 
-/** One line of the PO raised for what one vehicle still needs (Karan, 17 Dec voice note 2). */
+/** One line of the PO raised for what one vehicle still needs (Karan, 17 Dec voice note 2); general items name none. */
 export interface VehicleRestLine {
   item_name: string;
   unit: string;
   quantity: number;
-  for_vehicle_id: string;
-  for_vehicle_number: string;
+  for_vehicle_id?: string;
+  for_vehicle_number?: string;
 }
 
 /**
@@ -147,22 +147,23 @@ export interface VehicleRestLine {
  *   it, and never more than the line still wants as a whole.
  * - A requirement that names no vehicle on its lines: every line still wanted, all for this vehicle (the purchaser
  *   trims the quantities on the PO).
+ * With `vehicle` null it is the general items' rest: the lines that name no vehicle.
  */
 export function vehicleRest(
   req: Pick<SiteRequirement, 'items'>,
   serving: Pick<Serving, 'lines' | 'stockChallans' | 'pos'>,
-  vehicle: { id: string; number: string },
+  vehicle: { id: string; number: string } | null,
   aliases: Record<string, string> = {}
 ): VehicleRestLine[] {
+  const isFor = (l: { for_vehicle_id?: string }) => (l.for_vehicle_id || undefined) === vehicle?.id;
   const leftOf = (name: string) => serving.lines.find((l) => sameItem(l.item, name, aliases))?.left ?? 0;
-  const tagged = (req.items ?? []).filter((it) => it.for_vehicle_id === vehicle.id && it.item_name?.trim() && it.quantity > 0);
+  const tagged = (req.items ?? []).filter((it) => isFor(it) && it.item_name?.trim() && it.quantity > 0);
   const named = (req.items ?? []).some((it) => it.for_vehicle_id);
   const line = (item_name: string, unit: string, quantity: number): VehicleRestLine => ({
     item_name,
     unit,
     quantity,
-    for_vehicle_id: vehicle.id,
-    for_vehicle_number: vehicle.number,
+    ...(vehicle ? { for_vehicle_id: vehicle.id, for_vehicle_number: vehicle.number } : {}),
   });
   if (!named) return serving.lines.filter((l) => l.left > 0).map((l) => line(l.item, l.unit, l.left));
   return tagged
@@ -170,10 +171,10 @@ export function vehicleRest(
       const sent = sumQty(
         serving.stockChallans
           .filter((c) => c.status !== 'Rejected')
-          .flatMap((c) => c.lines.filter((cl) => cl.for_vehicle_id === vehicle.id && sameItem(cl.item_name, it.item_name, aliases)).map((cl) => acceptedQty(c, cl)))
+          .flatMap((c) => c.lines.filter((cl) => isFor(cl) && sameItem(cl.item_name, it.item_name, aliases)).map((cl) => acceptedQty(c, cl)))
       );
       const ordered = sumQty(
-        serving.pos.flatMap((po) => po.items.filter((pl) => pl.for_vehicle_id === vehicle.id && sameItem(pl.item_name, it.item_name, aliases)).map((pl) => pl.quantity))
+        serving.pos.flatMap((po) => po.items.filter((pl) => isFor(pl) && sameItem(pl.item_name, it.item_name, aliases)).map((pl) => pl.quantity))
       );
       const rest = Math.min(leftOf(it.item_name), Math.max(0, subtractQty(it.quantity, sumQty([sent, ordered]))));
       return line(it.item_name, it.unit, rest);

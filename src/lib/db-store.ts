@@ -172,6 +172,7 @@ import {
   TD_PERSON,
   TD_PERSON_NAME,
   hasFullRights,
+  mayOrderWithoutRequirement,
   isTDOwnRequirement,
   isTDRequirement,
   isTransportAccount,
@@ -300,6 +301,8 @@ interface StockIssueInput {
   /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
   lines: { itemName: string; unit: string; qty: number; forVehicleId?: string; store?: StoreId }[];
   vehicleNumber: string;
+  /** General items, for no vehicle: whichever truck carries them. */
+  general?: boolean;
   /** Who took the goods, optional (Sunny, 22 Dec). */
   takenByName?: string;
   date: string;
@@ -2878,7 +2881,9 @@ class DatabaseStore {
     return this.pos.find((p) => p.id === id || p.po_number === id);
   }
 
-  private isInHousePOData(poData: Pick<PurchaseOrder, 'is_inhouse_store' | 'requirement_id' | 'items'>): boolean {
+  private isInHousePOData(poData: Pick<PurchaseOrder, 'is_inhouse_store' | 'without_requirement' | 'requirement_id' | 'items'>): boolean {
+    // Raised for a site without a requirement: it goes to that site, whatever its material
+    if (poData.without_requirement) return false;
     return (
       Boolean(poData.is_inhouse_store) ||
       (!poData.requirement_id &&
@@ -2889,7 +2894,11 @@ class DatabaseStore {
 
   /** What stops a PO being created, or null: a site PO needs its approved requirement, a vehicle typed on a diesel PO must be a usable one. */
   private poDataProblem(poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>): string | null {
-    if (!this.isInHousePOData(poData)) {
+    if (poData.without_requirement) {
+      const maker = this.users.find((u) => u.id === poData.created_by_id);
+      if (poData.requirement_id) return 'A PO without a requirement cannot name one.';
+      if (!mayOrderWithoutRequirement(maker)) return 'Only the Director, or an account with full rights, raises a PO without a requirement.';
+    } else if (!this.isInHousePOData(poData)) {
       if (!poData.requirement_id) return 'Purchase Order cannot be created without an approved requirement.';
       const linkedReq = this.requirements.find((r) => r.id === poData.requirement_id);
       if (!linkedReq) return `Requirement ${poData.requirement_id} not found.`;
@@ -5995,7 +6004,8 @@ class DatabaseStore {
     const invoices = this.invoices.filter((i) => i.po_id === poId || i.po_ids?.includes(poId));
     const override = this.checklistOverrides[poId];
 
-    const hasRequirement = Boolean(req || po?.requirement_id);
+    // A PO the Director let through without a requirement has none to wait for
+    const hasRequirement = Boolean(req || po?.requirement_id || po?.without_requirement);
     const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
     const hasChallan = po?.challan_required === false || challans.length > 0 || Boolean(po && this.isDirectBill(po));
@@ -6818,6 +6828,12 @@ class DatabaseStore {
     return vehicleHistory(vehicle, this.challans, this.pos, this.vehicleRateSources());
   }
 
+  /** The rate stock is issued at, before GST: the item's last purchase on or before the day, else its opening rate. */
+  public stockRates(): ReturnType<typeof purchaseRates> {
+    this.init();
+    return purchaseRates(this.pos, this.vehicleRateSources());
+  }
+
   private vehicleRateSources() {
     return { opening: this.getOpeningStock(), aliases: this.stockAliases() };
   }
@@ -6947,6 +6963,7 @@ class DatabaseStore {
       challan_date: input.date || todayDateKey(),
       vehicle_number: formatVehicleNumber(input.vehicleNumber),
       ...(input.takenByName?.trim() ? { taken_by_name: input.takenByName.trim() } : {}),
+      ...(input.general ? { general_items: true } : {}),
       actual_qty: sumQty(challanLines.map((l) => l.qty_sent_site)),
       lines: challanLines,
       attachments: {},

@@ -2087,6 +2087,81 @@ try {
       conePart.challan_group_id === storePart.challan_group_id && conePart.challan_number === storePart.challan_number,
     JSON.stringify({ boltLeft, coneFits, saved: coneSaved().map((c) => [c.challan_number, c.po_number, c.lines.map((l) => [l.item_name, l.qty_sent_site, l.stock_qty])]), alert: await owner.alert() }));
 
+  // ---- 24 Dec: Karan's asks that were partly built: general items and rates in Issue from stock, a PO without a
+  // requirement, no list on an empty PO item box, a material's vendors and past purchases ----
+  const rest = await phone('rest');
+  await rest.go('/login');
+  await rest.signIn('9876543210', 'Admin / Director', fake.PINS['user-karan']); await sleep(2500);
+  const restAt = new Date().toISOString();
+  fake.db.put('siteprocure_vehicles', { id: 'VEH-E2E-REST', number: 'CG07LY5555', type: 'Hyva', active: true, created_at: restAt, updated_at: restAt });
+  fake.db.put('siteprocure_stock', {
+    id: 'HO-OPEN-E2E-WASTE', site_id: 'site-head-office', site_name: 'Head Office', item_category: 'Opening stock', item_name: 'Cotton Waste 2412', unit: 'Kg', opening_stock: 9, opening_rate: 80,
+    received_qty: 0, issued_qty: 0, closing_stock: 9, minimum_threshold: 0, opening_date: `${todayKey()}T00:00:00.000Z`, opening_entered_by: 'Karan', updated_at: restAt,
+  });
+  fake.db.put('siteprocure_requirements', {
+    id: 'REQ-2026-092', site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: 'Spare Parts', categories: ['Spare Parts'],
+    items: [{ id: 'REQ-2026-092-1', category: 'Spare Parts', item_name: 'Cotton Waste 2412', quantity: 5, unit: 'Kg' }],
+    input_mode: 'typed', priority: 'normal', required_by_date: '2026-12-30', requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+    purchase_person_id: 'transport-department', purchase_person_name: 'Transport Department', status: 'Approved', created_at: restAt, updated_at: restAt,
+  });
+  await rest.go('/'); await sleep(2500);
+  await rest.tab('Challan'); await sleep(1200);
+  await rest.clickSel('[data-testid="challan-issue-from-store"]'); await sleep(500);
+  await rest.clickSel('[data-testid="issue-from-store-REQ-2026-092"]'); await sleep(800);
+  await rest.type('input[aria-label="Quantity of Cotton Waste 2412 to send"]', '3'); await sleep(300);
+  await rest.type('[data-testid="stock-issue-dialog"] input[placeholder^="e.g. CG07LY4441"]', 'CG07LY5555'); await sleep(200);
+  await rest.clickSel('[data-testid="stock-issue-save"]'); await sleep(600);
+  const vehicleAsked = await rest.alert();
+  await rest.clickSel('[data-testid="stock-issue-general"]'); await sleep(300);
+  const issueLook = await rest.ev(`({ rate: document.querySelector('[data-testid="stock-rate"]')?.textContent, worth: document.querySelector('[data-testid="stock-issue-worth"]')?.textContent, wide: document.documentElement.scrollWidth <= window.innerWidth })`);
+  await rest.shot('38-issue-general-items');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 1, mobile: true }); await sleep(500);
+  await rest.shot('38b-issue-general-items-tablet');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+  await rest.clickSel('[data-testid="stock-issue-save"]'); await sleep(3000);
+  const generalChallan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.requirement_id === 'REQ-2026-092')?.payload;
+  check('24 Dec: Issue from stock asks for a fleet vehicle or "General items", shows the rate and what it is worth, and saves general items on whichever truck carries them',
+    /General items, no vehicle/.test(vehicleAsked) && /80.*per Kg \(opening stock\)/.test(issueLook.rate ?? '') && /240/.test(issueLook.worth ?? '') && issueLook.wide &&
+      generalChallan?.general_items === true && !generalChallan.lines[0].for_vehicle_id && generalChallan.lines[0].qty_sent_site === 3,
+    JSON.stringify({ vehicleAsked, issueLook, saved: generalChallan && { g: generalChallan.general_items, v: generalChallan.vehicle_number } }));
+
+  await rest.go('/'); await sleep(2000);
+  await rest.tab('POs'); await rest.click('New PO'); await sleep(1500);
+  await rest.clickSel('[data-testid="po-flow-direct"]'); await sleep(500);
+  await rest.shot('39-po-without-requirement');
+  await rest.set(`document.querySelector('[data-testid="po-material-select"]')`, 'Steel'); await sleep(300);
+  await rest.set(vendorSel, 'vendor-1'); await sleep(300);
+  await rest.ev(`document.querySelector('input[aria-label="Line 1 item name"]').focus(); true`); await sleep(400);
+  const listWhenEmpty = await rest.ev(`Boolean(document.querySelector('[data-testid="po-item-suggestions"]'))`);
+  await rest.shot('39b-po-item-box-empty');
+  await rest.type('input[aria-label="Line 1 item name"]', 'TMT Steel 12mm');
+  await rest.type('input[aria-label="Line 1 quantity"]', '2');
+  await rest.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(200);
+  await rest.type('input[aria-label="Line 1 rate"]', '50000');
+  await rest.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  await rest.type('#po-delivery-date', typedDateAhead(11)); await sleep(200);
+  for (const value of ['Site Incharge', '9826100099']) {
+    await rest.ev(`document.querySelector('form :invalid')?.focus()`);
+    await rest.s('Input.insertText', { text: value });
+  }
+  await rest.click('Issue Purchase Order (No requirement)', 'button[type="submit"]'); await sleep(3000);
+  const directPO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.without_requirement)?.payload;
+  check('24 Dec: the Director raises a Steel PO with no requirement, saved on the server for its site and its purchase head; an empty item box opens no list',
+    !listWhenEmpty && directPO?.status === 'Issued' && !directPO.requirement_id && !directPO.is_inhouse_store && directPO.material === 'Steel' && directPO.purchase_person_id === 'user-yogesh',
+    JSON.stringify({ listWhenEmpty, po: directPO && { n: directPO.po_number, s: directPO.status, m: directPO.material, p: directPO.purchase_person_name, inhouse: directPO.is_inhouse_store }, alert: await rest.alert() }));
+
+  await rest.go('/'); await sleep(2500);
+  await rest.click('Material', '[role="tab"]'); await sleep(1000);
+  await rest.click('Steel', 'main button, main tr, main [role="button"]'); await sleep(1200);
+  const bought = await rest.ev(`({ vendors: document.querySelector('[data-testid="material-vendors"]')?.innerText, rows: document.querySelector('[data-testid="material-purchase-rows"]')?.innerText, wide: document.documentElement.scrollWidth <= window.innerWidth })`);
+  await rest.ev(`document.querySelector('[data-testid="material-purchases"]')?.scrollIntoView(); true`); await sleep(400);
+  await rest.shot('40-material-vendors');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 1, mobile: true }); await sleep(600);
+  await rest.ev(`document.querySelector('[data-testid="material-purchases"]')?.scrollIntoView(); true`); await sleep(300);
+  await rest.shot('40b-material-vendors-tablet');
+  check('24 Dec: tapping a material shows its vendors and past purchases, the new PO among them',
+    /Test Vendor/.test(bought.vendors ?? '') && Boolean(directPO) && (bought.rows ?? '').includes(directPO.po_number) && bought.wide, JSON.stringify(bought).slice(0, 500));
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

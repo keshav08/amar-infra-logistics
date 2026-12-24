@@ -238,6 +238,8 @@ export interface PurchaseOrder {
   status: POStatus;
   challan_required?: boolean;
   is_inhouse_store?: boolean;
+  /** Raised with no requirement behind it, for an old entry (Karan, 7 Dec): the Director, or an account with full rights. */
+  without_requirement?: boolean;
   approved_by_name?: string;
   approved_at?: string;
   /**
@@ -926,6 +928,8 @@ export interface Challan {
   vehicle_number: string;
   /** Who took the goods away with the vehicle (Sunny, 22 Dec): typed, optional. */
   taken_by_name?: string;
+  /** Issued from stock as general items, for no vehicle: the truck that carried them is not charged for them. */
+  general_items?: boolean;
   eway_bill_number?: string;
   actual_qty: number;
   lines: ChallanLine[];

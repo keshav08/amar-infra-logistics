@@ -3,7 +3,6 @@ import {
   canCreatePO,
   canCreatePOForCategory,
   canCreatePOForRequirement,
-  getEffectiveSiteScope,
   isChallanVisibleToUser,
   isPOVisibleToUser,
   isPaymentVisibleToUser,
@@ -11,6 +10,8 @@ import {
 } from './access-scope';
 import { awaitsPaymentApproval, awaitsPaymentRelease, isChallanPO, poDeliveryMatrix } from './finance';
 import { isDirectBillPO } from './diesel-po';
+import { subtractQty, sumQty } from './amounts';
+import { groupChallans } from './challan-group';
 import { invoiceQueueFor } from './invoice-queue';
 import { directorIsTold, type DirectorNotice } from './notice-routing';
 import { isTDRequirement, isTransportAccount, isTransportSite } from './transport-dept';
@@ -47,14 +48,27 @@ interface BadgeData {
   toVerify?: number;
 }
 
-/** Whether a site has an approved Site Engineer: where it has none (Head Office), the Director receives its material. */
-function siteHasEngineer(siteId: string, users: UserProfile[]): boolean {
-  return users.some(
-    (u) =>
-      u.role === 'site_engineer' &&
-      (u.account_status || 'Approved') === 'Approved' &&
-      (getEffectiveSiteScope(u) ?? []).includes(siteId)
+/**
+ * Deliveries waiting to be received at the sites this user sees: challans on their way (a merged challan once) and POs
+ * without a challan whose material is still to arrive, the same as the GRN tab lists. The site and the owner count the
+ * same deliveries, so the owner's number is the sites' numbers together (Karan, 7 Dec).
+ */
+export function deliveriesToReceive(user: UserProfile, data: Pick<BadgeData, 'pos' | 'challans' | 'grns' | 'users'>): number {
+  // T.D receives at Transport Dept only (case 4)
+  const receivesAt = (siteId: string) => !isTransportAccount(user) || isTransportSite(siteId);
+  const onTheWay = data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user) && receivesAt(c.site_to_id));
+  const direct = data.pos.filter(
+    (po) =>
+      po.challan_required === false &&
+      receivesAt(po.site_id) &&
+      !po.is_inhouse_store &&
+      !isDirectBillPO(po, data.challans) &&
+      (po.status === 'Issued' || po.status === 'Partially Received') &&
+      isPOVisibleToUser(po, user, data.users) &&
+      // What the site said will not come is no longer waited for
+      poDeliveryMatrix(po, data.challans, data.grns ?? []).some((row) => subtractQty(row.ordered, sumQty([row.received, row.closedShort])) > 0)
   );
+  return groupChallans(onTheWay).length + direct.length;
 }
 
 /**
@@ -91,26 +105,10 @@ export function getTabBadges(
         .filter((po) => poDeliveryMatrix(po, data.challans, (data.grns ?? []).filter((g) => g.kept_from_challan_id)).some((row) => row.outstandingToSend > 0)).length
     : 0;
 
-  // GRN tab: challans dispatched to this user's sites, and POs without a challan whose material is still to arrive.
-  // The Director receives only at sites with no Site Engineer.
-  // A T.D account receives at Transport Dept (T.D case 4), the Director too while nobody is in T.D
-  const tdReceiver = isTransportAccount(user);
-  const receivesAt = (siteId: string) =>
-    tdReceiver ? isTransportSite(siteId) : user.role === 'site_engineer' || !siteHasEngineer(siteId, data.users);
-  const canReceive = user.role === 'site_engineer' || user.role === 'director' || tdReceiver;
-  const grn = canReceive
-    ? data.challans.filter((c) => c.status === 'Dispatched' && isChallanVisibleToUser(c, user) && receivesAt(c.site_to_id)).length +
-      data.pos.filter(
-        (po) =>
-          po.challan_required === false &&
-          receivesAt(po.site_id) &&
-          !po.is_inhouse_store &&
-          !isDirectBillPO(po, data.challans) &&
-          (po.status === 'Issued' || po.status === 'Partially Received') &&
-          isPOVisibleToUser(po, user, data.users) &&
-          poDeliveryMatrix(po, data.challans, data.grns ?? []).some((row) => row.received < row.ordered)
-      ).length
-    : 0;
+  // GRN tab: the deliveries still to receive, for whoever receives them. Anyone else counts the receipts they are to
+  // verify; for the Director those are named on the tab itself, so the count stays the sites' own
+  const canReceive = user.role === 'site_engineer' || user.role === 'director' || isTransportAccount(user);
+  const grn = canReceive ? deliveriesToReceive(user, data) : (data.toVerify ?? 0);
 
   // Invoice tab: received POs still waiting for the vendor's invoice, for the purchase team who log invoices
   const invoice = isPurchaseTeam
@@ -159,7 +157,7 @@ export function getTabBadges(
     requirements: visibleRequirements.filter(wantsRequirement).length,
     pos: toOrder + toApprove + advancesToApprove,
     challan,
-    grn: grn + (data.toVerify ?? 0),
+    grn,
     invoice,
     payments: payments + advancesToPay,
   };

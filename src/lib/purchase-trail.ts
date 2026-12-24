@@ -221,7 +221,8 @@ export function buildPurchaseRows(data: PurchaseData): PurchaseRow[] {
         siteName: po.site_name,
         material: materials[0],
         materials,
-        raisedAt: po.created_at,
+        // An old entry made without a requirement belongs to the day of its PO, not the day it was typed in
+        raisedAt: po.without_requirement ? poDateOf(po) : po.created_at,
         stage: poStage(po, records),
         vendorNames: [po.vendor_name],
         ...money,

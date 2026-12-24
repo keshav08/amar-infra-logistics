@@ -67,16 +67,16 @@ export function FinalChecklistModal({
     {
       id: 'req',
       title: '1. Site Requirement Raised',
-      description: 'Requisition submitted by site incharge with material specifications',
+      description: po?.without_requirement ? 'This PO was raised without a requirement' : 'Requisition submitted by site incharge with material specifications',
       passed: status.has_requirement,
-      refId: po?.requirement_id || 'REQ',
+      refId: po?.requirement_id || (po?.without_requirement ? 'Not needed' : 'REQ'),
     },
     {
       id: 'approval',
       title: '2. Requirement Approved',
       description: 'Approved by the Purchase Head, or by a Director',
       passed: status.has_approval,
-      refId: requirement?.reviewed_by ? `Approved by ${requirement.reviewed_by}` : status.has_approval ? 'Approved' : 'Not approved',
+      refId: po?.without_requirement ? 'Not needed' : requirement?.reviewed_by ? `Approved by ${requirement.reviewed_by}` : status.has_approval ? 'Approved' : 'Not approved',
     },
     {
       id: 'po',
