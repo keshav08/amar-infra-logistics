@@ -149,6 +149,8 @@ import { advanceDetailsProblem, paidOnProblem, type AdvanceRecordInput } from '.
 import {
   applyCreditNoteToPayment,
   creditNoteEffect,
+  creditNoteRoom,
+  creditNoteTooBig,
   creditNoteFormProblem,
   creditNoteNumberTaken,
   creditNoteReasonLabel,
@@ -5477,6 +5479,13 @@ class DatabaseStore {
     return this.creditNotes;
   }
 
+  /** The most a new credit note on this bill can be: see creditNoteRoom. */
+  public creditNoteRoomOf(payment: PaymentRecord): ReturnType<typeof creditNoteRoom> {
+    this.init();
+    const bills = payment.bill_group_id ? this.getBillGroupRows(payment.bill_group_id) : [payment];
+    return creditNoteRoom(bills, this.creditNotes);
+  }
+
   /**
    * A vendor's credit note against one of its bills: it takes effect at once (A4). It comes off what is left on the
    * bill, and anything beyond that the vendor owes back. For returned goods it replaces the return's debit note, so
@@ -5512,6 +5521,8 @@ class DatabaseStore {
     }
 
     const amount = roundMoney(input.amount);
+    const tooBig = creditNoteTooBig(amount, this.creditNoteRoomOf(payment));
+    if (tooBig) throw new Error(tooBig);
     const effect = creditNoteEffect(amount, outstandingAmountOf(payment), ret?.debit_note_amount ?? 0);
     const now = new Date().toISOString();
     const note: VendorCreditNote = {

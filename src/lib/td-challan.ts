@@ -1,6 +1,7 @@
 import type { Challan, ChallanLine, SiteRequirement } from '@/types';
 import { subtractQty, sumQty } from './amounts';
 import { sameItemName } from './past-rate';
+import { requirementServing } from './stock-issue';
 
 /**
  * A T.D PO's challan (client 15 Dec, item 9). "Required" on such a challan was the PO's quantity, so when T.D bought
@@ -67,19 +68,29 @@ export function receivedFromShopBefore(
 
 /**
  * The "Requirement" (on a T.D PO's challan, "Site needs") a new challan line starts at: what an earlier challan of the PO said for the line, else the
- * requirement's typed quantity for the item, else undefined (empty, to be typed).
+ * requirement's typed quantity for the item, less what stock already sent of it (demo test, 23 Dec: 5 asked, 3 from
+ * stock and 2 bought showed 3 outstanding), else undefined (empty, to be typed). `challans` are all the challans held:
+ * the PO's own and the requirement's stock challans.
  */
 export function defaultSiteNeeds(
   line: Pick<ChallanLine, 'po_line_id' | 'item_name'>,
-  earlier: Pick<Challan, 'po_id' | 'status' | 'lines'>[],
+  challans: Pick<Challan, 'po_id' | 'status' | 'lines'>[],
   poId: string,
-  requirement?: Pick<SiteRequirement, 'items'> | null
+  requirement?: (Pick<SiteRequirement, 'items'> & Partial<Pick<SiteRequirement, 'id'>>) | null,
+  aliases: Record<string, string> = {}
 ): number | undefined {
-  const said = earlier
+  const said = challans
     .filter((c) => c.po_id === poId && c.status !== 'Rejected')
     .flatMap((c) => c.lines)
     .find((l) => sameLine(l, line) && (l.qty_site_needs !== undefined || l.qty_requirement !== undefined));
   if (said) return said.qty_site_needs ?? said.qty_requirement;
   const asked = (requirement?.items ?? []).find((it) => sameItemName(it.item_name ?? '', line.item_name));
-  return asked && asked.quantity > 0 ? asked.quantity : undefined;
+  if (!asked || !(asked.quantity > 0)) return undefined;
+  if (!requirement?.id) return asked.quantity;
+  const served = requirementServing({ id: requirement.id, items: requirement.items }, { challans: challans as Challan[], pos: [] }, aliases).lines.filter((l) =>
+    sameItemName(l.item, line.item_name)
+  );
+  // An item asked for on several lines (one per vehicle) is served as a whole, so its lines are counted together
+  const stillWanted = subtractQty(sumQty(served.map((l) => l.asked)), sumQty([served[0]?.fromStock ?? 0, served[0]?.closedShort ?? 0]));
+  return Math.min(asked.quantity, Math.max(0, stillWanted));
 }

@@ -221,7 +221,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const siteNeedsOf = (line: { po_line_id?: string; item_name: string }): number | undefined => {
     const key = line.po_line_id ?? line.item_name;
     if (key in typedNeeds) return typedNeeds[key] ?? undefined;
-    return activePO ? defaultSiteNeeds({ po_line_id: line.po_line_id ?? '', item_name: line.item_name }, allChallans, activePO.id, linkedRequirement) : undefined;
+    return activePO ? defaultSiteNeeds({ po_line_id: line.po_line_id ?? '', item_name: line.item_name }, allChallans, activePO.id, linkedRequirement, dbStore.stockAliases()) : undefined;
   };
 
   const setNeeds = (line: { po_line_id?: string; item_name: string }, needs: number | null) => {

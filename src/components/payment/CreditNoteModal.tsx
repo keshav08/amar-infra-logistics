@@ -12,6 +12,7 @@ import {
   CREDIT_NOTE_REASONS,
   creditNoteEffect,
   creditNoteFormProblem,
+  creditNoteTooBig,
   returnLabel,
   returnsForCreditNote,
   shortReceiptLabel,
@@ -55,6 +56,7 @@ export function CreditNoteModal({ payment, onClose, onSaved }: { payment: Paymen
 
   const ret = reason === 'damaged' ? returns.find((r) => r.id === returnId) : undefined;
   const effect = amount && amount > 0 ? creditNoteEffect(amount, balanceNow, ret?.debit_note_amount ?? 0) : undefined;
+  const tooBig = amount ? creditNoteTooBig(amount, dbStore.creditNoteRoomOf(payment)) : null;
   const bill = payment.bill_number || payment.invoice_number;
 
   const attach = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -249,8 +251,15 @@ export function CreditNoteModal({ payment, onClose, onSaved }: { payment: Paymen
           )}
         </div>
 
-        <p className="text-slate-600 dark:text-slate-300" data-testid="credit-note-after" data-value={effect ? subtractMoney(balanceNow, effect.applied) : balanceNow}>
-          {!effect
+        <p
+          className={tooBig ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-600 dark:text-slate-300'}
+          role={tooBig ? 'alert' : undefined}
+          data-testid="credit-note-after"
+          data-value={effect && !tooBig ? subtractMoney(balanceNow, effect.applied) : balanceNow}
+        >
+          {tooBig
+            ? tooBig
+            : !effect
             ? `After saving: Balance O/S ${formatINR(balanceNow)} less the credit note is what is left to pay.`
             : effect.applied < 0
               ? `The vendor's figure is ${formatINR(-effect.net)} below our debit note: Balance O/S rises to ${formatINR(subtractMoney(balanceNow, effect.applied))}.`
@@ -259,7 +268,7 @@ export function CreditNoteModal({ payment, onClose, onSaved }: { payment: Paymen
                 }.`}
         </p>
 
-        {error && (
+        {error && error !== tooBig && (
           <p role="alert" className="text-rose-600 dark:text-rose-400">
             {error}
           </p>
