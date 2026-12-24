@@ -1,6 +1,6 @@
 import type { AdvancePaymentRecord, PaymentRecord } from '@/types';
 import { subtractMoney, sumMoney } from './amounts';
-import { advanceOverBill, billCreditNotes, isAwaitingInvoice, outstandingAmountOf, vendorOwesBackOnPO } from './finance';
+import { advanceOverBill, billCreditNotes, chainDeletedCredit, isAwaitingInvoice, outstandingAmountOf, vendorOwesBackOnPO } from './finance';
 
 /**
  * What the Payments tab lists (client 11 Dec, item 1): one row per bill, with its advance and credit note in their
@@ -162,7 +162,8 @@ export interface LedgerTotals {
   creditNote: number;
   paid: number;
   balance: number;
-  /** What vendors owe back: an advance or a credit note bigger than its bill, and goods returned after payment. */
+  /** What vendors owe back: an advance or a credit note bigger than its bill, goods returned after payment, and money paid on an entry
+   *  deleted since. The Creditors tab's credit counts the same (24 Dec: the Total row was short by the deleted ones). */
   owesBack: number;
   /** The part of the balance that is approved advances still to pay, not bills. */
   advancesToPay: number;
@@ -185,7 +186,7 @@ export function ledgerTotals(rows: LedgerRow[]): LedgerTotals {
     creditNote: sumMoney(amounts.map((a) => a.creditNote)),
     paid: sumMoney(amounts.map((a) => a.paid)),
     balance: sumMoney(amounts.map((a) => a.balance)),
-    owesBack: sumMoney(amounts.flatMap((a) => [a.owesBack, a.returnOwedBack])),
+    owesBack: sumMoney([...amounts.flatMap((a) => [a.owesBack, a.returnOwedBack]), ...rows.map((r) => (r.kind === 'bill' ? chainDeletedCredit(r.payment) : 0))]),
     advancesToPay: stage('to_pay'),
     advancesUnbilled: stage('unbilled'),
   };
