@@ -21,7 +21,7 @@ export function ReceiveIntoStockButton({ po }: { po: PurchaseOrder }) {
   const [error, setError] = useState('');
   if (!currentUser) return null;
   const account = dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser;
-  if (!dbStore.mayReceiveIntoStock(po, account) || (po.status !== 'Issued' && po.status !== 'Partially Received')) return null;
+  if (dbStore.isDirectBill(po) || !dbStore.mayReceiveIntoStock(po, account) || (po.status !== 'Issued' && po.status !== 'Partially Received')) return null;
   const lines = dbStore.getDirectReceiptLines(po.id).filter((l) => l.toReceive > 0);
   if (lines.length === 0) return null;
 

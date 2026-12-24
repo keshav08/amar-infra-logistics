@@ -2022,6 +2022,24 @@ try {
   check('Karan 24 Dec: a PDF bill opens in the viewer, every page drawn', (await pagesDrawn()) === 2, `${await pagesDrawn()} pages`);
   await owner.clickSel('button[title^="Close Lightbox"]');
 
+  // Karan's PDF of 24 Dec, point 5: the diesel PO issued above goes straight to its invoice, with no challan or GRN
+  const dieselRow = `[...document.querySelectorAll('[data-invoice-po="${dieselPO.id}"]')].find((n) => n.offsetParent)`;
+  for (let t = 0; t < 20 && !(await owner.ev(`Boolean(${dieselRow})`)); t++) await sleep(500);
+  await owner.ev(`(() => { const row = ${dieselRow}; const button = row?.matches('button') ? row : row?.querySelector('button'); (button ?? row)?.click(); return true; })()`);
+  await sleep(800);
+  const dieselInvoice = await owner.ev(`({ note: Boolean(document.querySelector('#invoice-form [data-testid="invoice-direct-bill"]')), deliveries: Boolean(document.querySelector('#invoice-form [data-testid="invoice-deliveries"]')), po: Number(document.querySelector('#invoice-form [data-testid="invoice-po-amount"]')?.dataset.value) })`);
+  await owner.type('#invoice-form [data-testid="invoice-amount"]', String(dieselPO.grand_total));
+  await owner.type('#invoice-form input[placeholder^="e.g."]', 'DSL/2026/01');
+  await owner.upload('#invoice-form input[type=file]', invoiceScan);
+  for (let t = 0; t < 25; t++) { await sleep(400); if (await owner.ev(`document.querySelector('#invoice-form')?.innerText.includes('invoice-scan') ?? false`)) break; }
+  await owner.shot('36c-diesel-invoice');
+  await owner.ev(`document.getElementById('invoice-form').requestSubmit(); true`);
+  const dieselPayment = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_payments' && r.payload.po_id === dieselPO.id)?.payload;
+  for (let t = 0; t < 20 && !dieselPayment(); t++) await sleep(500);
+  check('Karan 24 Dec: a diesel PO is billed with no challan or GRN, and its payment waits for the Director',
+    dieselInvoice.note && !dieselInvoice.deliveries && dieselInvoice.po === dieselPO.grand_total && dieselPayment()?.bill_amount === dieselPO.grand_total && dieselPayment()?.status === 'Pending' && dieselPayment()?.grn_ids.length === 0,
+    JSON.stringify({ dieselInvoice, total: dieselPO.grand_total, status: dieselPO.status, payment: dieselPayment() && { bill: dieselPayment().bill_amount, status: dieselPayment().status }, alert: await owner.alert() }));
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

@@ -248,7 +248,7 @@ export function PurchaseOverviewHero(props: PurchaseOverviewHeroProps) {
                 data-count={awaitingInvoice.count}
                 className="mt-1 text-sm text-fg-muted text-left underline decoration-line underline-offset-4 hover:text-fg"
               >
-                Received, awaiting invoice: {plural(awaitingInvoice.count, 'PO', 'POs')}, {formatINR(awaitingInvoice.value, true)}
+                Awaiting the vendor&apos;s invoice: {plural(awaitingInvoice.count, 'PO', 'POs')}, {formatINR(awaitingInvoice.value, true)}
               </button>
             )}
           </div>

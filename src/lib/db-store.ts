@@ -61,7 +61,8 @@ import {
 import { posAwaitingInvoice } from './invoice-queue';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
-import { poTakesVehicleNumber, poVehicleNumberProblem } from './diesel-po';
+import { poTakesVehicleNumber, poVehicleNumberProblem, isDieselLine, isDirectBillPO } from './diesel-po';
+import { directBillDelivery } from './direct-bill';
 import { chargesText } from './po-charges';
 import { poLinesProblem } from './po-lines';
 import { changeText, lineChanges, lineRemovalProblem } from './po-revision';
@@ -3152,7 +3153,9 @@ class DatabaseStore {
         type: 'PO_APPROVED',
         title: `PO approved: ${po.po_number}`,
         message: `${actorName} approved ${po.po_number} for ${po.vendor_name} (₹${po.grand_total.toLocaleString('en-IN')}). ${
-          po.challan_required === false ? 'No challan is needed for this PO.' : 'Raise the challan when the material is sent.'
+          this.isDirectBill(po)
+            ? 'It needs no challan or GRN: upload the invoice when it comes.'
+            : po.challan_required === false ? 'No challan is needed for this PO.' : 'Raise the challan when the material is sent.'
         }`,
         data: po,
         targetUserIds: po.created_by_id ? [po.created_by_id] : undefined,
@@ -3167,7 +3170,7 @@ class DatabaseStore {
 
   /** A PO whose material comes with a challan the purchase team enters (not in-house, not "challan not required"). */
   private takesChallan(po: PurchaseOrder): boolean {
-    return !po.is_inhouse_store && po.challan_required !== false;
+    return !po.is_inhouse_store && po.challan_required !== false && !this.isDirectBill(po);
   }
 
   /**
@@ -3178,6 +3181,19 @@ class DatabaseStore {
   private notifyPOIssued(po: PurchaseOrder): void {
     if (po.is_inhouse_store) return;
     const items = po.items.map((it) => it.item_name).join(', ');
+    // Diesel takes no challan or GRN: the site has nothing to receive in the app, and the invoice comes next
+    if (this.isDirectBill(po)) {
+      this.notifyPurchaseTeam(
+        {
+          type: 'INVOICE_DUE',
+          title: `Upload invoice: ${po.po_number}`,
+          message: `${items} ordered from ${po.vendor_name} for ${po.site_name} (${formatINR(po.grand_total)}). A diesel PO needs no challan or GRN: upload the invoice when it comes, to move it to payment.`,
+          data: po,
+        },
+        this.purchaseHeadForPO(po)
+      );
+      return;
+    }
     const noChallan = po.challan_required === false;
     this.notifySiteReceivers(po.site_id, {
       type: noChallan ? 'RECEIVE_AT_SITE' : 'PO_APPROVED',
@@ -4193,6 +4209,8 @@ class DatabaseStore {
     entry: Omit<Challan, 'id' | 'created_at'>,
     actorRole: UserRole
   ): { entry: Omit<Challan, 'id' | 'created_at'>; stockBefore?: HeadOfficeItem[] } {
+    const orderedOn = entry.po_id && !entry.stock_issue ? this.pos.find((p) => p.id === entry.po_id) : undefined;
+    if (orderedOn) this.assertTakesReceipt(orderedOn);
     // A challan carries something (client 11 Dec, item 5): its boxes start empty, so one saved with nothing typed is
     // refused instead of recorded as an empty delivery. Received with nothing sent stays allowed: on a T.D PO that
     // balance goes into Head Office stock.
@@ -4370,6 +4388,7 @@ class DatabaseStore {
     this.init();
     const po = this.pos.find((p) => p.id === poId);
     if (!po) throw new Error('Purchase order not found.');
+    this.assertTakesReceipt(po);
     if (po.challan_required !== false) throw new Error('This PO has a challan: reject the challan when it is dispatched.');
     if (po.status !== 'Issued' && po.status !== 'Partially Received') {
       throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
@@ -4767,6 +4786,11 @@ class DatabaseStore {
     }));
   }
 
+  /** A diesel PO takes no challan or GRN: receiving it as well would leave it both billed and waiting for a bill. */
+  private assertTakesReceipt(po: PurchaseOrder): void {
+    if (this.isDirectBill(po)) throw new Error(`${po.po_number} is a diesel PO: it needs no challan or GRN. Upload its invoice on the Invoice tab.`);
+  }
+
   /** POs with no challan that are waiting for material at site: issued, and not everything has arrived yet. */
   public getPOsAwaitingDirectReceipt(): PurchaseOrder[] {
     this.init();
@@ -4774,6 +4798,7 @@ class DatabaseStore {
       (po) =>
         po.challan_required === false &&
         !po.is_inhouse_store &&
+        !this.isDirectBill(po) &&
         (po.status === 'Issued' || po.status === 'Partially Received') &&
         this.getDirectReceiptLines(po.id).some((line) => line.toReceive > 0)
     );
@@ -4806,6 +4831,7 @@ class DatabaseStore {
     this.init();
     const po = this.pos.find((p) => p.id === poId);
     if (!po) throw new Error('Purchase order not found.');
+    this.assertTakesReceipt(po);
     if (po.challan_required !== false) throw new Error('This PO has a challan: receive the challan when it is dispatched.');
     if (po.status !== 'Issued' && po.status !== 'Partially Received') {
       throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
@@ -5029,7 +5055,8 @@ class DatabaseStore {
       const po = this.pos.find((p) => p.id === part.po_id);
       if (!po) throw new Error('PO not found');
       const named = new Set(part.grn_ids);
-      const covered = deliveriesAwaitingInvoice(po.id, this.payments).filter((d) => (d.grn_ids ?? []).some((g) => named.has(g)));
+      const direct = this.isDirectBill(po);
+      const covered = this.deliveriesToBill(po.id).filter((d) => direct || (d.grn_ids ?? []).some((g) => named.has(g)));
       return { po, grnIds: part.grn_ids, received: sumMoney(covered.map(deliveryValueOf)) };
     });
     const problem = billGroupProblem(resolved.map((r) => ({ po_id: r.po.id, vendor_id: r.po.vendor_id, vendor_name: r.po.vendor_name, received: r.received })));
@@ -5194,20 +5221,20 @@ class DatabaseStore {
     const billed = `₹${invoice.amount.toLocaleString('en-IN')}`;
     const subject = payment ?? invoice;
     const needsApproval = !payment || payment.status === 'Pending';
+    const billedPO = this.pos.find((p) => p.id === invoice.po_id);
     if (needsApproval && this.directorIsTold('approvePayment')) {
       this.broadcastNotification({
         type: 'INVOICE_LOGGED',
         title: `Approve payment: ${invoice.po_number}`,
         message: `${invoice.vendor_name} billed ${billed} on ${invoice.po_number} (${invoice.site_name}), invoice ${invoice.invoice_number} logged by ${actorName}. ${
           differenceText(invoice) ? `It is ${differenceText(invoice)}. ` : ''
-        }Check it against the GRN and approve the payment.${
+        }Check it against the ${billedPO && this.isDirectBill(billedPO) ? 'PO' : 'GRN'} and approve the payment.${
           payment?.receipt_without_photo ? ` The goods were received without documents: ${payment.receipt_without_photo}.` : ''
         }`,
         data: subject,
         targetRoles: ['director'],
       });
     }
-    const po = this.pos.find((p) => p.id === invoice.po_id);
     this.notifyPurchaseTeam(
       {
         type: 'PAYMENT_READY',
@@ -5217,7 +5244,7 @@ class DatabaseStore {
         }`,
         data: subject,
       },
-      po ? this.purchaseHeadForPO(po) : undefined
+      billedPO ? this.purchaseHeadForPO(billedPO) : undefined
     );
   }
 
@@ -5242,7 +5269,30 @@ class DatabaseStore {
   /** A PO's deliveries still waiting for the vendor's invoice, oldest first: what an invoice can cover. */
   public getDeliveriesAwaitingInvoice(poId: string): PaymentRecord[] {
     this.init();
-    return deliveriesAwaitingInvoice(poId, this.payments);
+    return this.deliveriesToBill(poId);
+  }
+
+  /** Whether the PO is billed straight away, with no challan or GRN: a diesel PO (Karan's PDF of 24 Dec, point 5). */
+  public isDirectBill(po: PurchaseOrder): boolean {
+    return isDirectBillPO(po, this.challans);
+  }
+
+  /**
+   * What an invoice on this PO can cover: its receipts still waiting for one or, on a diesel PO, which has no GRN, what
+   * is left of the PO to bill. `besides` leaves out the invoice being logged.
+   */
+  private deliveriesToBill(poId: string, besides?: string): PaymentRecord[] {
+    const po = this.pos.find((p) => p.id === poId);
+    if (!po || !this.isDirectBill(po)) return deliveriesAwaitingInvoice(poId, this.payments);
+    const waiting = directBillDelivery({
+      id: this.nextNumber('PAY-2026-', this.payments.map((p) => p.id), 4, this.payments.length + 89),
+      po,
+      invoices: this.invoices.filter((inv) => inv.id !== besides),
+      paymentsOfPO: this.payments.filter((p) => p.po_id === poId),
+      vendor: this.vendors.find((v) => v.id === po.vendor_id),
+      now: new Date().toISOString(),
+    });
+    return waiting ? [waiting] : [];
   }
 
   /**
@@ -5279,7 +5329,10 @@ class DatabaseStore {
   }
 
   private billDeliveriesWithInvoice(invoice: Invoice): PaymentRecord | undefined {
-    const covered = deliveriesCoveredBy(invoice, this.payments);
+    const po = this.pos.find((p) => p.id === invoice.po_id);
+    // A diesel PO has no receipt: the invoice bills what is left of the PO, and a part bill leaves its rest on the PO
+    const direct = Boolean(po && this.isDirectBill(po));
+    const covered = direct ? this.deliveriesToBill(invoice.po_id, invoice.id) : deliveriesCoveredBy(invoice, this.payments);
     if (covered.length === 0) return undefined;
     const now = new Date().toISOString();
     let deliveries = foldDeliveries(covered, now);
@@ -5301,7 +5354,8 @@ class DatabaseStore {
     }
     const folded = covered.filter((p) => p.id !== payment.id);
     const foldedIds = new Set(folded.map((p) => p.id));
-    this.payments = [
+    if (direct) this.payments = [payment, ...this.payments];
+    else this.payments = [
       ...this.payments.filter((p) => !foldedIds.has(p.id)).map((p) => (p.id === payment.id ? payment : p)),
       ...(rest ? [rest] : []),
     ];
@@ -5327,10 +5381,12 @@ class DatabaseStore {
     if (!po) throw new Error('PO not found');
     if (!CLOSING_REASONS.some((r) => r.value === closing.reason)) throw new Error('Pick the reason the rest will not be billed.');
     if (closing.reason === 'other' && !closing.note?.trim()) throw new Error('Write a note saying why: it is needed for "Other".');
-    const row = posAwaitingInvoice([po], { grns: this.grns, invoices: this.invoices, returns: this.purchaseReturns })[0];
-    const waiting = deliveriesAwaitingInvoice(poId, this.payments);
+    const row = posAwaitingInvoice([po], { grns: this.grns, invoices: this.invoices, returns: this.purchaseReturns, challans: this.challans })[0];
+    const waiting = this.deliveriesToBill(poId);
+    // On a diesel PO the rest of its part bills is not a row of its own
+    const directRest = Boolean(row?.directBill && row.partBills.length > 0);
     const restRows = waiting.filter((p) => p.rest_of_bill);
-    const otherWaiting = sumMoney(waiting.filter((p) => !p.rest_of_bill).map(deliveryValueOf));
+    const otherWaiting = directRest ? 0 : sumMoney(waiting.filter((p) => !p.rest_of_bill).map(deliveryValueOf));
     const amount = Math.max(0, subtractMoney(row?.balanceToInvoice ?? 0, otherWaiting));
     if (amount <= 0) throw new Error('Nothing a part bill left is waiting on this PO. Log the invoice for the deliveries still waiting.');
 
@@ -5338,7 +5394,7 @@ class DatabaseStore {
     const closure: InvoicingClosure = {
       id: `CLOSE-${Date.now()}`,
       amount,
-      rows_value: Math.min(amount, sumMoney(restRows.map(deliveryValueOf))),
+      rows_value: directRest ? amount : Math.min(amount, sumMoney(restRows.map(deliveryValueOf))),
       reason: closing.reason,
       ...(closing.note?.trim() ? { note: closing.note.trim() } : {}),
       closed_by_id: actor.id,
@@ -5692,6 +5748,12 @@ class DatabaseStore {
       throw new Error(`A revision cannot take ${oldPO.po_number} to ₹0: enter each line's rate and quantity.`);
     }
 
+    // A diesel PO already billed keeps to diesel: another material would need a GRN, and the PO was billed without one
+    const wasDirectBill = this.isDirectBill(oldPO);
+    if (wasDirectBill && updatedPO.items?.some((line) => !isDieselLine(line)) && this.invoices.some((inv) => inv.po_id === poId || inv.po_ids?.includes(poId))) {
+      throw new Error(`${oldPO.po_number} is a diesel PO with an invoice on it: raise another PO for the other material.`);
+    }
+
     // A changed delivery date is not before the PO's date (client 11 Dec, item 9); an older one left as it is stays
     if (updatedPO.delivery_date && updatedPO.delivery_date !== oldPO.delivery_date) {
       const deliveryProblem = deliveryDateProblem(updatedPO.delivery_date, poDateOf(oldPO));
@@ -5804,7 +5866,7 @@ class DatabaseStore {
     });
 
     // Whoever acts next changes with it: the site receives straight away, or the purchase team enters a challan
-    if (challanChanged && (mergedPO.status === 'Issued' || mergedPO.status === 'Partially Received')) this.notifyPOIssued(mergedPO);
+    if ((challanChanged || wasDirectBill !== this.isDirectBill(mergedPO)) && (mergedPO.status === 'Issued' || mergedPO.status === 'Partially Received')) this.notifyPOIssued(mergedPO);
     // A revision past the threshold holds the PO's payment until the Director re-approves it: the Director is asked
     if (requiresReapproval && !oldPO.requires_director_reapproval) {
       this.broadcastNotification({
@@ -5829,6 +5891,7 @@ class DatabaseStore {
   public challanRequiredChangeProblem(po: PurchaseOrder): string | null {
     this.init();
     if (po.is_inhouse_store) return 'An in-house store PO takes no challan.';
+    if (this.isDirectBill(po)) return 'A diesel PO needs no challan or GRN: its invoice is uploaded straight against the PO.';
     if (po.status === 'Received' || po.status === 'Cancelled') return `This PO is ${po.status}.`;
     if (po.challan_required === false) {
       return this.grns.some((g) => g.po_id === po.id && !g.challan_id && !g.kept_from_challan_id)
@@ -5899,7 +5962,7 @@ class DatabaseStore {
     const hasRequirement = Boolean(req || po?.requirement_id);
     const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
-    const hasChallan = po?.challan_required === false || challans.length > 0;
+    const hasChallan = po?.challan_required === false || challans.length > 0 || Boolean(po && this.isDirectBill(po));
     // A bill entered on its payment row before invoice records existed counts as the invoice
     const hasInvoice = invoices.length > 0 || this.payments.some((p) => p.po_id === poId && (p.bill_amount || 0) > 0 && Boolean(p.invoice_number || p.bill_number));
     const isAllPassed = hasRequirement && hasApproval && hasPO && hasChallan && hasInvoice;
@@ -6422,6 +6485,7 @@ class DatabaseStore {
     if (po.status !== 'Issued' && po.status !== 'Partially Received') {
       throw new Error(po.status === 'Received' ? 'Everything on this PO has already been received.' : `This PO is ${po.status}.`);
     }
+    this.assertTakesReceipt(po);
     const lines = this.getDirectReceiptLines(po.id);
     const wanted = input.lines.filter((l) => l.qty_received > 0);
     if (wanted.length === 0) throw new Error('Enter the quantity that came into stock.');

@@ -1,4 +1,4 @@
-import type { POLineItem, PurchaseOrder } from '@/types';
+import type { Challan, POLineItem, PurchaseOrder } from '@/types';
 import { materialTypeFor } from './material-types';
 import { vehicleNumberProblem } from './utils';
 
@@ -53,4 +53,25 @@ export function dieselByVehicle(
     rows.set(po.vehicle_number, row);
   }
   return [...rows.values()].sort((a, b) => b.litres - a.litres);
+}
+
+type DirectBillPO = Pick<PurchaseOrder, 'id' | 'status'> & Partial<Pick<PurchaseOrder, 'items' | 'is_inhouse_store'>>;
+type PoChallan = Pick<Challan, 'po_id' | 'status'> & Partial<Pick<Challan, 'po_ids' | 'lines'>>;
+
+/** Every line is diesel, petrol or bio-diesel, and it is a vendor's PO, not an in-house store one. */
+export function isDieselOnlyPO(po: Partial<Pick<PurchaseOrder, 'items' | 'is_inhouse_store'>>): boolean {
+  return !po.is_inhouse_store && Boolean(po.items?.length) && po.items!.every(isDieselLine);
+}
+
+/**
+ * A PO of diesel, petrol or bio-diesel alone takes no challan and no GRN (Karan's PDF of 24 Dec, point 5): once issued,
+ * the vendor's invoice is uploaded straight against it, and then it is paid. A PO with something received on it, or a
+ * challan already raised for it, stays on the usual way, so nothing is billed twice. A mixed PO keeps its GRN.
+ * (Its status stays Issued: any receipt would have moved it.)
+ */
+export function isDirectBillPO(po: DirectBillPO, challans: readonly PoChallan[]): boolean {
+  if (po.status !== 'Issued' || !isDieselOnlyPO(po)) return false;
+  return !challans.some(
+    (c) => c.status !== 'Rejected' && (c.po_id === po.id || c.po_ids?.includes(po.id) || c.lines?.some((l) => l.po_id === po.id))
+  );
 }

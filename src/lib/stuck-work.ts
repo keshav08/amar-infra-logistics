@@ -1,6 +1,9 @@
-import type { AdvancePaymentRecord, PaymentRecord, PurchaseOrder, SiteRequirement, VendorMaster } from '@/types';
+import type { AdvancePaymentRecord, Challan, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement, VendorMaster } from '@/types';
 import { ageingDays, isAwaitingInvoice, outstandingAmountOf } from './finance';
 import { dueSummary } from './payment-due';
+import { isDirectBillPO } from './diesel-po';
+import { leftToBill } from './direct-bill';
+import { poDateOf } from './step-dates';
 import { toLocalDateKey } from './utils';
 
 /**
@@ -11,6 +14,7 @@ import { toLocalDateKey } from './utils';
  * - POs past their delivery date with goods still to come;
  * - bills overdue or due this week, by the parties' credit days;
  * - Head Office stock items at or below their minimum level;
+ * - diesel POs, which take no GRN, issued 3 or more days ago and not billed in full (Karan's PDF of 24 Dec, point 5);
  * - POs whose goods came in 3 or more days ago with no vendor invoice uploaded yet (Karan, 8 Dec voice note).
  */
 
@@ -33,7 +37,8 @@ export interface StuckLine {
     | 'bills_overdue'
     | 'bills_due_week'
     | 'stock_low'
-    | 'invoices_not_uploaded';
+    | 'invoices_not_uploaded'
+    | 'diesel_not_invoiced';
   count: number;
   /** Rupees, where the line is about money. */
   amount?: number;
@@ -49,6 +54,8 @@ export interface StuckWorkInputs {
   requirements: readonly SiteRequirement[];
   pos: readonly PurchaseOrder[];
   payments: readonly PaymentRecord[];
+  challans?: readonly Pick<Challan, 'po_id' | 'po_ids' | 'status' | 'lines'>[];
+  invoices?: readonly Invoice[];
   advances: readonly AdvancePaymentRecord[];
   vendors: readonly VendorMaster[];
   /** Whether an approved requirement still waits for a PO (the store's rule; T.D's served-from-stock counts). */
@@ -124,7 +131,7 @@ export function stuckWork(data: StuckWorkInputs, today: string = indiaDayKey()):
   add({ id: 'requirements_without_po', count: noPO.length, oldestDays: oldest(noPO), tab: 'requirements', audience: 'purchase' });
 
   const late = data.pos
-    .filter((p) => (p.status === 'Issued' || p.status === 'Partially Received') && p.delivery_date && toLocalDateKey(p.delivery_date) < today)
+    .filter((p) => !isDirectBillPO(p, data.challans ?? []) && (p.status === 'Issued' || p.status === 'Partially Received') && p.delivery_date && toLocalDateKey(p.delivery_date) < today)
     .map((p) => daysSince(p.delivery_date, today));
   add({ id: 'late_deliveries', count: late.length, oldestDays: oldest(late), tab: 'pos', audience: 'purchase' });
 
@@ -137,6 +144,12 @@ export function stuckWork(data: StuckWorkInputs, today: string = indiaDayKey()):
     if (days >= INVOICE_WAIT_DAYS) invoiceWait.set(p.po_id, Math.max(invoiceWait.get(p.po_id) ?? 0, days));
   }
   add({ id: 'invoices_not_uploaded', count: invoiceWait.size, oldestDays: oldest([...invoiceWait.values()]), tab: 'invoice', audience: 'purchase' });
+
+  const dieselWait = data.pos
+    .filter((p) => isDirectBillPO(p, data.challans ?? []) && leftToBill(p, data.invoices ?? []) > 0)
+    .map((p) => daysSince(poDateOf(p), today))
+    .filter((d) => d >= INVOICE_WAIT_DAYS);
+  add({ id: 'diesel_not_invoiced', count: dieselWait.length, oldestDays: oldest(dieselWait), tab: 'invoice', audience: 'purchase' });
 
   add({ id: 'stock_low', count: data.lowStockCount ?? 0, tab: 'stock', audience: 'purchase' });
 
@@ -180,6 +193,8 @@ export function stuckLineText(line: StuckLine): string {
       return `${plural(line.count, 'stock item', 'stock items')} at or below the minimum level`;
     case 'invoices_not_uploaded':
       return `${plural(line.count, 'PO', 'POs')} with goods received ${INVOICE_WAIT_DAYS}+ days ago and no invoice uploaded${waited}`;
+    case 'diesel_not_invoiced':
+      return `${plural(line.count, 'diesel PO', 'diesel POs')} issued ${INVOICE_WAIT_DAYS}+ days ago and not fully invoiced${waited}`;
   }
 }
 

@@ -227,7 +227,7 @@ export function BillGroupForm({
                 <span>{row.po.po_number}</span>
                 <span className="text-slate-500 font-normal">{row.po.site_name} • {row.material}</span>
               </label>
-              {picked.has(row.po.id) && (
+              {picked.has(row.po.id) && !row.directBill && (
                 <InvoiceDeliveriesPicker deliveries={deliveries} grnsById={grnsById} unticked={unticked} onToggle={toggleDelivery} />
               )}
             </div>

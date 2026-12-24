@@ -62,7 +62,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
       party: r.po.vendor_name,
       site: r.po.site_name,
       materials: poMaterials(r.po),
-      status: r.partBills.length > 0 ? 'Part billed' : r.po.status === 'Received' ? 'Received in full' : 'Partly received',
+      status: r.partBills.length > 0 ? 'Part billed' : r.directBill ? 'Diesel, no GRN' : r.po.status === 'Received' ? 'Received in full' : 'Partly received',
       text: [r.po.po_number, r.po.vendor_name, r.po.site_name, r.material],
     }),
     (r) => r.lastReceivedAt
@@ -145,7 +145,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
 
       {rows.length === 0 ? (
         <p className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500 dark:text-slate-400">
-          No POs waiting for an invoice. When goods are received at site, the PO is listed here to upload the vendor&apos;s bill.
+          No POs waiting for an invoice. When goods are received at site, the PO is listed here to upload the vendor&apos;s bill; a diesel PO, as soon as it is issued.
         </p>
       ) : (
         <>
@@ -222,7 +222,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
                       <span className="block text-slate-500 dark:text-slate-400">
                         {r.po.site_name}
                         {byCompany && `, billed to ${companyOf(r) ?? 'no company chosen'}`}
-                        {r.lastReceivedAt ? `, last received ${formatDate(r.lastReceivedAt)}` : ''}
+                        {r.lastReceivedAt ? `, ${r.directBill ? 'ordered' : 'last received'} ${formatDate(r.lastReceivedAt)}` : ''}
                       </span>
                     </button>
                   </li>

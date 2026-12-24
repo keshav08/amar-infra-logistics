@@ -80,6 +80,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         p.status !== 'Received' &&
         p.status !== 'Cancelled' &&
         p.challan_required !== false &&
+        !dbStore.isDirectBill(p) &&
         isPOVisibleToUser(p, currentUser, allUsers)
     );
   const allChallans = dbStore

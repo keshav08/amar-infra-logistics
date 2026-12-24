@@ -4,6 +4,7 @@ import { billCreditNotes, deliveredValueOfPO, isCommittedPO, outstandingAmountOf
 import { poStage, requirementStage, type LifecycleRecords, type PoStage, type RequirementStage } from './lifecycle';
 import { requirementDateOf } from './requirement-date';
 import { poDateOf } from './step-dates';
+import { isDirectBillPO } from './diesel-po';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
 import { subtractMoney, sumMoney } from './amounts';
 import { poChargesWithGst } from './po-charges';
@@ -100,7 +101,7 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
   return {
     ordered: sumMoney(pos.filter(isCommittedPO).map((po) => po.grand_total)),
     charges: sumMoney(pos.filter(isCommittedPO).map(poChargesWithGst)),
-    received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns))),
+    received: sumMoney(pos.map((po) => deliveredValueOfPO(po, data.grns, data.returns, isDirectBillPO(po, data.challans)))),
     // Net of goods sent back and the vendors' credit notes that came off the bills, as received is: invoiced less paid
     // is what is still to pay
     invoiced: subtractMoney(
@@ -129,7 +130,8 @@ export function missingDocsOf(pos: PurchaseOrder[], data: Pick<PurchaseData, 'gr
     if (po.status === 'Cancelled') continue;
     const received = data.grns.some((g) => g.po_id === po.id);
     const invoices = data.invoices.filter((inv) => inv.po_id === po.id || inv.po_ids?.includes(po.id));
-    if (received && invoices.length === 0) missing.push(`${po.po_number}: invoice`);
+    const directBill = isDirectBillPO(po, data.challans);
+    if ((received || directBill) && invoices.length === 0) missing.push(`${po.po_number}: invoice`);
     if (invoices.some((inv) => !inv.files || inv.files.length === 0)) missing.push(`${po.po_number}: invoice file`);
     const hasChallan = data.challans.some((c) => c.po_id === po.id || c.po_ids?.includes(po.id) || c.lines.some((l) => l.po_id === po.id));
     if (received && po.challan_required === true && !hasChallan) missing.push(`${po.po_number}: challan`);
@@ -396,7 +398,7 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
       at: po.created_at,
       by: po.created_by_name,
       detail: `${po.vendor_name}, ${rupees(po.grand_total)}${po.vehicle_number ? `, vehicle ${po.vehicle_number}` : ''}${
-        po.challan_required === false ? ', no challan' : ''
+        isDirectBillPO(po, data.challans) ? ', diesel: no challan or GRN' : po.challan_required === false ? ', no challan' : ''
       }`,
       ref: po.po_number,
     });

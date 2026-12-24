@@ -729,10 +729,12 @@ describe('receiving a PO that has no challan', () => {
   });
 
   it('puts the PO on the site engineer\'s GRN badge, and the receipt on the purchase team\'s Invoice badge until billed', () => {
+    // The seeded diesel PO is on the Invoice list from its issue (Karan's PDF of 24 Dec): left out here
+    const pos = () => dbStore.getPOs().filter((p) => !dbStore.isDirectBill(p));
     const badges = (user: UserProfile) =>
       getTabBadges(user, {
         requirements: dbStore.getRequirements(),
-        pos: dbStore.getPOs(),
+        pos: pos(),
         challans: dbStore.getChallans(),
         payments: dbStore.getPayments(),
         users: dbStore.getUsers(),
@@ -749,14 +751,14 @@ describe('receiving a PO that has no challan', () => {
     expect(badges(cast.assocYogesh).invoice).toBe(1);
     expect(badges(cast.engA).invoice).toBe(0);
     const queue = () =>
-      invoiceQueueFor(cast.yogesh, dbStore.getUsers(), dbStore.getPOs(), {
+      invoiceQueueFor(cast.yogesh, dbStore.getUsers(), pos(), {
         grns: dbStore.getGRNs(),
         invoices: dbStore.getInvoices(),
         returns: dbStore.getPurchaseReturns(),
       });
     expect(queue().map((r) => r.po.id)).toEqual([po.id]);
     expect(queue()[0]).toMatchObject({ poValue: 708000, receivedValue: 708000, invoicedSoFar: 0, balanceToInvoice: 708000, material: '10 MT TMT Steel Fe550D' });
-    expect(invoiceQueueFor(cast.engA, dbStore.getUsers(), dbStore.getPOs(), { grns: dbStore.getGRNs(), invoices: [], returns: [] })).toEqual([]);
+    expect(invoiceQueueFor(cast.engA, dbStore.getUsers(), pos(), { grns: dbStore.getGRNs(), invoices: [], returns: [] })).toEqual([]);
     invoice(po, 'JSPL/3', 708000);
     expect(badges(cast.yogesh).invoice).toBe(0);
   });

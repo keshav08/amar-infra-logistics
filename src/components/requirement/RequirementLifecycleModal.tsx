@@ -223,7 +223,9 @@ export function RequirementLifecycleModal({
 
   const hasPO = Boolean(linkedPO);
   const hasChallan = linkedChallans.length > 0 || linkedGRNs.length > 0; // something has been sent or received
-  const isFullyDelivered = hasPO && totalReceived >= totalOrdered && totalOrdered > 0;
+  // A diesel PO has no delivery step: it goes from the PO to its invoice (Karan's PDF of 24 Dec, point 5)
+  const directBill = Boolean(linkedPO && dbStore.isDirectBill(linkedPO));
+  const isFullyDelivered = directBill || (hasPO && totalReceived >= totalOrdered && totalOrdered > 0);
 
   const hasInvoice = linkedInvoices.length > 0;
   const hasPayment = linkedPayments.length > 0;
@@ -232,14 +234,14 @@ export function RequirementLifecycleModal({
   // A payment task exists from the moment goods arrive; only money actually sent makes it part paid
   const anyPaid = linkedPayments.some((p) => paidAmountOf(p) > 0);
   const isFullyPaid =
-    linkedPO?.status === 'Received' && hasPayment && linkedPayments.every((p) => p.status === 'Paid');
+    (directBill ? hasInvoice && poBalance <= 1 : linkedPO?.status === 'Received') && hasPayment && linkedPayments.every((p) => p.status === 'Paid');
 
   // Current active step index (1-6)
   let currentStep = 1;
   if (isRejected) currentStep = 2;
   else if (isSubmitted) currentStep = 2;
   else if (isApproved && !hasPO) currentStep = 3;
-  else if (hasPO && !hasChallan) currentStep = 4;
+  else if (hasPO && !hasChallan && !directBill) currentStep = 4;
   else if (hasChallan && !isFullyDelivered) currentStep = 4;
   else if (isFullyDelivered && !hasInvoice) currentStep = 5;
   else if (hasInvoice && !hasPayment) currentStep = 6;
@@ -287,7 +289,9 @@ export function RequirementLifecycleModal({
       subtitle: 'Received at site (GRN)',
       icon: Truck,
       status: isFullyDelivered ? 'complete' : hasChallan ? 'current' : hasPO ? 'current' : 'pending',
-      badge: isFullyDelivered
+      badge: directBill
+        ? 'Not needed for diesel'
+        : isFullyDelivered
         ? 'Fulfilled'
         : hasChallan
         ? `${qty(totalReceived)} received (${qty(pendingQty)} to come)`
@@ -1440,7 +1444,7 @@ export function RequirementLifecycleModal({
                     ))}
                   </div>
                 ) : directGRNs.length === 0 ? (
-                  <p className="text-xs text-slate-500 italic">No delivery challans recorded yet.</p>
+                  <p className="text-xs text-slate-500 italic">{directBill ? 'A diesel PO needs no challan or GRN: its invoice is uploaded straight against it.' : 'No delivery challans recorded yet.'}</p>
                 ) : null}
 
                 {directGRNs.length > 0 && (
@@ -1482,7 +1486,7 @@ export function RequirementLifecycleModal({
                     )}
                   </div>
 
-                  {hasPO && onSelectPOForGRN && (
+                  {hasPO && !directBill && onSelectPOForGRN && (
                     <button
                       type="button"
                       onClick={() => {

@@ -10,6 +10,7 @@ import type {
   AppSettings,
   Challan,
   GoodsReceiptNote,
+  Invoice,
   NotificationRecord,
   PaymentRecord,
   PurchaseOrder,
@@ -102,7 +103,7 @@ async function load<T>(sql: Sql, collection: string): Promise<T[]> {
 
 /** Works out today's stuck work from the database. */
 export async function stuckWorkFromDb(sql: Sql, day: string): Promise<StuckLine[]> {
-  const [requirements, pos, payments, advances, vendors, users, sites, grns, challans, stock, settings] = await Promise.all([
+  const [requirements, pos, payments, advances, vendors, users, sites, grns, challans, stock, settings, invoices] = await Promise.all([
     load<SiteRequirement>(sql, 'siteprocure_requirements'),
     load<PurchaseOrder>(sql, 'siteprocure_pos'),
     load<PaymentRecord>(sql, 'siteprocure_payments'),
@@ -114,6 +115,7 @@ export async function stuckWorkFromDb(sql: Sql, day: string): Promise<StuckLine[
     load<Challan>(sql, 'siteprocure_challans'),
     load<StockLedgerEntry>(sql, 'siteprocure_stock'),
     load<AppSettings>(sql, 'siteprocure_settings'),
+    load<Invoice>(sql, 'siteprocure_invoices'),
   ]);
   const appSettings = settings.find((s) => s.id === APP_SETTINGS_ID);
   const aliases = appSettings?.stock_item_aliases ?? {};
@@ -132,6 +134,8 @@ export async function stuckWorkFromDb(sql: Sql, day: string): Promise<StuckLine[
       requirements,
       pos,
       payments,
+      challans,
+      invoices,
       advances,
       vendors,
       awaitsOrder: (req) => awaitsOrder(req, isTDRequirement(req, users, sites), { challans, pos }, aliases),

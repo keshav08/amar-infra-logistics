@@ -1,6 +1,8 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement } from '@/types';
 import { outstandingAmountOf } from './finance';
 import { indexBy } from './index-by';
+import { isDirectBillPO } from './diesel-po';
+import { leftToBill } from './direct-bill';
 
 export type PoStage =
   | 'PO Awaiting Approval'
@@ -30,20 +32,30 @@ export type StageTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger';
 export interface LifecycleRecords {
   challans: Pick<Challan, 'po_id' | 'status'>[];
   grns: Pick<GoodsReceiptNote, 'po_id'>[];
-  invoices: Pick<Invoice, 'po_id'>[];
+  invoices: (Pick<Invoice, 'po_id'> & Partial<Pick<Invoice, 'amount' | 'po_amount' | 'difference' | 'difference_reason'>>)[];
   payments: Pick<PaymentRecord, 'po_id' | 'status' | 'amount_to_pay' | 'amount_paid' | 'paid_amount' | 'balance_outstanding'>[];
 }
+
+/** What a PO's stage is worked out from: its status, and its lines for a diesel PO, which has no GRN. */
+export type StagePO = Pick<PurchaseOrder, 'id' | 'status'> & Partial<Pick<PurchaseOrder, 'items' | 'is_inhouse_store' | 'grand_total' | 'invoicing_closures'>>;
 
 /**
  * Where a PO is in its lifecycle: approval, issue, delivery (challan dispatched, goods received),
  * invoicing and settlement. Derived from the linked records so existing data needs no migration.
  */
-export function poStage(po: Pick<PurchaseOrder, 'id' | 'status'>, records: LifecycleRecords): PoStage {
+export function poStage(po: StagePO, records: LifecycleRecords): PoStage {
   if (po.status === 'Cancelled') return 'Cancelled';
   if (po.status === 'Pending Approval') return 'PO Awaiting Approval';
 
   const invoices = records.invoices.filter((inv) => inv.po_id === po.id);
   const payments = records.payments.filter((pay) => pay.po_id === po.id);
+
+  // A diesel PO goes from issue to its invoice, with no challan or GRN between (Karan's PDF of 24 Dec, point 5)
+  if (invoices.length > 0 && isDirectBillPO(po, records.challans)) {
+    const billed = leftToBill({ ...po, grand_total: po.grand_total ?? 0 }, invoices.map((inv) => ({ ...inv, amount: inv.amount ?? 0 }))) === 0;
+    const allPaid = payments.length > 0 && payments.every((pay) => outstandingAmountOf(pay) === 0);
+    return billed && allPaid ? 'Settled' : 'Invoiced';
+  }
 
   if (po.status === 'Received') {
     if (invoices.length > 0) {
@@ -64,7 +76,7 @@ export function poStage(po: Pick<PurchaseOrder, 'id' | 'status'>, records: Lifec
  * poStage for a whole list: the records are put by PO once, not searched for every row (Karan's PDF of 24 Dec, point
  * 11). The answer for each PO is kept.
  */
-export function poStageLookup(records: LifecycleRecords): (po: Pick<PurchaseOrder, 'id' | 'status'>) => PoStage {
+export function poStageLookup(records: LifecycleRecords): (po: StagePO) => PoStage {
   const challans = indexBy(records.challans, (c) => c.po_id);
   const invoices = indexBy(records.invoices, (i) => i.po_id);
   const payments = indexBy(records.payments, (p) => p.po_id);
@@ -95,7 +107,7 @@ export function servedStage(
 /** Where a requirement is: its own approval stages first, then the stage of the PO raised against it. */
 export function requirementStage(
   requirement: Pick<SiteRequirement, 'status'>,
-  po: Pick<PurchaseOrder, 'id' | 'status'> | undefined,
+  po: StagePO | undefined,
   records: LifecycleRecords
 ): RequirementStage {
   if (po) return poStage(po, records);

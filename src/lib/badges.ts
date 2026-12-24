@@ -10,6 +10,7 @@ import {
   isRequirementVisibleToUser,
 } from './access-scope';
 import { awaitsPaymentApproval, awaitsPaymentRelease, isChallanPO, poDeliveryMatrix } from './finance';
+import { isDirectBillPO } from './diesel-po';
 import { invoiceQueueFor } from './invoice-queue';
 import { directorIsTold, type DirectorNotice } from './notice-routing';
 import { isTDRequirement, isTransportAccount, isTransportSite } from './transport-dept';
@@ -86,7 +87,7 @@ export function getTabBadges(
   // for the purchase team who follow dispatches up
   const challan = isPurchaseTeam
     ? data.pos
-        .filter((po) => isChallanPO(po) && isPOVisibleToUser(po, user, data.users))
+        .filter((po) => isChallanPO(po) && !isDirectBillPO(po, data.challans) && isPOVisibleToUser(po, user, data.users))
         .filter((po) => poDeliveryMatrix(po, data.challans, (data.grns ?? []).filter((g) => g.kept_from_challan_id)).some((row) => row.outstandingToSend > 0)).length
     : 0;
 
@@ -104,6 +105,7 @@ export function getTabBadges(
           po.challan_required === false &&
           receivesAt(po.site_id) &&
           !po.is_inhouse_store &&
+          !isDirectBillPO(po, data.challans) &&
           (po.status === 'Issued' || po.status === 'Partially Received') &&
           isPOVisibleToUser(po, user, data.users) &&
           poDeliveryMatrix(po, data.challans, data.grns ?? []).some((row) => row.received < row.ordered)
@@ -116,6 +118,7 @@ export function getTabBadges(
           grns: data.grns ?? [],
           invoices: data.invoices ?? [],
           returns: data.returns ?? [],
+          challans: data.challans,
         }).length
       : 0;
 

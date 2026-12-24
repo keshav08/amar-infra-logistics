@@ -62,6 +62,7 @@ export function FinalChecklistModal({
   const verifyHold = payment ? dbStore.paymentVerifyHold(payment) : null;
   const mayPay = status.is_all_passed && !verifyHold;
 
+  const directBill = Boolean(po && dbStore.isDirectBill(po));
   const checklistItems = [
     {
       id: 'req',
@@ -88,11 +89,13 @@ export function FinalChecklistModal({
       id: 'challan',
       title: '4. Delivery Challan & GRN Kata Uploaded',
       description:
-        po?.challan_required === false
+        directBill
+          ? 'A diesel PO needs no challan or GRN: its invoice is held against the PO amount'
+          : po?.challan_required === false
           ? 'Challan waived on PO (Direct Invoice / Service PO)'
           : 'Physical material received at site with weighbridge Kata parchi',
       passed: status.has_challan,
-      refId: po?.challan_required === false ? 'Challan Not Required' : 'Challan / GRN Uploaded',
+      refId: directBill ? 'Not needed for diesel' : po?.challan_required === false ? 'Challan Not Required' : 'Challan / GRN Uploaded',
     },
     {
       id: 'invoice',
