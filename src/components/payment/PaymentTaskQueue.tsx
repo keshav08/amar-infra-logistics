@@ -729,7 +729,7 @@ export function PaymentTaskQueue({
       <div className="bg-surface border border-line rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:border-b sm:border-line sm:pb-3">
           {/* Two ledgers: by vendor or by material */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-elevated border border-line w-full sm:w-auto" role="group" aria-label="Ledger view">
+          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-elevated border border-line w-full sm:w-auto shrink-0" role="group" aria-label="Ledger view">
             <button
               type="button"
               onClick={() => setActiveTab('party')}
@@ -973,8 +973,8 @@ export function PaymentTaskQueue({
 
         {/* The filters: always shown on wider screens, opened with "Filters" on a phone */}
         <div id="payment-filters" className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs`}>
-          <div className="space-y-2">
-            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 -mb-1">Date</span>
+          <div>
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Date</span>
             <DateChoice testId="payment" />
           </div>
           <div>
@@ -1038,7 +1038,7 @@ export function PaymentTaskQueue({
             </select>
           </div>
 
-          <div className="hidden sm:block">
+          <div className="hidden sm:block sm:col-span-2 lg:col-span-3">
             <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Search</label>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3.5" />
