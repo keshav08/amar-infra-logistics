@@ -247,7 +247,20 @@ const PARTY_PDF_COLUMNS: ListPDFColumn[] = [
  */
 export function paymentsPartyPdf(
   parties: PartyLedger[],
-  { ownerOfParty, withBills, filters, printedAt }: { ownerOfParty: (party: PartyLedger) => string | undefined; withBills: boolean; filters: string[]; printedAt?: Date }
+  {
+    ownerOfParty,
+    withBills,
+    filters,
+    owner,
+    printedAt,
+  }: {
+    ownerOfParty: (party: PartyLedger) => string | undefined;
+    withBills: boolean;
+    filters: string[];
+    /** The creditor owner the list is filtered to: printed large in the heading (Karan's PDF of 24 Dec, point 2). */
+    owner?: string;
+    printedAt?: Date;
+  }
 ) {
   const total = partyGrandTotals(parties);
   const billLine = (row: LedgerRow): string[] => {
@@ -275,6 +288,7 @@ export function paymentsPartyPdf(
   const owesBack = sumMoney(parties.map((p) => p.totals.owesBack));
   if (owesBack > 0) notes.unshift(`Vendors owe back Rs. ${listPdfMoney(owesBack)} where an advance or a credit note was more than its bill, goods were returned after payment, or a paid entry was deleted; it is not taken off the balance.`);
   return generateListPDF({
+    plain: { heading: owner ? `Creditor owner: ${owner}` : 'All creditor owners' },
     title: withBills ? 'PAYMENTS LEDGER BY PARTY, WITH BILLS' : 'PAYMENTS LEDGER BY PARTY',
     subtitle: parties.length === 1 ? '1 party' : `${parties.length} parties`,
     filters,

@@ -7,6 +7,7 @@ import { formatINR, todayDateKey } from '@/lib/utils';
 import { formatQty } from '@/lib/amounts';
 import { monthLabel, monthlyReport, monthlyReportSheets, type SpendRow } from '@/lib/monthly-report';
 import { downloadXlsx } from '@/lib/xlsx-writer';
+import { PurchaseReports } from './PurchaseReports';
 
 /** The Director's monthly reports pack (enhancement 7): spend, rates against last month, and party deliveries. */
 export function MonthlyReportsTab() {
@@ -16,10 +17,12 @@ export function MonthlyReportsTab() {
   const th = 'py-1.5 font-semibold text-slate-500 dark:text-slate-400';
 
   return (
+    <div className="space-y-6">
+    <PurchaseReports />
     <div className="space-y-4" data-testid="monthly-reports">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">Monthly reports</h2>
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">Spend, rates and deliveries of the month</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {monthLabel(month)}: {report.totals.pos} {report.totals.pos === 1 ? 'PO' : 'POs'}, {formatINR(report.totals.amount)} with GST
           </p>
@@ -139,6 +142,7 @@ export function MonthlyReportsTab() {
           </section>
         </>
       )}
+    </div>
     </div>
   );
 }
