@@ -67,17 +67,17 @@ env:
     secret: DEMO_NEON_REALTIME_SECRET
     availability:
       - RUNTIME
-  # The demo branch's own storage endpoint (Neon's storage key is shared by the project's branches)
+  # The demo's own file storage, in the Neon project that holds the demo database. Its key is not valid on live's storage
   - variable: AWS_ENDPOINT_URL_S3
     secret: DEMO_AWS_ENDPOINT_URL_S3
     availability:
       - RUNTIME
   - variable: AWS_ACCESS_KEY_ID
-    secret: AWS_ACCESS_KEY_ID
+    secret: DEMO_AWS_ACCESS_KEY_ID
     availability:
       - RUNTIME
   - variable: AWS_SECRET_ACCESS_KEY
-    secret: AWS_SECRET_ACCESS_KEY
+    secret: DEMO_AWS_SECRET_ACCESS_KEY
     availability:
       - RUNTIME
   - variable: AWS_REGION
