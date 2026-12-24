@@ -1188,13 +1188,16 @@ try {
     challanStart.vehicle === '' && challanStart.qty.length === 2 && challanStart.qty.every((v) => v === ''), JSON.stringify(challanStart));
   // Karan, 21 Dec evening: a Requirement column, starting at the linked requirement's quantity
   check('the challan line shows the requirement, from the linked requirement', challanStart.requirement.length === 1 && challanStart.requirement[0] === '111.72', JSON.stringify(challanStart));
-  // Karan, 23 Dec: "Requirement same as PO" fills the Requirement with the PO's quantity, for all items or one; typing still works
-  const reqBox = `[...document.querySelectorAll('input[aria-label="TMT Steel 12mm requirement"]')].find((e) => e.offsetParent)`;
-  const sameState = () => pur.ev(`({ all: document.querySelector('[data-testid="same-as-po-all"]')?.checked, line: [...document.querySelectorAll('input[aria-label="Same as PO: TMT Steel 12mm"]')].find((e) => e.offsetParent)?.checked, requirement: ${reqBox}?.value })`);
+  // Karan, 23 and 24 Dec: "Same as PO" fills all three boxes with the PO's quantity, for all items or box by box; typing still works
+  const lotBox = (label) => `[...document.querySelectorAll('input[aria-label="${label}"]')].find((e) => e.offsetParent)`;
+  const sameTicks = ['Same as PO: TMT Steel 12mm', 'Same as PO, Rec. From Shop: TMT Steel 12mm', 'Same as PO, Sent to Site: TMT Steel 12mm'];
+  const sameState = () => pur.ev(`({ all: document.querySelector('[data-testid="same-as-po-all"]')?.checked, ticks: [${sameTicks.map((l) => `${lotBox(l)}?.checked`)}], boxes: [${['requirement', 'received from shop', 'sent to site'].map((n) => `${lotBox(`TMT Steel 12mm ${n}`)}?.value`)}] })`);
   const sameSteps = [await sameState()];
   await pur.clickSel('[data-testid="same-as-po-all"]'); await sleep(300);
   sameSteps.push(await sameState());
-  await pur.ev(`[...document.querySelectorAll('input[aria-label="Same as PO: TMT Steel 12mm"]')].find((e) => e.offsetParent)?.click(); true`); await sleep(300);
+  await pur.clickSel('[data-testid="same-as-po-all"]'); await sleep(300);
+  sameSteps.push(await sameState());
+  for (const label of sameTicks) { await pur.ev(`${lotBox(label)}?.click(); true`); await sleep(300); }
   sameSteps.push(await sameState());
   // The lot table on a phone, then on a tablet as in the client's video
   const showLotTable = async (name) => { await pur.ev(`document.querySelector('[data-testid="same-as-po-all"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400); await pur.shot(name); };
@@ -1202,8 +1205,12 @@ try {
   await pur.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 2, mobile: false }); await sleep(600);
   await showLotTable('20a-same-as-po-tablet');
   await pur.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(600);
-  check('Karan 23 Dec: "Requirement same as PO" is ticked when they match, empties when unticked, and fills 111.72 when ticked',
-    JSON.stringify(sameSteps) === JSON.stringify([{ all: true, line: true, requirement: '111.72' }, { all: false, line: false, requirement: '' }, { all: true, line: true, requirement: '111.72' }]), JSON.stringify(sameSteps));
+  const sameFull = { all: true, ticks: [true, true, true], boxes: ['111.72', '111.72', '111.72'] };
+  const sameEmpty = { all: false, ticks: [false, false, false], boxes: ['', '', ''] };
+  check('Karan 24 Dec: "Same as PO" fills the requirement, from shop and sent boxes, together or one by one, and empties them when unticked',
+    JSON.stringify(sameSteps) === JSON.stringify([{ all: false, ticks: [true, false, false], boxes: ['111.72', '', ''] }, sameFull, sameEmpty, sameFull]), JSON.stringify(sameSteps));
+  // Emptied again, so the next check sees "Fill Remaining Qty" do the filling
+  for (const label of sameTicks.slice(1)) { await pur.ev(`${lotBox(label)}?.click(); true`); await sleep(200); }
   await pur.type('input[placeholder^="e.g. CG07LY4441"]', 'CG-04-AB-1234');
   await pur.click('Fill Remaining Qty'); await sleep(500);
   const challanBoxes = await pur.ev(`[...document.querySelectorAll('input[aria-label^="TMT Steel 12mm"]:not([aria-label$="requirement"])')].filter((e) => e.offsetParent).map((e) => ({ label: e.getAttribute('aria-label'), value: e.value, valid: e.validity.valid }))`);
@@ -1844,6 +1851,10 @@ try {
   await owner.type('[data-testid="merged-challan-taken-by"]', 'Ramu Yadav'); await sleep(200);
   const severalWide = await owner.ev('document.documentElement.scrollWidth <= window.innerWidth');
   await owner.shot('33-one-challan-several-pos');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 2, mobile: false }); await sleep(600);
+  await owner.ev(`document.querySelector('[data-testid="merged-challan-po"]')?.scrollIntoView({ block: 'start' }); true`); await sleep(400);
+  await owner.shot('33a-one-challan-several-pos-tablet');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(600);
   await owner.clickSel('[data-testid="merged-challan-save"]'); await sleep(2500);
   await owner.shot('33b-one-challan-several-pos-saved');
   const several = severalPOs.map((po) => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.po_id === po.id)?.payload);

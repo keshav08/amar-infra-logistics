@@ -38,7 +38,7 @@ import { MAX_PERSON_NAME } from '@/lib/utils';
 import { nextChallanNumber } from '@/lib/challan-group';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { MergedChallanForm } from './MergedChallanForm';
-import { SameAsPO } from './SameAsPO';
+import { SameAsPO, SameAsPOQty, fillSameAsPO, sameAsPOPairs } from './SameAsPO';
 import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
@@ -248,8 +248,23 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     <SameAsPO
       label="Same as PO"
       ariaLabel={`Same as PO: ${line.item_name}`}
-      pairs={[{ needs: siteNeedsOf(line), ordered: line.qty_required_po }]}
+      pairs={[{ value: siteNeedsOf(line), target: line.qty_required_po }]}
       onFill={(same) => setNeeds(line, same ? line.qty_required_po : null)}
+    />
+  );
+
+  // What the PO still has to send, per line: what "Same as PO" fills in the two quantity boxes
+  const leftOfPO = activePO ? defaultChallanLines(activePO, deliveryMatrix) : [];
+  const leftOf = (line: { po_line_id?: string }): number => leftOfPO.find((l) => l.po_line_id === line.po_line_id)?.qty_sent_site ?? 0;
+
+  const sameAsPOQtyBox = (line: (typeof currentLines)[number], idx: number, field: 'qty_received_shop' | 'qty_sent_site') => (
+    <SameAsPOQty
+      box={field === 'qty_received_shop' ? 'Rec. From Shop' : 'Sent to Site'}
+      itemName={line.item_name}
+      value={line[field]}
+      left={leftOf(line)}
+      ordered={line.qty_required_po}
+      onFill={(qty) => handleLineChange(idx, field, qty)}
     />
   );
 
@@ -878,9 +893,12 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
 
           {activePO && currentLines.length > 0 && (
             <SameAsPO
-              label="Requirement same as PO, all items"
-              pairs={currentLines.map((l) => ({ needs: siteNeedsOf(l), ordered: l.qty_required_po }))}
-              onFill={(same) => currentLines.forEach((l) => setNeeds(l, same ? l.qty_required_po : null))}
+              label="Same as PO, all items"
+              pairs={currentLines.flatMap((l) => sameAsPOPairs(l, siteNeedsOf(l), leftOf(l)))}
+              onFill={(same) => {
+                currentLines.forEach((l) => setNeeds(l, same ? l.qty_required_po : null));
+                setCurrentLines((prev) => prev.map((l) => fillSameAsPO(l, leftOf(l), same)));
+              }}
               testId="same-as-po-all"
             />
           )}
@@ -919,6 +937,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                         aria-label={`${line.item_name} received from shop`}
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-teal-600 dark:text-teal-400"
                       />
+                      {sameAsPOQtyBox(line, idx, 'qty_received_shop')}
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-500 mb-1">Sent to Site</label>
@@ -930,6 +949,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                         aria-label={`${line.item_name} sent to site`}
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-blue-600 dark:text-blue-400"
                       />
+                      {sameAsPOQtyBox(line, idx, 'qty_sent_site')}
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-xs font-mono pt-1 border-t border-slate-200 dark:border-slate-800">
@@ -989,6 +1009,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                           aria-label={`${line.item_name} received from shop`}
                           className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-teal-600 dark:text-teal-400"
                         />
+                        <div className="flex justify-end">{sameAsPOQtyBox(line, idx, 'qty_received_shop')}</div>
                       </td>
                       <td className="p-2.5 text-right">
                         <NumberField
@@ -999,6 +1020,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                           aria-label={`${line.item_name} sent to site`}
                           className="w-24 h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-right text-blue-600 dark:text-blue-400"
                         />
+                        <div className="flex justify-end">{sameAsPOQtyBox(line, idx, 'qty_sent_site')}</div>
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold">
                         <span className={outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'}>

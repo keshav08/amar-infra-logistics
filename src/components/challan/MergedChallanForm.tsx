@@ -14,7 +14,7 @@ import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { sortAZ } from '@/lib/sort-az';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
-import { SameAsPO } from './SameAsPO';
+import { SameAsPO, SameAsPOQty, fillSameAsPO, sameAsPOPairs } from './SameAsPO';
 import type { Challan, ChallanLine, PurchaseOrder } from '@/types';
 
 /**
@@ -258,6 +258,9 @@ export function MergedChallanForm({
 
       {pickedPOs.map((po) => {
         const td = dbStore.isTDPO(po);
+        // What the PO still has to send, per line: what "Same as PO" fills in the two quantity boxes
+        const leftOfPO = defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id));
+        const leftOf = (line: LineState): number => leftOfPO.find((r) => r.po_line_id === line.po_line_id)?.qty_sent_site ?? 0;
         return (
           <fieldset key={po.id} className="rounded-xl border border-line p-3 space-y-2" data-testid="merged-challan-po">
             <legend className="px-1 text-xs font-black font-mono flex items-center gap-2">
@@ -278,56 +281,83 @@ export function MergedChallanForm({
               </button>
             </div>
             <SameAsPO
-              label="Requirement same as PO, all items"
-              ariaLabel={`Requirement same as ${po.po_number}, all items`}
-              pairs={(lines[po.id] ?? []).map((l) => ({ needs: l.needs, ordered: l.qty_required_po }))}
-              onFill={(same) => setLines((prev) => ({ ...prev, [po.id]: (prev[po.id] ?? []).map((l) => ({ ...l, needs: same ? l.qty_required_po : undefined })) }))}
+              label="Same as PO, all items"
+              ariaLabel={`Same as ${po.po_number}, all items`}
+              pairs={(lines[po.id] ?? []).flatMap((l) => sameAsPOPairs(l, l.needs, leftOf(l)))}
+              onFill={(same) =>
+                setLines((prev) => ({
+                  ...prev,
+                  [po.id]: (prev[po.id] ?? []).map((l) => ({ ...fillSameAsPO(l, leftOf(l), same), needs: same ? l.qty_required_po : undefined })),
+                }))
+              }
             />
             <ul className="space-y-2">
               {(lines[po.id] ?? []).map((l, i) => {
                 const f = figures(po, l);
                 return (
-                  <li key={l.po_line_id} className="grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_6rem_6rem_6rem] gap-2 items-end text-xs">
+                  <li key={l.po_line_id} className="grid grid-cols-2 sm:grid-cols-[1fr_6rem_6rem_6rem_6rem_6rem] gap-2 items-start text-xs">
                     <span className="col-span-2 sm:col-span-1 font-semibold">
                       {l.item_name}
                       <span className="block text-slate-500 dark:text-slate-400 font-normal">Ordered {formatQty(l.qty_required_po)}</span>
+                    </span>
+                    <div>
+                      <label className="font-bold">
+                        Requirement{td ? ' *' : ''}
+                        <NumberField
+                          decimals={3}
+                          value={l.needs ?? (td ? 0 : null)}
+                          onValueChange={(v) => change(po.id, i, { needs: v ?? undefined })}
+                          aria-label={`${po.po_number} ${l.item_name} requirement`}
+                          className={`block ${qtyBox}`}
+                        />
+                      </label>
                       <SameAsPO
-                        label="Requirement same as PO"
+                        label="Same as PO"
                         ariaLabel={`Same as ${po.po_number}: ${l.item_name}`}
-                        pairs={[{ needs: l.needs, ordered: l.qty_required_po }]}
+                        pairs={[{ value: l.needs, target: l.qty_required_po }]}
                         onFill={(same) => change(po.id, i, { needs: same ? l.qty_required_po : undefined })}
                       />
-                    </span>
-                    <label className="font-bold">
-                      Requirement{td ? ' *' : ''}
-                      <NumberField
-                        decimals={3}
-                        value={l.needs ?? (td ? 0 : null)}
-                        onValueChange={(v) => change(po.id, i, { needs: v ?? undefined })}
-                        aria-label={`${po.po_number} ${l.item_name} requirement`}
-                        className={`block ${qtyBox}`}
-                      />
-                    </label>
-                    <label className="font-bold">
-                      From shop
-                      <NumberField
-                        decimals={3}
+                    </div>
+                    <div>
+                      <label className="font-bold">
+                        From shop
+                        <NumberField
+                          decimals={3}
+                          value={l.qty_received_shop}
+                          onValueChange={(v) => change(po.id, i, { qty_received_shop: v ?? 0 })}
+                          aria-label={`${po.po_number} ${l.item_name} received from shop`}
+                          className={`block ${qtyBox}`}
+                        />
+                      </label>
+                      <SameAsPOQty
+                        box={`${po.po_number} From shop`}
+                        itemName={l.item_name}
                         value={l.qty_received_shop}
-                        onValueChange={(v) => change(po.id, i, { qty_received_shop: v ?? 0 })}
-                        aria-label={`${po.po_number} ${l.item_name} received from shop`}
-                        className={`block ${qtyBox}`}
+                        left={leftOf(l)}
+                        ordered={l.qty_required_po}
+                        onFill={(qty) => change(po.id, i, { qty_received_shop: qty })}
                       />
-                    </label>
-                    <label className="font-bold">
-                      Sent to site
-                      <NumberField
-                        decimals={3}
+                    </div>
+                    <div>
+                      <label className="font-bold">
+                        Sent to site
+                        <NumberField
+                          decimals={3}
+                          value={l.qty_sent_site}
+                          onValueChange={(v) => change(po.id, i, { qty_sent_site: v ?? 0 })}
+                          aria-label={`${po.po_number} ${l.item_name} sent to site`}
+                          className={`block ${qtyBox}`}
+                        />
+                      </label>
+                      <SameAsPOQty
+                        box={`${po.po_number} Sent to site`}
+                        itemName={l.item_name}
                         value={l.qty_sent_site}
-                        onValueChange={(v) => change(po.id, i, { qty_sent_site: v ?? 0 })}
-                        aria-label={`${po.po_number} ${l.item_name} sent to site`}
-                        className={`block ${qtyBox}`}
+                        left={leftOf(l)}
+                        ordered={l.qty_required_po}
+                        onFill={(qty) => change(po.id, i, { qty_sent_site: qty })}
                       />
-                    </label>
+                    </div>
                     <span className="font-bold">
                       Outstanding
                       <span className="block h-9 leading-9 font-mono">{formatQty(f.outstanding)}</span>
