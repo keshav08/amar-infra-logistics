@@ -43,6 +43,7 @@ import {
 import { applyChallanEdit, challanEditProblem, changeSummary, changesProblem, editHolder, newEditRequest } from './challan-edit';
 import { sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
+import { ENGINEER_MAX_AGE_MS, MAX_AGE_MS, clearServerCopy, keepServerCopy, loadServerCopy, resumeFrom, withChanges } from './server-copy';
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
 import { asksBillingCompany, billingCompanies, billingCompanyFields, cleanBillingCompanies } from './billing-company';
@@ -960,6 +961,7 @@ class DatabaseStore {
     this.waitingCollections.clear();
     this.lastHydratedAt = null;
     this.firstSyncDone = false;
+    void clearServerCopy();
     Object.values(this.syncTimers).forEach(clearTimeout);
     this.syncTimers = {};
     for (const [key, records] of this.syncedCollections()) {
@@ -1116,12 +1118,22 @@ class DatabaseStore {
         collections?: Record<string, Array<{ id: string }>>;
         latestUpdatedAt?: string;
         numbering?: Record<string, number>;
+        full?: boolean;
+        scope?: string;
+        rows?: number;
       } | null = null;
 
+      // The first download of a session starts from the copy this device kept of an earlier one (server-copy.ts), so
+      // only what changed since is fetched; from there on it is the same as if everything had been downloaded
       const isFullDownload = !this.lastHydratedAt;
-      const url = this.lastHydratedAt
-        ? `/api/neon/sync?since=${encodeURIComponent(this.lastHydratedAt)}`
-        : '/api/neon/sync';
+      const owner = localStorage.getItem(DEVICE_OWNER_KEY);
+      const kept = isFullDownload && owner ? await loadServerCopy(owner, this.deviceRole() === 'site_engineer' ? ENGINEER_MAX_AGE_MS : MAX_AGE_MS) : null;
+      const since = kept ? resumeFrom(kept) : this.lastHydratedAt;
+      const url = kept
+        ? `/api/neon/sync?since=${encodeURIComponent(since!)}&scope=${encodeURIComponent(kept.scope)}&rows=${kept.rows}`
+        : since
+          ? `/api/neon/sync?since=${encodeURIComponent(since)}`
+          : '/api/neon/sync';
       const res = await apiFetch(url, { cache: 'no-store' });
       if (res.status === 401) {
         this.signedOut();
@@ -1130,13 +1142,16 @@ class DatabaseStore {
       if (res.ok) json = await res.json().catch(() => null);
 
       if (!json?.success || !json.collections) return false;
+      // Another account signed in while this was on its way: it is not theirs
+      if (localStorage.getItem(DEVICE_OWNER_KEY) !== owner) return false;
 
       if (json.latestUpdatedAt) {
         this.lastHydratedAt = json.latestUpdatedAt;
       }
       this.rememberHighestNumbers(json.numbering);
 
-      const collections = json.collections as Record<string, Array<{ id: string }>>;
+      const collections = kept && json.full !== true ? withChanges(kept.collections, json.collections) : json.collections;
+      if (owner) void keepServerCopy(owner, since, json);
       // Neon's copy of each downloaded record: a local record equal to it has nothing to upload
       for (const [key, remoteRecords] of Object.entries(collections)) {
         const synced = (this.syncedJson[key] ??= new Map());

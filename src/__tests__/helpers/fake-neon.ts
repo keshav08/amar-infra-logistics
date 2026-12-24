@@ -106,6 +106,16 @@ export function fakeNeon({ dailyDigest = false }: { dailyDigest?: boolean } = {}
       const [collection, id] = values as [string, string];
       return rows().filter((r) => r.collection === collection && r.record_id === id);
     }
+    if (q.includes('SELECT count(*)::int AS total FROM public.siteprocure_entities')) return [{ total: entities.size }];
+    if (q.includes('SELECT prefix, max(number)')) {
+      const numbered = rows().filter((r) => (values[0] as string[]).includes(r.collection));
+      const highest = new Map<string, number>();
+      for (const used of numbered.flatMap((r) => [r.record_id, String(r.payload.po_number ?? '')])) {
+        const [, prefix, n] = /^([A-Z]+-\d{4}-)(\d+)/.exec(used) ?? [];
+        if (prefix) highest.set(prefix, Math.max(highest.get(prefix) ?? 0, Number(n)));
+      }
+      return [...highest].map(([prefix, n]) => ({ prefix, highest: String(n) }));
+    }
     if (q.includes('collection = ANY(')) {
       const [collections] = values as [string[]];
       const matching = rows().filter((r) => collections.includes(r.collection));

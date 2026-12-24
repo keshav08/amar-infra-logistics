@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getNeonSql } from '@/lib/neon-postgres';
 import { buildReceiptPayment } from '@/lib/receipt-payment';
@@ -21,6 +22,7 @@ import { STOCK_COUNT_CATEGORY } from '@/lib/head-office-stock';
 import { mergedChallanRefusals } from '@/lib/challan-group';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
+import type { PublicUser } from '@/lib/server/login';
 import { sendPushForNotifications } from '@/lib/server/push-sender';
 import { maybeSendDailyDigest } from '@/lib/server/daily-digest';
 import { recordKey, waitingOn } from '@/lib/waits-for';
@@ -67,7 +69,22 @@ function withFileRouteLinks<T>(value: T): T {
   return JSON.parse(json.split(bucketPrefix).join(FILE_ROUTE_PREFIX));
 }
 
-/** Records changed since a time (or all of them), filtered to what the signed-in user may see. */
+/** Raise this when filterForRead, or what it relies on, lets a user see records it did not before: each device then downloads afresh once. */
+const READ_RULES_VERSION = 1;
+
+/** What a user's downloads depend on besides the records: their account as it stands, and the read rules. */
+function readScope(user: PublicUser): string {
+  const { updated_at: _changed, ...account } = user;
+  return crypto.createHash('sha256').update(JSON.stringify([READ_RULES_VERSION, account])).digest('hex').slice(0, 24);
+}
+
+/**
+ * Records changed since a time (or all of them), filtered to what the signed-in user may see.
+ *
+ * A device opening the app again sends the time, `scope` and `rows` it kept with its copy (server-copy.ts). It gets
+ * everything instead (`full`) when that copy cannot be brought up to date by changes alone: the account or the read
+ * rules changed, or records have been taken out of the database.
+ */
 export async function GET(request: Request) {
   try {
     const signedIn = await requireUser(request);
@@ -78,9 +95,13 @@ export async function GET(request: Request) {
     const collection = searchParams.get('collection');
     const sinceText = searchParams.get('since');
     if (collection && !SYNCED_COLLECTIONS.includes(collection)) return jsonError(400, 'Unknown collection.');
-    const since = sinceText && !Number.isNaN(Date.parse(sinceText)) ? new Date(sinceText).toISOString() : null;
+    let since = sinceText && !Number.isNaN(Date.parse(sinceText)) ? new Date(sinceText).toISOString() : null;
 
     const sql = await db();
+    const scope = readScope(user);
+    const [{ total }] = (await sql`SELECT count(*)::int AS total FROM public.siteprocure_entities`) as Array<{ total: number }>;
+    const heldScope = searchParams.get('scope');
+    if (heldScope !== null && (heldScope !== scope || !(Number(searchParams.get('rows')) <= total))) since = null;
     // The first sync after 8 AM India time sends the day's stuck-work alert (enhancement 2)
     await maybeSendDailyDigest(sql);
     const rows = (await sql`
@@ -93,7 +114,7 @@ export async function GET(request: Request) {
 
     // Audit entries are shown to a Site Engineer only for the records they can see, changed or not
     let visibleEntityIds: Set<string> | undefined;
-    if (user.role === 'site_engineer') {
+    if (user.role === 'site_engineer' && rows.some((r) => r.collection === C.AUDIT)) {
       const sites = engineerSites(user);
       const scoped = (await sql`
         SELECT collection, record_id, payload->>'site_id' AS site_id, payload->>'site_to_id' AS site_to_id,
@@ -112,16 +133,22 @@ export async function GET(request: Request) {
 
     // The highest numbers used anywhere, deleted records included: a Site Engineer's phone holds only its own sites'
     // records, and a deleted record leaves every device, but no number is used twice (a receipt's payment, say)
-    const numbered = (await sql`
-      SELECT collection, record_id, payload->>'po_number' AS po_number
-      FROM public.siteprocure_entities
-      WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
-    `) as Array<{ record_id: string; po_number?: string | null }>;
-    const numbering = highestRecordNumbers(numbered.flatMap((r) => [r.record_id, r.po_number]));
+    // The database works them out, so a check that finds nothing new does not read every record's number (24 Dec)
+    const highest = (await sql`
+      SELECT prefix, max(number)::text AS highest
+      FROM (
+        SELECT substring(used from '^[A-Z]+-[0-9]{4}-') AS prefix, substring(used from '^[A-Z]+-[0-9]{4}-([0-9]+)')::numeric AS number
+        FROM public.siteprocure_entities, unnest(ARRAY[record_id, payload->>'po_number']) AS used
+        WHERE collection = ANY(${[...NUMBERED_COLLECTIONS]})
+      ) AS numbers
+      WHERE number IS NOT NULL
+      GROUP BY prefix
+    `) as Array<{ prefix: string; highest: string }>;
+    const numbering = Object.fromEntries(highest.map((h) => [h.prefix, Number(h.highest)]));
     const latestUpdatedAt = rows.reduce((latest, r) => {
       const iso = new Date(r.updated_at).toISOString();
       return iso > latest ? iso : latest;
-    }, new Date(0).toISOString());
+    }, since ?? new Date(0).toISOString());
 
     return NextResponse.json({
       success: true,
@@ -129,6 +156,9 @@ export async function GET(request: Request) {
       collections,
       latestUpdatedAt,
       numbering,
+      full: since === null,
+      scope,
+      rows: total,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
