@@ -42,7 +42,7 @@ const PARTIES = [
 const ITEMS = [
   {
     category: 'Mess Item',
-    unit: 'Month',
+    unit: 'Unit',
     person: 'ANAY SIR',
     head: 'Mess items',
     // The sheet has the two Hindi names swapped: "POTATO ( PYAAJ )", "ONION ( ALOO )"
