@@ -76,7 +76,8 @@ export function monthLabel(month: string): string {
 const counts = (po: Pick<PurchaseOrder, 'status'>) => po.status !== 'Cancelled' && po.status !== 'Pending Approval';
 const monthOf = (po: Order) => toLocalDateKey(poDateOf(po)).slice(0, 7);
 const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
-const itemKey = (name: string, unit: string) => `${tidy(name).toLowerCase()}|${tidy(unit).toLowerCase()}`;
+/** One item in one unit, however it was spaced or capitalised: what a rate is averaged over. */
+export const rateItemKey = (name: string, unit: string) => `${tidy(name).toLowerCase()}|${tidy(unit).toLowerCase()}`;
 
 function grouped(entries: { name: string; po: string; amount: number }[]): SpendRow[] {
   const map = new Map<string, { name: string; pos: Set<string>; amounts: number[] }>();
@@ -97,7 +98,7 @@ function averageRates(pos: readonly Order[]): Map<string, { item: string; unit: 
   for (const po of pos) {
     for (const line of po.items) {
       if (!(line.quantity > 0) || !(line.rate > 0) || !tidy(line.item_name)) continue;
-      const k = itemKey(line.item_name, line.unit);
+      const k = rateItemKey(line.item_name, line.unit);
       const row = map.get(k) ?? { item: tidy(line.item_name), unit: tidy(line.unit), qty: 0, value: 0 };
       row.qty += line.quantity;
       row.value += lineAmount(line.quantity, line.rate);

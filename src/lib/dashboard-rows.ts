@@ -1,0 +1,436 @@
+import type {
+  AdvancePaymentRecord,
+  AppSettings,
+  Challan,
+  GoodsReceiptNote,
+  Invoice,
+  PaymentRecord,
+  PurchaseOrder,
+  PurchaseReturn,
+  SiteMaster,
+  SiteRequirement,
+  StockLedgerEntry,
+  VendorCreditNote,
+  VendorMaster,
+} from '@/types';
+import { formatQty, lineAmount, lineTax, subtractMoney, sumMoney, sumQty } from './amounts';
+import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
+import { creditorsForOwner } from './creditors-view';
+import { isDieselLine } from './diesel-po';
+import { computeGrnValue, isCommittedPO, labelSite, paidAmountOf, receivedBeforeOnLine } from './finance';
+import type { HeadOfficeItem } from './head-office-stock';
+import { indexBy } from './index-by';
+import { rateItemKey } from './monthly-report';
+import { advanceLedgerDate } from './payment-ledger';
+import { dueDateOf } from './payment-due';
+import { paymentPartsOf } from './payment-parts';
+import { requirementDateOf } from './requirement-date';
+import { requirementQuantityText } from './requirement-quantity';
+import { approvalDateOf, poDateOf, receivedDateOf } from './step-dates';
+import { isLow, minLevelOf } from './stock-view';
+import { formatDate, toLocalDateKey } from './utils';
+
+/**
+ * The records behind the Director's End of day and End of month screens. Every figure there is the count or the sum of
+ * one of these lists, so a figure and the list it opens cannot disagree. Each step counts on the day it is dated, as on
+ * the rest of the app: the requirement's date, the approval, the PO's date, the day goods came, the day money went.
+ * Bills, returns and credit notes carry the vendor's dates, so they count on the day they were entered here.
+ */
+export interface DashboardData {
+  requirements: readonly SiteRequirement[];
+  pos: PurchaseOrder[];
+  grns: GoodsReceiptNote[];
+  challans: Challan[];
+  invoices: Invoice[];
+  payments: PaymentRecord[];
+  advances: AdvancePaymentRecord[];
+  returns: PurchaseReturn[];
+  creditNotes: VendorCreditNote[];
+  vendors: VendorMaster[];
+  sites: SiteMaster[];
+  /** Head Office stock, as far as the account sees it. */
+  stock: HeadOfficeItem[];
+  stockLevels: Record<string, number>;
+  stockCounts: StockLedgerEntry[];
+  settings: Pick<AppSettings, 'grn_verifier_ids' | 'grn_verify_from'>;
+  /** Whether an approved requirement still waits for a PO (the store's rule). */
+  awaitsOrder: (req: SiteRequirement) => boolean;
+}
+
+/** Days, both included (YYYY-MM-DD). */
+export interface DayRange {
+  from: string;
+  to: string;
+}
+export const oneDay = (day: string): DayRange => ({ from: day, to: day });
+const within = (day: string, { from, to }: DayRange) => Boolean(day) && day >= from && day <= to;
+
+export type Tone = 'plain' | 'good' | 'wait' | 'bad';
+
+export interface FigureRow {
+  id: string;
+  /** The day it counts on (YYYY-MM-DD). */
+  day: string;
+  /** When it was entered, if that was on the same day: a step dated earlier than it was entered has no time. */
+  at?: string;
+  entry: string;
+  siteId: string;
+  site: string;
+  party: string;
+  person?: string;
+  amount?: number;
+  qty?: number;
+  unit?: string;
+  rate?: number;
+  status: string;
+  tone: Tone;
+  /** Material, store, kind of return: what the list's third filter looks at. */
+  group?: string;
+}
+
+const momentOn = (iso: string | undefined, day: string) => (iso && iso.length > 10 && toLocalDateKey(iso) === day ? iso : undefined);
+const joined = (names: readonly string[], most = 2) => {
+  const all = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+  return all.length > most ? `${all.slice(0, most).join(', ')} and ${all.length - most} more` : all.join(', ');
+};
+/** By the moment each happened, oldest first; a step with no time comes after those of its day that have one. */
+export const inTimeOrder = (a: FigureRow, b: FigureRow) => a.day.localeCompare(b.day) || (a.at ?? '~').localeCompare(b.at ?? '~') || a.id.localeCompare(b.id);
+
+const siteLabel = (data: Pick<DashboardData, 'sites'>, id: string, saved?: string) => labelSite(id, data.sites, saved).siteName;
+
+function requirementEntry(req: SiteRequirement): string {
+  const items = req.items ?? [];
+  const quantity = requirementQuantityText(req);
+  if (items.length > 1) return quantity;
+  return `${req.item_details?.item_name || items[0]?.item_name || req.item_category}, ${quantity}`;
+}
+const materialOfRequirement = (req: SiteRequirement) => ((req.categories?.length ?? 0) > 1 ? 'Several materials' : req.categories?.[0] || req.item_category);
+
+const REQUIREMENT_STATUS: Record<SiteRequirement['status'], [string, Tone]> = {
+  Draft: ['Draft', 'plain'],
+  Submitted: ['Waiting for approval', 'wait'],
+  Approved: ['Approved', 'good'],
+  Rejected: ['Rejected', 'bad'],
+  Query: ['Query raised', 'wait'],
+};
+
+export function raisedRows(data: DashboardData, range: DayRange): FigureRow[] {
+  return data.requirements.flatMap((req): FigureRow[] => {
+    const day = requirementDateOf(req);
+    if (req.status === 'Draft' || !within(day, range)) return [];
+    const [status, tone] = REQUIREMENT_STATUS[req.status];
+    return [{ id: req.id, day, at: momentOn(req.created_at, day), entry: requirementEntry(req), siteId: req.site_id, site: siteLabel(data, req.site_id, req.site_name), party: '', person: req.requested_by_name, status, tone, group: materialOfRequirement(req) }];
+  });
+}
+
+export function approvedRows(data: DashboardData, range: DayRange): FigureRow[] {
+  return data.requirements.flatMap((req): FigureRow[] => {
+    if (req.status !== 'Approved') return [];
+    const day = approvalDateOf(req);
+    if (!within(day, range)) return [];
+    const ordered = Boolean(req.po_id || req.po_ids?.length);
+    const waits = data.awaitsOrder(req);
+    return [{
+      id: req.id, day, at: momentOn(req.reviewed_at, day), entry: requirementEntry(req), siteId: req.site_id, site: siteLabel(data, req.site_id, req.site_name), party: '',
+      person: req.confirmed_with_director_name || req.reviewed_by || '', status: waits ? 'No PO yet' : ordered ? 'PO raised' : 'Served', tone: waits ? 'wait' : 'good', group: materialOfRequirement(req),
+    }];
+  });
+}
+
+/** Approved POs only, as on every spend figure: one waiting for approval is under "still waiting" until it is approved. */
+export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
+  return data.pos.flatMap((po): FigureRow[] => {
+    const day = poDateOf(po);
+    if (!isCommittedPO(po) || !within(day, range)) return [];
+    return [{
+      id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
+      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain',
+    }];
+  });
+}
+
+/** One row per receipt (GRN), at its PO's prices with GST, freight and charges. */
+export function deliveryRows(data: DashboardData, range: DayRange): FigureRow[] {
+  const byPO = indexBy(data.grns, (g) => g.po_id);
+  const pos = new Map(data.pos.map((p) => [p.id, p]));
+  return data.grns.flatMap((grn): FigureRow[] => {
+    const day = receivedDateOf(grn);
+    if (!within(day, range)) return [];
+    const po = pos.get(grn.po_id);
+    const amount = po ? computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id, receivedBeforeOnLine(po, grn, byPO.get(grn.po_id) ?? [])).value : 0;
+    const [status, tone]: [string, Tone] =
+      grn.discrepancy_flag === 'short' ? ['Came short', 'bad'] : grn.discrepancy_flag === 'excess' ? ['Came in excess', 'wait'] : ['Received in full', 'good'];
+    return [{
+      id: grn.id, day, at: momentOn(grn.created_at, day), entry: `${formatQty(grn.qty_received)} ${grn.unit} ${grn.item_name}, ${grn.po_number}`, siteId: grn.site_id, site: siteLabel(data, grn.site_id, grn.site_name),
+      party: po?.vendor_name ?? '', person: grn.received_by_name, amount, status, tone,
+    }];
+  });
+}
+
+const billKey = (poId: string, number: string | undefined) => `${poId}|${number ?? ''}`;
+const billNumberOf = (p: PaymentRecord) => p.invoice_number || p.bill_number || '';
+
+const BILL_STATUS: Record<string, [string, Tone]> = {
+  Pending: ['Waiting for approval', 'wait'],
+  Approved: ['Approved, to pay', 'plain'],
+  'Partially Paid': ['Part paid', 'plain'],
+  Paid: ['Paid', 'good'],
+};
+
+/**
+ * One row per vendor bill, on the day it was logged. One bill for several POs is one row for each site it covers, for
+ * that site's share. A payment row that carries a bill with no invoice record (from before those were kept) counts too,
+ * on its bill date, as on the Creditors ledger.
+ */
+export function billRows(data: DashboardData, range: DayRange): FigureRow[] {
+  const paymentOf = new Map(data.payments.filter((p) => (p.bill_amount || 0) > 0).map((p) => [billKey(p.po_id, billNumberOf(p)), p]));
+  const recorded = new Set(data.invoices.map((i) => billKey(i.po_id, i.invoice_number)));
+  const bills = [
+    ...data.invoices
+      .filter((i) => i.amount > 0)
+      .map((i) => ({
+        key: i.bill_group_id ? `${i.bill_group_id}|${i.site_id}` : i.id, day: toLocalDateKey(i.created_at), at: i.created_at as string | undefined, number: i.invoice_number, date: i.date, po: i.po_number,
+        siteId: i.site_id, site: i.site_name, party: i.vendor_name, person: i.uploaded_by_name, amount: i.amount,
+        status: paymentOf.get(billKey(i.po_id, i.invoice_number))?.status ?? (i.status === 'Payment Ready' ? 'Approved' : i.status),
+      })),
+    ...data.payments
+      .filter((p) => (p.bill_amount || 0) > 0 && !p.chain_deleted && !recorded.has(billKey(p.po_id, billNumberOf(p))))
+      .map((p) => ({
+        key: p.id, day: toLocalDateKey(p.bill_date || p.created_at), at: undefined, number: billNumberOf(p), date: p.bill_date ?? '', po: p.po_number,
+        siteId: p.site_id, site: p.site_name, party: p.vendor_name, person: '', amount: p.bill_amount, status: p.status as string,
+      })),
+  ].filter((b) => within(b.day, range));
+  return [...indexBy(bills, (b) => b.key)].map(([key, parts]): FigureRow => {
+    const first = parts[0];
+    // Of a bill's POs, one still waiting makes the whole bill wait
+    const worst = ['Pending', 'Approved', 'Partially Paid', 'Paid'].find((s) => parts.some((p) => p.status === s)) ?? 'Pending';
+    const [status, tone] = BILL_STATUS[worst];
+    return {
+      id: key, day: first.day, at: momentOn(first.at, first.day), entry: `Bill ${first.number || 'with no number'}${first.date ? ` of ${formatDate(first.date)}` : ''}, ${joined(parts.map((p) => p.po))}`,
+      siteId: first.siteId, site: siteLabel(data, first.siteId, first.site), party: first.party, person: first.person, amount: sumMoney(parts.map((p) => p.amount)), status, tone,
+    };
+  });
+}
+
+export interface PaymentRow extends FigureRow {
+  advance: boolean;
+  tds: number;
+}
+
+/** Money that went out: each payment on a bill (part payments one by one), and each advance paid. */
+export function paymentRows(data: DashboardData, range: DayRange): PaymentRow[] {
+  const parts = data.payments.flatMap((p) => {
+    const paid = paidAmountOf(p);
+    if (!(paid > 0)) return [];
+    return paymentPartsOf({ ...p, amount_paid: paid }).map((part, i) => {
+      const day = toLocalDateKey(part.date || part.at || p.payment_date || p.updated_at);
+      return { p, part, day, key: p.bill_group_id ? `${p.bill_group_id}|${p.site_id}|${day}|${part.utr ?? ''}|${part.mode ?? ''}` : `${p.id}#${i}` };
+    });
+  });
+  const onBills = [...indexBy(parts.filter((x) => within(x.day, range)), (x) => x.key)].map(([key, group]): PaymentRow => {
+    const { p, part, day } = group[0];
+    const bill = p.chain_deleted ? 'Payment kept from a deleted purchase' : billNumberOf(p) ? `Bill ${billNumberOf(p)}` : 'Payment';
+    return {
+      id: key, day, at: momentOn(part.at, day), entry: p.chain_deleted ? bill : `${bill}, ${joined(group.map((g) => g.p.po_number))}`, siteId: p.site_id, site: siteLabel(data, p.site_id, p.site_name),
+      party: p.vendor_name, person: part.paid_by, amount: sumMoney(group.map((g) => g.part.amount)), status: part.mode ?? 'Not recorded', tone: 'plain', advance: false, tds: sumMoney(group.map((g) => g.part.tds_amount)),
+    };
+  });
+  const advances = data.advances.flatMap((a): PaymentRow[] => {
+    const day = toLocalDateKey(advanceLedgerDate(a));
+    if (a.status !== 'Paid' || !(a.amount > 0) || !within(day, range)) return [];
+    return [{
+      id: a.id, day, at: momentOn(a.paid_at, day), entry: `Advance${a.po_number ? ` on ${a.po_number}` : ''}`, siteId: a.site_id, site: siteLabel(data, a.site_id, a.site_name), party: a.vendor_name ?? '', person: a.paid_by,
+      amount: a.amount, status: a.payment_mode || 'Not recorded', tone: 'plain', advance: true, tds: 0,
+    }];
+  });
+  return [...onBills, ...advances];
+}
+
+/** Returns raised and vendors' credit notes, on the day entered. A note that replaces a return's debit note counts only what it adds. */
+export function returnRows(data: DashboardData, range: DayRange): FigureRow[] {
+  const returns = data.returns.flatMap((r): FigureRow[] => {
+    const day = toLocalDateKey(r.created_at);
+    if (!within(day, range)) return [];
+    return [{
+      id: r.id, day, at: momentOn(r.created_at, day), entry: `${r.return_number}, ${joined(r.lines.map((l) => `${formatQty(l.qty_returned)} ${l.unit} ${l.item_name}`))}, ${r.po_number}`, siteId: r.site_id,
+      site: siteLabel(data, r.site_id, r.site_name), party: r.vendor_name, person: r.created_by_name, amount: r.debit_note_amount || 0, status: r.status, tone: r.status === 'Credit received' ? 'good' : 'plain', group: 'Return',
+    }];
+  });
+  const notes = data.creditNotes.filter(isCreditNoteActive).flatMap((n): FigureRow[] => {
+    const day = toLocalDateKey(n.created_at);
+    if (!within(day, range)) return [];
+    const replaced = n.replaces_debit_note || 0;
+    return [{
+      id: n.id, day, at: momentOn(n.created_at, day), entry: `Credit note ${n.credit_note_number}${n.bill_number ? ` on bill ${n.bill_number}` : ''}${replaced ? ', less the return already counted' : ''}`, siteId: n.site_id,
+      site: siteLabel(data, n.site_id, n.site_name), party: n.vendor_name, person: n.created_by_name, amount: subtractMoney(n.amount, replaced), status: creditNoteReasonLabel(n.reason), tone: 'plain', group: 'Credit note',
+    }];
+  });
+  return [...returns, ...notes];
+}
+
+/** The PO lines of one item, as the "Rates against last month" row averages them: before GST. */
+export function rateRows(data: DashboardData, range: DayRange, item: string, unit: string): FigureRow[] {
+  const key = rateItemKey(item, unit);
+  return data.pos.flatMap((po) => {
+    const day = poDateOf(po);
+    if (!isCommittedPO(po) || !within(day, range)) return [];
+    return po.items
+      .filter((l) => l.quantity > 0 && l.rate > 0 && rateItemKey(l.item_name, l.unit) === key)
+      .map((l, i): FigureRow => ({
+        id: `${po.id}#${l.id || i}`, day, at: momentOn(po.created_at, day), entry: po.po_number, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name), party: po.vendor_name,
+        qty: l.quantity, unit: l.unit, rate: l.rate, amount: lineAmount(l.quantity, l.rate), status: po.status, tone: 'plain',
+      }));
+  });
+}
+
+export const NO_VEHICLE = 'No vehicle named';
+const litresOf = (line: { quantity: number; unit: string }) => (/^\s*(kl|kilo\s?lit)/i.test(line.unit) ? line.quantity * 1000 : line.quantity);
+
+/** Diesel, petrol and bio-diesel ordered on POs, one row per vehicle, most litres first; amounts with GST. */
+export function dieselRows(data: DashboardData, range: DayRange): FigureRow[] {
+  const lines = data.pos
+    .filter((po) => isCommittedPO(po) && within(poDateOf(po), range))
+    .flatMap((po) => po.items.filter(isDieselLine).map((line) => ({ po, line, vehicle: line.for_vehicle_number || po.vehicle_number || NO_VEHICLE })));
+  return [...indexBy(lines, (l) => l.vehicle)]
+    .map(([vehicle, held]): FigureRow => {
+      const sites = [...new Set(held.map((h) => h.po.site_id))];
+      const fills = new Set(held.map((h) => h.po.id)).size;
+      return {
+        id: vehicle, day: held.map((h) => poDateOf(h.po)).sort().at(-1)!, entry: vehicle, siteId: sites.length === 1 ? sites[0] : '', site: joined(held.map((h) => siteLabel(data, h.po.site_id, h.po.site_name))),
+        party: joined(held.map((h) => h.po.vendor_name)), qty: sumQty(held.map((h) => litresOf(h.line))), unit: 'L',
+        amount: sumMoney(held.flatMap((h) => [lineAmount(h.line.quantity, h.line.rate), lineTax(h.line.quantity, h.line.rate, h.line.gst_percent)])),
+        status: `${fills} ${fills === 1 ? 'PO' : 'POs'}`, tone: vehicle === NO_VEHICLE ? 'wait' : 'plain',
+      };
+    })
+    .sort((a, b) => (b.qty ?? 0) - (a.qty ?? 0));
+}
+
+const STORE_LABEL: Record<HeadOfficeItem['store'], string> = { Main: 'Main store', 'T.D': 'T.D store', Mess: 'Mess store' };
+
+/** What went out of Head Office stock to sites, or came into it. Quantities only: stock moves no money. */
+export function stockRows(data: Pick<DashboardData, 'stock' | 'sites'>, range: DayRange, way: 'out' | 'in'): FigureRow[] {
+  // A movement names its site by code
+  const byCode = new Map(data.sites.map((s) => [s.code, s]));
+  return data.stock.flatMap((item) =>
+    item.movements.flatMap((m, i): FigureRow[] => {
+      const day = toLocalDateKey(m.date);
+      if ((way === 'out' ? m.kind !== 'out' : m.kind !== 'in' && m.kind !== 'kept') || !within(day, range)) return [];
+      return [{
+        id: `${item.key}#${i}`, day, at: momentOn(m.date, day), entry: item.item, siteId: byCode.get(m.site ?? '')?.id ?? '', site: way === 'out' ? byCode.get(m.site ?? '')?.name ?? m.site ?? '' : 'Head Office', party: '', person: m.ref,
+        qty: m.qty, unit: item.unit, status: way === 'out' ? 'Sent to site' : m.kind === 'kept' ? 'Kept from a challan' : 'Received', tone: 'plain', group: STORE_LABEL[item.store],
+      }];
+    })
+  );
+}
+
+/** Items at or below the minimum level the Director set. */
+export function lowStockRows(data: Pick<DashboardData, 'stock' | 'stockLevels'>, today: string): FigureRow[] {
+  return data.stock
+    .filter((i) => isLow(i, data.stockLevels))
+    .map((i): FigureRow => ({
+      id: i.key, day: today, entry: i.item, siteId: '', site: 'Head Office', party: '', qty: i.inHand, unit: i.unit, status: `Minimum ${formatQty(minLevelOf(i, data.stockLevels))} ${i.unit}`.trim(), tone: 'wait', group: STORE_LABEL[i.store],
+    }));
+}
+
+export const OWED_AGES = ['Not yet due', '1 to 30 days late', '31 to 60 days late', '61 to 90 days late', 'Over 90 days late', 'No due date'] as const;
+export type OwedAge = (typeof OWED_AGES)[number];
+
+export interface OwedRow extends FigureRow {
+  age: OwedAge;
+  dueDate?: string;
+  daysLate?: number;
+}
+
+function ageOf(daysLate: number | undefined): OwedAge {
+  if (daysLate === undefined) return 'No due date';
+  if (daysLate <= 0) return 'Not yet due';
+  if (daysLate <= 30) return '1 to 30 days late';
+  if (daysLate <= 60) return '31 to 60 days late';
+  if (daysLate <= 90) return '61 to 90 days late';
+  return 'Over 90 days late';
+}
+
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * The records as they stood at the end of `day`, for what was owed then: bills logged by then, less what had been paid,
+ * deducted, returned and credited by then. Worked out from the records as they are now, so a bill or payment deleted
+ * since is not in it.
+ */
+export function recordsAsOf(data: DashboardData, day: string): Pick<DashboardData, 'pos' | 'invoices' | 'payments' | 'returns' | 'advances' | 'creditNotes'> {
+  const by = (iso: string | undefined) => Boolean(iso) && toLocalDateKey(iso!) <= day;
+  const loggedOn = new Map(data.invoices.map((i) => [billKey(i.po_id, i.invoice_number), i.created_at]));
+  const laterNotes = indexBy(data.creditNotes.filter((n) => isCreditNoteActive(n) && !by(n.created_at)), (n) => n.payment_id);
+  const laterReturns = indexBy(data.returns.filter((r) => !by(r.created_at)), (r) => r.po_id);
+  const payments = data.payments.flatMap((p): PaymentRecord[] => {
+    if (p.chain_deleted) return [];
+    if (!((p.bill_amount || 0) > 0)) return [p];
+    // The bill was not in yet: nothing owed on it, and nothing set against it
+    if (!by(loggedOn.get(billKey(p.po_id, billNumberOf(p))) ?? (p.bill_date || p.created_at))) return [{ ...p, bill_amount: 0, bill_number: '', invoice_number: undefined, status: 'Pending', amount_paid: 0, paid_amount: 0, tds_amount: 0, retention_amount: 0, credit_note_adjusted: 0, debit_note_adjusted: 0 }];
+    const paid = paidAmountOf(p);
+    const parts = paid > 0 ? paymentPartsOf({ ...p, amount_paid: paid }) : [];
+    const then = parts.filter((part) => by(part.date || part.at || p.payment_date || p.updated_at));
+    const row = { ...p };
+    if (then.length < parts.length) {
+      const sum = sumMoney(then.map((x) => x.amount));
+      row.status = sum > 0 ? 'Partially Paid' : 'Approved';
+      row.amount_paid = sum;
+      row.paid_amount = sum;
+      row.tds_amount = sumMoney(then.map((x) => x.tds_amount));
+      row.retention_amount = sumMoney(then.map((x) => x.retention_amount));
+    }
+    const notes = laterNotes.get(p.id);
+    if (notes) row.credit_note_adjusted = subtractMoney(p.credit_note_adjusted || 0, sumMoney(notes.map((n) => n.applied)));
+    const returned = laterReturns.get(p.po_id);
+    if (returned && p.debit_note_adjusted) row.debit_note_adjusted = Math.max(0, subtractMoney(p.debit_note_adjusted, sumMoney(returned.map((r) => r.credit_applied))));
+    return [row];
+  });
+  return {
+    pos: data.pos,
+    invoices: data.invoices.filter((i) => by(i.created_at)),
+    payments,
+    returns: data.returns.filter((r) => by(r.created_at)),
+    creditNotes: data.creditNotes.filter((n) => by(n.created_at)),
+    advances: data.advances.flatMap((a): AdvancePaymentRecord[] => {
+      if (a.status === 'Paid') return by(advanceLedgerDate(a)) || !by(a.approved_at) ? [a] : [{ ...a, status: 'Approved' }];
+      return a.status === 'Approved' && !by(a.approved_at || a.created_at) ? [] : [a];
+    }),
+  };
+}
+
+export interface Owed {
+  total: number;
+  /** What vendors owe back. */
+  owedBack: number;
+  parties: number;
+  rows: OwedRow[];
+}
+
+/** What is owed at the end of `day`. Today it is the Creditors ledger's own figure, the one on Home and Payments. */
+export function owedAt(data: DashboardData, day: string, today: string): Owed {
+  const ledger = creditorsForOwner(day >= today ? data : recordsAsOf(data, day));
+  const poSite = new Map(data.pos.map((p) => [p.id, p.site_id]));
+  const site = (poId: string, saved: string) => ({ siteId: poSite.get(poId) ?? '', site: siteLabel(data, poSite.get(poId) ?? '', saved) });
+  const bills = ledger.bills
+    .filter((b) => b.balance > 0)
+    .map((b, i): OwedRow => {
+      const billDay = toLocalDateKey(b.date);
+      const dueDate = dueDateOf({ vendor_id: b.vendorKey, vendor_name: b.vendorName, bill_date: billDay, created_at: b.date, bill_amount: b.amount, status: 'Approved', amount_to_pay: b.balance, amount_paid: 0 }, data.vendors);
+      const daysLate = dueDate ? daysBetween(dueDate, day) : undefined;
+      const late = (daysLate ?? 0) > 0;
+      return {
+        id: `${b.poId}|${b.invoiceNumber}|${i}`, day: billDay, entry: `Bill ${b.invoiceNumber || 'with no number'}, ${b.poNumber}`, ...site(b.poId, b.siteName), party: b.vendorName, amount: b.balance, age: ageOf(daysLate), dueDate, daysLate,
+        status: late ? `${daysLate} ${daysLate === 1 ? 'day' : 'days'} late` : dueDate ? (daysLate === 0 ? 'Due today' : `Due ${formatDate(dueDate)}`) : 'No due date', tone: late ? 'bad' : 'plain',
+      };
+    });
+  const advances = ledger.vendors.flatMap((v) =>
+    v.advancesDue.map((a): OwedRow => ({
+      id: a.advanceId, day: toLocalDateKey(a.date), entry: `Advance on ${a.poNumber || 'a PO'}`, ...site(a.poId, a.siteName), party: a.vendorName, amount: a.amount, age: 'No due date', status: 'Advance to pay', tone: 'wait',
+    }))
+  );
+  const rows = [...bills, ...advances].sort((a, b) => (b.daysLate ?? -Infinity) - (a.daysLate ?? -Infinity) || a.day.localeCompare(b.day));
+  return { total: ledger.total, owedBack: ledger.credit, parties: new Set(rows.map((r) => r.party.trim().toLowerCase())).size, rows };
+}
+
+export const totalAmount = (rows: readonly Pick<FigureRow, 'amount'>[]): number => sumMoney(rows.map((r) => r.amount));
+export const totalQty = (rows: readonly Pick<FigureRow, 'qty'>[]): number => sumQty(rows.map((r) => r.qty));
