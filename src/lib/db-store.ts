@@ -41,7 +41,7 @@ import {
   ChallanEditRecord,
 } from '@/types';
 import { applyChallanEdit, challanEditProblem, changeSummary, changesProblem, editHolder, newEditRequest } from './challan-edit';
-import { sentToSiteBefore, tdChallanFigures } from './td-challan';
+import { extraForStore, receivedFromShopBefore, sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
 import { ENGINEER_MAX_AGE_MS, MAX_AGE_MS, clearServerCopy, keepServerCopy, loadServerCopy, resumeFrom, withChanges } from './server-copy';
 import { isInHouseStoreCategory } from './inhouse-store';
@@ -127,6 +127,7 @@ import {
   challanLineReturn,
   headOfficeSiteIds,
   headOfficeStock,
+  isHeadOfficeChallan,
   STORE_NAME,
   isStoreId,
   mergedItemKey,
@@ -3463,7 +3464,8 @@ class DatabaseStore {
     const po = this.pos.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
     if (!headOfficeSiteIds(this.sites).has(grn.site_id) && !po?.is_inhouse_store) return undefined;
     if (po && this.isTDPO(po)) return 'T.D';
-    const byItem = storeOfReceipt(grn, po, this.sites);
+    // Goods kept from a challan are T.D's only on a T.D PO (above); extra goods of any other PO go by the item
+    const byItem = storeOfReceipt({ ...grn, kept_from_challan_id: undefined }, po, this.sites);
     const receiver = this.users.find((u) => u.id === grn.received_by_id);
     return byItem === 'Main' && storeOfAccount(receiver) === 'Mess' ? 'Mess' : byItem;
   }
@@ -4280,6 +4282,25 @@ class DatabaseStore {
           return { ...l, outstanding_qty: figures.outstanding, stock_qty: figures.keptAtHeadOffice };
         }),
       };
+    } else if (orderPO && this.sendsExtraToStore(orderPO, entry)) {
+      // Any other PO: what was bought over the requirement goes into the store's stock (Sunny, 24 Dec), worked out
+      // here so every screen that saves a challan keeps the same quantity
+      const matrix = poDeliveryMatrix(orderPO, this.challans, this.grns);
+      entry = {
+        ...entry,
+        lines: entry.lines.map((l) => {
+          const row = matrix.find((r) => r.lineId === l.po_line_id);
+          if (l.qty_requirement === undefined || !row) return l;
+          const extra = extraForStore({
+            requirement: l.qty_requirement,
+            row,
+            receivedBefore: receivedFromShopBefore(this.challans, orderPO.id, l),
+            receivedShop: l.qty_received_shop,
+            sentSite: l.qty_sent_site,
+          });
+          return extra > 0 ? { ...l, qty_kept_store: extra } : l;
+        }),
+      };
     }
 
     return { entry, stockBefore };
@@ -4310,7 +4331,12 @@ class DatabaseStore {
     this.save(STORAGE_KEYS.CHALLANS, this.challans);
 
     // A T.D PO's challan (case 2): what came from the vendor but was not sent on to the site goes into Head Office stock
-    if (orderPO && this.isTDPO(orderPO)) this.keepChallanBalance(newChallan, orderPO, actorName, actorRole);
+    // On any other PO, only what was bought over the requirement does
+    if (orderPO && this.isTDPO(orderPO)) {
+      this.keepChallanBalance(newChallan, orderPO, (l) => subtractQty(l.qty_received_shop, l.qty_sent_site), actorName, actorRole);
+    } else if (orderPO) {
+      this.keepChallanBalance(newChallan, orderPO, (l) => l.qty_kept_store ?? 0, actorName, actorRole);
+    }
 
     // An issue that takes an item to or below the minimum level the Director set: the Director and T.D are told
     if (stockBefore) this.notifyLowStock(stockBefore, newChallan, entry.created_by_id);
@@ -6399,14 +6425,21 @@ class DatabaseStore {
    * into Head Office stock as a receipt against the PO, so the vendor is paid for everything supplied, while the
    * site's own GRN stays at the challan quantity.
    */
-  private keepChallanBalance(challan: Challan, po: PurchaseOrder, actorName: string, actorRole: UserRole): GoodsReceiptNote[] {
+  private keepChallanBalance(
+    challan: Challan,
+    po: PurchaseOrder,
+    /** What of a line is kept: on a T.D PO all that was not sent on, on any other only the extra over the requirement. */
+    keptOf: (line: ChallanLine) => number,
+    actorName: string,
+    actorRole: UserRole
+  ): GoodsReceiptNote[] {
     const hoIds = headOfficeSiteIds(this.sites);
     const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
     const kept: GoodsReceiptNote[] = [];
     // Kept only once the challan is saved: until then nobody may count, issue or pay for it (13 Dec)
     const waitsFor: WaitsFor = { collection: STORAGE_KEYS.CHALLANS, id: challan.id };
     for (const line of challan.lines) {
-      const balance = subtractQty(line.qty_received_shop, line.qty_sent_site);
+      const balance = keptOf(line);
       if (!(balance > 0)) continue;
       const poLine = po.items.find((it) => it.id === line.po_line_id) ?? findPOLine(po.items, line.item_name);
       const matrix = poDeliveryMatrix(po, this.challans, this.grns).find((row) => row.lineId === poLine?.id);
@@ -6432,9 +6465,12 @@ class DatabaseStore {
             cumulative_received_so_far: sumQty([receivedBefore, balance]),
             balance_remaining: subtractQty(ordered, sumQty([receivedBefore, balance])),
             discrepancy_flag: 'exact',
-            discrepancy_notes: `Kept in Head Office stock from challan ${challan.challan_number}: ${formatQty(line.qty_received_shop)} came from the vendor, ${formatQty(
-              line.qty_sent_site
-            )} went on to ${challan.site_to_name}.`,
+            discrepancy_notes:
+              line.qty_kept_store !== undefined
+                ? `Extra goods on challan ${challan.challan_number}: ${formatQty(balance)} bought over the requirement of ${formatQty(line.qty_requirement ?? 0)}, put into the store's stock.`
+                : `Kept in Head Office stock from challan ${challan.challan_number}: ${formatQty(line.qty_received_shop)} came from the vendor, ${formatQty(
+                    line.qty_sent_site
+                  )} went on to ${challan.site_to_name}.`,
             attachments: {},
             attachment_timestamps: {},
             receipt_proof: 'none',
@@ -6469,6 +6505,15 @@ class DatabaseStore {
       );
     }
     return kept;
+  }
+
+  /**
+   * Whether a challan of this PO puts goods bought over the requirement into the store's stock: a vendor's delivery to
+   * a site. Not a T.D PO (it keeps everything not sent on), nor goods that come from, or go to, our own store.
+   */
+  public sendsExtraToStore(po: PurchaseOrder, challan: Pick<Challan, 'site_from_id' | 'site_from_name' | 'vendor_id' | 'site_to_id' | 'stock_issue'>): boolean {
+    const hoIds = headOfficeSiteIds(this.sites);
+    return !po.is_inhouse_store && !challan.stock_issue && !this.isTDPO(po) && !hoIds.has(challan.site_to_id) && !isHeadOfficeChallan(challan, hoIds);
   }
 
   /**
@@ -7473,6 +7518,22 @@ class DatabaseStore {
     return this.deleteOneEntry(kind, id, remark, actor);
   }
 
+  /**
+   * Whether all that goes with a challan is what it put into our own stock when it was saved: those receipts and their
+   * payment tasks, not billed and not paid. Cancelling the challan then takes them back with it.
+   */
+  private onlyKeptGoods(plan: DeletePlan, challanId: string): boolean {
+    const { ids } = plan;
+    return (
+      plan.paid === 0 &&
+      plan.keptAsCredit.length === 0 &&
+      plan.rebuilt.length === 0 &&
+      plan.entries.every((e) => e.kind === 'grn' || e.kind === 'payment') &&
+      this.grns.filter((g) => ids.grns.has(g.id)).every((g) => g.kept_from_challan_id === challanId) &&
+      this.payments.filter((p) => ids.payments.has(p.id)).every((p) => !(p.bill_amount > 0) && (p.grn_ids ?? []).every((g) => ids.grns.has(g)))
+    );
+  }
+
   private deleteOneEntry(
     kind: DeletableKind,
     id: string,
@@ -7489,7 +7550,7 @@ class DatabaseStore {
       kind === 'challan' &&
       actor.role === 'director' &&
       this.challans.find((c) => c.id === id)?.status === 'Dispatched' &&
-      plan.entries.length === 0;
+      (plan.entries.length === 0 || this.onlyKeptGoods(plan, id));
     const refusal = cancelling ? plan.stockProblem : this.deleteRefusal(plan, actor);
     if (refusal) throw new Error(refusal);
     const now = new Date().toISOString();

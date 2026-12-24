@@ -1,6 +1,6 @@
 'use client';
 
-import { defaultSiteNeeds, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
+import { defaultSiteNeeds, extraForStore, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
 import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
 import { mayIssueFromStock, storeOfAccount } from '@/lib/transport-dept';
 import { issuableStock, withStores, wrongStoreLine } from '@/lib/stock-rights';
@@ -39,6 +39,7 @@ import { MAX_PERSON_NAME } from '@/lib/utils';
 import { nextChallanNumber } from '@/lib/challan-group';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { MergedChallanForm } from './MergedChallanForm';
+import { ExtraToStore } from './ExtraToStore';
 import { SameAsPO, SameAsPOQty, fillSameAsPO, sameAsPOPairs } from './SameAsPO';
 import confetti from 'canvas-confetti';
 import { dateColumn, sortRows } from '@/lib/list-sort';
@@ -215,6 +216,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     return {
       prevSent: row?.sent ?? 0,
       prevLeftShop: row?.leftShop ?? 0,
+      row,
       closedShort: row?.closedShort ?? 0,
       prevReceived: sumQty(
         existingChallansForPO
@@ -228,6 +230,14 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   // A T.D PO's challan (client 15 Dec, item 9): each line says what the site needs, which can be less than the PO
   // bought. Outstanding is then what the site still needs; what came beyond it is kept at Head Office.
   const tdChallan = Boolean(activePO && dbStore.isTDPO(activePO)) && siteFrom !== HEAD_OFFICE_FROM;
+  const extraToStore =
+    Boolean(activePO) &&
+    dbStore.sendsExtraToStore(activePO!, {
+      site_from_id: siteFrom === HEAD_OFFICE_FROM ? HEAD_OFFICE_SITE_ID : 'shop-vendor',
+      site_from_name: siteFrom,
+      vendor_id: activePO!.vendor_id,
+      site_to_id: effectiveSiteToId,
+    });
   // What was typed per PO line (null: cleared); a line not typed starts at defaultSiteNeeds
   const [typedNeeds, setTypedNeeds] = useState<Record<string, number | null>>({});
   const siteNeedsOf = (line: { po_line_id?: string; item_name: string }): number | undefined => {
@@ -293,22 +303,28 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         sentSite: line.qty_sent_site,
         sentToSiteBefore: sentToSiteBefore(allChallans, activePO.id, { po_line_id: line.po_line_id ?? '', item_name: line.item_name }),
       });
-      return { cumulativeSent: 0, cumulativeRec: 0, outstanding: figures.outstanding, stock: figures.keptAtHeadOffice, needsMissing: needs === undefined };
+      return { cumulativeSent: 0, cumulativeRec: 0, outstanding: figures.outstanding, stock: figures.keptAtHeadOffice, extra: 0, needsMissing: needs === undefined };
     }
-    const { prevSent, prevLeftShop, closedShort, prevReceived } = previousTotals(line);
+    const { prevSent, prevLeftShop, closedShort, prevReceived, row } = previousTotals(line);
     const cumulativeSent = sumQty([prevSent, line.qty_sent_site]);
     const cumulativeRec = sumQty([prevReceived, line.qty_received_shop]);
     // A Requirement typed (Karan, 21 Dec evening): outstanding is what it still needs sent; else against the PO
     const requirement = activePO ? siteNeedsOf(line) : undefined;
     // What the site said will not come is not outstanding, as on the PO itself
     const settled = sumQty([cumulativeSent, closedShort]);
+    // Bought over the requirement: into the store's stock once saved (Sunny, 24 Dec)
+    const extra =
+      extraToStore && row && requirement !== undefined
+        ? extraForStore({ requirement, row, receivedBefore: prevReceived, receivedShop: line.qty_received_shop, sentSite: line.qty_sent_site })
+        : 0;
     return {
       cumulativeSent,
       cumulativeRec,
       outstanding:
-        requirement !== undefined ? requirementOutstanding(requirement, settled) : Math.max(0, subtractQty(line.qty_required_po, settled)),
+        requirement !== undefined ? requirementOutstanding(requirement, subtractQty(settled, row?.keptInStore ?? 0)) : Math.max(0, subtractQty(line.qty_required_po, settled)),
       // Goods that left on a vehicle are not in stock, even where the site received them short (Karan, 23 Dec)
       stock: Math.max(0, subtractQty(cumulativeRec, sumQty([prevLeftShop, line.qty_sent_site]))),
+      extra,
       needsMissing: false,
     };
   };
@@ -950,7 +966,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
           {/* Mobile Friendly Lot Cards */}
           <div className="sm:hidden space-y-2.5">
             {currentLines.map((line, idx) => {
-              const { outstanding, stock, needsMissing } = runningTotals(line);
+              const { outstanding, stock, extra, needsMissing } = runningTotals(line);
 
               return (
                 <div
@@ -1008,6 +1024,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                           : `Stock: ${formatQty(stock)}`}
                     </span>
                   </div>
+                  <ExtraToStore qty={extra} />
                 </div>
               );
             })}
@@ -1028,7 +1045,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {currentLines.map((line, idx) => {
-                  const { outstanding, stock, needsMissing } = runningTotals(line);
+                  const { outstanding, stock, extra, needsMissing } = runningTotals(line);
 
                   return (
                     <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
@@ -1073,6 +1090,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold text-teal-500">
                         {formatQty(stock)}
+                        <ExtraToStore qty={extra} />
                       </td>
                     </tr>
                   );

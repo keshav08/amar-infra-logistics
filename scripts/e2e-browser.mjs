@@ -2052,6 +2052,12 @@ try {
   for (let t = 0; t < 30 && !(await owner.ev(`Boolean(document.getElementById('challan-po-PO-E2E-CONE'))`)); t++) await sleep(500);
   await owner.ev(`[...document.getElementById('challan-po-PO-E2E-CONE').querySelectorAll('button')].find((b) => b.textContent.includes('New challan'))?.click(); true`);
   await sleep(1200);
+  // Sunny, 24 Dec: what was bought over the requirement goes into the store's stock (25 needed of 30: 5 extra)
+  await owner.type('input[aria-label="QA Safety Cone requirement"]', '25'); await sleep(200);
+  await owner.type('input[aria-label="QA Safety Cone sent to site"]', '16'); await sleep(400);
+  const coneExtra = await owner.ev(`[...document.querySelectorAll('[data-testid="challan-line-extra"]')].find((e) => e.offsetParent)?.innerText ?? ''`);
+  await owner.shot('36c-extra-to-store-phone');
+  check('Sunny 24 Dec: New challan says 5 cones bought over the requirement go into store stock', coneExtra === '5 extra: goes into store stock', coneExtra);
   await owner.clickSel('[data-testid="same-as-po-all"]'); await sleep(400);
   const seen = (sel) => `[...document.querySelectorAll('${sel}')].find((e) => e.offsetParent)`;
   const coneLook = await owner.ev(`({ needs: ${seen('input[aria-label="QA Safety Cone requirement"]')}?.value, shop: ${seen('input[aria-label="QA Safety Cone received from shop"]')}?.value, sent: ${seen('input[aria-label="QA Safety Cone sent to site"]')}?.value, outstanding: ${seen('[data-testid="challan-line-outstanding"]')}?.innerText, stock: ${seen('[data-testid="challan-line-stock"]')}?.innerText, ticked: document.querySelector('[data-testid="same-as-po-all"]').checked })`);

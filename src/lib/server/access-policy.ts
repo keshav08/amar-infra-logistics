@@ -246,6 +246,14 @@ function deleteWrite(user: PublicUser, item: WriteItem, existing: Rec | undefine
   }
   // A challan still on its way, cancelled or taken off a merged challan by a change the Director approved (Sunny, 20 Dec)
   if (item.collection === C.CHALLANS && user.role === 'director' && item.record.cancelled_by_edit === true && str(existing.status) === 'Dispatched') return ALLOW;
+  // with what that challan put into our own stock when it was saved: the receipt, and its payment task if not billed
+  if (user.role === 'director' && item.record.cancelled_by_edit === true) {
+    const cancelled = item.record.delete_root as { kind?: unknown; id?: unknown } | undefined;
+    if (cancelled?.kind === 'challan' && typeof cancelled.id === 'string') {
+      if (item.collection === C.GRNS && existing.kept_from_challan_id === cancelled.id) return ALLOW;
+      if (item.collection === C.PAYMENTS && !(Number(existing.bill_amount) > 0) && !(Number(existing.amount_paid) > 0)) return ALLOW;
+    }
+  }
   if (!ctx.deletingOn) return DENY('Deleting is off. The Director turns it on in Settings.');
   if (user.role === 'director') return ALLOW;
   const root = item.record.delete_root as { kind?: unknown; id?: unknown } | undefined;
