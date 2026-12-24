@@ -18,7 +18,6 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import {
   Image as ImageIcon,
   History,
-  Search,
   Scale,
   X,
   ArrowLeft,
@@ -33,11 +32,23 @@ import { NoPhotoTag } from './ReceiptProofTag';
 import { dateColumn, numberColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { formatQty } from '@/lib/amounts';
+import { indexBy } from '@/lib/index-by';
+import { creditorOwnerLookup } from '@/lib/invoice-queue-export';
+import { resolveMaterialCategory } from '@/lib/finance';
+import { ListFilterBar, useListFilter } from '@/components/common/ListFilterBar';
+import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
 
 /** A receipt the Director dated before the day it was recorded (QA 1112, K1). */
 const backDated = (grn: GoodsReceiptNote) => Boolean(grn.received_date) && grn.received_date !== toLocalDateKey(grn.created_at);
 /** When the goods came: the day as dated, or for a receipt made that day the time it was recorded. */
 const receivedOnText = (grn: GoodsReceiptNote) => (backDated(grn) ? formatDate(grn.received_date) : formatDateTime(grn.created_at));
+
+/** The filter's name for where a receipt stands, as its row shows it. */
+const GRN_STATUS_LABELS: Record<NonNullable<GoodsReceiptNote['site_validation_status']>, string> = {
+  Pending: 'Not validated',
+  Validated: 'Validated',
+  'Discrepancy Reported': 'Flagged',
+};
 
 interface GRNListProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -52,7 +63,6 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
-  const [searchQuery, setSearchQuery] = useState('');
   const [toVerifyOnly, setToVerifyOnly] = useState(false);
   const [viewingAttachments, setViewingAttachments] = useState<GoodsReceiptNote | null>(null);
   const [expandedGRNIds, setExpandedGRNIds] = useState<Set<string>>(new Set());
@@ -71,24 +81,31 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   // The two verifiers see every receipt, not only their own materials: each one waits for both
   const verifier = isGRNVerifier(currentUser.id, settings);
   const allUsers = dbStore.getUsers();
+  // Each receipt's PO, challans and requirement, looked up once for the whole list and not searched for on every row
   const allPOs = dbStore.getPOs();
+  const poById = new Map(allPOs.map((p) => [p.id, p]));
+  const poByNumber = new Map(allPOs.map((p) => [p.po_number, p]));
+  const poOfGRN = (grn: GoodsReceiptNote) => poById.get(grn.po_id) ?? poByNumber.get(grn.po_number);
   const allGRNs = dbStore
     .getGRNs(selectedSiteId)
-    .filter((grn) => verifier || isGRNVisibleToUser(grn, currentUser, allUsers, allPOs));
+    .filter((grn) => {
+      const po = poById.get(grn.po_id);
+      return verifier || isGRNVisibleToUser(grn, currentUser, allUsers, po ? [po] : []);
+    });
   // Receipts this person is one of the two to verify, whatever the period (Sunny, 22 Dec)
   const waitingForMe = allGRNs.filter((g) => waitsForVerifier(g, currentUser.id, settings));
   const showingToVerify = toVerifyOnly && waitingForMe.length > 0;
-  const allChallans = dbStore.getChallans();
-  const allRequirements = dbStore.getRequirements();
+  const challansByPO = indexBy(dbStore.getChallans(), (c) => c.po_id);
+  const requirementById = new Map(dbStore.getRequirements().map((r) => [r.id, r]));
+  const ownerOf = creditorOwnerLookup(dbStore.getVendors());
 
   // How the receipts can be sorted: newest first unless a header or the phone menu says otherwise
-  const poOfGRN = (grn: GoodsReceiptNote) => allPOs.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
   const grnSortColumns: SortColumn<GoodsReceiptNote>[] = [
     dateColumn('date', 'Date & GRN / Lot', (grn) => `${receivedDateOf(grn)} ${grn.created_at}`),
     textColumn('requirement', 'Requirement', (grn) => grn.requirement_id || poOfGRN(grn)?.requirement_id),
     textColumn('po', 'PO Approved', (grn) => grn.po_number),
     textColumn('challan', 'Challan Created', (grn) => {
-      const challan = allChallans.find((c) => c.po_id === grn.po_id);
+      const challan = challansByPO.get(grn.po_id)?.[0];
       return challan ? challan.challan_number : grn.vehicle_number;
     }),
     textColumn('material', 'Material & Site', (grn) => `${grn.item_name} ${grn.site_name}`),
@@ -99,16 +116,20 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
 
   // The header's period, by the day the goods were received as entered (QA 1112, K2)
   const grnsInPeriod = allGRNs.filter((g) => isDateInRange(receivedDateOf(g)));
-  const filteredGRNs = sort.apply(showingToVerify ? waitingForMe : grnsInPeriod).filter((g) => {
-    return (
-      searchQuery === '' ||
-      g.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.po_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.vehicle_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.item_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.site_name.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+  const filter = useListFilter(showingToVerify ? waitingForMe : grnsInPeriod, (g) => {
+    const po = poOfGRN(g);
+    const line = po?.items.find((i) => i.id === g.po_line_id) ?? po?.items.find((i) => i.item_name === g.item_name);
+    return {
+      owner: ownerOf(po?.vendor_id, po?.vendor_name),
+      party: po?.vendor_name,
+      site: g.site_name,
+      materials: [resolveMaterialCategory({ category: line?.category, item_name: g.item_name })],
+      status: GRN_STATUS_LABELS[g.site_validation_status || 'Pending'],
+      text: [g.id, g.po_number, g.vehicle_number, g.item_name, g.site_name, po?.vendor_name],
+    };
   });
+  const filteredGRNs = sort.apply(filter.rows);
+  const paged = usePagedRows(filteredGRNs, `${showingToVerify} ${filter.key} ${sort.key} ${sort.direction}`);
 
   return (
     <div className="space-y-4">
@@ -198,18 +219,9 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
         </div>
       )}
 
-      {/* Search Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 shadow-sm">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-          <input
-            type="text"
-            placeholder="Search GRN, vehicle or PO"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-500"
-          />
-        </div>
+      {/* Search and filters, the same bar as the PO, Challan and Invoice lists */}
+      <div className="bg-surface border border-line rounded-2xl p-3 sm:p-4 shadow-sm">
+        <ListFilterBar filter={filter} testId="grn" placeholder="Search GRN, PO, party, site, vehicle or material" />
       </div>
 
       {waitingForMe.length > 0 && (
@@ -237,7 +249,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
           {allGRNs.length > grnsInPeriod.length && grnsInPeriod.length === 0 ? (
             <PeriodEmptyState message={`No goods received in ${presetLabel}. ${allGRNs.length} received in other periods.`} showAllTime />
           ) : (
-            <p className="text-sm font-medium">No Goods Receipt Notes found.</p>
+            <p className="text-sm font-medium">{grnsInPeriod.length > 0 ? 'No receipts match these filters.' : 'No Goods Receipt Notes found.'}</p>
           )}
         </div>
       ) : (
@@ -256,15 +268,13 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
-                {filteredGRNs.map((grn) => {
+                {paged.rows.map((grn) => {
                   const hasAttachments = Object.values(grn.attachments).some(Boolean);
                   const isExpanded = expandedGRNIds.has(grn.id);
-                  const linkedPO = allPOs.find(
-                    (p) => p.id === grn.po_id || p.po_number === grn.po_number
-                  );
+                  const linkedPO = poOfGRN(grn);
                   const reqId = grn.requirement_id || linkedPO?.requirement_id;
-                  const linkedReq = reqId ? allRequirements.find((r) => r.id === reqId) : undefined;
-                  const linkedChallans = allChallans.filter((c) => c.po_id === grn.po_id);
+                  const linkedReq = reqId ? requirementById.get(reqId) : undefined;
+                  const linkedChallans = challansByPO.get(grn.po_id) ?? [];
                   const challanQty = linkedChallans.reduce(
                     (sum, c) => sum + c.lines.reduce((lSum, l) => lSum + l.qty_sent_site, 0),
                     0
@@ -521,6 +531,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
               </tbody>
             </table>
           </div>
+          <ShowMore paged={paged} className="border-t border-line" />
         </div>
       )}
     </div>

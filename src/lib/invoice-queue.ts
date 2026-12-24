@@ -4,6 +4,7 @@ import { deliveredValueOfPO, THREE_WAY_MATCH_TOLERANCE_PCT } from './finance';
 import { formatQty, subtractMoney, sumMoney, sumQty } from './amounts';
 import { closedForInvoicing, invoiceCovers } from './invoice-difference';
 import { receivedAtOf } from './step-dates';
+import { indexBy } from './index-by';
 
 /** One PO on the Invoice tab: what has arrived at site and been kept, against what the vendor has billed so far. */
 export interface InvoiceQueueRow {
@@ -42,12 +43,17 @@ interface QueueData {
  * 5.4). Longest waiting first.
  */
 export function posAwaitingInvoice(pos: PurchaseOrder[], data: QueueData): InvoiceQueueRow[] {
+  const grnsByPO = indexBy(data.grns, (g) => g.po_id);
+  const invoicesByPO = new Map<string, QueueData['invoices']>();
+  for (const inv of data.invoices) {
+    for (const poId of new Set([inv.po_id, ...(inv.po_ids ?? [])])) invoicesByPO.set(poId, [...(invoicesByPO.get(poId) ?? []), inv]);
+  }
   return pos
     .filter((po) => po.status === 'Partially Received' || po.status === 'Received')
     .map((po): InvoiceQueueRow => {
-      const grns = data.grns.filter((g) => g.po_id === po.id);
+      const grns = grnsByPO.get(po.id) ?? [];
       const receivedValue = deliveredValueOfPO(po, grns, data.returns);
-      const poInvoices = data.invoices.filter((inv) => inv.po_id === po.id || inv.po_ids?.includes(po.id));
+      const poInvoices = invoicesByPO.get(po.id) ?? [];
       const invoicedSoFar = sumMoney(poInvoices.map((inv) => inv.amount));
       const covered = sumMoney([...poInvoices.map(invoiceCovers), closedForInvoicing(po)]);
       const totals = new Map<string, { qty: number; unit: string; name: string }>();

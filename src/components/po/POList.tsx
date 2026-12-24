@@ -7,7 +7,12 @@ import { PurchaseOrder, SiteRequirement } from '@/types';
 import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { canCreatePO as roleCanCreatePO, isPOVisibleToUser, isRequirementVisibleToUser } from '@/lib/access-scope';
-import { poStage } from '@/lib/lifecycle';
+import { poStageLookup } from '@/lib/lifecycle';
+import { indexBy } from '@/lib/index-by';
+import { creditorOwnerLookup } from '@/lib/invoice-queue-export';
+import { poMaterials } from '@/lib/purchase-trail';
+import { ListFilterBar, useListFilter } from '@/components/common/ListFilterBar';
+import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
 import { poBalancePayable, poReturnState, vendorOwesBackOnPO } from '@/lib/finance';
 import { poChargesWithGst } from '@/lib/po-charges';
 import { StageBadge, getLifecycleRecords } from '@/components/common/StageBadge';
@@ -23,7 +28,6 @@ import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import {
   Download,
   Share2,
-  Search,
   CheckCircle2,
   History,
   Edit,
@@ -80,9 +84,7 @@ export function POList({
 }: POListProps) {
   const { currentUser } = useAuth();
   const { isDateInRange, presetLabel } = usePeriodFilter();
-  const [searchQuery, setSearchQuery] = useState('');
   const [poSection, setPoSection] = useState<'pos' | 'approve'>('pos');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [activeEditPO, setActiveEditPO] = useState<PurchaseOrder | null>(null);
   const [newlyApprovedId, setNewlyApprovedId] = useState<string | null>(null);
   const [expandedPOIds, setExpandedPOIds] = useState<Set<string>>(new Set());
@@ -90,14 +92,20 @@ export function POList({
     const s = new Set(prev); if (s.has(id)) s.delete(id); else s.add(id); return s;
   });
 
+  // The PO opened from a notification, drawn however far down the list it is, also once its highlight is gone
+  const [focusedPOId, setFocusedPOId] = useState<string | null>(null);
+  const clearFilters = React.useRef<() => void>(() => {});
+
   React.useEffect(() => {
     if (!highlightedPOId) return;
     // A PO waiting for approval is listed under "Approve PO", every other PO under the POs list
     const waitingApproval = dbStore.getPOs().find((po) => po.id === highlightedPOId)?.status === 'Pending Approval';
-    const sectionTimer = setTimeout(() => setPoSection(waitingApproval ? 'approve' : 'pos'), 0);
+    const sectionTimer = setTimeout(() => {
+      setPoSection(waitingApproval ? 'approve' : 'pos');
+      clearFilters.current();
+      setFocusedPOId(highlightedPOId);
+    }, 0);
     const timer = setTimeout(() => {
-      setStatusFilter('all');
-      setSearchQuery('');
       const el = document.getElementById(`po-card-${highlightedPOId}`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -114,13 +122,16 @@ export function POList({
   }, [highlightedPOId, onClearHighlight]);
 
   const allUsers = dbStore.getUsers();
-  const lifecycleRecords = getLifecycleRecords();
+  const stageOf = poStageLookup(getLifecycleRecords());
   const canCreatePO = roleCanCreatePO(currentUser.role);
   const allPOs = dbStore
     .getPOs(selectedSiteId)
     .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
   const allChallans = dbStore.getChallans();
   const allPayments = dbStore.getPayments();
+  const paymentsByPO = indexBy(allPayments, (p) => p.po_id);
+  const balanceOf = (po: PurchaseOrder) => poBalancePayable(po, paymentsByPO.get(po.id) ?? []);
+  const ownerOf = creditorOwnerLookup(dbStore.getVendors());
 
   /** How the PO list can be sorted: by the PO's date (newest first) unless a header or the phone menu says otherwise. */
   const poSortColumns: SortColumn<PurchaseOrder>[] = [
@@ -130,8 +141,8 @@ export function POList({
     textColumn('site', 'Site', (po) => po.site_name),
     textColumn('items', 'Items', (po) => po.items.map((i) => i.item_name).join(', ')),
     numberColumn('grandTotal', 'Grand Total', (po) => po.grand_total),
-    numberColumn('balance', 'Balance Payable', (po) => poBalancePayable(po, allPayments)),
-    textColumn('status', 'Status', (po) => poStage(po, lifecycleRecords)),
+    numberColumn('balance', 'Balance Payable', balanceOf),
+    textColumn('status', 'Status', stageOf),
   ];
   const sort = useListSort(poSortColumns, 'date');
   const awaitingSort = useListSort(AWAITING_PO_SORT_COLUMNS, 'date');
@@ -153,15 +164,20 @@ export function POList({
   const canManagePO = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
 
   // Both sections keep the same chosen sort
-  const filteredPOs = sort.apply(poSection === 'approve' ? pendingApprovalPOs : approvedPOs).filter((po) => {
-    const matchStatus = poSection === 'approve' || statusFilter === 'all' || po.status === statusFilter;
-    const matchSearch =
-      searchQuery === '' ||
-      po.po_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      po.vendor_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      po.site_name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchStatus && matchSearch;
+  const sectionPOs = poSection === 'approve' ? pendingApprovalPOs : approvedPOs;
+  const filter = useListFilter(sectionPOs, (po) => ({
+    owner: ownerOf(po.vendor_id, po.vendor_name),
+    party: po.vendor_name,
+    site: po.site_name,
+    materials: poMaterials(po),
+    status: stageOf(po),
+    text: [po.po_number, po.vendor_name, po.site_name, ...po.items.map((i) => i.item_name)],
+  }));
+  React.useEffect(() => {
+    clearFilters.current = filter.clear;
   });
+  const filteredPOs = sort.apply(filter.rows);
+  const paged = usePagedRows(filteredPOs, `${poSection} ${filter.key} ${sort.key} ${sort.direction}`, focusedPOId ? (po) => po.id === focusedPOId : undefined);
 
   // POs in this section across all periods, so the empty state can offer to widen the period
   const sectionTotal = allPOs.filter((po) =>
@@ -173,7 +189,8 @@ export function POList({
     dbStore.approvePO(po.id, currentUser.name, currentUser.role);
     setNewlyApprovedId(po.id);
     setPoSection('pos');
-    setStatusFilter('all');
+    filter.clear();
+    setFocusedPOId(po.id);
   };
 
   const allGRNs = dbStore.getGRNs();
@@ -291,44 +308,20 @@ export function POList({
         </section>
       )}
 
-      {/* Search and Filters */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-          <input
-            type="text"
-            placeholder="Search PO, vendor or site"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-500"
-          />
-        </div>
-
-        <div className="flex items-center overflow-x-auto gap-1 pb-1 sm:pb-0 scrollbar-none">
+      {/* Search and filters, the same bar as the Challan, GRN and Invoice lists */}
+      <div className="bg-surface border border-line rounded-2xl p-3 sm:p-4 shadow-sm">
+        <ListFilterBar filter={filter} testId="po" placeholder="Search PO, party, site or material">
           {onOpenOutstandingView && (
             <button
+              type="button"
               onClick={onOpenOutstandingView}
-              className="max-sm:hidden px-3 py-1.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all min-h-[38px] active:scale-95"
+              className="max-sm:hidden h-10 px-3 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
             >
-              <Truck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <Truck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
               <span>Outstanding Deliveries</span>
             </button>
           )}
-          {poSection === 'pos' &&
-            ['all', 'Issued', 'Partially Received', 'Received'].map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all min-h-[38px] active:scale-95 ${
-                statusFilter === st
-                  ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                  : 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              {st === 'all' ? 'All POs' : st}
-            </button>
-          ))}
-        </div>
+        </ListFilterBar>
       </div>
 
       {/* PO List Table */}
@@ -336,11 +329,13 @@ export function POList({
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl">
           <PeriodEmptyState
             message={
-              sectionTotal > 0
+              sectionPOs.length > 0
+                ? 'No purchase orders match these filters.'
+                : sectionTotal > 0
                 ? `No purchase orders in ${presetLabel}. ${sectionTotal} exist in other periods.`
                 : 'No purchase orders found.'
             }
-            showAllTime={sectionTotal > 0}
+            showAllTime={sectionPOs.length === 0 && sectionTotal > 0}
           />
         </div>
       ) : (
@@ -364,7 +359,7 @@ export function POList({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
-                {filteredPOs.map((po) => {
+                {paged.rows.map((po) => {
                   const isHighlighted = highlightedPOId === po.id || newlyApprovedId === po.id;
                   const isExpanded = expandedPOIds.has(po.id);
                   const isGstinValid = validateIndianGSTIN(po.vendor_gstin);
@@ -411,11 +406,11 @@ export function POList({
                           {formatINR(po.grand_total)}
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-bold text-amber-500 whitespace-nowrap max-md:text-sm">
-                          {formatINR(poBalancePayable(po, allPayments))}
+                          {formatINR(balanceOf(po))}
                           <span className="md:hidden text-xs font-sans font-semibold text-slate-500 dark:text-slate-400"> to pay</span>
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:stage] max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
-                          <StageBadge stage={poStage(po, lifecycleRecords)} />
+                          <StageBadge stage={stageOf(po)} />
                         </td>
                       </tr>
 
@@ -497,7 +492,7 @@ export function POList({
                                     <div className="flex justify-between text-slate-600 dark:text-slate-400"><span>Grand Total:</span><span className="font-bold text-amber-500">{formatINR(po.grand_total)}</span></div>
                                     {poChargesWithGst(po) > 0 && <div className="flex justify-between text-slate-500 dark:text-slate-400"><span>of which freight &amp; charges:</span><span>{formatINR(poChargesWithGst(po))}</span></div>}
                                     {po.advance_amount_paid > 0 && <div className="flex justify-between text-emerald-500"><span>Advance Adj.:</span><span>-{formatINR(po.advance_amount_paid)}</span></div>}
-                                    <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-800 pt-1"><span>Balance Payable:</span><span>{formatINR(poBalancePayable(po, allPayments))}</span></div>
+                                    <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-800 pt-1"><span>Balance Payable:</span><span>{formatINR(balanceOf(po))}</span></div>
                                     {owedBack && owedBack.amount > 0 && (
                                       <div className="flex justify-between font-semibold text-emerald-700 dark:text-emerald-400" data-testid={`po-owed-back-${po.id}`}>
                                         <span>Vendor owes back{owedBack.debitNotes.length ? ` (${owedBack.debitNotes.join(', ')})` : ''}:</span>
@@ -614,6 +609,7 @@ export function POList({
               </tbody>
             </table>
           </div>
+          <ShowMore paged={paged} className="border-t border-line" />
         </div>
         </>
       )}

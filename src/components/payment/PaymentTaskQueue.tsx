@@ -25,6 +25,7 @@ import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 import { FinalChecklistModal } from './FinalChecklistModal';
 import { paymentPartsOf } from '@/lib/payment-parts';
 import { advanceOverBill, ageingBucket, billRefOf, billRefText, chainDeletedRef, debitNoteAgainstBill, outstandingAmountOf, paymentAgeDays, paymentReleaseAllowed, paymentShownInPeriod, vendorOwesBackOnPO } from '@/lib/finance';
+import { vendorLookup } from '@/lib/vendor-lookup';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import {
   CheckCircle2,
@@ -53,6 +54,8 @@ import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceModal } from './RecordAdvanceModal';
 import { CreditNoteModal } from './CreditNoteModal';
 import { BillGroupPanel } from './BillGroupPanel';
+import { DateChoice, filterFieldClass } from '@/components/common/ListFilterBar';
+import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
 import { BillCreditNotes } from './BillCreditNotes';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
 import { NumberField } from '@/components/common/NumberField';
@@ -146,11 +149,15 @@ export function PaymentTaskQueue({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   // Only the bills overdue or due within 7 days, by each party's credit days (enhancement 3)
   const [dueOnly, setDueOnly] = useState(false);
+  const [selectedSite, setSelectedSite] = useState<string>('all');
+  // Unpaid bills show whatever the dates; this keeps only the bills of the dates chosen (Karan's PDF, 24 Dec, point 12)
+  const [datesOnly, setDatesOnly] = useState(false);
 
   // Phones: the filters and the export menu stay folded away until asked for
   const [showFilters, setShowFilters] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
+  const [highlightedPaymentId, setHighlightedPaymentId] = useState<string | null>(null);
   // Expanded Row IDs
   const [expandedPaymentIds, setExpandedPaymentIds] = useState<Set<string>>(new Set());
   // The party-wise ledger's parties opened to show their bills (client 11 Dec, item 3)
@@ -212,10 +219,8 @@ export function PaymentTaskQueue({
   const userPermissions = dbStore.getUserItemPermissions(currentUser.id);
 
   // A record missing a name (an incomplete one from another device) must not stop the whole list from showing
-  const getVendorMeta = (p: { vendor_id?: string; vendor_name?: string }) =>
-    allVendors.find(
-      (v) => v.id === p.vendor_id || (!!p.vendor_name && (v.name ?? '').toLowerCase() === p.vendor_name.toLowerCase())
-    );
+  const getVendorMeta = vendorLookup(allVendors);
+  const poById = new Map(allPOs.map((o) => [o.id, o]));
 
   // Check if user has permission to view category
   const hasCategoryPermission = (category?: string) => {
@@ -239,13 +244,14 @@ export function PaymentTaskQueue({
     const p = recordOf(row);
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
-    const vendorMeta = getVendorMeta(p);
+    const party = getVendorMeta(p);
+    const matchSite = selectedSite === 'all' || p.site_name === selectedSite;
     const matchOwner =
       selectedOwner === 'all' ||
-      (vendorMeta?.assigned_owner || '').toLowerCase().includes(selectedOwner.toLowerCase());
+      (party?.assigned_owner || '').toLowerCase().includes(selectedOwner.toLowerCase());
 
     // Item permission check
-    const po = allPOs.find((o) => o.id === p.po_id);
+    const po = p.po_id ? poById.get(p.po_id) : undefined;
     const primaryCategory = po?.items[0]?.item_name || 'General';
     const matchItemPerm = hasCategoryPermission(primaryCategory);
     const matchItemFilter =
@@ -261,13 +267,17 @@ export function PaymentTaskQueue({
 
     const matchDue = !dueOnly || (row.kind === 'bill' && isDueThisWeek(dueInfo(row.payment, allVendors)));
 
-    return matchStatus && matchParty && matchOwner && matchItemPerm && matchItemFilter && matchSearch && matchDue;
+    return matchStatus && matchParty && matchSite && matchOwner && matchItemPerm && matchItemFilter && matchSearch && matchDue;
   });
   const billsOf = (rows: LedgerRow[]) => rows.flatMap((r) => (r.kind === 'bill' ? [r.payment] : []));
 
   // Rows in the ledger table: everything still owed, whatever the period, and what was paid in the period
   const filteredRows = ledgerRows.filter((r) =>
-    r.kind === 'bill' ? paymentShownInPeriod(r.payment, isDateInRange) : advanceShownInPeriod(r.advance, isDateInRange)
+    datesOnly
+      ? isDateInRange(r.kind === 'bill' ? r.payment.created_at : advanceLedgerDate(r.advance))
+      : r.kind === 'bill'
+        ? paymentShownInPeriod(r.payment, isDateInRange)
+        : advanceShownInPeriod(r.advance, isDateInRange)
   );
   const filteredPayments = billsOf(filteredRows);
   const filteredAdvances = filteredRows.flatMap((r) => (r.kind === 'advance' ? [r.advance] : []));
@@ -302,7 +312,10 @@ export function PaymentTaskQueue({
   const { '0-30': aging0To30, '31-60': aging31To60, '61+': aging61Plus } = creditors.buckets;
   const filtersActive = ledgerRows.length !== allRows.length;
   const activeFilterCount =
-    (activeTab === 'party' ? Number(selectedParty !== 'all') : Number(selectedItem !== 'all')) +
+    Number(selectedParty !== 'all') +
+    Number(selectedItem !== 'all') +
+    Number(selectedSite !== 'all') +
+    Number(datesOnly) +
     Number(selectedOwner !== 'all') +
     Number(statusFilter !== 'all') +
     Number(dueOnly);
@@ -320,6 +333,11 @@ export function PaymentTaskQueue({
           ...(partyOpen(party.key) ? party.rows.map((row) => ({ type: 'row' as const, row })) : []),
         ])
       : filteredRows.map((row) => ({ type: 'row' as const, row }));
+  const paged = usePagedRows(
+    displayItems,
+    JSON.stringify([activeTab, selectedParty, selectedItem, selectedOwner, selectedSite, statusFilter, dueOnly, datesOnly, searchQuery, range, sort.key, sort.direction]),
+    highlightedPaymentId ? (item) => item.type === 'row' && item.row.id === highlightedPaymentId : undefined
+  );
   const toggleParty = (key: string) =>
     setExpandedParties((prev) => {
       const next = new Set(prev);
@@ -333,6 +351,7 @@ export function PaymentTaskQueue({
     return owner && owner !== 'General' ? owner : undefined;
   };
 
+  const distinctSites = sortNamesAZ([...new Set(allRows.flatMap((r) => recordOf(r).site_name || []))]);
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = sortNamesAZ(
     Array.from(new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name))))
@@ -349,13 +368,14 @@ export function PaymentTaskQueue({
   const distinctItems = sortNamesAZ(Array.from(new Set(allPOs.flatMap((o) => o.items.map((it) => it.item_name)))));
 
   // Opened from a notification: clear the filters that could hide the task, then open and show its row
-  const [highlightedPaymentId, setHighlightedPaymentId] = useState<string | null>(null);
   useEffect(() => {
     if (!focusPaymentId) return;
     let frame = 0;
     const t = setTimeout(() => {
       setStatusFilter('all');
       setDueOnly(false);
+      setDatesOnly(false);
+      setSelectedSite('all');
       setSelectedParty('all');
       setSelectedItem('all');
       setSelectedOwner('all');
@@ -509,8 +529,8 @@ export function PaymentTaskQueue({
   const activeFilterLabels = () => {
     const site = selectedSiteId && selectedSiteId !== 'all' ? dbStore.getSites(false).find((st) => st.id === selectedSiteId)?.name : undefined;
     return [
-      `Period: ${periodDescription(preset, range)}`,
-      site && `Site: ${site}`,
+      `Period: ${periodDescription(preset, range)}${datesOnly ? ', only bills of these dates' : ''}`,
+      (selectedSite !== 'all' || site) && `Site: ${selectedSite !== 'all' ? selectedSite : site}`,
       selectedParty !== 'all' && `Vendor: ${selectedParty}`,
       selectedItem !== 'all' && `Material: ${selectedItem}`,
       selectedOwner !== 'all' && `Creditor owner: ${selectedOwner}`,
@@ -952,63 +972,62 @@ export function PaymentTaskQueue({
         <PartyBankDetailsModal isOpen={showBankDetails} onClose={() => setShowBankDetails(false)} />
 
         {/* The filters: always shown on wider screens, opened with "Filters" on a phone */}
-        <div id="payment-filters" className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs`}>
-          {activeTab === 'party' ? (
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Vendor</label>
-              <select
-                value={selectedParty}
-                onChange={(e) => setSelectedParty(e.target.value)}
-                className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
-              >
-                <option value="all">All vendors</option>
-                {distinctParties.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Material</label>
-              <select
-                value={selectedItem}
-                onChange={(e) => setSelectedItem(e.target.value)}
-                className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
-              >
-                <option value="all">All your materials</option>
-                {distinctItems.map((it) => (
-                  <option key={it} value={it}>
-                    {it}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
+        <div id="payment-filters" className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs`}>
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 -mb-1">Date</span>
+            <DateChoice testId="payment" />
+          </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Creditor owner</label>
-            <select
-              value={selectedOwner}
-              onChange={(e) => setSelectedOwner(e.target.value)}
-              className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
-            >
-              <option value="all">All owners</option>
-              {distinctOwners.map((owner) => (
-                <option key={owner} value={owner}>
-                  {owner}
+            <label htmlFor="payment-filter-owner" className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Creditor owner</label>
+            <select id="payment-filter-owner" data-testid="payment-owner" value={selectedOwner} onChange={(e) => setSelectedOwner(e.target.value)} className={filterFieldClass}>
+              <option value="all">All creditor owners</option>
+              {distinctOwners.map((v) => (
+                <option key={v} value={v}>
+                  {v}
                 </option>
               ))}
             </select>
           </div>
-
+          <div>
+            <label htmlFor="payment-filter-party" className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Party</label>
+            <select id="payment-filter-party" data-testid="payment-party" value={selectedParty} onChange={(e) => setSelectedParty(e.target.value)} className={filterFieldClass}>
+              <option value="all">All parties</option>
+              {distinctParties.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="payment-filter-site" className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Site</label>
+            <select id="payment-filter-site" data-testid="payment-site" value={selectedSite} onChange={(e) => setSelectedSite(e.target.value)} className={filterFieldClass}>
+              <option value="all">All sites</option>
+              {distinctSites.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="payment-filter-material" className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Material</label>
+            <select id="payment-filter-material" data-testid="payment-material" value={selectedItem} onChange={(e) => setSelectedItem(e.target.value)} className={filterFieldClass}>
+              <option value="all">All materials</option>
+              {distinctItems.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Status</label>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full h-10 sm:h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-medium"
+              data-testid="payment-status"
+              className={filterFieldClass}
             >
               <option value="all">All statuses</option>
               {PAYMENT_STATUS_FILTERS.map(({ value, label }) => (
@@ -1022,16 +1041,20 @@ export function PaymentTaskQueue({
           <div className="hidden sm:block">
             <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Search</label>
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3.5" />
               <input
                 type="text"
                 placeholder="Search party, PO, bill #..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-9 pl-8 pr-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-medium"
+                className={`${filterFieldClass} pl-8`}
               />
             </div>
           </div>
+          <label className="col-span-full inline-flex items-center gap-2 min-h-8 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer w-fit">
+            <input type="checkbox" checked={datesOnly} onChange={(e) => setDatesOnly(e.target.checked)} data-testid="payment-dates-only" className="w-4 h-4 accent-teal-600 shrink-0" />
+            <span>Only bills of {presetLabel} (without this, unpaid bills of every date show too)</span>
+          </label>
         </div>
       </div>
 
@@ -1045,7 +1068,9 @@ export function PaymentTaskQueue({
         {filteredRows.length === 0 ? (
           <PeriodEmptyState
             message={
-              ledgerRows.length > 0
+              datesOnly && ledgerRows.length > 0
+                ? `No bills dated in ${presetLabel}. Untick "Only bills of ${presetLabel}" to see every unpaid bill.`
+                : ledgerRows.length > 0
                 ? `Nothing is owed, and nothing was paid in ${presetLabel}. ${paidElsewhere} paid in other periods.`
                 : 'No payment records match the ledger filters.'
             }
@@ -1071,7 +1096,7 @@ export function PaymentTaskQueue({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 max-md:block">
-                {displayItems.map((item) => {
+                {paged.rows.map((item) => {
                   if (item.type === 'party') {
                     const party = item.party;
                     return (
@@ -1443,6 +1468,7 @@ export function PaymentTaskQueue({
             </table>
           </div>
         )}
+        {filteredRows.length > 0 && <ShowMore paged={paged} className="border-t border-line" />}
       </div>
 
       {recordingAdvance && <RecordAdvanceModal user={currentUser} siteId={selectedSiteId} onClose={() => setRecordingAdvance(false)} />}

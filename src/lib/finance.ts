@@ -937,6 +937,7 @@ export function vendorOwesBackOnPO(
   payments: Pick<PaymentRecord, 'po_id' | 'debit_note_adjusted'>[]
 ): { amount: number; debitNotes: string[] } {
   const returnsOfPO = returns.filter((r) => r.po_id === poId);
+  if (returnsOfPO.length === 0) return { amount: 0, debitNotes: [] };
   const amount = availableReturnCredit(returnsOfPO, payments.filter((p) => p.po_id === poId));
   if (amount <= 0) return { amount: 0, debitNotes: [] };
   const unapplied = returnsOfPO.filter((r) => (r.credit_unapplied ?? 0) > 0);

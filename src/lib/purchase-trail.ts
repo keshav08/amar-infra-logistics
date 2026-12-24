@@ -88,7 +88,7 @@ function requirementMaterials(req: SiteRequirement): string[] {
   return materials.length > 0 ? materials : ['Miscellaneous'];
 }
 
-function poMaterials(po: PurchaseOrder): string[] {
+export function poMaterials(po: PurchaseOrder): string[] {
   const materials = Array.from(new Set(po.items.map((it) => resolveMaterialCategory(it))));
   return materials.length > 0 ? materials : ['Miscellaneous'];
 }

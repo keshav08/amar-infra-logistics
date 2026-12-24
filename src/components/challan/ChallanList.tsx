@@ -2,17 +2,23 @@
 
 import { ChallanViewButton } from '@/components/common/RecordViews';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { isViewOnly } from '@/lib/view-only';
 import { dbStore } from '@/lib/db-store';
 import { isPOVisibleToUser, isChallanVisibleToUser } from '@/lib/access-scope';
-import { poStage } from '@/lib/lifecycle';
+import { poStageLookup } from '@/lib/lifecycle';
+import { indexBy } from '@/lib/index-by';
+import { creditorOwnerLookup } from '@/lib/invoice-queue-export';
+import { poMaterials } from '@/lib/purchase-trail';
+import { poDateOf } from '@/lib/step-dates';
+import { ListFilterBar, useListFilter } from '@/components/common/ListFilterBar';
+import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
 import { useAuth } from '@/context/AuthContext';
 import { formatDate, formatINR } from '@/lib/utils';
 import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
 import type { Challan, PurchaseOrder } from '@/types';
-import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Search, Truck, Warehouse } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Truck, Warehouse } from 'lucide-react';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
@@ -52,6 +58,11 @@ interface ChallanListProps {
   onFocusHandled?: () => void;
 }
 
+/** A challan's status as its badge and the filter name it; an old challan with no status was received. */
+function challanStatusLabel(status: Challan['status']): string {
+  return status === 'Dispatched' ? 'In Transit' : status === 'Discrepancy' ? 'Received - Discrepancy' : status === 'Rejected' ? 'Rejected at site' : 'Received';
+}
+
 function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
   const effective = status ?? 'Received';
   const classes =
@@ -60,15 +71,7 @@ function ChallanStatusBadge({ status }: { status: Challan['status'] }) {
       : effective === 'Discrepancy' || effective === 'Rejected'
         ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
         : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
-  const label =
-    effective === 'Dispatched'
-      ? 'In Transit'
-      : effective === 'Discrepancy'
-        ? 'Received - Discrepancy'
-        : effective === 'Rejected'
-          ? 'Rejected at site'
-          : 'Received';
-  return <span className={`px-2 py-0.5 rounded-full border text-xs font-bold ${classes}`}>{label}</span>;
+  return <span className={`px-2 py-0.5 rounded-full border text-xs font-bold ${classes}`}>{challanStatusLabel(status)}</span>;
 }
 
 /** Where the goods come from, on every challan row (Sunny, 20 Dec: "store and vendor in challan"). */
@@ -182,12 +185,13 @@ function ChallanRow({
 export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focusChallanId, onFocusHandled }: ChallanListProps) {
   const { currentUser } = useAuth();
   const canReturnGoods = Boolean(onReturnGoods) && currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
-  const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [highlightedChallanId, setHighlightedChallanId] = useState<string | null>(null);
   const sort = useListSort(PO_SORT_COLUMNS, 'date');
   // Vendor challans (by PO) or challans from the store (Sunny, 20 Dec; Bala 19 Dec: store challans under "Challan" too)
   const [view, setView] = useState<'vendor' | 'store'>('vendor');
+
+  const clearFilters = useRef<() => void>(() => {});
 
   // A notice about a challan opens its PO and scrolls to it; "Challan due" names the PO itself
   useEffect(() => {
@@ -198,7 +202,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
     let frame = 0;
     const focused = dbStore.getChallans().find((c) => c.id === focusChallanId);
     const t = setTimeout(() => {
-      setSearch('');
+      clearFilters.current();
       setView(focused && !focused.po_id ? 'store' : 'vendor');
       if (poId) setExpanded((prev) => new Set(prev).add(poId));
       setHighlightedChallanId(focusChallanId);
@@ -217,21 +221,13 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
   }, [focusChallanId, onFocusHandled]);
 
   const allUsers = dbStore.getUsers();
-  const records = getLifecycleRecords();
-  const pos = sort
-    .apply(dbStore.getPOs())
+  const stageOf = poStageLookup(getLifecycleRecords());
+  const ownerOf = creditorOwnerLookup(dbStore.getVendors());
+  const allPOs = dbStore
+    .getPOs()
     // Received POs stay listed for their challan history; "Challan not required" POs never take one.
     .filter((po) => po.challan_required !== false && po.status !== 'Pending Approval' && po.status !== 'Cancelled')
-    .filter((po) => isPOVisibleToUser(po, currentUser, allUsers))
-    .filter((po) => {
-      const q = search.trim().toLowerCase();
-      return (
-        !q ||
-        po.po_number.toLowerCase().includes(q) ||
-        po.vendor_name.toLowerCase().includes(q) ||
-        po.site_name.toLowerCase().includes(q)
-      );
-    });
+    .filter((po) => isPOVisibleToUser(po, currentUser, allUsers));
   const challans = sortRows(
     dbStore.getChallans().filter((c) => isChallanVisibleToUser(c, currentUser)),
     CHALLAN_DATE_COLUMN,
@@ -239,14 +235,43 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
   );
   const inTransitCount = challans.filter((c) => c.status === 'Dispatched').length;
   const hoIds = headOfficeSiteIds(dbStore.getSites());
-  const q = search.trim().toLowerCase();
-  const storeChallans = challans
-    .filter((c) => challanSource(c, hoIds) === 'store')
-    .filter(
-      (c) =>
-        !q ||
-        [c.challan_number, c.po_number, c.requirement_id ?? '', c.site_to_name, c.vehicle_number, c.taken_by_name ?? '', ...c.lines.map((l) => l.item_name)].some((v) => v.toLowerCase().includes(q))
-    );
+  const allStoreChallans = challans.filter((c) => challanSource(c, hoIds) === 'store');
+  const challansByPO = indexBy(challans, (c) => c.po_id);
+
+  // The same filters as the PO, GRN and Invoice lists; both views open with every date, so nothing still to send hides
+  const poFilter = useListFilter(
+    allPOs,
+    (po) => ({
+      owner: ownerOf(po.vendor_id, po.vendor_name),
+      party: po.vendor_name,
+      site: po.site_name,
+      materials: poMaterials(po),
+      status: stageOf(po),
+      text: [po.po_number, po.vendor_name, po.site_name, ...po.items.map((i) => i.item_name), ...(challansByPO.get(po.id) ?? []).map((c) => c.challan_number)],
+    }),
+    poDateOf
+  );
+  const storeFilter = useListFilter(
+    allStoreChallans,
+    (c) => ({
+      site: c.site_to_name,
+      materials: [...new Set(c.lines.map((l) => l.item_name))],
+      status: challanStatusLabel(c.status),
+      text: [c.challan_number, c.po_number, c.requirement_id, c.site_to_name, c.vehicle_number, c.taken_by_name, ...c.lines.map((l) => l.item_name)],
+    }),
+    (c) => c.challan_date || c.date || c.created_at
+  );
+  useEffect(() => {
+    clearFilters.current = () => {
+      poFilter.clear();
+      storeFilter.clear();
+    };
+  });
+  const pos = sort.apply(poFilter.rows);
+  const focusedPOId = highlightedChallanId ? (dbStore.getChallanById(highlightedChallanId)?.po_id ?? highlightedChallanId) : null;
+  const pagedPOs = usePagedRows(pos, `${poFilter.key} ${sort.key} ${sort.direction}`, focusedPOId ? (po) => po.id === focusedPOId : undefined);
+  const storeChallans = storeFilter.rows;
+  const pagedStore = usePagedRows(storeChallans, storeFilter.key, highlightedChallanId ? (c) => c.id === highlightedChallanId : undefined);
   const tabClass = (on: boolean) =>
     `px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border ${
       on ? 'bg-teal-600 text-white border-teal-600' : 'bg-surface text-slate-700 dark:text-slate-200 border-line hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -268,20 +293,15 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
           <Truck className="w-3.5 h-3.5" aria-hidden="true" /> From vendors (by PO)
         </button>
         <button type="button" role="tab" aria-selected={view === 'store'} data-testid="challan-view-store" onClick={() => setView('store')} className={tabClass(view === 'store')}>
-          <Warehouse className="w-3.5 h-3.5" aria-hidden="true" /> From store ({challans.filter((c) => challanSource(c, hoIds) === 'store').length})
+          <Warehouse className="w-3.5 h-3.5" aria-hidden="true" /> From store ({allStoreChallans.length})
         </button>
       </div>
+      {view === 'store' ? (
+        <ListFilterBar key="store" filter={storeFilter} testId="store-challan" placeholder="Search challan, requirement, site, vehicle or item" anyDate />
+      ) : (
+        <ListFilterBar key="vendor" filter={poFilter} testId="challan" placeholder="Search PO, challan, party, site or material" anyDate />
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-          <input
-            type="text"
-            placeholder={view === 'store' ? 'Search challan, requirement, site, vehicle or item' : 'Search PO, vendor or site'}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full h-10 pl-9 pr-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:border-teal-500"
-          />
-        </div>
         <span className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center gap-1.5">
           <Truck className="w-3.5 h-3.5" /> {inTransitCount} in transit
         </span>
@@ -309,11 +329,14 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
       {view === 'store' ? (
         storeChallans.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400 p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
-            No challan from the store yet. Issues from Head Office stock show here, as well as on their requirement.
+            {allStoreChallans.length > 0
+              ? 'No challan from the store matches these filters.'
+              : 'No challan from the store yet. Issues from Head Office stock show here, as well as on their requirement.'}
           </p>
         ) : (
+          <>
           <ul className="space-y-2" data-testid="store-challan-list">
-            {storeChallans.map((challan) => (
+            {pagedStore.rows.map((challan) => (
               <ChallanRow
                 key={challan.id}
                 challan={challan}
@@ -323,20 +346,22 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
               />
             ))}
           </ul>
+          <ShowMore paged={pagedStore} className="rounded-xl border border-line bg-surface" />
+          </>
         )
       ) : pos.length === 0 ? (
         <p className="text-xs text-slate-500 dark:text-slate-400 p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
-          No issued POs yet. Once a PO is issued, you can raise challans against it here.
+          {allPOs.length > 0 ? 'No PO matches these filters.' : 'No issued POs yet. Once a PO is issued, you can raise challans against it here.'}
         </p>
       ) : (
         <>
         <SortMenu sort={sort} />
         <ul className="space-y-3">
-          {pos.map((po) => {
+          {pagedPOs.rows.map((po) => {
             const matrix = dbStore.getPODeliveryMatrix(po.id);
             const net = expanded.has(po.id) ? dbStore.getPONetPosition(po.id) : null;
             const hasReturns = Boolean(net && net.returnCount > 0);
-            const poChallans = challans.filter((c) => c.po_id === po.id);
+            const poChallans = challansByPO.get(po.id) ?? [];
             const totalOrdered = matrix.reduce((sum, row) => sum + row.ordered, 0);
             const totalSent = matrix.reduce((sum, row) => sum + Math.min(row.sent, row.ordered), 0);
             const percentSent = totalOrdered > 0 ? Math.round((totalSent / totalOrdered) * 100) : 0;
@@ -371,7 +396,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
                       </div>
                     </div>
                     <span className="max-sm:order-2 justify-self-end">
-                      <StageBadge stage={poStage(po, records)} />
+                      <StageBadge stage={stageOf(po)} />
                     </span>
                     <POCheckButton po={po} className="max-sm:order-5 px-3 py-1.5 rounded-xl border border-line bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 active:scale-95" />
                     {!dbStore.isViewOnlyDevice() && (
@@ -474,6 +499,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onReturnGoods, focus
             );
           })}
         </ul>
+        <ShowMore paged={pagedPOs} className="rounded-xl border border-line bg-surface" />
         </>
       )}
     </div>

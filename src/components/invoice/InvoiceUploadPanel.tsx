@@ -14,8 +14,12 @@ import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '
 import { debitNoteAgainstBill, invoiceSettlement, poBalancePayable, poSettlementSummary, vendorOwesBackOnPO } from '@/lib/finance';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from '@/lib/invoice-numbers';
 import { invoiceQueueFor, type InvoiceQueueRow } from '@/lib/invoice-queue';
-import { creditorOwnerOf } from '@/lib/invoice-queue-export';
+import { creditorOwnerLookup } from '@/lib/invoice-queue-export';
 import { InvoiceQueueTable } from './InvoiceQueueTable';
+import { ListFilterBar, filterFieldClass, useListFilter } from '@/components/common/ListFilterBar';
+import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
+import { indexBy } from '@/lib/index-by';
+import { poMaterials } from '@/lib/purchase-trail';
 import { BillGroupForm } from './BillGroupForm';
 import { InvoiceDeliveriesPicker, deliveryValue } from './InvoiceDeliveriesPicker';
 import { uploadDocumentToCloud, uploadProblem } from '@/lib/upload-helper';
@@ -101,7 +105,8 @@ export function InvoiceUploadPanel({
     returns: dbStore.getPurchaseReturns(),
   });
   const allVendors = dbStore.getVendors();
-  const ownerOfQueueRow = (row: InvoiceQueueRow) => creditorOwnerOf(allVendors, row.po.vendor_id, row.po.vendor_name);
+  const ownerOfParty = creditorOwnerLookup(allVendors);
+  const ownerOfQueueRow = (row: InvoiceQueueRow) => ownerOfParty(row.po.vendor_id, row.po.vendor_name);
   const [selectedPOId, setSelectedPOId] = useState<string>(preselectedPOId || '');
   const [openBillGroups, setOpenBillGroups] = useState<ReadonlySet<string>>(new Set());
   const activePO = allPOs.find((p) => p.id === selectedPOId);
@@ -194,9 +199,12 @@ export function InvoiceUploadPanel({
   const requestClose = () => askThenClose(() => onClose?.());
 
   // The receipts a bill was matched to (see billDeliveriesWithInvoice)
+  // The payment rows by bill number, so a row of the log does not search every payment
+  const paymentsByBill = indexBy(allPayments, (p) => p.invoice_number ?? p.bill_number);
+  const settlementOf = (inv: Invoice) => invoiceSettlement(inv, paymentsByBill.get(inv.invoice_number) ?? []);
   const grnIdsOfInvoice = (inv: Invoice) =>
-    allPayments
-      .filter((p) => p.po_id === inv.po_id && (p.invoice_number ?? p.bill_number) === inv.invoice_number)
+    (paymentsByBill.get(inv.invoice_number) ?? [])
+      .filter((p) => p.po_id === inv.po_id)
       .flatMap((p) => p.grn_ids ?? [])
       .join(', ');
   // How the uploaded invoices can be sorted: by the invoice date (newest first) unless a header says otherwise
@@ -209,9 +217,9 @@ export function InvoiceUploadPanel({
     // The bill's date, then the moment it was logged, so the same day keeps the latest on top
     dateColumn('date', 'Date', (inv) => `${inv.date ?? ''} ${inv.created_at ?? ''}`),
     numberColumn('amount', 'Amount', (inv) => inv.amount),
-    numberColumn('settled', 'Settled', (inv) => invoiceSettlement(inv, allPayments).settled),
-    numberColumn('balance', 'Balance', (inv) => invoiceSettlement(inv, allPayments).balance),
-    textColumn('status', 'Status', (inv) => invoiceSettlement(inv, allPayments).status),
+    numberColumn('settled', 'Settled', (inv) => settlementOf(inv).settled),
+    numberColumn('balance', 'Balance', (inv) => settlementOf(inv).balance),
+    textColumn('status', 'Status', (inv) => settlementOf(inv).status),
   ];
   // The company each bill is made to, from its PO (Sunny, 23 Dec: sort the invoices by it); away until a PO names one
   const companies = billingCompanies(dbStore.getAppSettings());
@@ -224,8 +232,23 @@ export function InvoiceUploadPanel({
   const invoiceSort = useListSort(invoiceSortColumns, 'date');
   // The log follows the header's period, by the invoice's own date (QA 1112, K2)
   const invoicesInPeriod = allInvoices.filter((inv) => isDateInRange(inv.date || inv.created_at));
+  const logFilter = useListFilter(invoicesInPeriod, (inv) => {
+    const po = poById.get(inv.po_id);
+    return {
+      owner: ownerOfParty(inv.vendor_id, inv.vendor_name),
+      party: inv.vendor_name,
+      site: inv.site_name,
+      materials: po ? poMaterials(po) : [],
+      status: settlementOf(inv).status,
+      text: [inv.invoice_number, inv.po_number, inv.vendor_name, inv.site_name, grnIdsOfInvoice(inv)],
+    };
+  });
+  // One vendor bill for several POs is shown whole when any of its POs matches, so its total stays the bill's
+  const matchedGroups = new Set(logFilter.rows.flatMap((inv) => inv.bill_group_id ?? []));
+  const matched = new Set(logFilter.rows.map((inv) => inv.id));
   const sortedInvoices = invoiceSort
     .apply(invoicesInPeriod)
+    .filter((inv) => matched.has(inv.id) || (inv.bill_group_id !== undefined && matchedGroups.has(inv.bill_group_id)))
     .filter((inv) => !byCompany || logCompany === 'all' || (companyOfInvoice(inv) ?? NO_COMPANY) === logCompany);
   // Goods returned after a PO's bills were paid: its newest invoice says what the vendor owes back (Changes.pdf 3.2)
   const allReturns = dbStore.getPurchaseReturns();
@@ -246,6 +269,8 @@ export function InvoiceUploadPanel({
     const members = sortedInvoices.filter((i) => i.bill_group_id === inv.bill_group_id);
     invoiceLogRows.push(members.length > 1 ? { kind: 'group', id: inv.bill_group_id, members } : { kind: 'one', inv });
   }
+
+  const pagedLog = usePagedRows(invoiceLogRows, `${logFilter.key} ${logCompany} ${invoiceSort.key} ${invoiceSort.direction}`);
 
   if (isModal && !isOpen) return null;
 
@@ -419,7 +444,7 @@ export function InvoiceUploadPanel({
 
   // One logged invoice as a row of the log (a bill of several POs shows its members when opened)
   const renderInvoiceRow = (inv: Invoice, member = false) => {
-                    const settlement = invoiceSettlement(inv, allPayments);
+                    const settlement = settlementOf(inv);
                     return (
                     <tr key={inv.id} className={`hover:bg-slate-50/60 dark:hover:bg-elevated/40 ${member ? 'bg-slate-50/60 dark:bg-slate-900/40' : ''}`} data-testid={member ? `invoice-group-member-${inv.id}` : undefined}>
                       <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100">
@@ -1198,18 +1223,27 @@ export function InvoiceUploadPanel({
           ) : invoicesInPeriod.length === 0 ? (
             <PeriodEmptyState message={`No invoices dated in ${presetLabel}. ${allInvoices.length} in other periods.`} showAllTime />
           ) : (
+            <>
+            <ListFilterBar
+              filter={logFilter}
+              testId="invoice-log"
+              placeholder="Search invoice, PO, GRN, party or site"
+              extra={
+                byCompany && (
+                  <select value={logCompany} onChange={(e) => setLogCompany(e.target.value)} aria-label="Company billed" data-testid="invoice-log-company" className={filterFieldClass}>
+                    <option value="all">All companies</option>
+                    {companiesBilled.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                    <option value={NO_COMPANY}>{NO_COMPANY_LABEL}</option>
+                  </select>
+                )
+              }
+            />
+            {invoiceLogRows.length === 0 && <p className="py-3 text-slate-500 dark:text-slate-400">No invoice matches these filters.</p>}
             <div className="overflow-x-auto">
-              {byCompany && (
-                <select value={logCompany} onChange={(e) => setLogCompany(e.target.value)} aria-label="Company billed" data-testid="invoice-log-company" className="mb-2 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-semibold">
-                  <option value="all">All companies</option>
-                  {companiesBilled.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                  <option value={NO_COMPANY}>{NO_COMPANY_LABEL}</option>
-                </select>
-              )}
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-line text-slate-500 dark:text-slate-400">
@@ -1228,12 +1262,12 @@ export function InvoiceUploadPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-line/50">
-                  {invoiceLogRows.map((entry) => {
+                  {pagedLog.rows.map((entry) => {
                     if (entry.kind === 'one') return renderInvoiceRow(entry.inv);
                     // One vendor bill for several POs (client 15 Dec, item 2; Karan, 16 Dec): one row, its POs on opening it
                     const { id, members } = entry;
                     const first = members[0];
-                    const settlements = members.map((m) => invoiceSettlement(m, allPayments));
+                    const settlements = members.map(settlementOf);
                     const settled = sumMoney(settlements.map((x) => x.settled));
                     const balance = sumMoney(settlements.map((x) => x.balance));
                     const status = settlements.every((x) => x.status === 'Paid') ? 'Paid' : settled > 0 ? 'Partially Paid' : settlements[0].status;
@@ -1290,6 +1324,8 @@ export function InvoiceUploadPanel({
               </table>
               {creditNoteFor && <CreditNoteModal payment={creditNoteFor} onClose={() => setCreditNoteFor(null)} />}
             </div>
+            <ShowMore paged={pagedLog} className="border-t border-line" />
+            </>
           )}
         </div>
       )}

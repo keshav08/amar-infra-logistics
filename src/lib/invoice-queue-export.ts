@@ -22,6 +22,16 @@ export function creditorOwnerOf(
   return owner && owner !== 'General' ? owner : undefined;
 }
 
+/** creditorOwnerOf for a whole list: each party is looked up in the register once. */
+export function creditorOwnerLookup(vendors: Pick<VendorMaster, 'id' | 'name' | 'assigned_owner'>[]) {
+  const found = new Map<string, string | undefined>();
+  return (vendorId: string | undefined, vendorName: string | undefined): string | undefined => {
+    const key = `${vendorId ?? ''}|${vendorName ?? ''}`;
+    if (!found.has(key)) found.set(key, creditorOwnerOf(vendors, vendorId, vendorName));
+    return found.get(key);
+  };
+}
+
 /** The filter value for vendors with no creditor owner. */
 export const NO_OWNER = '__none__';
 export const NO_OWNER_LABEL = 'No creditor owner';
