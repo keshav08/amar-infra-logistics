@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SameAsPOQty, fillSameAsPO, sameAsPOPairs } from '@/components/challan/SameAsPO';
 import { defaultChallanLines, poDeliveryMatrix } from '@/lib/finance';
 import { subtractQty } from '@/lib/amounts';
 import type { PurchaseOrder } from '@/types';
@@ -43,13 +46,45 @@ describe('Karan 23 Dec (video): the amounts that come by themselves on a second 
   });
 });
 
-describe('Karan 23 Dec (video): "Requirement same as PO"', () => {
-  it('is offered for all items and for each item, on both challan forms', () => {
+describe('Karan 23 and 24 Dec: "Same as PO" on the challan', () => {
+  it('is offered for all items and under each of the three boxes, on both challan forms', () => {
     for (const file of ['ChallanDeliveryView', 'MergedChallanForm']) {
       const view = src(`src/components/challan/${file}.tsx`);
-      expect(view).toContain('Requirement same as PO, all items');
-      expect(view).toContain('same ? l');
+      expect(view).toContain('Same as PO, all items');
       expect(view.match(/<SameAsPO\b/g)).toHaveLength(2);
     }
+    // One box each on the phone cards and on the table
+    const single = src('src/components/challan/ChallanDeliveryView.tsx');
+    expect(single.match(/sameAsPOQtyBox\(line, idx, 'qty_received_shop'\)/g)).toHaveLength(2);
+    expect(single.match(/sameAsPOQtyBox\(line, idx, 'qty_sent_site'\)/g)).toHaveLength(2);
+    expect(src('src/components/challan/MergedChallanForm.tsx').match(/<SameAsPOQty\b/g)).toHaveLength(2);
+  });
+
+  const line = { qty_required_po: 4, qty_received_shop: 0, qty_sent_site: 0 };
+  const allTicked = (l: typeof line, needs: number | undefined, left: number) => sameAsPOPairs(l, needs, left).every((p) => p.value === p.target);
+
+  it('"all items" fills the requirement and both quantities, and empties them again', () => {
+    expect(allTicked(line, 4, 4)).toBe(false);
+    const filled = fillSameAsPO(line, 4, true);
+    expect(filled).toEqual({ qty_required_po: 4, qty_received_shop: 4, qty_sent_site: 4 });
+    expect(allTicked(filled, 4, 4)).toBe(true);
+    expect(fillSameAsPO(filled, 4, false)).toEqual(line);
+  });
+
+  it('after a part delivery only what is left is filled, and a line with nothing left is not touched', () => {
+    const [left] = defaultChallanLines(po(), poDeliveryMatrix(po(), received('more_to_come'), []));
+    expect(fillSameAsPO(line, left.qty_sent_site, true)).toMatchObject({ qty_received_shop: 0.507, qty_sent_site: 0.507 });
+    expect(fillSameAsPO(line, 0, true)).toBe(line);
+    expect(allTicked(line, 4, 0)).toBe(true);
+  });
+
+  const tick = (value: number, left: number) => renderToStaticMarkup(createElement(SameAsPOQty, { box: 'Sent to Site', itemName: 'TMT Steel 8mm', value, left, ordered: 4, onFill: () => {} }));
+
+  it('the tick under a box says when it fills only the rest, and goes when nothing is left', () => {
+    expect(tick(0, 4)).toContain('Same as PO');
+    expect(tick(0, 4)).not.toContain('checked');
+    expect(tick(4, 4)).toContain('checked');
+    expect(tick(0, 0.5)).toContain('Rest of PO');
+    expect(tick(0, 0)).toBe('');
   });
 });
