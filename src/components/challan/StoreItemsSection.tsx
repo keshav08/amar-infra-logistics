@@ -7,6 +7,9 @@ import { NumberField } from '@/components/common/NumberField';
 import { formatQty, subtractQty } from '@/lib/amounts';
 import { STORE_NAME, type HeadOfficeItem, type StoreId } from '@/lib/head-office-stock';
 import { stockPickList } from '@/lib/stock-issue';
+import { dbStore } from '@/lib/db-store';
+import { todayDateKey } from '@/lib/utils';
+import { StockRateNote } from '@/components/stock/StockRateNote';
 
 /** One item our own store sends on the challan. */
 export interface StoreLine {
@@ -35,6 +38,7 @@ export function StoreItemsSection({
 }) {
   // The box to find an item in, and what is typed in it; undefined while it is closed
   const [query, setQuery] = useState<string | undefined>(undefined);
+  const [rates] = useState(() => dbStore.stockRates());
   const severalStores = new Set(stock.map((i) => i.store)).size > 1;
   const inHand = (key: string) => stock.find((i) => i.key === key)?.inHand ?? 0;
   const options = stockPickList(stock, lines.map((l) => l.key), query ?? '')
@@ -63,7 +67,10 @@ export function StoreItemsSection({
             const left = subtractQty(held, l.qty);
             return (
               <li key={l.key} data-testid="challan-store-line" className="grid grid-cols-3 sm:grid-cols-[1fr_7rem_7rem_7rem_2.25rem] gap-2 items-end p-2 rounded-lg border border-line bg-surface">
-                <span className="col-span-3 sm:col-span-1 sm:self-center font-semibold text-slate-900 dark:text-slate-100">{l.itemName}</span>
+                <span className="col-span-3 sm:col-span-1 sm:self-center font-semibold text-slate-900 dark:text-slate-100">
+                  {l.itemName}
+                  <StockRateNote rate={rates(l.itemName, l.unit, todayDateKey(), l.store)} qty={l.qty} unit={l.unit} />
+                </span>
                 <span>
                   <span className="block font-bold text-slate-500 dark:text-slate-400 mb-1">In hand</span>
                   <span className="block h-9 leading-9 font-mono">{formatQty(held)} {l.unit}</span>

@@ -5,7 +5,7 @@ import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, storeOfRow, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
 import { seesStore } from '@/lib/stock-rights';
-import { hasFullRights, isTransportAccount, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { hasFullRights, isTransportAccount, mayOrderWithoutRequirement, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import { BANK_FIELDS, bankDetailsChanged, knownBankValue } from '@/lib/party-bank';
@@ -617,6 +617,10 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
   if (user.role === 'viewer') return item.collection === C.USERS ? userWrite(user, item.record, existing) : DENY('This login is view only.');
   const dated = stepDateWrite(user, item, existing);
   if (dated) return dated;
+  // A PO without a requirement is the Director's, or a full-rights account's, to raise (Karan, 7 Dec)
+  if (item.collection === C.POS && item.record.without_requirement && !existing?.without_requirement && !mayOrderWithoutRequirement(user)) {
+    return DENY('Only the Director, or an account with full rights, raises a PO without a requirement.');
+  }
   if (user.role === 'director') {
     if (item.collection === C.AUDIT) return insertOnly(existing);
     if (item.collection === C.ADVANCE) {

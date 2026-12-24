@@ -157,13 +157,21 @@ export function purchaseRates(pos: readonly PurchaseOrder[], { opening = [], ali
       else bought.set(key, [entry]);
     }
   }
+  const opened = new Map<string, (typeof opening)[number][]>();
+  for (const r of opening) {
+    if (r.deleted_at || !(Number(r.opening_rate) > 0)) continue;
+    const key = mergedItemKey(r.item_name, aliases);
+    const list = opened.get(key);
+    if (list) list.push(r);
+    else opened.set(key, [r]);
+  }
   for (const list of bought.values()) list.sort((a, b) => b.day.localeCompare(a.day) || b.at.localeCompare(a.at));
   return (item: string, unit: string | undefined, on: string, store?: string): { rate: number; from: string } | undefined => {
     const key = mergedItemKey(item, aliases);
     const sameUnit = (u: string | undefined) => !unitKey(unit) || !unitKey(u) || unitKey(u) === unitKey(unit);
     const last = bought.get(key)?.find((e) => e.day <= dayOf(on) && sameUnit(e.unit));
     if (last) return { rate: roundRate(last.rate), from: last.po };
-    const rows = opening.filter((r) => !r.deleted_at && Number(r.opening_rate) > 0 && sameUnit(r.unit) && mergedItemKey(r.item_name, aliases) === key);
+    const rows = (opened.get(key) ?? []).filter((r) => sameUnit(r.unit));
     const row = rows.find((r) => store && storeOfRow(r) === store) ?? rows[0];
     return row ? { rate: roundRate(Number(row.opening_rate)), from: 'Opening stock' } : undefined;
   };
@@ -193,7 +201,7 @@ export function vehicleHistory(
     if (c.status === 'Rejected' || (c as { deleted_at?: string }).deleted_at) continue;
     const linesForIt = c.lines.filter(names);
     // A challan from before item 3 names no vehicle on its lines: its truck number counts when it matches
-    const lines = linesForIt.length > 0 ? linesForIt : c.lines.every((l) => !l.for_vehicle_number) && c.stock_issue && vehicleKey(c.vehicle_number) === key ? c.lines : [];
+    const lines = linesForIt.length > 0 ? linesForIt : !c.general_items && c.lines.every((l) => !l.for_vehicle_number) && c.stock_issue && vehicleKey(c.vehicle_number) === key ? c.lines : [];
     for (const l of lines) {
       const date = c.challan_date || c.date || c.created_at;
       const qty = c.stock_issue ? acceptedQty(c, l) : l.qty_sent_site;

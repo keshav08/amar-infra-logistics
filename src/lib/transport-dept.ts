@@ -30,6 +30,11 @@ export function hasFullRights(u: Partial<Pick<UserProfile, 'role' | 'full_rights
   return Boolean(u && (u.role === 'purchase_head' || u.role === 'purchaser') && u.full_rights && (u.account_status ?? 'Approved') === 'Approved' && !u.deleted_at);
 }
 
+/** Whether this account raises a PO with no requirement behind it, for old entries (Karan, 7 Dec: the Director). */
+export function mayOrderWithoutRequirement(u: Parameters<typeof hasFullRights>[0]): boolean {
+  return Boolean(u && (u.role === 'director' || hasFullRights(u)));
+}
+
 /** The account belongs to T.D. */
 export function isTransportAccount(u: Account | undefined | null): boolean {
   return Boolean(u && takesTDSettings(u) && u.transport_department);

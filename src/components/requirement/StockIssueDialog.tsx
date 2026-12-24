@@ -9,13 +9,14 @@ import { useLightbox } from '@/context/LightboxContext';
 import { requirementReference } from '@/lib/requirement-reference';
 import { requirementSubject } from '@/lib/purchase-person';
 import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
-import { formatQty, subtractQty, sumQty } from '@/lib/amounts';
-import { todayDateKey, vehicleNumberProblem } from '@/lib/utils';
+import { formatQty, roundMoney, subtractQty, sumMoney, sumQty } from '@/lib/amounts';
+import { formatINR, formatRate, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { STORE_NAME, mergedItemKey, overIssueMessage, overIssued, type HeadOfficeItem, type StoreId } from '@/lib/head-office-stock';
 import { stillToFind, stockPickList, vehicleRest } from '@/lib/stock-issue';
 import { issuableStock } from '@/lib/stock-rights';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
+import { StockRateNote } from '@/components/stock/StockRateNote';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
@@ -35,6 +36,8 @@ interface VehicleTab {
   vehicleId: string;
   vehicleText: string;
   lines: Line[];
+  /** General items, for no vehicle (Bala's note, 19 Dec): the tab beside the vehicles' own. */
+  general?: boolean;
   /** Set once this tab's challan is saved: the tab is then read only. */
   challanId?: string;
   challanNumber?: string;
@@ -82,6 +85,8 @@ function tabsOf(lines: Line[]): VehicleTab[] {
     else if (tabs[0] && !tabs[0].vehicleId) tabs[0].lines.push(clean);
     else tabs.unshift({ id: 'veh-1', vehicleId: '', vehicleText: '', lines: [clean] });
   }
+  // Beside lines that name their vehicle, the ones that name none are general items
+  if (tabs.length > 1 && !tabs[0].vehicleId) tabs[0].general = true;
   return tabs.length > 0 ? tabs : [{ id: 'veh-1', vehicleId: '', vehicleText: '', lines: [] }];
 }
 
@@ -89,7 +94,7 @@ const INPUT = 'w-full h-9 rounded-lg border border-slate-300 dark:border-slate-7
 
 /**
  * "Issue from stock" on a requirement for the Transport Department (T.D note, case 1). It moves quantities only: no
- * charge to the site and no rate (client 11 Dec, item 2.1). Full screen on a phone, wide elsewhere (item 2.2): the
+ * charge to the site (client 11 Dec, item 2.1); each item's rate shows here only, for whoever issues it (19 Dec). Full screen on a phone, wide elsewhere (item 2.2): the
  * requirement's lines first, then every item in hand A to Z with a search, and each line to send with what is in
  * hand, what it sends and what stock is left after. Saving makes a challan from Head Office (H.O.) with no PO, and
  * stock falls at once; the saved screen offers "Raise PO for the rest" when the requirement is not served (item 2.3).
@@ -117,6 +122,8 @@ export function StockIssueDialog({
   const aliases = dbStore.stockAliases();
   const serving = dbStore.getServing(req);
   const typedLines = serving.lines;
+  // Read once as the dialog opens: thousands of items, and rates do not change while it is open
+  const [rates] = useState(() => dbStore.stockRates());
   const inHand = (key: string) => stock.find((i) => i.key === key)?.inHand ?? 0;
 
   const lineFor = (item: HeadOfficeItem, qty: number): Line => ({ key: item.key, itemName: item.item, unit: item.unit, qty, store: item.store });
@@ -239,7 +246,14 @@ export function StockIssueDialog({
   const suggestionsFor = (query: string) =>
     stockPickList(stock, lines.map((l) => l.key), query)
       .slice(0, 60)
-      .map((i) => ({ key: i.key, label: i.item, hint: `${formatQty(i.inHand)} ${i.unit}`.trim() + (severalStores ? `, ${STORE_NAME[i.store]}` : '') }));
+      .map((i) => {
+        const found = rates(i.item, i.unit, date, i.store);
+        return {
+          key: i.key,
+          label: i.item,
+          hint: `${formatQty(i.inHand)} ${i.unit}`.trim() + (found ? `, ${formatRate(found.rate)}` : '') + (severalStores ? `, ${STORE_NAME[i.store]}` : ''),
+        };
+      });
   const addRow = () => setAdding((prev) => [...prev, { id: `add-${Date.now()}`, query: '' }]);
   const pickForRow = (rowId: string, key: string) => {
     const item = stock.find((i) => i.key === key);
@@ -252,16 +266,19 @@ export function StockIssueDialog({
   const inStock = stock.some((i) => i.inHand > 0);
 
   const storeOf = (l: Line) => l.store ?? stock.find((i) => i.key === l.key)?.store;
+  const rateOf = (l: Line) => rates(l.itemName, l.unit, date, storeOf(l));
+  const worth = sumMoney(lines.map((l) => roundMoney(l.qty * (rateOf(l)?.rate ?? 0))));
+  const noRate = lines.filter((l) => l.qty > 0 && !rateOf(l)).length;
   // Every tab not yet saved counts together against what is in hand
   const over = overIssued(
     stock,
     tabs.filter((t) => !t.challanId).flatMap((t) => t.lines.map((l) => ({ item_name: l.itemName, qty_sent_site: l.qty, stock_store: storeOf(l) }))),
     aliases
   );
-  const tabLabel = (t: VehicleTab, i: number) => t.vehicleText.trim() || (fleetHasVehicles ? `Vehicle ${i + 1}` : 'Items');
-  const addTab = () => {
+  const tabLabel = (t: VehicleTab, i: number) => (t.general ? 'General items' : t.vehicleText.trim() || (fleetHasVehicles ? `Vehicle ${i + 1}` : 'Items'));
+  const addTab = (general = false) => {
     const id = `veh-${Date.now()}`;
-    setTabs((prev) => [...prev, { id, vehicleId: '', vehicleText: '', lines: [] }]);
+    setTabs((prev) => [...prev, { id, vehicleId: '', vehicleText: '', lines: [], ...(general ? { general: true } : {}) }]);
     setAddingByTab((prev) => ({ ...prev, [id]: [{ id: 'add-1', query: '' }] }));
     setActiveTab(tabs.length);
     setError('');
@@ -273,9 +290,9 @@ export function StockIssueDialog({
   };
   // What this tab's vehicle still needs once its stock is sent, for its own "Raise PO for the rest" (Karan, 17 Dec)
   const restFor = (t: VehicleTab): VehicleRestLine[] => {
-    if (!t.vehicleId) return [];
+    if (!t.vehicleId && !t.general) return [];
     const now = dbStore.getRequirementById(req.id) ?? req;
-    return vehicleRest(now, dbStore.getServing(now), { id: t.vehicleId, number: t.vehicleText }, aliases);
+    return vehicleRest(now, dbStore.getServing(now), t.general ? null : { id: t.vehicleId, number: t.vehicleText }, aliases);
   };
   const raiseRestFor = (t: VehicleTab) => {
     const now = dbStore.getRequirementById(req.id) ?? req;
@@ -292,8 +309,11 @@ export function StockIssueDialog({
     e.preventDefault();
     setError('');
     if (over) return setError(overIssueMessage(over, formatQty));
-    // Who it is for, from the fleet: once the fleet list has vehicles, each tab names one, and no two tabs the same
-    if (fleetHasVehicles && !tab.vehicleId) return setError(`${tabLabel(tab, activeTab)}: pick the vehicle this is for from the fleet list.`);
+    // Who it is for, from the fleet: once the fleet list has vehicles, each tab names one or is for general
+    // items, and no two tabs name the same
+    if (fleetHasVehicles && !tab.vehicleId && !tab.general) {
+      return setError(`${tabLabel(tab, activeTab)}: pick the vehicle this is for from the fleet list, or tick "General items, no vehicle".`);
+    }
     if (tab.vehicleId && tabs.some((t, i) => i !== activeTab && t.vehicleId === tab.vehicleId)) {
       return setError(`${tab.vehicleText} has two tabs: put its items in one.`);
     }
@@ -314,6 +334,7 @@ export function StockIssueDialog({
           })),
           sendsAll,
           vehicleNumber: carried,
+          general: tab.general,
           date,
           remarks,
           takenByName: takenBy,
@@ -534,17 +555,28 @@ export function StockIssueDialog({
                   {fleetHasVehicles && (
                     <button
                       type="button"
-                      onClick={addTab}
+                      onClick={() => addTab()}
                       data-testid="stock-issue-add-vehicle"
                       className="h-8 px-2.5 rounded-lg border border-dashed border-teal-500/60 text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1"
                     >
                       <Truck className="w-3.5 h-3.5" aria-hidden="true" /> + Another vehicle
                     </button>
                   )}
+                  {fleetHasVehicles && !tabs.some((t) => t.general) && tabs.some((t) => t.vehicleId) && (
+                    <button
+                      type="button"
+                      onClick={() => addTab(true)}
+                      data-testid="stock-issue-add-general"
+                      className="h-8 px-2.5 rounded-lg border border-dashed border-teal-500/60 text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1"
+                    >
+                      <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" /> + General items
+                    </button>
+                  )}
                 </div>
               )}
               {tab.challanId ? null : (
                 <div className="flex flex-wrap items-center gap-3">
+                  {!tab.general && (
                   <div className="w-64 max-w-full">
                     <VehiclePicker
                       key={tab.id}
@@ -561,10 +593,28 @@ export function StockIssueDialog({
                       testId="stock-issue-vehicle-suggestions"
                     />
                   </div>
+                  )}
+                  {fleetHasVehicles && (tab.general || !tabs.some((t) => t.general)) && (
+                    <label className="flex items-center gap-1.5 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(tab.general)}
+                        onChange={(e) => {
+                          setTab(e.target.checked ? { general: true, vehicleId: '', vehicleText: '' } : { general: undefined });
+                          setError('');
+                        }}
+                        data-testid="stock-issue-general"
+                        className="accent-teal-600"
+                      />
+                      General items, no vehicle
+                    </label>
+                  )}
+                  {!tab.general && (
                   <label className="flex items-center gap-1.5 font-semibold">
                     <input type="checkbox" checked={sameVehicle} onChange={(e) => setSameVehicle(e.target.checked)} data-testid="stock-issue-same-vehicle" className="accent-teal-600" />
                     Carried in the same vehicle
                   </label>
+                  )}
                   {onRaisePO && tab.vehicleId && restFor(tab).length > 0 && (
                     <button
                       type="button"
@@ -667,6 +717,7 @@ export function StockIssueDialog({
                           <span className="col-span-5 sm:col-span-1 font-semibold truncate">
                             {l.itemName}
                             {severalStores && storeOf(l) && <span className="block font-normal text-slate-500 dark:text-slate-400">{STORE_NAME[storeOf(l)!]}</span>}
+                            <StockRateNote rate={rateOf(l)} qty={l.qty} unit={l.unit} />
                           </span>
                           <span className="sm:text-right font-mono">
                             <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">Wanted</span>
@@ -802,6 +853,11 @@ export function StockIssueDialog({
             <div className="flex justify-between items-center gap-2 pt-1">
               <span className="text-slate-500 dark:text-slate-400">
                 {lines.length} {lines.length === 1 ? 'line' : 'lines'}, {formatQty(sumQty(lines.map((l) => l.qty)))} in all
+                {worth > 0 && (
+                  <span data-testid="stock-issue-worth">
+                    , worth {formatINR(worth)} before GST{noRate > 0 ? ` (${noRate} without a rate)` : ''}
+                  </span>
+                )}
               </span>
               <div className="flex gap-2">
                 <button type="button" onClick={requestClose} className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold">
