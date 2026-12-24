@@ -45,7 +45,7 @@ describe("Karan's folder review, 18 Dec: the fixes that needed no answer from hi
   it('screens: one bill of several POs is one row in the invoice log; the transaction view shows the bill file and stock challans; no Payment Advice button', () => {
     const panel = src('src/components/invoice/InvoiceUploadPanel.tsx');
     expect(panel).toContain('data-testid={`invoice-group-${id}`}');
-    expect(panel).toContain('invoiceLogRows.map(');
+    expect(panel).toContain('pagedLog.rows.map(');
     const trail = src('src/components/requirement/RequirementLifecycleModal.tsx');
     expect(trail).toContain('data-testid="lifecycle-stock-challans"');
     expect(trail).toContain('lifecycle-invoice-file-');

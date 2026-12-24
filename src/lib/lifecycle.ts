@@ -1,5 +1,6 @@
 import type { Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement } from '@/types';
 import { outstandingAmountOf } from './finance';
+import { indexBy } from './index-by';
 
 export type PoStage =
   | 'PO Awaiting Approval'
@@ -57,6 +58,24 @@ export function poStage(po: Pick<PurchaseOrder, 'id' | 'status'>, records: Lifec
   // Legacy challans have no status and count as already received.
   const hasChallanInTransit = records.challans.some((c) => c.po_id === po.id && c.status === 'Dispatched');
   return hasChallanInTransit ? 'In Transit' : 'PO Issued';
+}
+
+/**
+ * poStage for a whole list: the records are put by PO once, not searched for every row (Karan's PDF of 24 Dec, point
+ * 11). The answer for each PO is kept.
+ */
+export function poStageLookup(records: LifecycleRecords): (po: Pick<PurchaseOrder, 'id' | 'status'>) => PoStage {
+  const challans = indexBy(records.challans, (c) => c.po_id);
+  const invoices = indexBy(records.invoices, (i) => i.po_id);
+  const payments = indexBy(records.payments, (p) => p.po_id);
+  const stages = new Map<string, PoStage>();
+  return (po) => {
+    const known = stages.get(po.id);
+    if (known) return known;
+    const stage = poStage(po, { challans: challans.get(po.id) ?? [], grns: [], invoices: invoices.get(po.id) ?? [], payments: payments.get(po.id) ?? [] });
+    stages.set(po.id, stage);
+    return stage;
+  };
 }
 
 /**

@@ -4,11 +4,15 @@ import React, { useEffect, useState } from 'react';
 import { NO_COMPANY, NO_COMPANY_LABEL } from '@/lib/billing-company';
 import type { InvoiceQueueRow } from '@/lib/invoice-queue';
 import { formatDate, formatINR, toLocalDateKey } from '@/lib/utils';
-import { Download, FileText, PackageCheck, Search } from 'lucide-react';
+import { Download, FileText, PackageCheck } from 'lucide-react';
 import { downloadCsv } from '@/lib/csv-export';
 import { NO_OWNER, NO_OWNER_LABEL, invoiceQueueCsv, invoiceQueuePdf } from '@/lib/invoice-queue-export';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
+import { ListFilterBar, filterFieldClass, useListFilter } from '@/components/common/ListFilterBar';
+import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
+import { poMaterials } from '@/lib/purchase-trail';
+import { usePeriodFilter } from '@/context/PeriodFilterContext';
 
 interface InvoiceQueueTableProps {
   rows: InvoiceQueueRow[];
@@ -37,48 +41,49 @@ const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
   waitingColumn((r) => r.firstReceivedAt),
 ];
 
-const fieldClass =
-  'h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-semibold min-w-0';
-
 /**
  * The POs ready for the vendor's invoice, to pick the one being billed: cards on a phone, a table on wider screens.
  * Picking one fills in the upload form below it.
  */
 export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, companyOf }: InvoiceQueueTableProps) {
-  const [query, setQuery] = useState('');
-  const [vendor, setVendor] = useState('all');
-  const [site, setSite] = useState('all');
-  // Changes.pdf 7.1: "how many of Piyush sir's invoices are pending"
-  const [owner, setOwner] = useState('all');
   const [company, setCompany] = useState('all');
+  const { presetLabel } = usePeriodFilter();
 
   const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
-  const vendors = [...new Set(rows.map((r) => r.po.vendor_name))].sort(byName);
-  const sites = [...new Set(rows.map((r) => r.po.site_name))].sort(byName);
-  const owners = [...new Set(rows.flatMap((r) => ownerOf(r) ?? []))].sort(byName);
-  const hasUnowned = rows.some((r) => !ownerOf(r));
   const companies = [...new Set(rows.flatMap((r) => companyOf(r) ?? []))].sort(byName);
   const hasNoCompany = rows.some((r) => !companyOf(r));
   const byCompany = companies.length > 0;
-  const q = query.trim().toLowerCase();
   const sort = useListSort(byCompany ? [...QUEUE_SORT_COLUMNS, textColumn<InvoiceQueueRow>('company', 'Billed to', (r) => companyOf(r) ?? '')] : QUEUE_SORT_COLUMNS, 'lastReceived');
-  const shown = sort.apply(rows).filter(
-    (r) =>
-      (vendor === 'all' || r.po.vendor_name === vendor) &&
-      (site === 'all' || r.po.site_name === site) &&
-      (!byCompany || company === 'all' || (company === NO_COMPANY ? !companyOf(r) : companyOf(r) === company)) &&
-      (owner === 'all' || (owner === NO_OWNER ? !ownerOf(r) : ownerOf(r) === owner)) &&
-      (!q || [r.po.po_number, r.po.vendor_name, r.po.site_name, r.material].some((v) => v.toLowerCase().includes(q)))
+  // The same filters as the PO, Challan and GRN lists. The list opens with every date: a bill still awaited never hides
+  const filter = useListFilter(
+    rows,
+    (r) => ({
+      owner: ownerOf(r),
+      party: r.po.vendor_name,
+      site: r.po.site_name,
+      materials: poMaterials(r.po),
+      status: r.partBills.length > 0 ? 'Part billed' : r.po.status === 'Received' ? 'Received in full' : 'Partly received',
+      text: [r.po.po_number, r.po.vendor_name, r.po.site_name, r.material],
+    }),
+    (r) => r.lastReceivedAt
   );
+  const shown = sort
+    .apply(filter.rows)
+    .filter((r) => !byCompany || company === 'all' || (company === NO_COMPANY ? !companyOf(r) : companyOf(r) === company));
+  const paged = usePagedRows(shown, `${filter.key} ${company} ${sort.key} ${sort.direction}`, (r) => r.po.id === selectedPOId);
+  const { owner, party, site, material, status, search } = filter.state;
 
   // The exports hold the POs shown, grouped by creditor owner with a subtotal each
   const filterLabels = () =>
     [
       byCompany && company !== 'all' && `Billed to: ${company === NO_COMPANY ? NO_COMPANY_LABEL : company}`,
       owner !== 'all' && `Creditor owner: ${owner === NO_OWNER ? NO_OWNER_LABEL : owner}`,
-      vendor !== 'all' && `Vendor: ${vendor}`,
+      party !== 'all' && `Vendor: ${party}`,
       site !== 'all' && `Site: ${site}`,
-      q && `Search: "${query.trim()}"`,
+      material !== 'all' && `Material: ${material}`,
+      status !== 'all' && `Status: ${status}`,
+      filter.datesOn && `Last received: ${presetLabel}`,
+      search.trim() && `Search: "${search.trim()}"`,
     ].filter((label): label is string => Boolean(label));
   const exportFileName = (extension: string) =>
     `AmarInfra_Invoices_Not_Uploaded${owner !== 'all' && owner !== NO_OWNER ? `_${owner.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}_${toLocalDateKey(new Date().toISOString())}.${extension}`;
@@ -144,45 +149,14 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
         </p>
       ) : (
         <>
-          <div className={`grid grid-cols-1 gap-2 ${byCompany ? 'sm:grid-cols-3 lg:grid-cols-[1fr_auto_auto_auto_auto]' : 'sm:grid-cols-[1fr_auto_auto_auto]'}`}>
-            <label className="relative">
-              <span className="sr-only">Search POs waiting for an invoice</span>
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="PO number, vendor, site or material"
-                className={`${fieldClass} w-full pl-8 font-medium`}
-              />
-            </label>
-            <label>
-              <span className="sr-only">Vendor</span>
-              <select value={vendor} onChange={(e) => setVendor(e.target.value)} className={`${fieldClass} w-full sm:w-44`}>
-                <option value="all">All vendors</option>
-                {vendors.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="sr-only">Creditor owner</span>
-              <select value={owner} onChange={(e) => setOwner(e.target.value)} className={`${fieldClass} w-full sm:w-44`} data-testid="invoice-queue-owner">
-                <option value="all">All creditor owners</option>
-                {owners.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-                {hasUnowned && <option value={NO_OWNER}>{NO_OWNER_LABEL}</option>}
-              </select>
-            </label>
-            {byCompany && (
-              <label>
-                <span className="sr-only">Company billed</span>
-                <select value={company} onChange={(e) => setCompany(e.target.value)} className={`${fieldClass} w-full sm:w-44`} data-testid="invoice-queue-company">
+          <ListFilterBar
+            filter={filter}
+            testId="invoice-queue"
+            placeholder="Search PO, party, site or material"
+            anyDate
+            extra={
+              byCompany && (
+                <select aria-label="Company billed" value={company} onChange={(e) => setCompany(e.target.value)} className={filterFieldClass} data-testid="invoice-queue-company">
                   <option value="all">All companies</option>
                   {companies.map((c) => (
                     <option key={c} value={c}>
@@ -191,29 +165,18 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
                   ))}
                   {hasNoCompany && <option value={NO_COMPANY}>{NO_COMPANY_LABEL}</option>}
                 </select>
-              </label>
-            )}
-            <label>
-              <span className="sr-only">Site</span>
-              <select value={site} onChange={(e) => setSite(e.target.value)} className={`${fieldClass} w-full sm:w-44`}>
-                <option value="all">All sites</option>
-                {sites.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+              )
+            }
+          />
 
           {shown.length === 0 ? (
-            <p className="py-3 text-slate-500 dark:text-slate-400">No PO matches. Clear the search or pick another vendor, owner or site.</p>
+            <p className="py-3 text-slate-500 dark:text-slate-400">No PO matches these filters.</p>
           ) : (
             <>
               {/* Phones: one card per PO; tapping it picks the PO */}
               <SortMenu sort={sort} className="md:hidden" />
               <ul className="space-y-2 md:hidden">
-                {shown.map((r) => (
+                {paged.rows.map((r) => (
                   <li key={r.po.id}>
                     <button
                       type="button"
@@ -284,7 +247,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-line/50">
-                    {shown.map((r) => (
+                    {paged.rows.map((r) => (
                       <tr
                         key={r.po.id}
                         data-invoice-po={r.po.id}
@@ -330,6 +293,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
                   </tbody>
                 </table>
               </div>
+              <ShowMore paged={paged} className="rounded-xl border border-line" />
             </>
           )}
         </>
