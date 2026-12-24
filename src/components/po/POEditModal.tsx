@@ -9,7 +9,7 @@ import { useCompany } from '@/context/CompanyContext';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatDate, formatINR } from '@/lib/utils';
 import { poDateOf } from '@/lib/step-dates';
-import { poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
+import { poTakesVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
 import { formatQty, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
@@ -153,7 +153,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
       return;
     }
 
-    const needsVehicle = poNeedsVehicleNumber({ items: allItems });
+    const takesVehicle = poTakesVehicleNumber({ items: allItems });
     const vehicleProblem = poVehicleNumberProblem({ items: allItems, vehicle_number: vehicleNumber });
     if (vehicleProblem) {
       setTriedSave(true);
@@ -174,7 +174,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
           remarks,
           ...(terms.trim() !== (po.terms_and_conditions || '') ? { terms_and_conditions: terms.trim() } : {}),
           ...(challanRequired !== (po.challan_required !== false) ? { challan_required: challanRequired } : {}),
-          ...(needsVehicle ? { vehicle_number: vehicleNumber } : {}),
+          ...(takesVehicle ? { vehicle_number: vehicleNumber } : {}),
           ...(billingCompanyId && billingCompanyId !== po.billing_company_id ? { billing_company_id: billingCompanyId } : {}),
         },
         reason.trim(),
@@ -505,7 +505,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
             )}
           </div>
 
-          {poNeedsVehicleNumber({ items: allItems }) && (
+          {poTakesVehicleNumber({ items: allItems }) && (
             <div className="text-xs">
               <VehicleNumberField value={vehicleNumber} onChange={setVehicleNumber} showProblem={triedSave} />
             </div>

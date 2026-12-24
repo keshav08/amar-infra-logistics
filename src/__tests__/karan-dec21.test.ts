@@ -26,7 +26,7 @@ import { dbStore } from '@/lib/db-store';
 import { freePONumber, plainRecordNumber } from '@/lib/record-numbers';
 import { stepDateWrite, storable } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
-import { isPartyOf, partiesOf } from '@/lib/item-heads';
+import { isPartyOf, partiesOf, withOwnerPersons } from '@/lib/item-heads';
 import { poDateProblem, poDateWindow, stepBeforePODate } from '@/lib/step-dates';
 import { purchaseHeadReceivesOn, receivesAtSite } from '@/lib/transport-dept';
 import { addDaysToDateKey } from '@/lib/requirement-date';
@@ -268,5 +268,24 @@ describe('7. Unit and GST picked from the keyboard (Karan, video 11:10)', () => 
   it('lists "+ Add unit" last, so Down from an empty Unit lands on a unit', () => {
     const editor = src('src/components/po/POLinesEditor.tsx');
     expect(editor.lastIndexOf('+ Add unit')).toBeGreaterThan(editor.indexOf('{unitChoices.map((unit) => ('));
+  });
+});
+
+describe("Arvind Sir is named as the owner of the diesel parties (Karan, 24 Dec)", () => {
+  it('in every list read from the store, while the saved record keeps the register wording', () => {
+    const vendors = dbStore.getVendors();
+    expect(vendors.filter((v) => v.assigned_owner === 'Arvind Sir').length).toBeGreaterThan(30);
+    expect(vendors.some((v) => /diesel/i.test(v.assigned_owner ?? ''))).toBe(false);
+    expect(dbStore.getVendorsForCategory('Diesel & Petrol').some((v) => v.assigned_owner === 'Arvind Sir')).toBe(true);
+    expect(dbStore.getVendors()).toBe(vendors);
+    expect(withOwnerPersons([{ assigned_owner: 'DIESEL & PETROL' }, { assigned_owner: 'Yogesh' }])).toEqual([{ assigned_owner: 'Arvind Sir' }, { assigned_owner: 'Yogesh' }]);
+  });
+
+  it('and still offers them to another person whose heads include diesel', () => {
+    const pump = { name: 'BAGGA PETROL PUMP', assigned_owner: 'Arvind Sir', category: 'Diesel & Petrol' };
+    const people = ['Yogesh Sir', 'Arvind Sir'];
+    expect(isPartyOf(pump, 'Arvind Sir', { heads: ['Diesel'], people })).toBe(true);
+    expect(isPartyOf(pump, 'Yogesh Sir', { heads: ['Steel', 'Diesel'], people })).toBe(true);
+    expect(isPartyOf(pump, 'Yogesh Sir', { heads: ['Steel'], people })).toBe(false);
   });
 });

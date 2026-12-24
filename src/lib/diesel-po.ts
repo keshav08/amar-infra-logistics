@@ -9,18 +9,21 @@ export function isDieselLine(item: Pick<POLineItem, 'item_name'> & Partial<Pick<
   return /\b(diesel|hsd)\b/i.test(item.item_name);
 }
 
-/** Diesel is bought for one vehicle, so a PO with any diesel line names it. */
-export function poNeedsVehicleNumber(po: { items: Pick<POLineItem, 'item_name' | 'category'>[] }): boolean {
+/** A PO with any diesel line can name a vehicle: the one that carries the diesel (Karan, 24 Dec). */
+export function poTakesVehicleNumber(po: { items: Pick<POLineItem, 'item_name' | 'category'>[] }): boolean {
   return po.items.some(isDieselLine);
 }
 
-/** What stops this PO being raised for want of its vehicle number, or null. */
+/**
+ * What is wrong with the vehicle typed on a diesel PO, or null. It may be left empty (Karan, 24 Dec); one that is typed
+ * follows the challan's rule, so the fleet view can add it up.
+ */
 export function poVehicleNumberProblem(
   po: { items: Pick<POLineItem, 'item_name' | 'category'>[] } & Partial<Pick<PurchaseOrder, 'vehicle_number'>>
 ): string | null {
-  if (!poNeedsVehicleNumber(po)) return null;
+  if (!poTakesVehicleNumber(po) || !po.vehicle_number?.trim()) return null;
   const problem = vehicleNumberProblem(po.vehicle_number);
-  return problem ? `A diesel PO needs the vehicle it is for. ${problem}` : null;
+  return problem ? `Vehicle number: ${problem}` : null;
 }
 
 export interface DieselVehicleRow {
@@ -31,7 +34,7 @@ export interface DieselVehicleRow {
   amount: number;
 }
 
-/** Diesel ordered on POs, one row per vehicle, most diesel first. POs raised before vehicles were asked for are left out. */
+/** Diesel ordered on POs, one row per vehicle, most diesel first. POs that name no vehicle are left out. */
 export function dieselByVehicle(
   pos: Pick<PurchaseOrder, 'po_number' | 'site_name' | 'vehicle_number' | 'items' | 'status'>[]
 ): DieselVehicleRow[] {

@@ -806,7 +806,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                 </span>
                 {activePO.vehicle_number && (
                   <span className="text-slate-600 dark:text-slate-300 block text-xs">
-                    Diesel for vehicle <span className="font-mono font-bold">{activePO.vehicle_number}</span>
+                    Vehicle on the PO: <span className="font-mono font-bold">{activePO.vehicle_number}</span>
                   </span>
                 )}
               </div>

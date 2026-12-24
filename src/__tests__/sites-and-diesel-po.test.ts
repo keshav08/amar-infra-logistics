@@ -33,7 +33,7 @@ import { CG03_SITE, TRANSPORT_DEPT_SITE } from '@/lib/site-changes';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { billRefOf, isCommittedPO } from '@/lib/finance';
 import { creditorsForOwner } from '@/lib/creditors-view';
-import { dieselByVehicle, isDieselLine, poNeedsVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
+import { dieselByVehicle, isDieselLine, poTakesVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { vehicleNumberProblem } from '@/lib/utils';
 import type { POLineItem, PurchaseOrder, UserProfile } from '@/types';
 import { DIRECTOR, REQUIRED_PHOTOS, addApprovedUser } from './helpers/lifecycle-fixtures';
@@ -236,7 +236,7 @@ describe('the site changes of 9 Dec 2026 (Changes.pdf 1.4 and point 5)', () => {
   });
 });
 
-describe('a diesel PO names the vehicle it is for', () => {
+describe('a diesel PO can name the vehicle it is for', () => {
   it('uses the challan rule for a vehicle number', () => {
     expect(vehicleNumberProblem('')).toMatch(/Enter the vehicle number/);
     expect(vehicleNumberProblem('CG04JB8821')).toBeNull();
@@ -251,12 +251,31 @@ describe('a diesel PO names the vehicle it is for', () => {
     expect(isDieselLine({ item_name: 'Bio Diesel', category: 'Biodiesel' })).toBe(true);
     expect(isDieselLine({ item_name: 'HSD Diesel' })).toBe(true);
     expect(isDieselLine(line({}))).toBe(false);
-    expect(poNeedsVehicleNumber({ items: [line({}), DIESEL] })).toBe(true);
+    expect(poTakesVehicleNumber({ items: [line({}), DIESEL] })).toBe(true);
     expect(poVehicleNumberProblem({ items: [line({})] })).toBeNull();
   });
 
-  it('cannot be raised without a vehicle number, or with text that has no number', () => {
-    expect(() => raisePO('site-odi', 'Diesel', [DIESEL])).toThrow(/diesel PO needs the vehicle/);
+  it('is raised with the vehicle left empty (Karan, 24 Dec), and is not counted against any vehicle', () => {
+    for (const extra of [{}, { vehicle_number: '' }, { vehicle_number: '  ' }]) {
+      const po = raisePO('site-odi', 'Diesel', [DIESEL], extra);
+      expect(po.vehicle_number).toBeUndefined();
+      expect(po.vehicle_id).toBeUndefined();
+    }
+    expect(dieselByVehicle(dbStore.getPOs())).toEqual([]);
+  });
+
+  it('may leave it empty with a fleet list too, but a number typed must be on the list', () => {
+    const vehicle = dbStore.addVehicle({ number: 'CG-04-JB-8821' }, { id: 'user-karan', name: 'Karan', role: 'director' });
+    expect(raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: '' }).vehicle_id).toBeUndefined();
+    expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'CG07ZZ9999' })).toThrow(/not in the fleet list/);
+    const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'CG04JB8821' });
+    expect(po.vehicle_id).toBe(vehicle.id);
+    const cleared = dbStore.editPO(po.id, { items: po.items, vehicle_number: '' }, 'not known yet', 'user-karan', 'Karan', 'director');
+    expect(cleared.vehicle_number).toBe('');
+    expect(cleared.vehicle_id).toBeUndefined();
+  });
+
+  it('refuses text that has no number', () => {
     expect(() => raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'TRUCK' })).toThrow(/Add the vehicle number/);
     expect(raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'hywa - 5521' }).vehicle_number).toBe('HYWA - 5521');
     const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'cg04jb8821' });
@@ -268,12 +287,14 @@ describe('a diesel PO names the vehicle it is for', () => {
     expect(po.vehicle_number).toBeUndefined();
   });
 
-  it('an edit to a diesel PO keeps the rule', () => {
+  it('an edit to a diesel PO keeps the rule, and can clear the vehicle', () => {
     const po = raisePO('site-odi', 'Diesel', [DIESEL], { vehicle_number: 'CG-04-JB-8821' });
-    expect(() => dbStore.editPO(po.id, { items: po.items, vehicle_number: '' }, 'fix', 'user-karan', 'Karan', 'director')).toThrow(/needs the vehicle/);
+    expect(() => dbStore.editPO(po.id, { items: po.items, vehicle_number: 'TRUCK' }, 'fix', 'user-karan', 'Karan', 'director')).toThrow(/Add the vehicle number/);
     const edited = dbStore.editPO(po.id, { items: po.items, vehicle_number: 'CG07AB1234' }, 'other truck', 'user-karan', 'Karan', 'director');
     expect(edited.vehicle_number).toBe('CG-07-AB-1234');
     expect(edited.revisions?.[0].changes_json).toContainEqual({ field: 'Vehicle', old_value: 'CG-04-JB-8821', new_value: 'CG-07-AB-1234' });
+    const cleared = dbStore.editPO(po.id, { items: po.items, vehicle_number: '' }, 'not known', 'user-karan', 'Karan', 'director');
+    expect(cleared.vehicle_number).toBe('');
   });
 
   it('the fleet view adds up diesel ordered for each vehicle', () => {

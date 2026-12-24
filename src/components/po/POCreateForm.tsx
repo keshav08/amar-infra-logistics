@@ -18,7 +18,7 @@ import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
 import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
-import { poNeedsVehicleNumber } from '@/lib/diesel-po';
+import { poTakesVehicleNumber } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
 import { useLightbox } from '@/context/LightboxContext';
 import { FileSpreadsheet, Minus, Plus, X, AlertCircle, Loader2, ClipboardList, Banknote, ImageOff, Maximize2, Mic, Columns2 } from 'lucide-react';
@@ -452,7 +452,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   // Calculations for the PO on screen
   const lineItems = draft.lineItems;
-  const needsVehicleNumber = poNeedsVehicleNumber({ items: withMaterial(lineItems, draft.material) });
+  const takesVehicleNumber = poTakesVehicleNumber({ items: withMaterial(lineItems, draft.material) });
   const { totals } = draftTotals(draft);
   const grandTotal = totals.grandTotal;
   // A paid requirement advance comes off the first PO only
@@ -605,7 +605,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         site_address: siteAddress,
         site_incharge_name: inchargeName,
         site_incharge_mobile: inchargeMobile,
-        ...(poNeedsVehicleNumber({ items }) ? { vehicle_number: d.vehicleNumber } : {}),
+        ...(poTakesVehicleNumber({ items }) ? { vehicle_number: d.vehicleNumber } : {}),
         ...(billingCompanyId ? { billing_company_id: billingCompanyId } : {}),
         vendor_id: vendor.id,
         vendor_name: vendor.name,
@@ -1290,7 +1290,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
           />
           </MissingRing>
 
-          {needsVehicleNumber && (
+          {takesVehicleNumber && (
             <VehicleNumberField
               value={draft.vehicleNumber}
               onChange={(v) => updateActive({ vehicleNumber: v })}

@@ -1365,8 +1365,30 @@ try {
   await sleep(2500);
   const approvedReq = fake.db.payload('siteprocure_requirements', 'REQ-2026-010');
   check('the Director\'s Approve asks which Director approved, with himself picked, and the requirement keeps the name',
-    approvePressed && picker?.picked === 'Karan' && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
+    approvePressed && picker?.picked === 'Karan' && ['C.B Sir', 'Narendra Sir', 'Surendra Sir', 'Sushil Sir', 'Raghav Sir', 'Mondal Sir', 'Deven Sir'].every((n) => picker.options.includes(n)) && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
     JSON.stringify({ approvePressed, picker, status: approvedReq?.status, director: approvedReq?.confirmed_with_director_name, alert: await owner.alert() }));
+
+  // ---- 9b. Karan, 24 Dec: a diesel PO's vehicle number is optional, and a diesel party's owner is Arvind Sir ----
+  fake.db.put('siteprocure_vendors', { id: 'vendor-diesel', name: 'Shri Maruti Nandan Fuels', assigned_owner: 'Diesel And Petrol', category: 'Diesel & Petrol', categories: ['Diesel & Petrol'], updated_at: reqAt });
+  await owner.go('/'); await sleep(2500);
+  await owner.tab('POs'); await sleep(1200);
+  await owner.click('New PO'); await sleep(1500);
+  await owner.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-004'); await sleep(800);
+  await owner.set(`document.querySelector('[data-testid="po-vendor-select"]')`, 'vendor-diesel'); await sleep(400);
+  await owner.type('[aria-label="Line 1 rate"]', '90'); await sleep(200);
+  await owner.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  for (const value of ['Site Incharge', '9826100099']) {
+    await owner.ev(`document.querySelector('form :invalid')?.focus()`);
+    await owner.s('Input.insertText', { text: value });
+  }
+  const dieselForm = await owner.ev(`({ label: document.querySelector('label[for="po-vehicle-number"]')?.textContent.trim() ?? null, required: document.getElementById('po-vehicle-number')?.required ?? null, owner: /Owner: Arvind Sir/.test(document.body.innerText), department: /Diesel And Petrol/.test(document.body.innerText) })`);
+  await owner.ev(`document.getElementById('po-vehicle-number')?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await owner.shot('21b-diesel-po-vehicle-optional');
+  await owner.click('Linked to REQ-2026-004', 'button[type="submit"]'); await sleep(2500);
+  const dieselPO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.requirement_id === 'REQ-2026-004')?.payload;
+  check('Karan 24 Dec: a diesel PO is issued with its vehicle number left empty, and its party shows Arvind Sir as owner',
+    dieselForm.label === 'Vehicle number (optional)' && dieselForm.required === false && dieselForm.owner && !dieselForm.department && Boolean(dieselPO) && !dieselPO.vehicle_number,
+    JSON.stringify({ dieselForm, po: dieselPO?.po_number, vehicle: dieselPO?.vehicle_number, alert: await owner.alert() }));
 
   // ---- 10. Changes.pdf 3.1: with the Director's switch on, a wrong PO is deleted with a remark, and leaves every list ----
   const setOf5 = () => [...fake.db.entities.values()]

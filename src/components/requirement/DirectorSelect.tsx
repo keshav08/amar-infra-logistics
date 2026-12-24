@@ -10,13 +10,13 @@ interface DirectorSelectProps {
   onChange: (directorKey: string) => void;
   className?: string;
   id?: string;
-  /** An empty first choice, for a form where nothing is picked for the person (client 11 Dec, item 5). */
+  /** The empty first choice, shown while nothing is picked for the person (client 11 Dec, item 5). */
   placeholder?: string;
   required?: boolean;
 }
 
 /** Which Director approved: a dropdown of every Director; the value is the choice's key. */
-export function DirectorSelect({ directors, value, onChange, className, id, placeholder, required }: DirectorSelectProps) {
+export function DirectorSelect({ directors, value, onChange, className, id, placeholder = 'Select the Director', required }: DirectorSelectProps) {
   return (
     <select
       id={id}
@@ -30,7 +30,7 @@ export function DirectorSelect({ directors, value, onChange, className, id, plac
       }
     >
       {directors.length === 0 && <option value="">No director to pick: add one in Settings</option>}
-      {directors.length > 0 && placeholder && (
+      {directors.length > 0 && !value && (
         <option value="" disabled>
           {placeholder}
         </option>

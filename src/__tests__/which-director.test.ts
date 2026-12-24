@@ -67,10 +67,23 @@ describe('the Directors to pick from', () => {
     expect(choices.find((d) => d.name === 'Sushil B.')).toEqual({ key: 'name:Sushil B.', name: 'Sushil B.' });
   });
 
-  it('open on the Director signed in', () => {
+  it("are Karan's seven names until a Director saves the list, which then stands (24 Dec)", () => {
+    const seven = ['C.B Sir', 'Deven Sir', 'Mondal Sir', 'Narendra Sir', 'Raghav Sir', 'Surendra Sir', 'Sushil Sir'];
+    const listed = () => dbStore.getDirectorChoices().filter((d) => !d.userId).map((d) => d.name);
+    expect(listed()).toEqual(seven);
+    const req = submitted();
+    dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { name: 'Surendra Sir' });
+    expect(dbStore.getRequirementById(req.id)?.confirmed_with_director_name).toBe('Surendra Sir');
+    dbStore.setDirectorNames(seven.filter((n) => n !== 'Mondal Sir'), KARAN);
+    expect(listed()).not.toContain('Mondal Sir');
+    dbStore.setDirectorNames([], KARAN);
+    expect(listed()).toEqual([]);
+  });
+
+  it('open on the Director signed in, and on nobody for anyone else', () => {
     const choices = directorChoices(users, {});
     expect(defaultDirectorKey(choices, { id: 'u-k', role: 'director' })).toBe('u-k');
-    expect(defaultDirectorKey(choices, { id: 'u-h', role: 'purchase_head' })).toBe(choices[0].key);
+    expect(defaultDirectorKey(choices, { id: 'u-h', role: 'purchase_head' })).toBe('');
   });
 
   it('are kept tidy: no blanks, no repeats', () => {
