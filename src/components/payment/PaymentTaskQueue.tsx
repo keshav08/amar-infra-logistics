@@ -570,7 +570,7 @@ export function PaymentTaskQueue({
   const handleExportPartyPDF = (withBills: boolean) => {
     if (parties.length === 0) return;
     try {
-      paymentsPartyPdf(parties, { ownerOfParty, withBills, filters: activeFilterLabels() }).save(
+      paymentsPartyPdf(parties, { ownerOfParty, withBills, filters: activeFilterLabels(), owner: selectedOwner !== 'all' ? selectedOwner : undefined }).save(
         exportFileName(withBills ? 'Payments_By_Party_With_Bills' : 'Payments_By_Party', 'pdf')
       );
     } catch (err) {

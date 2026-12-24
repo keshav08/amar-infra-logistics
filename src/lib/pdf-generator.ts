@@ -171,8 +171,14 @@ export function generateListPDF({
   totals,
   notes = [],
   printedAt = new Date(),
+  plain,
 }: {
   title: string;
+  /**
+   * The white style of the PO, for a report sent on paper (Karan's PDF of 24 Dec, point 2): no filled blocks, thin
+   * lines. `heading` is large under the title, `intro` stands where the filters are listed otherwise.
+   */
+  plain?: { heading: string; intro?: string; portrait?: boolean };
   /** Under the title: what the list holds, such as "12 rows". */
   subtitle: string;
   /** The filters, one "Label: value" each. None means the whole list. */
@@ -185,17 +191,29 @@ export function generateListPDF({
   notes?: string[];
   printedAt?: Date;
 }): jsPDF {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: plain?.portrait ? 'portrait' : 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const left = 12;
+  const left = plain ? 14 : 12;
   const tableWidth = pageWidth - 2 * left;
   const share = columns.reduce((sum, c) => sum + c.width, 0);
   const widths = columns.map((c) => (c.width / share) * tableWidth);
   const xs = widths.map((_, i) => left + widths.slice(0, i).reduce((a, b) => a + b, 0));
   const lineHeight = 3.4;
   const bottom = pageHeight - 12;
-  const filterText = `Filters: ${filters.length ? filters.join('; ') : 'none, the whole list'}`;
+  const filterText = plain?.intro ?? `Filters: ${filters.length ? filters.join('; ') : 'none, the whole list'}`;
+  /** A coloured block behind a row, or on the white style a line above and under it. */
+  const block = (y: number, height: number, colour: RGB) => {
+    if (plain) {
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(0.3);
+      doc.rect(left, y, tableWidth, height, 'S');
+      doc.setLineWidth(0.2);
+      return;
+    }
+    doc.setFillColor(...colour);
+    doc.rect(left, y, tableWidth, height, 'F');
+  };
 
   const cellLines = (text: string, i: number): string[] => (doc.splitTextToSize(text || '', widths[i] - 3) as string[]).slice(0, 3);
   const drawCells = (cells: string[], y: number) => {
@@ -209,19 +227,21 @@ export function generateListPDF({
 
   let y = 0;
   const startPage = () => {
-    drawLetterhead(doc, { title, number: subtitle, dateLine: `Printed ${formatDateTime(printedAt.toISOString())}` });
-    y = 34;
+    const printed = `Printed ${formatDateTime(printedAt.toISOString())}`;
+    if (plain) drawPlainLetterhead(doc, { title, number: plain.heading, dateLine: subtitle });
+    else drawLetterhead(doc, { title, number: subtitle, dateLine: printed });
+    y = plain ? 35 : 34;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(15, 23, 42);
-    const filterLines = doc.splitTextToSize(filterText, tableWidth) as string[];
+    const filterLines = doc.splitTextToSize(plain ? `${filterText} ${printed}.` : filterText, tableWidth) as string[];
     doc.text(filterLines, left, y);
     y += filterLines.length * 4 + 1;
-    doc.setFillColor(30, 41, 59);
-    doc.rect(left, y, tableWidth, 7, 'F');
+    block(y, 7, [30, 41, 59]);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
-    doc.setTextColor(255, 255, 255);
+    if (plain) doc.setTextColor(15, 23, 42);
+    else doc.setTextColor(255, 255, 255);
     columns.forEach((c, i) => {
       const right = c.align === 'right';
       doc.text(c.header, right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4.8, { align: right ? 'right' : 'left' });
@@ -243,7 +263,7 @@ export function generateListPDF({
       doc.setFontSize(7.5);
       const height = heightOf(row);
       room(height);
-      if (shaded) {
+      if (shaded && !plain) {
         doc.setFillColor(248, 250, 252);
         doc.rect(left, y, tableWidth, height, 'F');
       }
@@ -255,10 +275,9 @@ export function generateListPDF({
       y += height;
     } else if (row.kind === 'group') {
       room(7 + heightOf(columns.map(() => '')));
-      doc.setFillColor(226, 232, 240);
-      doc.rect(left, y, tableWidth, 6.5, 'F');
+      if (!plain) block(y, 6.5, [226, 232, 240]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
+      doc.setFontSize(plain ? 9 : 8);
       doc.setTextColor(15, 23, 42);
       doc.text(row.label, left + 1.5, y + 4.5);
       y += 6.5;
@@ -268,8 +287,7 @@ export function generateListPDF({
       doc.setFontSize(7.5);
       const height = heightOf(row.cells);
       room(height);
-      doc.setFillColor(240, 253, 250);
-      doc.rect(left, y, tableWidth, height, 'F');
+      block(y, height, [240, 253, 250]);
       doc.setTextColor(15, 23, 42);
       drawCells(row.cells, y);
       y += height + 2;
@@ -281,10 +299,11 @@ export function generateListPDF({
     doc.setFontSize(8);
     const height = heightOf(totals) + 1;
     room(height);
-    doc.setFillColor(254, 243, 199);
-    doc.rect(left, y, tableWidth, height, 'F');
-    doc.setDrawColor(180, 83, 9);
-    doc.line(left, y, left + tableWidth, y);
+    block(y, height, [254, 243, 199]);
+    if (!plain) {
+      doc.setDrawColor(180, 83, 9);
+      doc.line(left, y, left + tableWidth, y);
+    }
     doc.setTextColor(15, 23, 42);
     drawCells(totals, y + 0.5);
     y += height;
