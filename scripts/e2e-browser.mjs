@@ -2152,7 +2152,9 @@ try {
 
   await rest.go('/'); await sleep(2500);
   await rest.click('Material', '[role="tab"]'); await sleep(1000);
-  await rest.click('Steel', 'main button, main tr, main [role="button"]'); await sleep(1200);
+  // In the materials list only: Home names parties such as "Raghav Steel Yard" too
+  await rest.ev(`(() => { const list = [...document.querySelectorAll('h2')].find((h) => h.textContent.includes('Materials & Commodity'))?.closest('.space-y-6');
+    [...(list?.querySelectorAll('button, tr, [role="button"]') ?? [])].find((e) => e.offsetParent && /^\\s*(TMT )?Steel/.test(e.innerText))?.click(); return true; })()`); await sleep(1200);
   const bought = await rest.ev(`({ vendors: document.querySelector('[data-testid="material-vendors"]')?.innerText, rows: document.querySelector('[data-testid="material-purchase-rows"]')?.innerText, wide: document.documentElement.scrollWidth <= window.innerWidth })`);
   await rest.ev(`document.querySelector('[data-testid="material-purchases"]')?.scrollIntoView(); true`); await sleep(400);
   await rest.shot('40-material-vendors');
