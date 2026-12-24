@@ -6,7 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { xlsxToCsv } from '@/lib/xlsx-reader';
 import { downloadXlsx } from '@/lib/xlsx-writer';
 import { formatQty } from '@/lib/amounts';
-import { formatDate, formatINR } from '@/lib/utils';
+import { formatDate, formatINR, formatRate } from '@/lib/utils';
 import { VEHICLE_TYPES, vehicleKey, vehicleTotal, type VehicleHistoryRow, type FleetImportPreview } from '@/lib/fleet';
 import type { UserProfile, Vehicle } from '@/types';
 
@@ -252,7 +252,7 @@ export function FleetPanel({ actor, onClose }: { actor: UserProfile; onClose: ()
                     <td>{h.item}</td>
                     <td className="text-right font-mono">{formatQty(h.qty)} {h.unit}</td>
                     <td className="text-right font-mono">
-                      {h.rate !== undefined ? formatINR(h.rate) : '—'}
+                      {h.rate !== undefined ? formatRate(h.rate) : '—'}
                       {rateNote(h) && <span className="block font-sans text-slate-500">{rateNote(h)}</span>}
                     </td>
                     <td className="text-right font-mono pr-3">{h.amount !== undefined ? formatINR(h.amount) : '—'}</td>

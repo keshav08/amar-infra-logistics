@@ -1,7 +1,7 @@
 import type { POLineItem, PORevision } from '@/types';
 import type { DeliveryMatrixLine } from './finance';
 import { formatQty } from './amounts';
-import { formatDate, formatINR } from './utils';
+import { formatDate, formatINR, formatRate } from './utils';
 
 /**
  * Edit PO as a whole revision (client 11 Dec, item 12b): a line can be added at the shop ("bring this too"), a line
@@ -13,7 +13,7 @@ type LineText = Pick<POLineItem, 'item_name' | 'quantity' | 'unit' | 'rate' | 'g
 
 /** "Cement OPC 53: 10 Bags at ₹354, GST 18%". */
 export function poLineText(line: LineText): string {
-  return `${line.item_name.trim()}: ${formatQty(line.quantity)} ${line.unit} at ${formatINR(line.rate)}, GST ${line.gst_percent}%`;
+  return `${line.item_name.trim()}: ${formatQty(line.quantity)} ${line.unit} at ${formatRate(line.rate)}, GST ${line.gst_percent}%`;
 }
 
 /**

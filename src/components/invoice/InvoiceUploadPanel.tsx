@@ -1,5 +1,6 @@
 'use client';
 
+import { viewerFiles } from '@/lib/document-kind';
 import { NO_COMPANY, NO_COMPANY_LABEL, billingCompanies, companyOfPO } from '@/lib/billing-company';
 import { isViewOnly } from '@/lib/view-only';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
@@ -506,6 +507,7 @@ export function InvoiceUploadPanel({
                               openLightbox({
                                 url: inv.files[0].file_url,
                                 title: `${inv.invoice_number} (${inv.vendor_name})`,
+                                files: viewerFiles(inv.files),
                               })
                             }
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 font-semibold"
@@ -1024,7 +1026,7 @@ export function InvoiceUploadPanel({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => openLightbox({ url: file.url, title: file.name })}
+                          onClick={() => openLightbox({ url: file.url, title: file.name, files: uploadedFiles })}
                           className="text-teal-600 dark:text-teal-400 hover:underline text-xs font-bold"
                         >
                           Preview
@@ -1269,7 +1271,7 @@ export function InvoiceUploadPanel({
                             {first.files && first.files.length > 0 ? (
                               <button
                                 type="button"
-                                onClick={() => openLightbox({ url: first.files[0].file_url, title: `${first.invoice_number} (${first.vendor_name})` })}
+                                onClick={() => openLightbox({ url: first.files[0].file_url, title: `${first.invoice_number} (${first.vendor_name})`, files: viewerFiles(first.files) })}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 font-semibold"
                               >
                                 <Eye className="w-3 h-3" aria-hidden="true" />

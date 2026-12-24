@@ -3,9 +3,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
+import { documentKindOf, documentKindOfBytes, downloadName, type DocumentKind } from '@/lib/document-kind';
+import { PdfPages } from './PdfPages';
 import {
   X,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   ZoomIn,
   ZoomOut,
   RotateCw,
@@ -20,8 +24,57 @@ import {
 
 type FilterMode = 'normal' | 'high_contrast' | 'invert' | 'brightness_boost';
 
+/** A file as the viewer opens it: a photo by its address, a PDF by its bytes, or why it cannot be opened. */
+type Opened = { url: string; kind?: DocumentKind; bytes?: Uint8Array; problem?: string };
+
+const PROBLEM = {
+  missing: 'This file is not in storage. Ask the person who uploaded it to attach it again.',
+  offline: 'This file needs the internet to open. Check the connection and try again.',
+  signedOut: 'Sign in again to open this file.',
+  unreadable: 'This file cannot be shown here. Download it to open it.',
+};
+
+async function readFile(url: string): Promise<Opened> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return { url, problem: res.status === 401 ? PROBLEM.signedOut : res.status === 404 ? PROBLEM.missing : PROBLEM.unreadable };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return documentKindOfBytes(bytes) === 'pdf' ? { url, kind: 'pdf', bytes } : { url, kind: 'image' };
+  } catch {
+    return { url, problem: PROBLEM.offline };
+  }
+}
+
 export function ImageLightboxModal() {
-  const { currentImage, isOpen, closeLightbox } = useLightbox();
+  const { currentImage: opened, isOpen, closeLightbox } = useLightbox();
+  // Which of the record's files is shown: the one tapped, until the person steps to another
+  const [step, setStep] = useState<{ of: typeof opened; index: number } | null>(null);
+  const files = opened?.files && opened.files.length > 1 ? opened.files : opened ? [{ url: opened.url }] : [];
+  const fileIndex = step && step.of === opened ? step.index : Math.max(0, files.findIndex((f) => f.url === opened?.url));
+  const fileUrl = files[fileIndex]?.url;
+  const currentImage = opened && fileUrl ? { ...opened, url: fileUrl } : null;
+  const showFile = (index: number) => setStep({ of: opened, index });
+
+  const [file, setFile] = useState<Opened | null>(null);
+  const current = file && file.url === fileUrl ? file : null;
+  const kind = fileUrl ? (current?.kind ?? documentKindOf(fileUrl)) : undefined;
+  // A photo is drawn from its address. A PDF, and a file whose address does not say what it is, is read first
+  useEffect(() => {
+    if (!isOpen || !fileUrl || documentKindOf(fileUrl) === 'image') return;
+    let stopped = false;
+    void readFile(fileUrl).then((f) => {
+      if (!stopped) setFile(f);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [isOpen, fileUrl]);
+  // A photo that does not load: it may be a PDF under a photo's name, or the file may be gone
+  const photoFailed = async () => {
+    if (!fileUrl) return;
+    const read = await readFile(fileUrl);
+    setFile(read.kind === 'image' ? { url: fileUrl, problem: PROBLEM.unreadable } : read);
+  };
 
   // Dismiss on Escape and Browser Back
   useModalDismiss({
@@ -115,7 +168,10 @@ export function ImageLightboxModal() {
 
   if (!isOpen || !currentImage) return null;
 
+  const isPdf = kind === 'pdf';
+
   const handleWheel = (e: React.WheelEvent) => {
+    if (isPdf) return; // scrolls its pages
     e.preventDefault();
     if (e.deltaY < 0) {
       handleZoomIn();
@@ -169,7 +225,7 @@ export function ImageLightboxModal() {
   const handleDownload = () => {
     const link = document.createElement('a');
     link.href = currentImage.url;
-    link.download = `site-slip-${Date.now()}.png`;
+    link.download = downloadName(currentImage.title, kind ?? 'image', currentImage.url);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -274,7 +330,35 @@ export function ImageLightboxModal() {
         </div>
       </div>
 
+      {files.length > 1 && (
+        <div className="relative z-20 flex items-center justify-center gap-3 py-2 text-sm text-slate-200" data-testid="viewer-files">
+          <button type="button" onClick={() => showFile(fileIndex - 1)} disabled={fileIndex === 0} aria-label="Previous file" className="p-2 rounded-xl bg-slate-800 disabled:opacity-40">
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <span className="truncate max-w-[60vw]">
+            File {fileIndex + 1} of {files.length}
+            {opened?.files?.[fileIndex]?.name ? `: ${opened.files[fileIndex].name}` : ''}
+          </span>
+          <button type="button" onClick={() => showFile(fileIndex + 1)} disabled={fileIndex === files.length - 1} aria-label="Next file" className="p-2 rounded-xl bg-slate-800 disabled:opacity-40">
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Main Viewport Stage */}
+      {current?.problem ? (
+        <div role="alert" data-testid="viewer-problem" className="flex-1 flex items-center justify-center p-6 text-center text-sm text-slate-200">
+          <p className="max-w-sm">{current.problem}</p>
+        </div>
+      ) : isPdf || !kind ? (
+        <div className="relative flex-1 min-h-0 overflow-auto p-2 sm:p-6" data-testid="viewer-pdf">
+          {current?.bytes ? (
+            <PdfPages key={current.url} bytes={current.bytes} scale={scale} onFail={() => setFile({ url: current.url, problem: PROBLEM.unreadable })} />
+          ) : (
+            <p className="text-center text-sm text-slate-300">Opening the file…</p>
+          )}
+        </div>
+      ) : (
       <div
         className={`relative flex-1 flex items-center justify-center overflow-hidden p-2 sm:p-6 ${
           scale > 1 ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
@@ -294,11 +378,13 @@ export function ImageLightboxModal() {
           <img
             src={currentImage.url}
             alt={currentImage.title || 'Site slip evidence'}
+            onError={() => void photoFailed()}
             className="max-h-[75vh] max-w-[90vw] object-contain rounded-lg shadow-2xl pointer-events-none select-none border border-slate-800"
             draggable={false}
           />
         </div>
       </div>
+      )}
 
       {/* Floating Toolbar Controls */}
       <div className="relative z-20 pb-4 pt-2 flex flex-col items-center gap-2 px-3">
@@ -332,6 +418,8 @@ export function ImageLightboxModal() {
             <ZoomIn className="w-4 h-4" />
           </button>
 
+          {!isPdf && (
+            <>
           <div className="h-5 w-px bg-slate-800 mx-1" />
 
           {/* Rotate Counter-Clockwise */}
@@ -372,6 +460,8 @@ export function ImageLightboxModal() {
               {filterMode === 'brightness_boost' && 'Boost Brightness'}
             </span>
           </button>
+            </>
+          )}
 
           {/* Reset All */}
           <button
@@ -385,7 +475,7 @@ export function ImageLightboxModal() {
 
         {/* Helpful Hint on desktop */}
         <p className="text-xs text-slate-500 hidden sm:block">
-          Use mouse wheel to zoom • Drag to pan when zoomed • R to rotate • C to cycle filters • Esc to close
+          {isPdf ? 'Scroll to read the pages • + and - to zoom • Esc to close' : 'Use mouse wheel to zoom • Drag to pan when zoomed • R to rotate • C to cycle filters • Esc to close'}
         </p>
       </div>
     </div>

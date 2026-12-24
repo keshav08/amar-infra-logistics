@@ -409,14 +409,18 @@ export function PaymentTaskQueue({
       setIsCompressing(true);
       try {
         const file = e.target.files[0];
-        const compressed = await compressAndWatermarkImage(
-          file,
-          'HO-PAY',
-          activePaymentForModal?.site_id || 'AMAR',
-          activePaymentForModal?.id || 'UTR'
-        );
+        // A bank's PDF slip goes as it is: only a photo can be compressed
+        const isPdf = file.type === 'application/pdf';
+        const compressed = isPdf
+          ? await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = reject;
+              reader.readAsDataURL(file);
+            })
+          : await compressAndWatermarkImage(file, 'HO-PAY', activePaymentForModal?.site_id || 'AMAR', activePaymentForModal?.id || 'UTR');
         const uploadedUrl = await uploadDocumentToCloud(compressed, {
-          fileName: `payment-proof-${activePaymentForModal?.id || 'utr'}.jpg`,
+          fileName: `payment-proof-${activePaymentForModal?.id || 'utr'}.${isPdf ? 'pdf' : 'jpg'}`,
           folder: 'payment-proofs',
         });
         setProofUrl(uploadedUrl);

@@ -36,12 +36,12 @@ describe('a rate with GST in it', () => {
     expect(withLineChange(line({ gst_percent: 18 }), 'rate', 100)).toEqual(line({ gst_percent: 18, rate: 100, amount: 1000 }));
   });
 
-  it('refuses 0% GST on it, and more than 2 decimals as typed', () => {
+  it('refuses 0% GST on it, and more than 3 decimals as typed', () => {
     const zero = typed(118, 0);
     expect(linesGstProblem([zero], new Set(['l1']))).toMatch(/not 0%/);
     expect(linesGstProblem([typed(118, 18)], new Set(['l1']))).toBeNull();
     expect(draftIssues(newDraft('d', { lineItems: [zero], gstPicked: ['l1'] }), { vendorExists: () => true, needsMaterial: false }).find((i) => i.field === 'line')?.lineFields).toEqual(['gst']);
-    expect(poLinesProblem([typed(118.123, 18)])).toMatch(/2 decimals/);
+    expect(poLinesProblem([typed(118.1234, 18)])).toMatch(/3 decimals/);
   });
 
   it('a PO raised with GST in the rate at 0% is put right by marking it Incl. and picking the GST (Karan, 23 Dec evening)', () => {

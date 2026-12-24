@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { roundMoney, roundRate } from './amounts';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -50,6 +51,12 @@ export function formatINR(amount: number | undefined | null, compact: boolean = 
   const formatted = otherNumbers.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + lastThree;
 
   return `${sign}₹${formatted}${decimalPart}`;
+}
+
+/** A rate as people read it: like money, with a third decimal when it has one (₹194.915). */
+export function formatRate(rate: number | undefined | null): string {
+  const value = roundRate(Number(rate) || 0);
+  return value === roundMoney(value) ? formatINR(value) : `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`;
 }
 
 /**

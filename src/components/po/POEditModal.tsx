@@ -11,7 +11,7 @@ import { formatDate, formatINR } from '@/lib/utils';
 import { poDateOf } from '@/lib/step-dates';
 import { poTakesVehicleNumber, poVehicleNumberProblem } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
-import { formatQty, subtractMoney } from '@/lib/amounts';
+import { RATE_DECIMALS, formatQty, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { emptyPOLine, linesGstProblem, poLinesProblem, typedRate, typedSpecification, withGstInRate, withLineChange } from '@/lib/po-lines';
@@ -271,7 +271,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
                   <div>
                     <label className="block text-xs text-slate-400">Rate (₹/{item.unit})</label>
                     <NumberField
-                      decimals={2}
+                      decimals={RATE_DECIMALS}
                       value={typedRate(item)}
                       onValueChange={(v) => handleItemChange(idx, 'rate', v ?? 0)}
                       placeholder="Enter rate"

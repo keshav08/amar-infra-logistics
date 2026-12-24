@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { viewerFiles } from '@/lib/document-kind';
 import { isViewOnly } from '@/lib/view-only';
 import { posOfRequirement } from '@/lib/requirement-pos';
 import { SiteRequirement, PurchaseOrder, Challan, Invoice, PaymentRecord } from '@/types';
@@ -9,7 +10,7 @@ import { StepDateField, useStepDate } from '@/components/common/StepDateField';
 import { stepBeforeApproval } from '@/lib/step-dates';
 import { defaultDirectorKey } from '@/lib/directors';
 import { dbStore } from '@/lib/db-store';
-import { formatDate, formatDateTime, formatINR, playChime, toLocalDateKey } from '@/lib/utils';
+import { formatDate, formatDateTime, formatINR, formatRate, playChime, toLocalDateKey } from '@/lib/utils';
 import { typedSpecification } from '@/lib/po-lines';
 import { paidAmountOf, poBalancePayable } from '@/lib/finance';
 import {
@@ -1154,7 +1155,7 @@ export function RequirementLifecycleModal({
                                   {it.quantity} {it.unit}
                                 </td>
                                 <td className="p-2 text-right font-mono">
-                                  {formatINR(it.rate)}
+                                  {formatRate(it.rate)}
                                 </td>
                                 <td className="p-2 text-right font-mono text-slate-500">
                                   {it.gst_percent}%
@@ -1604,7 +1605,7 @@ export function RequirementLifecycleModal({
                           {inv.files?.length ? (
                             <button
                               type="button"
-                              onClick={() => openLightbox({ url: inv.files[0].file_url, title: `${inv.invoice_number} (${inv.vendor_name})` })}
+                              onClick={() => openLightbox({ url: inv.files[0].file_url, title: `${inv.invoice_number} (${inv.vendor_name})`, files: viewerFiles(inv.files) })}
                               data-testid={`lifecycle-invoice-file-${inv.id}`}
                               className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold"
                             >

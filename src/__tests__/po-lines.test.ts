@@ -29,8 +29,8 @@ describe('issuing a PO', () => {
 
   it('refuses more decimals than are kept, instead of rounding them away', () => {
     expect(poLinesProblem([{ ...complete, quantity: 111.7205 }])).toMatch(/Line 1 \(Gitti 20mm\): the quantity can have up to 3 decimals/);
-    expect(poLinesProblem([{ ...complete, rate: 15.125 }])).toMatch(/the rate can have up to 2 decimals/);
-    expect(poLinesProblem([{ ...complete, quantity: 0.025, rate: 15.12 }])).toBeNull();
+    expect(poLinesProblem([{ ...complete, rate: 15.1255 }])).toMatch(/the rate can have up to 3 decimals/);
+    expect(poLinesProblem([{ ...complete, quantity: 0.025, rate: 15.125 }])).toBeNull();
   });
 });
 

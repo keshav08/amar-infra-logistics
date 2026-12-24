@@ -1,12 +1,12 @@
 /**
- * Quantities, rates and money, as the business counts them: quantities to 3 decimals (111.72 CUM, 0.025 MT), rates
- * and money to the paisa. Sums are done in whole paise (or thousandths of a unit), so floating-point leftovers such
+ * Quantities, rates and money, as the business counts them: quantities and rates to 3 decimals (111.72 CUM, 0.025 MT,
+ * 194.915 a bag; Yogesh Sir, 24 Dec), money to the paisa. Sums are done in whole paise (or thousandths of a unit), so floating-point leftovers such
  * as 111.71999999 never reach a field, a total or a comparison. Forms, the finance rules, PDFs and exports all use
  * these, so a figure means the same thing everywhere.
  */
 
 export const QTY_DECIMALS = 3;
-export const RATE_DECIMALS = 2;
+export const RATE_DECIMALS = 3;
 export const MONEY_DECIMALS = 2;
 
 /** Rounds half away from zero at the given decimals, first dropping the binary noise of the multiplication. */
@@ -21,7 +21,7 @@ function roundTo(value: number, decimals: number): number {
 export const roundMoney = (value: number): number => roundTo(value, MONEY_DECIMALS);
 /** A quantity to 3 decimals. */
 export const roundQty = (value: number): number => roundTo(value, QTY_DECIMALS);
-/** A rate to the paisa. */
+/** A rate to 3 decimals. */
 export const roundRate = (value: number): number => roundTo(value, RATE_DECIMALS);
 
 /**
