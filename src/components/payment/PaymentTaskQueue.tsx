@@ -54,7 +54,7 @@ import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceModal } from './RecordAdvanceModal';
 import { CreditNoteModal } from './CreditNoteModal';
 import { BillGroupPanel } from './BillGroupPanel';
-import { DateChoice, filterFieldClass } from '@/components/common/ListFilterBar';
+import { ClearFilters, DateChoice, filterFieldClass } from '@/components/common/ListFilterBar';
 import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
 import { BillCreditNotes } from './BillCreditNotes';
 import { roundMoney, subtractMoney, sumMoney } from '@/lib/amounts';
@@ -319,6 +319,16 @@ export function PaymentTaskQueue({
     Number(selectedOwner !== 'all') +
     Number(statusFilter !== 'all') +
     Number(dueOnly);
+  const clearFilters = () => {
+    setSelectedParty('all');
+    setSelectedItem('all');
+    setSelectedSite('all');
+    setSelectedOwner('all');
+    setStatusFilter('all');
+    setDatesOnly(false);
+    setDueOnly(false);
+    setSearchQuery('');
+  };
   // The Total row under the list. Its balance is also what the tile says matches the filters: a row the period hides
   // owes nothing, so the rows shown carry the whole balance of the filtered list (Changes.pdf 6.3).
   const totals = ledgerTotals(filteredRows);
@@ -1056,6 +1066,7 @@ export function PaymentTaskQueue({
             <span>Only bills of {presetLabel} (without this, unpaid bills of every date show too)</span>
           </label>
         </div>
+        {(activeFilterCount > 0 || searchQuery.trim() !== '') && <ClearFilters onClick={clearFilters} testId="payment" />}
       </div>
 
       {filteredRows.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
