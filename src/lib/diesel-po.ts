@@ -9,7 +9,7 @@ export function isDieselLine(item: Pick<POLineItem, 'item_name'> & Partial<Pick<
   return /\b(diesel|hsd)\b/i.test(item.item_name);
 }
 
-/** A PO with any diesel line can name the vehicle the diesel is for. */
+/** A PO with any diesel line can name a vehicle: the one that carries the diesel (Karan, 24 Dec). */
 export function poTakesVehicleNumber(po: { items: Pick<POLineItem, 'item_name' | 'category'>[] }): boolean {
   return po.items.some(isDieselLine);
 }
@@ -23,7 +23,7 @@ export function poVehicleNumberProblem(
 ): string | null {
   if (!poTakesVehicleNumber(po) || !po.vehicle_number?.trim()) return null;
   const problem = vehicleNumberProblem(po.vehicle_number);
-  return problem ? `Vehicle the diesel is for: ${problem}` : null;
+  return problem ? `Vehicle number: ${problem}` : null;
 }
 
 export interface DieselVehicleRow {

@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence, useMotionValue } from 'framer-motion';
-import { SiteRequirement, PaymentRecord, SEED_DIRECTORS } from '@/types';
+import { SiteRequirement, PaymentRecord } from '@/types';
+import { defaultDirectorKey } from '@/lib/directors';
+import { DirectorSelect } from '@/components/requirement/DirectorSelect';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -41,13 +43,10 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
   const { openLightbox } = useLightbox();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [approvedByDirector, setApprovedByDirector] = useState<string>(() => {
-    if (currentUser.role === 'director') {
-      const match = SEED_DIRECTORS.find((d) => currentUser.name.includes(d));
-      return match || SEED_DIRECTORS[0];
-    }
-    return SEED_DIRECTORS[0];
-  });
+  // Which Director approved, from the same list as every other Approve
+  const directors = dbStore.getDirectorChoices();
+  const [directorKey, setDirectorKey] = useState(() => defaultDirectorKey(directors, currentUser));
+  const director = directors.find((d) => d.key === directorKey);
 
   // Swipe gesture motion values
   const x = useMotionValue(0);
@@ -101,6 +100,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
   const groupMissing = (groupInvoice?.group_po_numbers ?? []).filter((n) => !groupRows.some((r) => r.po_number === n));
 
   const handleApprove = () => {
+    if (isRequirement && !director) return;
     setIsSubmitting(true);
     playChime('approve');
 
@@ -115,8 +115,8 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
     }
 
     if (isRequirement && req) {
-      const approvalNote = `Approved by Director ${approvedByDirector}`;
-      dbStore.updateRequirementStatus(req.id, 'Approved', approvalNote, currentUser.name, currentUser.role);
+      const note = `Approved by Director ${director!.name}${director!.userId === currentUser.id ? '' : `, recorded by ${currentUser.name}`}`;
+      dbStore.updateRequirementStatus(req.id, 'Approved', note, currentUser.name, currentUser.role, { id: director!.userId, name: director!.name });
     } else if (pay) {
       if (isGroup) {
         if (groupPending.length > 0) dbStore.approveBillGroup(pay.bill_group_id!, currentUser.name, currentUser.role);
@@ -470,21 +470,13 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
                     </span>
                   )}
                 </label>
-                <select
-                  value={approvedByDirector}
-                  onChange={(e) => setApprovedByDirector(e.target.value)}
+                <DirectorSelect
+                  directors={directors}
+                  value={directorKey}
+                  onChange={setDirectorKey}
                   className="w-full h-10 rounded-xl bg-slate-900 border border-slate-700 px-3 text-xs font-bold text-white focus:outline-none focus:border-amber-500"
                   required
-                >
-                  {SEED_DIRECTORS.map((d) => (
-                    <option key={d} value={d}>
-                      Director {d}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-xs text-slate-400">
-                  Select which director sanctioned this procurement (CBR, MR, NR, SR, Sushil B., Raghav B.).
-                </p>
+                />
               </div>
             )}
 
@@ -512,7 +504,7 @@ export function DirectorApprovalPopup({ item, type, onDismiss }: DirectorApprova
               </button>
 
               <button
-                disabled={isSubmitting}
+                disabled={isSubmitting || (isRequirement && !director)}
                 onClick={handleApprove}
                 className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 transition-all min-h-[44px]"
               >

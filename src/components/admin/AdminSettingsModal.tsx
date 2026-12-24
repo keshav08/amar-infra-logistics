@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { BillingCompaniesSetting } from '@/components/admin/BillingCompaniesSetting';
 import { grnVerifierIds, verifierChoices } from '@/lib/grn-verify';
+import { listedDirectorNames } from '@/lib/directors';
 import { dbStore } from '@/lib/db-store';
 import { grnPhotosRequired } from '@/lib/grn-rules';
 import { purchaseHeadReceivesOn } from '@/lib/transport-dept';
@@ -180,7 +181,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
   };
 
   // Directors without a login, offered with the Director accounts when an approval names which Director approved
-  const directorNames = pastDatesSetting.director_names ?? [];
+  const directorNames = [...listedDirectorNames(pastDatesSetting)];
   const directorAccounts = dbStore.getDirectorChoices().filter((d) => d.userId);
   const saveDirectorNames = (names: string[], message: string) => {
     try {

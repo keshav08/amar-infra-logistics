@@ -186,7 +186,7 @@ import {
   transportAccounts,
   type TDFlags,
 } from './transport-dept';
-import { headsToSave, itemHeadsOf } from './item-heads';
+import { headsToSave, itemHeadsOf, withOwnerPersons } from './item-heads';
 import { itemNameSuggestions, tidyUnit, unitsFrom } from './po-units';
 import { lowStockText, newlyLow } from './stock-view';
 import { seesStore, withStores, wrongStoreLine } from './stock-rights';
@@ -1802,16 +1802,20 @@ class DatabaseStore {
     return newItem;
   }
 
+  private shownVendors?: { from: VendorMaster[]; list: VendorMaster[] };
+
   public getVendors(): VendorMaster[] {
     this.init();
-    return this.vendors;
+    // One list per saved list, so a screen that keeps it does not see a new one on every read
+    if (this.shownVendors?.from !== this.vendors) this.shownVendors = { from: this.vendors, list: withOwnerPersons(this.vendors) };
+    return this.shownVendors.list;
   }
 
   public getVendorsForCategory(category?: string): VendorMaster[] {
     this.init();
-    if (!category || category === 'all') return this.vendors;
+    if (!category || category === 'all') return this.getVendors();
     const target = category.trim().toLowerCase();
-    return this.vendors.filter((v) => {
+    return this.getVendors().filter((v) => {
       const cats = [v.category, ...(v.categories || [])].filter(Boolean) as string[];
       return cats.some(
         (c) => c.toLowerCase() === target || c.toLowerCase().includes(target) || target.includes(c.toLowerCase())
@@ -3036,6 +3040,7 @@ class DatabaseStore {
             ...(vendor.last_rates ?? []).slice(0, 4),
           ];
         });
+        this.vendors = [...this.vendors]; // changed in place above: a new list, so getVendors shows it
         this.save(STORAGE_KEYS.VENDORS, this.vendors);
       }
     }

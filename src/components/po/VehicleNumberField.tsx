@@ -16,7 +16,7 @@ interface VehicleNumberFieldProps {
   inputClassName?: string;
 }
 
-/** The vehicle (gaadi) a diesel PO fuels. It may be left empty (Karan, 24 Dec); one that is typed is checked by the same rule as a challan's vehicle number. */
+/** The vehicle (gaadi) on a diesel PO: the one that carries it. It may be left empty (Karan, 24 Dec); one that is typed is checked by the same rule as a challan's vehicle number. */
 export function VehicleNumberField(props: VehicleNumberFieldProps) {
   // Once the fleet list has vehicles, the diesel PO's vehicle is picked from it (client 15 Dec, item 3)
   const hasFleet = dbStore.getVehicles({ activeOnly: true }).length > 0;
@@ -31,7 +31,7 @@ function FleetVehicleField({ value, onChange, showProblem, labelClassName, input
   const visibleProblem = problem && (showProblem || value.trim().length > 4) ? problem : null;
   return (
     <div data-testid="po-vehicle-fleet">
-      <span className={labelClassName ?? 'block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1'}>Vehicle (diesel is for), optional</span>
+      <span className={labelClassName ?? 'block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1'}>Vehicle number (optional)</span>
       <VehiclePicker
         value={value}
         onType={(t) => {
@@ -44,7 +44,7 @@ function FleetVehicleField({ value, onChange, showProblem, labelClassName, input
         }}
         onError={setAddError}
         actor={currentUser}
-        ariaLabel="Vehicle the diesel is for"
+        ariaLabel="Vehicle number"
         inputClassName={inputClassName ?? 'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold'}
       />
       {visibleProblem && <p className="text-xs text-rose-500 mt-1">{visibleProblem}</p>}
@@ -58,7 +58,7 @@ function TypedVehicleField({ value, onChange, showProblem, labelClassName, input
   return (
     <div>
       <label htmlFor="po-vehicle-number" className={labelClassName ?? 'block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1'}>
-        Vehicle number (diesel is for), optional
+        Vehicle number (optional)
       </label>
       <input
         id="po-vehicle-number"

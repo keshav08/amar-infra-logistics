@@ -931,7 +931,7 @@ export function RequirementLifecycleModal({
                           Awaiting Executive Director Review &amp; Sanction
                         </span>
                         <span className="text-slate-600 dark:text-slate-400 text-xs">
-                          Director Panel: CBR, MR, NR, SR, Sushil B., Raghav B., Amar Agarwal.
+                          Directors: {directors.map((d) => d.name).join(', ')}.
                         </span>
                       </div>
                       <button

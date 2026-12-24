@@ -1,8 +1,6 @@
 /** `viewer` (Sunny, 23 Dec): sees everything, payments included, and changes nothing. */
 export type UserRole = 'director' | 'site_engineer' | 'purchase_head' | 'purchaser' | 'viewer';
 
-export type SeedDirector = 'CBR' | 'MR' | 'NR' | 'SR' | 'Sushil B.' | 'Raghav B.';
-export const SEED_DIRECTORS: SeedDirector[] = ['CBR', 'MR', 'NR', 'SR', 'Sushil B.', 'Raghav B.'];
 
 export interface UserProfile {
   id: string;
@@ -209,7 +207,7 @@ export interface PurchaseOrder {
   site_address: string;
   site_incharge_name: string;
   site_incharge_mobile: string;
-  /** The vehicle (gaadi) a diesel PO fuels, as CG-04-JB-8821; may be left empty (Karan, 24 Dec). */
+  /** The vehicle (gaadi) that carries a diesel PO, as CG-04-JB-8821; may be left empty (Karan, 24 Dec). */
   vehicle_number?: string;
   /** That vehicle in the fleet list, when picked from it (client 15 Dec, item 3); vehicle_number still holds the number. */
   vehicle_id?: string;
@@ -1136,7 +1134,7 @@ export interface AppSettings {
   billing_companies?: BillingCompany[];
   /**
    * Directors without a login, offered with the Director accounts when an approval names which Director approved
-   * (Changes.pdf 2.0). The Director keeps the list in Settings.
+   * (Changes.pdf 2.0). The Director keeps the list in Settings; until one does, it is DEFAULT_DIRECTOR_NAMES.
    */
   director_names?: string[];
   /**

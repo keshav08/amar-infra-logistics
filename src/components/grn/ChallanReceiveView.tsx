@@ -25,13 +25,13 @@ import { NumberField } from '@/components/common/NumberField';
 import { formatQty, parseNumberInput, receiptDifference } from '@/lib/amounts';
 import { SHORT_CHOICE_HINT, SHORT_CHOICE_LABEL, STOCK_SHORT_CHOICE_HINT, shortBy, shortReceiptProblem, shortStatusText } from '@/lib/short-receipt';
 
-/** For a diesel PO: the vehicle (gaadi) the diesel is for, so the site fills the right one. */
+/** For a diesel PO: the vehicle (gaadi) named on it, so the site can match it. */
 function DieselVehicleNote({ poId }: { poId?: string }) {
   const vehicle = poId ? dbStore.getPOs().find((p) => p.id === poId)?.vehicle_number : undefined;
   if (!vehicle) return null;
   return (
     <span className="text-xs text-slate-600 dark:text-slate-300 block">
-      Diesel for vehicle <span className="font-mono font-bold">{vehicle}</span>
+      Vehicle on the PO: <span className="font-mono font-bold">{vehicle}</span>
     </span>
   );
 }
@@ -659,7 +659,7 @@ function DirectReceivePanel({ po, onDone, onCancel }: { po: PurchaseOrder; onDon
   const lines = dbStore.getDirectReceiptLines(po.id).filter((line) => line.toReceive > 0);
   // Each box starts empty (client 11 Dec, item 5): the engineer types what arrived; a line left empty did not come
   const [qtyByLine, setQtyByLine] = useState<Record<string, string>>(() => Object.fromEntries(lines.map((line) => [line.lineId, ''])));
-  // The vehicle already on the PO's challan, or the one its diesel is for, comes by itself (Karan, 22 Dec)
+  // The vehicle already on the PO's challan, or the one its diesel PO names, comes by itself (Karan, 22 Dec)
   const [vehicle, setVehicle] = useState(() => vehicleForReceipt(po, dbStore.getChallans()));
   // The Director entering an old purchase dates the receipt (QA 1112, K1)
   const receivedDate = useStepDate();

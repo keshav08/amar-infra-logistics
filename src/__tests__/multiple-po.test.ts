@@ -203,7 +203,7 @@ describe('issuing several POs in one submit', () => {
   it('creates none of them when one cannot be issued', () => {
     const before = dbStore.getPOs().length;
     const diesel = order(1, { vehicle_number: 'TRUCK', items: [{ ...line('HSD', 100, 90, 'Litres'), category: 'Diesel' }] });
-    expect(() => dbStore.createPOSet([order(0), diesel], 'Yogesh Sir', 'purchase_head')).toThrow(/^PO 2: Vehicle the diesel is for: Add the vehicle number/);
+    expect(() => dbStore.createPOSet([order(0), diesel], 'Yogesh Sir', 'purchase_head')).toThrow(/^PO 2: Vehicle number: Add the vehicle number/);
     expect(dbStore.getPOs().length).toBe(before);
   });
 

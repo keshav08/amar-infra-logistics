@@ -66,6 +66,21 @@ const personWords = (name: string) =>
     .filter((w) => w && !HONORIFICS.has(w));
 
 /**
+ * The person shown for a department the vendor register files parties under. The diesel pumps are under "Diesel And
+ * Petrol", so lists and PDFs named the department where every other party names its person (Karan, 24 Dec).
+ */
+const DEPARTMENT_OWNERS = new Map([['diesel and petrol', 'Arvind Sir']]);
+const DEPARTMENT_PERSON = new Set(DEPARTMENT_OWNERS.values());
+
+/** The parties with each creditor owner named as its person; the saved record keeps the register's wording. */
+export function withOwnerPersons<T extends Pick<VendorMaster, 'assigned_owner'>>(vendors: T[]): T[] {
+  return vendors.map((v) => {
+    const person = DEPARTMENT_OWNERS.get((v.assigned_owner ?? '').replace(/&/g, ' and ').replace(/\s+/g, ' ').trim().toLowerCase());
+    return person ? { ...v, assigned_owner: person } : v;
+  });
+}
+
+/**
  * Whether a party is the person's: its creditor owner is that person, written the way the vendor register writes
  * them ("YOGESH SIR", "Yogesh", "Yogesh Sir" are all Yogesh Sir).
  *
@@ -82,7 +97,7 @@ export function isPartyOf(
   if (ownerNames(vendor.assigned_owner ?? '', personName)) return true;
   if (!byMaterial || byMaterial.heads.length === 0) return false;
   const owner = vendor.assigned_owner ?? '';
-  if (byMaterial.people.some((p) => ownerNames(owner, p))) return false;
+  if (!DEPARTMENT_PERSON.has(owner) && byMaterial.people.some((p) => ownerNames(owner, p))) return false;
   const materials = [...(vendor.categories ?? []), ...(vendor.category ? [vendor.category] : [])];
   return materials.some((m) => isCategoryInMaterials(m, byMaterial.heads));
 }
