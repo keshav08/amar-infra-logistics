@@ -441,10 +441,7 @@ export function RequirementList({
                 <ZoomIn className="w-3.5 h-3.5 text-amber-500" /><span>Photo</span>
               </button>
             )}
-            <TransportRequirementPanel
-              req={req}
-              onRaisePO={req.status === 'Approved' && isDirectorOrPurchaser && onCreatePO && canCreatePOForRequirement(req, currentUser) ? onCreatePO : undefined}
-            />
+            <TransportRequirementPanel req={req} />
             <DeleteEntryButton kind="requirement" record={req as unknown as { id: string } & Record<string, unknown>} />
           </div>
         </div>

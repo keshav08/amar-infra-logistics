@@ -3,7 +3,8 @@
 import { defaultSiteNeeds, requirementOutstanding, sentToSiteBefore, tdChallanFigures } from '@/lib/td-challan';
 import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME, HEAD_OFFICE_SITE_ID, headOfficeSiteIds, inHandOf, overIssueMessage, overIssued } from '@/lib/head-office-stock';
 import { mayIssueFromStock, storeOfAccount } from '@/lib/transport-dept';
-import { withStores, wrongStoreLine } from '@/lib/stock-rights';
+import { issuableStock, withStores, wrongStoreLine } from '@/lib/stock-rights';
+import { StoreItemsSection, type StoreLine } from './StoreItemsSection';
 import React, { useState } from 'react';
 import { useDiscardGuard } from '@/lib/modal-stack';
 import { PurchaseOrder, ChallanLine, Challan } from '@/types';
@@ -187,6 +188,10 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const [errorMsg, setErrorMsg] = useState('');
   // The challan just saved: the screen then offers its PDF before going back (Changes.pdf 4.2)
   const [savedChallan, setSavedChallan] = useState<Challan | null>(null);
+  // With store items the saved challan is several records: the PO's, and the store's
+  const [savedMembers, setSavedMembers] = useState<Challan[]>([]);
+  // "Issue from store" on this challan (Karan, 24 Dec evening)
+  const [storeLines, setStoreLines] = useState<StoreLine[]>([]);
   // One challan for several POs to one site (client 15 Dec, item 1)
   const [merging, setMerging] = useState(startMerged);
 
@@ -195,6 +200,12 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
 
   // One delivery matrix per PO drives every "already sent" figure on this form
   const deliveryMatrix = activePO ? dbStore.getPODeliveryMatrix(activePO.id) : [];
+  // What our own store can add to this PO's challan; not to a store's own site, nor when the PO's goods leave from it
+  const storeStock =
+    activePO && canIssueFromStock && siteFrom !== HEAD_OFFICE_FROM && !headOfficeSiteIds(dbStore.getSites()).has(activePO.site_id)
+      ? issuableStock(dbStore.getHeadOfficeStock(), allUsers.find((u) => u.id === currentUser.id) ?? currentUser)
+      : [];
+  const storeSends = storeStock.length > 0 ? storeLines : [];
   const sentKey = deliveryMatrix.map((row) => `${row.lineId}:${row.sent}`).join('|');
   // Earlier challans' totals for a line: by its PO line, so two lines of the same material keep their own counts
   const previousTotals = (line: { po_line_id?: string; item_name: string }) => {
@@ -255,16 +266,19 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   );
 
   // What the PO still has to send, per line: what "Same as PO" fills in the two quantity boxes
-  const leftOfPO = activePO ? defaultChallanLines(activePO, deliveryMatrix) : [];
+  const receivedBefore = (line: { po_line_id: string; item_name: string }) => previousTotals(line).prevReceived;
+  const leftOfPO = activePO ? defaultChallanLines(activePO, deliveryMatrix, receivedBefore) : [];
   const leftOf = (line: { po_line_id?: string }): number => leftOfPO.find((l) => l.po_line_id === line.po_line_id)?.qty_sent_site ?? 0;
+  const toTakeOf = (line: { po_line_id?: string }): number => leftOfPO.find((l) => l.po_line_id === line.po_line_id)?.qty_received_shop ?? 0;
 
   const sameAsPOQtyBox = (line: (typeof currentLines)[number], idx: number, field: 'qty_received_shop' | 'qty_sent_site') => (
     <SameAsPOQty
       box={field === 'qty_received_shop' ? 'Rec. From Shop' : 'Sent to Site'}
       itemName={line.item_name}
       value={line[field]}
-      left={leftOf(line)}
+      left={field === 'qty_received_shop' ? toTakeOf(line) : leftOf(line)}
       ordered={line.qty_required_po}
+      inStock={field === 'qty_received_shop' ? subtractQty(leftOf(line), toTakeOf(line)) : 0}
       onFill={(qty) => handleLineChange(idx, field, qty)}
     />
   );
@@ -307,7 +321,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   // Escape, Back and Cancel ask before throwing away a typed challan (client 15 Dec, item 5)
   const typedSomething =
     !savedChallan &&
-    Boolean(vehicleNumber.trim() || takenBy.trim() || remarks.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
+    Boolean(vehicleNumber.trim() || storeSends.length > 0 || takenBy.trim() || remarks.trim() || currentLines.some((l) => (Number(l.qty_sent_site) || 0) > 0 || (Number(l.qty_received_shop) || 0) > 0));
   // The merged challan form says whether it holds anything typed (client 15 Dec, item 1)
   const [mergedTyped, setMergedTyped] = useState(false);
   const askThenClose = useDiscardGuard('create-grn-subview', (merging ? mergedTyped : typedSomething) ? 'Discard this challan?' : null);
@@ -382,8 +396,15 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
       setErrorMsg('Please enter Particular (material / item description).');
       return;
     }
-    // The boxes start empty: a challan with nothing typed is refused, naming what to fill (client 11 Dec, item 5)
-    if (currentLines.length > 0 && currentLines.every((l) => !(l.qty_sent_site > 0) && !(l.qty_received_shop > 0))) {
+    const emptyStoreLine = storeSends.find((l) => !(l.qty > 0));
+    if (emptyStoreLine) {
+      setErrorMsg(`${emptyStoreLine.itemName}: enter the quantity sent from store, or take it off.`);
+      return;
+    }
+    // The boxes start empty: a challan with nothing typed is refused, naming what to fill (client 11 Dec, item 5).
+    // With items from store alone, none of the PO is on this vehicle
+    const nothingOfPO = currentLines.length > 0 && currentLines.every((l) => !(l.qty_sent_site > 0) && !(l.qty_received_shop > 0));
+    if (nothingOfPO && storeSends.length === 0) {
       setErrorMsg('Enter the quantity sent to site on at least one line, or tap "Fill Remaining Qty".');
       return;
     }
@@ -485,6 +506,25 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         created_by_name: currentUser.name,
       };
 
+      if (activePO && storeSends.length > 0) {
+        const saved = dbStore.addChallanWithStock(
+          nothingOfPO ? null : { ...challanPayload, lines: challanLines.filter((l) => l.qty_sent_site > 0 || l.qty_received_shop > 0) },
+          activePO.id,
+          {
+            lines: storeSends.map((l) => ({ itemName: l.itemName, unit: l.unit, qty: l.qty, store: l.store })),
+            vehicleNumber,
+            takenByName: takenBy,
+            date: challanPayload.date,
+            remarks,
+          },
+          currentUser
+        );
+        setIsSubmitting(false);
+        setSavedMembers(saved);
+        setSavedChallan(saved[0]);
+        return;
+      }
+
       // Save first: if the dispatch is rejected (e.g. more than outstanding) nothing must be queued for sync
       const saved = dbStore.addChallan(
         challanPayload,
@@ -524,7 +564,10 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                 Challan {savedChallan.challan_number} saved
               </h3>
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                {savedChallan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}`).join(', ')} to {savedChallan.site_to_name},
+                {(savedMembers.length > 0 ? savedMembers : [savedChallan])
+                  .flatMap((c) => c.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}${c.stock_issue ? ' from store' : ''}`))
+                  .join(', ')}{' '}
+                to {savedChallan.site_to_name},
                 vehicle {savedChallan.vehicle_number}.
               </p>
             </div>
@@ -532,7 +575,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
           <div className="flex flex-col sm:flex-row gap-2">
             <button
               type="button"
-              onClick={() => downloadDeliveryChallanPDF(savedChallan, savedPO)}
+              onClick={() => downloadDeliveryChallanPDF(savedChallan, savedPO, savedMembers.length > 1 ? savedMembers.map((c) => ({ challan: c, po: c.po_id ? savedPO : undefined })) : undefined)}
               className="h-11 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-95"
             >
               <FileDown className="w-4 h-4" /> Download challan (PDF)
@@ -880,7 +923,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
                     return;
                   }
                   if (!activePO) return;
-                  setCurrentLines(defaultChallanLines(activePO, deliveryMatrix));
+                  setCurrentLines(leftOfPO);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/20 text-xs font-bold transition-colors"
               >
@@ -895,10 +938,10 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
           {activePO && currentLines.length > 0 && (
             <SameAsPO
               label="Same as PO, all items"
-              pairs={currentLines.flatMap((l) => sameAsPOPairs(l, siteNeedsOf(l), leftOf(l)))}
+              pairs={currentLines.flatMap((l) => sameAsPOPairs(l, siteNeedsOf(l), leftOf(l), toTakeOf(l)))}
               onFill={(same) => {
                 currentLines.forEach((l) => setNeeds(l, same ? l.qty_required_po : null));
-                setCurrentLines((prev) => prev.map((l) => fillSameAsPO(l, leftOf(l), same)));
+                setCurrentLines((prev) => prev.map((l) => fillSameAsPO(l, leftOf(l), same, toTakeOf(l))));
               }}
               testId="same-as-po-all"
             />
@@ -1038,6 +1081,8 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
             </table>
           </div>
         </div>
+
+        {storeStock.length > 0 && <StoreItemsSection stock={storeStock} lines={storeLines} onChange={(next) => { setErrorMsg(''); setStoreLines(next); }} />}
 
         {/* Submit Button */}
         <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">

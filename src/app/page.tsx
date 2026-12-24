@@ -853,6 +853,7 @@ function AppContent() {
                   setPreselectedPOForGRN(po);
                   setIsCreatingChallan(true);
                 }}
+                onRaisePO={handleOpenCreatePO}
                 onReturnGoods={(poId, challanId) => handleOpenPurchaseReturnModal(poId, { challanId })}
                 focusChallanId={focusChallanId}
                 onFocusHandled={clearFocusChallan}

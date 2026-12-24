@@ -577,7 +577,7 @@ function ReceivePanel({ challan, members, onDone, onCancel }: ReceivePanelProps)
                   itemName={line.item_name}
                   value={choice}
                   onChange={(next) => setChoiceByLine((prev) => ({ ...prev, [line.id]: next }))}
-                  fromStock={challan.stock_issue}
+                  fromStock={of.stock_issue}
                 />
               )}
             </li>

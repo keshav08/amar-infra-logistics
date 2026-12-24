@@ -24,7 +24,7 @@ export const STORE_CHANGES = [
   'createRequirement', 'replyToRequirementQuery', 'updateRequirementStatus', 'createAdvancePayment', 'requestPOAdvance',
   'approvePOAdvance', 'rejectPOAdvance', 'recordPOAdvance', 'payPOAdvance', 'createPOSet', 'createPO', 'approvePO', 'updatePOStatus',
   'recordDispatchReminder', 'validateGRNReceipt', 'createGRN', 'approvePayment', 'markPaymentPaid', 'recordPaymentDone', 'addDieselLog',
-  'addChallan', 'addChallanGroup', 'receiveChallanGroup', 'rejectChallanGroup', 'requestChallanEdit', 'decideChallanEdit',
+  'addChallan', 'addChallanGroup', 'addChallanWithStock', 'receiveChallanGroup', 'rejectChallanGroup', 'requestChallanEdit', 'decideChallanEdit',
   'withdrawChallanEdit', 'rejectDirectDelivery', 'rejectChallan', 'receiveChallan', 'receivePODirect', 'addInvoice', 'addInvoiceGroup',
   'approveBillGroup', 'payBillGroup', 'closePOInvoicing', 'updateInvoiceStatus', 'addPurchaseReturn', 'updatePurchaseReturnStatus',
   'addVendorCreditNote', 'deleteVendorCreditNote', 'editPO', 'reapproveRevisedPO', 'overrideFinalChecklist', 'registerUser',

@@ -7,15 +7,21 @@ import { plainRecordNumber } from './record-numbers';
  * Each PO keeps its own challan record; the records share challan_group_id, the number, vehicle and date.
  */
 
+/** What a challan from our own store carries in place of a PO number. */
+export const FROM_STOCK = 'From stock';
+
 type GroupEntry = Pick<Challan, 'po_id' | 'po_number' | 'site_to_id' | 'site_from_id' | 'site_from_name'> &
   Partial<Pick<Challan, 'vehicle_number' | 'date' | 'stock_issue'>>;
 
 /** Why these challans cannot be one merged challan, or null. */
 export function challanGroupProblem(entries: readonly GroupEntry[], headOfficeIds: ReadonlySet<string> = new Set()): string | null {
   if (entries.length < 2) return 'Pick at least two POs to merge into one challan.';
-  if (entries.some((e) => !e.po_id)) return 'A merged challan is made of POs only.';
+  // One of its records can be what our own store sends on the same vehicle (Karan, 24 Dec evening)
+  const fromStore = entries.filter((e) => e.stock_issue);
+  if (fromStore.length > 1 || fromStore.some((e) => e.po_id)) return 'What the store sends goes on a challan once, beside the POs.';
+  if (entries.some((e) => !e.po_id && !e.stock_issue)) return 'A merged challan is made of POs only.';
   if (new Set(entries.map((e) => e.po_id)).size !== entries.length) return 'A PO can be in a merged challan only once.';
-  if (entries.some((e) => e.stock_issue || headOfficeIds.has(e.site_from_id))) return 'A merged challan is what vendors deliver, not an issue from Head Office stock.';
+  if (entries.some((e) => !e.stock_issue && headOfficeIds.has(e.site_from_id))) return 'A merged challan is what vendors deliver, not an issue from Head Office stock.';
   if (new Set(entries.map((e) => e.site_to_id)).size > 1) return 'One challan goes to one site: these POs are for different sites.';
   if (new Set(entries.map((e) => e.vehicle_number ?? '')).size > 1 || new Set(entries.map((e) => e.date ?? '')).size > 1) {
     return 'The POs of a merged challan share one vehicle and one date.';
@@ -65,6 +71,19 @@ export function groupChallans<C extends Pick<Challan, 'id' | 'challan_group_id' 
     const sorted = order.length ? [...members].sort((a, b) => order.indexOf(a.po_number) - order.indexOf(b.po_number)) : members;
     return { lead: sorted[0], members: sorted };
   });
+}
+
+/**
+ * A challan is saved whole: when the server refuses one record of a merged challan (the store no longer holds that
+ * much), the others sent with it are refused too, with the same reason, so no half of it is recorded.
+ */
+export function refusalsForGroup(records: readonly Pick<Challan, 'id' | 'challan_group_id'>[], refused: ReadonlyMap<string, string>): Map<string, string> {
+  const why = new Map<string, string>();
+  for (const r of records) {
+    const reason = refused.get(r.id);
+    if (r.challan_group_id && reason) why.set(r.challan_group_id, reason);
+  }
+  return new Map(records.flatMap((r) => (r.challan_group_id && why.has(r.challan_group_id) ? [[r.id, why.get(r.challan_group_id)!] as const] : [])));
 }
 
 /** The PO numbers a challan row shows: all of a merged challan's, or its own. */

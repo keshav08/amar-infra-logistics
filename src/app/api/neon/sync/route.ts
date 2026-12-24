@@ -19,7 +19,7 @@ import { DELETABLE_COLLECTION, entryCreatorId, type DeletableKind } from '@/lib/
 import { grnVerifierIds, keptVerifications, paymentVerifyHold } from '@/lib/grn-verify';
 import { APP_SETTINGS_ID } from '@/lib/requirement-date';
 import { STOCK_COUNT_CATEGORY } from '@/lib/head-office-stock';
-import { mergedChallanRefusals } from '@/lib/challan-group';
+import { mergedChallanRefusals, refusalsForGroup } from '@/lib/challan-group';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
 import { FILE_ROUTE_PREFIX } from '@/lib/server/upload-policy';
 import type { PublicUser } from '@/lib/server/login';
@@ -331,9 +331,8 @@ export async function POST(request: Request) {
     const openingTaken = stored && openingRows.length > 0 ? openingRefusals(stored, openingRows) : new Map<string, string>();
     const deleteStock = stored && deletesStock ? deleteStockRefusals(stored, deletingRecords, { grns: C.GRNS, challans: C.CHALLANS }) : new Map<string, string>();
     // A merged challan's records agree on site, number, vehicle and date (client 15 Dec, item 1)
-    const groupRefused = mergedChallanRefusals(
-      items.filter((i) => i.collection === C.CHALLANS && !existing.has(`${i.collection}|${String(i.record.id)}`)).map((i) => i.record as unknown as Challan)
-    );
+    const newChallans = items.filter((i) => i.collection === C.CHALLANS && !existing.has(`${i.collection}|${String(i.record.id)}`)).map((i) => i.record as unknown as Challan);
+    const groupRefused = new Map([...mergedChallanRefusals(newChallans), ...refusalsForGroup(newChallans, overStock)]);
     // PO numbers are plain now (Sunny, 21 Dec), so two phones offline can pick the same one: the later PO gets the
     // next free number. Read only when new POs arrive.
     const newPOs = items.filter((i) => i.collection === C.POS && !existing.has(`${i.collection}|${String(i.record.id)}`));

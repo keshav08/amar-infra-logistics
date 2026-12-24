@@ -209,6 +209,6 @@ describe('the receive screens', () => {
     expect(src.match(/<ReceivingRemarks [^>]*required=\{anyShort\}/g)).toHaveLength(2);
     expect(src).toContain("required ? 'Receiving remarks *' : 'Receiving remarks'");
     expect(src).not.toContain('Receiving remarks (optional)');
-    expect(src).toContain('fromStock={challan.stock_issue}');
+    expect(src).toContain('fromStock={of.stock_issue}');
   });
 });
