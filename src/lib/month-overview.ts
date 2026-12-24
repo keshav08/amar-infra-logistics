@@ -282,7 +282,7 @@ export function monthOverviewPdf(o: MonthOverview, printedAt = new Date()): jsPD
     group('Rates against last month (before GST)'),
     ...(o.rates.length ? o.rates.map((r): string[] => [`${r.item}, per ${r.unit}`, formatRate(r.rate).replace('₹', ''), plain(r.previousRate === undefined ? rateChange(r) : `${formatRate(r.previousRate)} last month, ${rateChange(r)}`)]) : [line('No rates this month', undefined)]),
     group('Parties: spend and deliveries'),
-    ...o.parties.map((p) => line(p.party, p.amount, p.onTime + p.late ? `${p.onTime} of ${p.onTime + p.late} on time${p.avgDays === undefined ? '' : `, ${p.avgDays} days on average`}` : 'No dated delivery yet')),
+    ...o.parties.map((p) => line(p.party, p.amount, p.onTime + p.late ? `${p.onTime} of ${p.onTime + p.late} on time${p.avgDays === undefined ? '' : `, ${p.avgDays} ${p.avgDays === 1 ? 'day' : 'days'} on average`}` : 'No dated delivery yet')),
     group('Diesel, stock and returns'),
     line('Diesel ordered', o.diesel.amount, `${formatQty(o.diesel.litres)} L, ${plural(o.diesel.vehicles, 'vehicle')}`),
     line('Head Office stock', undefined, `${plural(o.stock.issues, 'issue')}, ${plural(o.stock.receipts, 'receipt')}, ${o.stock.low} running low`),
