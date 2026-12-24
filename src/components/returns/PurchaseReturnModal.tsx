@@ -6,7 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { sortAZ } from '@/lib/sort-az';
 import { useAuth } from '@/context/AuthContext';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
-import { formatINR, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
+import { formatINR, formatRate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
 import { uploadDocumentToCloud } from '@/lib/upload-helper';
 import { generateDebitNotePDF } from '@/lib/pdf-generator';
 import { computeReturnCredit, findPOLine, isDeliveredChallan, poReturnState, returnableQty } from '@/lib/finance';
@@ -454,7 +454,7 @@ export function PurchaseReturnModal({
                   <div className="sm:col-span-2">
                     <span className="font-bold block truncate">{line.item_name}</span>
                     <span className="text-xs text-slate-400">
-                      Rate: {formatINR(line.unit_rate)}/{line.unit} • Returnable (received − returned): {formatQty(line.max_qty)} {line.unit}
+                      Rate: {formatRate(line.unit_rate)}/{line.unit} • Returnable (received − returned): {formatQty(line.max_qty)} {line.unit}
                     </span>
                   </div>
                   <div>

@@ -63,7 +63,7 @@ export function typedSpecification(line: Pick<POLineItem, 'specifications'>): st
 
 /**
  * What stops a PO being issued, line by line: a line needs its material name, quantity, unit and rate, with the
- * quantity to 3 decimals and the rate to the paisa. Null when every line is complete.
+ * quantity and the rate to 3 decimals. Null when every line is complete.
  */
 export function poLinesProblem(lines: Pick<POLineItem, 'item_name' | 'quantity' | 'unit' | 'rate' | 'rate_incl_gst' | 'freight_amount'>[]): string | null {
   const problems = lines.flatMap((line, i) => {
@@ -81,7 +81,7 @@ export function poLinesProblem(lines: Pick<POLineItem, 'item_name' | 'quantity' 
     if (line.quantity > 0 && roundQty(line.quantity) !== line.quantity) {
       out.push(`Line ${i + 1}${name}: the quantity can have up to 3 decimals (${formatQty(line.quantity)}).`);
     }
-    if (line.rate > 0 && roundRate(typedRate(line)) !== typedRate(line)) out.push(`Line ${i + 1}${name}: the rate can have up to 2 decimals.`);
+    if (line.rate > 0 && roundRate(typedRate(line)) !== typedRate(line)) out.push(`Line ${i + 1}${name}: the rate can have up to 3 decimals.`);
     if ((line.freight_amount || 0) < 0) out.push(`Line ${i + 1}${name}: freight cannot be negative.`);
     return out;
   });

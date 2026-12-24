@@ -7,6 +7,8 @@ export interface LightboxImage {
   title?: string;
   subtitle?: string;
   timestamp?: string;
+  /** Every file of the record, when it has more than one: the viewer steps through them, starting at `url`. */
+  files?: { url: string; name?: string }[];
 }
 
 interface LightboxContextType {

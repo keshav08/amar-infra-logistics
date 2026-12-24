@@ -6,11 +6,11 @@ import { AlertCircle, Plus, Trash2 } from 'lucide-react';
 import type { ItemMaster, POLineItem, PurchaseOrder } from '@/types';
 import { ADD_OPTION_VALUE } from '@/lib/party-add';
 import { itemSuggestionsFor, tidyUnit } from '@/lib/po-units';
-import { lineAmount, lineTax, sumMoney } from '@/lib/amounts';
+import { RATE_DECIMALS, lineAmount, lineTax, sumMoney } from '@/lib/amounts';
 import { rateIncludesGst, typedRate } from '@/lib/po-lines';
 import { pastRateFor } from '@/lib/past-rate';
 import type { LineField } from '@/lib/po-drafts';
-import { calculateRateVariance, formatDate, formatINR } from '@/lib/utils';
+import { calculateRateVariance, formatDate, formatINR, formatRate } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
 
 /** The GST rates a line can carry. */
@@ -127,7 +127,7 @@ export function GstInRateChoice({ line, label, variant, onChange }: { line: POLi
       {included && (
         <p className={s.hint} data-testid="po-line-back-rate">
           {line.gst_percent > 0 && line.rate > 0
-            ? `${formatINR(line.rate)} + ${line.gst_percent}% GST${
+            ? `${formatRate(line.rate)} + ${line.gst_percent}% GST${
                 line.quantity > 0
                   ? `. Line total ${formatINR(sumMoney([lineAmount(line.quantity, line.rate), lineTax(line.quantity, line.rate, line.gst_percent)]))}`
                   : ''
@@ -335,7 +335,7 @@ export function POLinesEditor({
               <div>
                 <label className={s.label}>{rateLabel}</label>
                 <NumberField
-                  decimals={2}
+                  decimals={RATE_DECIMALS}
                   value={typedRate(item)}
                   onValueChange={(v) => onChange(idx, 'rate', v ?? 0)}
                   aria-label={`Line ${lineNo(idx)} rate`}
@@ -345,7 +345,7 @@ export function POLinesEditor({
                 />
                 {pastRate && (
                   <p className={s.hint} data-testid="past-rate">
-                    Last {formatINR(pastRate.rate)}{rateIncludesGst(item) ? ' + GST' : ''}/{pastRate.unit || 'unit'} on {formatDate(pastRate.date)}
+                    Last {formatRate(pastRate.rate)}{rateIncludesGst(item) ? ' + GST' : ''}/{pastRate.unit || 'unit'} on {formatDate(pastRate.date)}
                   </p>
                 )}
               </div>
@@ -387,7 +387,7 @@ export function POLinesEditor({
                 <div className={s.variance}>
                   <AlertCircle className={s.varianceIcon} />
                   <span>
-                    Rate Variance Alert: Quoted rate {formatINR(item.rate)} is +{variance.variancePct}% above typical baseline ({formatINR(baseline)}).
+                    Rate Variance Alert: Quoted rate {formatRate(item.rate)} is +{variance.variancePct}% above typical baseline ({formatRate(baseline)}).
                   </span>
                 </div>
               );

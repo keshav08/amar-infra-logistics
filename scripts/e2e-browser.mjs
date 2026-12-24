@@ -2002,6 +2002,26 @@ try {
     /3,610/.test(groupAsked) && /PO-2026-901/.test(groupAsked) && /PO-2026-902/.test(groupAsked) && groupStatus.join() === 'Approved,Approved',
     JSON.stringify({ groupStatus, groupAsked: groupAsked.slice(0, 400) }));
 
+  // Karan's PDF of 24 Dec, point 3: a vendor's PDF bill showed as a broken picture; the viewer now draws its pages
+  const { jsPDF } = await import('jspdf');
+  const billPdf = new jsPDF();
+  billPdf.text('Tax invoice RCPI/457', 20, 20);
+  billPdf.addPage();
+  billPdf.text('Page two', 20, 20);
+  const pdfAt = new Date().toISOString();
+  fake.db.put('siteprocure_invoices', { id: 'INV-E2E-PDF', invoice_number: 'E2E-PDF-457', po_id: paidBill.po_id, po_number: paidBill.po_number, vendor_id: paidBill.vendor_id, vendor_name: paidBill.vendor_name,
+    site_id: paidBill.site_id, site_name: paidBill.site_name, date: pdfAt.slice(0, 10), amount: 100, status: 'Payment Ready', created_at: pdfAt, updated_at: pdfAt,
+    files: [{ file_name: 'bill.pdf', file_url: `data:application/pdf;base64,${Buffer.from(billPdf.output('arraybuffer')).toString('base64')}` }] });
+  await owner.tab('Invoice');
+  const pdfRow = `[...document.querySelectorAll('tr')].find((r) => r.offsetParent && r.textContent.includes('E2E-PDF-457'))`;
+  for (let t = 0; t < 70 && !(await owner.ev(`Boolean(${pdfRow})`)); t++) await sleep(500);
+  await owner.ev(`[...(${pdfRow}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes('View'))?.click(); true`);
+  const pagesDrawn = () => owner.ev(`document.querySelectorAll('[data-testid="pdf-page"][data-drawn="true"]').length`);
+  for (let t = 0; t < 30 && (await pagesDrawn()) < 2; t++) await sleep(500);
+  await owner.shot('36b-invoice-pdf');
+  check('Karan 24 Dec: a PDF bill opens in the viewer, every page drawn', (await pagesDrawn()) === 2, `${await pagesDrawn()} pages`);
+  await owner.clickSel('button[title^="Close Lightbox"]');
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

@@ -12,7 +12,7 @@ import { formatDate, formatDateTime } from './utils';
 import { typedSpecification } from './po-lines';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
-import { formatQty, poTotals, roundMoney } from './amounts';
+import { formatQty, poTotals, roundMoney, roundRate } from './amounts';
 import { chargeRowsOf } from './po-charges';
 import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME } from './head-office-stock';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
@@ -23,6 +23,10 @@ import { DEFAULT_TERMS } from './po-drafts';
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
 const pdfMoney = (amount: number | undefined | null): string =>
   roundMoney(Number(amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** A rate on a PDF: like money, with a third decimal when it has one (194.915). */
+const pdfRate = (rate: number | undefined | null): string =>
+  roundRate(Number(rate) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
 function formatPdfINR(amount: number | undefined | null): string {
   return `Rs. ${pdfMoney(amount)}`;
@@ -416,10 +420,10 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
     doc.text(formatQty(item.quantity), 96, y + 6, { align: 'right' });
     doc.text(item.unit, 102, y + 6);
     // Quoted with GST in it (Karan, 23 Dec): the rate before GST, and under it the rate the party gave
-    doc.text(pdfMoney(item.rate), 140, y + (item.rate_incl_gst ? 4.2 : 6), { align: 'right' });
+    doc.text(pdfRate(item.rate), 140, y + (item.rate_incl_gst ? 4.2 : 6), { align: 'right' });
     if (item.rate_incl_gst) {
       doc.setFontSize(6.5);
-      doc.text(`${pdfMoney(item.rate_incl_gst)} incl. GST`, 140, y + 7.4, { align: 'right' });
+      doc.text(`${pdfRate(item.rate_incl_gst)} incl. GST`, 140, y + 7.4, { align: 'right' });
       doc.setFontSize(8);
     }
     doc.text(`${item.gst_percent}%`, 160, y + 6, { align: 'right' });
@@ -648,7 +652,7 @@ export function generateDebitNotePDF(
       y += 7;
       doc.text(String(line.item_name).slice(0, 60), 14, y);
       doc.text(`${formatQty(line.qty_returned)} ${line.unit}`, pageWidth - 80, y, { align: 'right' });
-      doc.text(formatPdfINR(line.unit_rate), pageWidth - 50, y, { align: 'right' });
+      doc.text(`Rs. ${pdfRate(line.unit_rate)}`, pageWidth - 50, y, { align: 'right' });
       doc.text(formatPdfINR(line.total_deduction), pageWidth - 14, y, { align: 'right' });
     }
     y += 10;

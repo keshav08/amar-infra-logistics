@@ -464,10 +464,10 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                                 {grn.receipt_proof === 'none' ? (
                                   <NoPhotoTag reason={grn.no_photo_reason || 'No reason given'} />
                                 ) : grn.documents_file ? (
-                                  <a href={grn.documents_file} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold inline-flex items-center gap-1.5">
+                                  <button type="button" onClick={() => openLightbox({ url: grn.documents_file!, title: `${grn.id} documents`, subtitle: grn.site_name })} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold inline-flex items-center gap-1.5">
                                     <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
-                                    <span>View documents (PDF)</span>
-                                  </a>
+                                    <span>View documents</span>
+                                  </button>
                                 ) : hasAttachments ? (
                                   <button onClick={() => setViewingAttachments(grn)} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold flex items-center gap-1.5 transition-all active:scale-95">
                                     <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
