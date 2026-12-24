@@ -22,7 +22,7 @@ const { memoryStorage } = vi.hoisted(() => {
 
 import { dbStore } from '@/lib/db-store';
 import { CHAIN_DELETED_PO_ID, billRefText, creditorsLedger, creditorsPosition, paidAmountOf } from '@/lib/finance';
-import { billInPaymentsLedger } from '@/lib/payment-ledger';
+import { billInPaymentsLedger, ledgerTotals, paymentsLedgerRows, withReturnsOwedBack } from '@/lib/payment-ledger';
 import { creditorsVisibleTo } from '@/lib/creditors-view';
 import { ledgerStatusText } from '@/lib/payments-ledger-export';
 import { authorizeWrite } from '@/lib/server/access-policy';
@@ -272,6 +272,11 @@ describe('money paid in a chain the Director deletes (QA 1112, J5, defect 3)', (
     expect(total).toBeCloseTo(owedBefore.total - 707000, 2);
     expect(credit).toBeCloseTo(owedBefore.credit + 1000, 2);
     expect(vendors.find((v) => v.vendorName === po.vendor_name)?.creditNotes).toContain(`${task.id} (chain deleted)`);
+    // The Payments list's Total row counts it too, so it agrees with the figure at the top (24 Dec)
+    const rowOf = { kind: 'bill' as const, id: kept.id, payment: kept };
+    expect(ledgerTotals([rowOf]).owesBack).toBe(1000);
+    const listed = withReturnsOwedBack(paymentsLedgerRows(dbStore.getPayments(), dbStore.getAdvancePayments()), dbStore.getPurchaseReturns(), dbStore.getPayments());
+    expect(ledgerTotals(listed).owesBack).toBeCloseTo(credit, 2);
     // The Payments screen's figure, over the POs a user may see, still counts it though its PO has gone
     const records = { pos: dbStore.getPOs(), invoices: dbStore.getInvoices(), payments: dbStore.getPayments(), returns: dbStore.getPurchaseReturns() };
     const karan = dbStore.getUsers().find((u) => u.role === 'director')!;
