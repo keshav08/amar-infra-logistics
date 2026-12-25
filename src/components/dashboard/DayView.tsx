@@ -1,20 +1,21 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ChevronRight, Share2 } from 'lucide-react';
+import { ChevronRight, FileSpreadsheet, Share2 } from 'lucide-react';
 import { DateField } from '@/components/common/DateField';
 import { filterFieldClass } from '@/components/common/ListFilterBar';
 import type { ActiveTab } from '@/components/layout/BottomNav';
 import { formatQty } from '@/lib/amounts';
-import { clockTime, DAY_TABS, type FigureListId } from '@/lib/dashboard-lists';
+import { clockTime, DAY_TABS, figureSheets, type FigureListId } from '@/lib/dashboard-lists';
 import { oneDay } from '@/lib/dashboard-rows';
-import { dayName, dayReport, dayReportPdf, siteDay, type DayReport, type SiteDay, type Stage } from '@/lib/day-report';
+import { dayName, dayReport, dayReportPdf, daySheets, siteDay, siteDayPdf, type DayReport, type SiteDay, type Stage } from '@/lib/day-report';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { addDaysToDateKey } from '@/lib/requirement-date';
 import { sharePdf } from '@/lib/share-file';
 import { sortAZ } from '@/lib/sort-az';
 import { formatINR, todayDateKey } from '@/lib/utils';
-import { BackButton, Card, cardClass, headingClass, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
+import { downloadXlsx } from '@/lib/xlsx-writer';
+import { BackButton, Card, cardClass, fileSafe, headingClass, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
 import { FigureList, type OpenList } from './FigureList';
 
 const EVENTS_SHOWN = 10;
@@ -38,6 +39,14 @@ export function DayView({ onNavigateTab }: { onNavigateTab: (tab: ActiveTab) => 
 
   const report = dayReport(data, day, today);
   const openSites = sortAZ(data.sites.filter((s) => s.approval_status === 'Approved' && s.active !== false), (s) => s.name);
+  const siteName = data.sites.find((s) => s.id === siteId)?.name ?? 'Site';
+  const siteHasEntries = Boolean(siteId) && figureSheets(data, DAY_TABS, oneDay(day), today, { site: siteId! }).some((s) => s.rows.length > 1);
+  const fileName = siteId ? `AmarInfra_${fileSafe(siteName)}_${day}` : `AmarInfra_End_of_Day_${day}`;
+  const saveExcel = () => downloadXlsx(`${fileName}.xlsx`, siteId ? figureSheets(data, DAY_TABS, oneDay(day), today, { site: siteId }) : daySheets(data, report, today));
+  const sendPdf = () => {
+    const pdf = siteId ? siteDayPdf(data, siteId, day, today) : dayReportPdf(report);
+    if (pdf) void sharePdf(pdf, `${fileName}.pdf`, siteId ? `${siteName}, ${dates}` : `End of day, ${dates}`);
+  };
   const open = (id: FigureListId) => openList({ id, tabs: DAY_TABS, ...(siteId ? { picks: { site: siteId } } : {}) });
 
   return (
@@ -55,11 +64,14 @@ export function DayView({ onNavigateTab }: { onNavigateTab: (tab: ActiveTab) => 
             </option>
           ))}
         </select>
-        {!siteId && (
-          <button type="button" data-testid="day-pdf" onClick={() => void sharePdf(dayReportPdf(report), `AmarInfra_End_of_Day_${day}.pdf`, `End of day, ${dates}`)} className={`${mainButton} sm:ml-auto`}>
+        <div className="flex flex-col sm:flex-row gap-2 sm:ml-auto">
+          <button type="button" data-testid="day-xlsx" disabled={Boolean(siteId) && !siteHasEntries} onClick={saveExcel} className={plainButton}>
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Download Excel
+          </button>
+          <button type="button" data-testid="day-pdf" disabled={Boolean(siteId) && !siteHasEntries} onClick={sendPdf} className={mainButton}>
             <Share2 className="w-4 h-4" aria-hidden="true" /> Send report as PDF
           </button>
-        )}
+        </div>
       </div>
 
       {siteId ? (

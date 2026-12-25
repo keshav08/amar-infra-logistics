@@ -173,8 +173,14 @@ export function generateListPDF({
   notes = [],
   printedAt = new Date(),
   plain,
+  into,
+  more = false,
 }: {
   title: string;
+  /** Another list's PDF that this one goes on after, on a page of its own. */
+  into?: jsPDF;
+  /** Another list goes on after this one: the pages are numbered with the last. */
+  more?: boolean;
   /**
    * The white style of the PO, for a report sent on paper (Karan's PDF of 24 Dec, point 2): no filled blocks, thin
    * lines. `heading` is large under the title, `intro` stands where the filters are listed otherwise.
@@ -192,7 +198,9 @@ export function generateListPDF({
   notes?: string[];
   printedAt?: Date;
 }): jsPDF {
-  const doc = new jsPDF({ orientation: plain?.portrait ? 'portrait' : 'landscape', unit: 'mm', format: 'a4' });
+  const orientation = plain?.portrait ? 'portrait' : 'landscape';
+  const doc = into ?? new jsPDF({ orientation, unit: 'mm', format: 'a4' });
+  if (into) doc.addPage('a4', orientation);
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const left = plain ? 14 : 12;
@@ -329,6 +337,7 @@ export function generateListPDF({
     });
   }
 
+  if (more) return doc;
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
