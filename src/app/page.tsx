@@ -975,7 +975,7 @@ function AppContent() {
                 {t('nav_invoice')}
               </h1>
               <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
-                Upload Vendor Tax Invoice against PO / GRN &amp; Move to Payment-Ready
+                {dieselBuyer ? 'Upload the vendor\'s invoice against its PO' : 'Upload Vendor Tax Invoice against PO / GRN & Move to Payment-Ready'}
               </p>
             </div>
 
@@ -1002,7 +1002,7 @@ function AppContent() {
                 <span className="hidden sm:inline"> &amp; 3-Way Match Verification</span>
               </h1>
               <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
-                Purchase Order vs Delivered GRN vs Vendor Challan Bill
+                {dieselBuyer ? 'Purchase Order vs Vendor Bill' : 'Purchase Order vs Delivered GRN vs Vendor Challan Bill'}
               </p>
             </div>
 

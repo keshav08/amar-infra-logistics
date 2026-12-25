@@ -16,7 +16,7 @@ import { RATE_DECIMALS, formatQty, subtractMoney } from '@/lib/amounts';
 import { chargeRowsOf, chargesGstProblem, chargesProblem, editedLinesAndCharges, poTotalsFields } from '@/lib/po-charges';
 import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { emptyPOLine, linesGstProblem, poLinesProblem, typedRate, typedSpecification, withGstInRate, withLineChange } from '@/lib/po-lines';
-import { DEFAULT_TERMS, withMaterial } from '@/lib/po-drafts';
+import { standardTerms, withMaterial } from '@/lib/po-drafts';
 import { lineRemovalProblem } from '@/lib/po-revision';
 import { GST_OPTIONS, GstInRateChoice, POLinesEditor } from './POLinesEditor';
 import { NumberField } from '@/components/common/NumberField';
@@ -500,8 +500,8 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
               rows={4}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium"
             />
-            {terms.trim() !== DEFAULT_TERMS && (
-              <button type="button" onClick={() => setTerms(DEFAULT_TERMS)} className="mt-1 font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+            {terms.trim() !== standardTerms(allItems) && (
+              <button type="button" onClick={() => setTerms(standardTerms(allItems))} className="mt-1 font-semibold text-teal-700 dark:text-teal-400 hover:underline">
                 Use the standard terms
               </button>
             )}

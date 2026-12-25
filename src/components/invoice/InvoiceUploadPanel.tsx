@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, PaymentRecord } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { useLightbox } from '@/context/LightboxContext';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate, compressAndWatermarkImage, todayDateKey } from '@/lib/utils';
@@ -77,6 +78,8 @@ export function InvoiceUploadPanel({
   selectedSiteId,
 }: InvoiceUploadPanelProps) {
   const { currentUser } = useAuth();
+  // The person who buys only diesel sees no challan or GRN here either (Karan, 25 Dec)
+  const noChallan = buysOnlyDiesel(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
   const { isDateInRange, presetLabel } = usePeriodFilter();
   const { openLightbox } = useLightbox();
 
@@ -455,10 +458,8 @@ export function InvoiceUploadPanel({
                       <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">
                         {inv.po_number}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
-                        {/* The receipts this bill was matched to (see billDeliveriesWithInvoice) */}
-                        {grnIdsOfInvoice(inv) || '—'}
-                      </td>
+                      {/* The receipts this bill was matched to (see billDeliveriesWithInvoice) */}
+                      {!noChallan && <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{grnIdsOfInvoice(inv) || '—'}</td>}
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                         {inv.vendor_name}
                       </td>
@@ -592,7 +593,7 @@ export function InvoiceUploadPanel({
                 </span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Bundled 3-way view: Invoice + PO + Challan Kata documents together
+                {noChallan ? 'The invoice beside its PO' : 'Bundled 3-way view: Invoice + PO + Challan Kata documents together'}
               </p>
             </div>
           </div>
@@ -733,7 +734,7 @@ export function InvoiceUploadPanel({
                 </p>
               )}
 
-              {!directBill && (
+              {!directBill && !noChallan && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Against challan (optional)
@@ -1157,6 +1158,7 @@ export function InvoiceUploadPanel({
             )}
 
             {/* Challans & Kata Delivery Bundle */}
+            {!noChallan && (
             <div className="space-y-2">
               <span className="text-xs font-bold text-slate-500 flex items-center gap-1">
                 <Truck className="w-3.5 h-3.5 text-teal-500" aria-hidden="true" />
@@ -1211,6 +1213,7 @@ export function InvoiceUploadPanel({
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
         </>
@@ -1240,7 +1243,7 @@ export function InvoiceUploadPanel({
             <ListFilterBar
               filter={logFilter}
               testId="invoice-log"
-              placeholder="Search invoice, PO, GRN, party or site"
+              placeholder={noChallan ? 'Search invoice, PO, party or site' : 'Search invoice, PO, GRN, party or site'}
               extra={
                 byCompany && (
                   <select value={logCompany} onChange={(e) => setLogCompany(e.target.value)} aria-label="Company billed" data-testid="invoice-log-company" className={filterFieldClass}>
@@ -1262,7 +1265,7 @@ export function InvoiceUploadPanel({
                   <tr className="border-b border-line text-slate-500 dark:text-slate-400">
                     <SortableTh sort={invoiceSort} column="invoice" className="py-2 pr-3" />
                     <SortableTh sort={invoiceSort} column="po" className="py-2 px-3" />
-                    <SortableTh sort={invoiceSort} column="grn" className="py-2 px-3" />
+                    {!noChallan && <SortableTh sort={invoiceSort} column="grn" className="py-2 px-3" />}
                     <SortableTh sort={invoiceSort} column="vendor" className="py-2 px-3" />
                     {byCompany && <SortableTh sort={invoiceSort} column="company" className="py-2 px-3" />}
                     <SortableTh sort={invoiceSort} column="site" className="py-2 px-3" />
@@ -1301,7 +1304,7 @@ export function InvoiceUploadPanel({
                             </button>
                           </td>
                           <td className="py-2.5 px-3 font-mono text-teal-600 dark:text-teal-400 font-semibold">{members.map((m) => m.po_number).join(', ')}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{members.map((m) => grnIdsOfInvoice(m)).filter(Boolean).join(', ') || '—'}</td>
+                          {!noChallan && <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{members.map((m) => grnIdsOfInvoice(m)).filter(Boolean).join(', ') || '—'}</td>}
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{first.vendor_name}</td>
                           {byCompany && <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{companyOfInvoice(first) ?? NO_COMPANY_LABEL}</td>}
                           <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{[...new Set(members.map((m) => m.site_name))].join(', ')}</td>

@@ -1,7 +1,7 @@
 import type { AppSettings, POCharge, POLineItem, POQuote, PurchaseOrder } from '@/types';
 import { quotesNeeded, quotesProblem } from './po-quotes';
 import { advanceAmountFor, advanceRequestProblem } from './finance';
-import { poVehicleNumberProblem } from './diesel-po';
+import { isDieselOnlyPO, poVehicleNumberProblem } from './diesel-po';
 import { chargesGstProblem, chargesProblem, chargesToSave, freightRow, poTotalsFields } from './po-charges';
 import { emptyPOLine, linesGstProblem, poLinesProblem, rateIncludesGst } from './po-lines';
 import { sortNamesAZ } from './sort-az';
@@ -52,6 +52,20 @@ export const DEFAULT_TERMS =
   '1. Material must conform to IS specifications.\n' +
   '2. Please send your bill along with our Purchase Order, receipted Delivery Challan, Weighbridge Slip and Mill Test Certificate (MTC).\n' +
   '3. Payment will be released 30 days after site GRN verification.';
+
+/** The standard terms of a diesel PO, which has no challan, weighbridge slip or GRN (Karan, 25 Dec). */
+export const DIESEL_TERMS =
+  '1. Material must conform to IS specifications.\n' +
+  '2. Please send your bill along with our Purchase Order.\n' +
+  '3. Payment will be released 30 days after receipt of the bill.';
+
+/** The standard terms for a PO of these lines. */
+export const standardTerms = (items: PODraft['lineItems']): string => (isDieselOnlyPO({ items }) ? DIESEL_TERMS : DEFAULT_TERMS);
+
+/** A draft's terms: the standard ones follow its material until somebody types their own. */
+export function draftTerms(draft: Pick<PODraft, 'terms' | 'lineItems'>): string {
+  return draft.terms === DEFAULT_TERMS || draft.terms === DIESEL_TERMS ? standardTerms(draft.lineItems) : draft.terms;
+}
 
 export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
   const material = init.material ?? '';
