@@ -2320,6 +2320,33 @@ try {
     explorerTabs === 'Explore|Lifecycle' && lifeAll > 0 && atSteps > 0 && atSteps <= lifeAll && lifeSteps === 7 && lifeBack > 0 && lifeWide,
     JSON.stringify({ explorerTabs, lifeAll, atSteps, lifeSteps, lifeBack, lifeWide }));
 
+  // Sunny, 25 Dec: the Director has Lifecycle too and sets the time limit for each step; an explorer follows a
+  // requirement and hears when it moves; bank details the Director hides never reach that login
+  await explorer.ev('history.back()'); await sleep(500);
+  fake.db.put('siteprocure_requirements', { ...fake.db.payload('siteprocure_requirements', 'REQ-2026-003'), id: 'REQ-2025-777', status: 'Submitted', po_id: undefined, po_ids: undefined, input_mode: undefined, media_url: undefined, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  await explorer.go('/'); await sleep(5000);
+  await explorer.tab('Lifecycle'); await sleep(1500);
+  await explorer.set(`document.querySelector('[data-testid="lifecycle-search"]')`, 'REQ-2025-777'); await sleep(800);
+  await explorer.clickSel('[data-testid="lifecycle-row"]'); await sleep(700);
+  await explorer.clickSel('[data-testid="lifecycle-follow"]'); await sleep(3500);
+  const bankSeen = /123456789012/.test((await explorer.api('/api/neon/sync')).body);
+  await rest.go('/'); await sleep(3500);
+  await rest.tab('Lifecycle'); await sleep(1500);
+  await rest.clickSel('[data-testid="lifecycle-limits"]'); await sleep(400);
+  await rest.set(`document.querySelector('[data-testid="step-limit-sent"]')`, '9'); await sleep(200);
+  await rest.clickSel('[data-testid="step-limits-save"]'); await sleep(3500);
+  await rest.shot('40-lifecycle-director');
+  const limits = JSON.stringify(fake.db.payload('siteprocure_settings', 'app-settings')?.step_days ?? null);
+  fake.db.put('siteprocure_users', { ...fake.db.payload('siteprocure_users', 'user-explorer'), hide_bank: true, updated_at: new Date().toISOString() });
+  fake.db.put('siteprocure_requirements', { ...fake.db.payload('siteprocure_requirements', 'REQ-2025-777'), status: 'Approved', updated_at: new Date().toISOString() });
+  await explorer.go('/'); await sleep(7000);
+  const bankAfter = /123456789012/.test((await explorer.api('/api/neon/sync')).body);
+  await explorer.clickSel('button[aria-label*="otification"]'); await sleep(800);
+  await explorer.shot('40b-followed-moved');
+  const noticed = /REQ-2025-777: /.test(await explorer.text());
+  check('Data explorer: the Director sets a step limit on Lifecycle, a followed requirement that moves gives a notice, and hidden bank details are not sent',
+    /"sent":9/.test(limits) && noticed && bankSeen && !bankAfter, JSON.stringify({ limits, noticed, bankSeen, bankAfter }));
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

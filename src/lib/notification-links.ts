@@ -7,6 +7,8 @@ export function notificationTab(
   role: UserRole
 ): ActiveTab {
   switch (notification.type) {
+    case 'FOLLOWED_MOVED':
+      return 'lifecycle';
     case 'NEW_REQUIREMENT':
     case 'REQUIREMENT_APPROVED':
     case 'REQUIREMENT_QUERY':

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { X } from 'lucide-react';
+import { useSay } from './use-say';
 
 /** Small pieces the Explore screen's parts share. */
 
@@ -26,11 +27,12 @@ export function Pills<T extends string>({ label, items, value, onPick, testId }:
 
 /** A panel under the buttons that opened it. */
 export function Panel({ title, onClose, children, testId }: { title: string; onClose: () => void; children: React.ReactNode; testId: string }) {
+  const say = useSay();
   return (
     <section aria-label={title} className="rounded-2xl border border-line bg-surface p-4 space-y-4" data-testid={testId}>
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-extrabold text-fg">{title}</h3>
-        <button type="button" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`} className={iconButton}>
+        <button type="button" onClick={onClose} aria-label={say('Close {what}', { what: title.toLowerCase() })} className={iconButton}>
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>

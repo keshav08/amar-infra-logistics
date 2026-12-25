@@ -2,6 +2,7 @@ import type { jsPDF } from 'jspdf';
 import { formatQty, roundMoney, roundQty, sumMoney, sumQty } from './amounts';
 import { buildCsv } from './csv-export';
 import type { DayRange } from './dashboard-rows';
+import { inEnglish, type Say } from './explorer-words';
 import { fieldOf, setOf, SETS, type Cell, type ExploreRow, type ExploreSet, type Field, type FieldKind, type SetId } from './explorer-sets';
 import { generateListPDF, listPdfMoney } from './pdf-generator';
 import { formatDate, formatINR } from './utils';
@@ -55,6 +56,7 @@ export const HOW_LABELS: Record<How, string> = { count: 'Count', sum: 'Total', a
 
 export type Show = 'list' | 'totals' | 'chart';
 export type ChartKind = 'bars' | 'columns' | 'line';
+export type Compared = 'before' | 'year';
 
 export interface ViewSpec {
   set: SetId;
@@ -73,6 +75,8 @@ export interface ViewSpec {
   /** The day field the dates at the top apply to; empty: none. Unset: the list's own. */
   on?: string;
   chart?: ChartKind;
+  /** Each figure beside the same one for the dates before, or for the same dates a year before. */
+  compare?: Compared;
 }
 
 export const MAX_BY = 3;
@@ -107,10 +111,10 @@ export function dimOf(set: ExploreSet, dim: string): { field: Field; grain?: Gra
   if (field.long || (isFigure(field.kind) && !FIGURES_TO_GROUP.has(field.id))) return undefined;
   return { field, grain: field.kind === 'day' ? ((grain as Grain) ?? 'month') : undefined };
 }
-export function dimLabel(set: ExploreSet, dim: string): string {
+export function dimLabel(set: ExploreSet, dim: string, say: Say = inEnglish): string {
   const d = dimOf(set, dim);
   if (!d) return dim;
-  return d.grain ? `${d.field.label}, by ${GRAINS.find((g) => g.id === d.grain)!.label}` : d.field.label;
+  return d.grain ? say(`{field}, by ${GRAINS.find((g) => g.id === d.grain)!.label}`, { field: say(d.field.label) }) : say(d.field.label);
 }
 /** What a set can be added up by; a day once, by month to start with. */
 export const dimsOf = (set: ExploreSet): string[] => set.fields.filter((f) => dimOf(set, f.id)).map((f) => (f.kind === 'day' ? `${f.id}@month` : f.id));
@@ -121,11 +125,11 @@ export function howsOf(field: Field): How[] {
   if (isFigure(field.kind)) return ['sum', 'avg', 'min', 'max'];
   return field.long || field.kind === 'day' ? [] : ['distinct'];
 }
-export const firstHow = (field: Field): How => (field.kind === 'rate' || /^days/.test(field.id) || /percent|spread|idle/i.test(field.id) ? 'avg' : howsOf(field)[0]);
-export function measureLabel(set: ExploreSet, m: Measure): string {
-  if (m.how === 'count') return set.noun[1].replace(/^./, (c) => c.toUpperCase());
-  const label = fieldOf(set, m.f)?.label ?? m.f;
-  return m.how === 'sum' ? label : m.how === 'distinct' ? `Different: ${label}` : `${HOW_LABELS[m.how]}: ${label}`;
+export const firstHow = (field: Field): How => (field.kind === 'rate' || /^days/.test(field.id) || /percent|spread|idle|rise/i.test(field.id) ? 'avg' : howsOf(field)[0]);
+export function measureLabel(set: ExploreSet, m: Measure, say: Say = inEnglish): string {
+  if (m.how === 'count') return say(set.noun[1]).replace(/^./, (c) => c.toUpperCase());
+  const label = say(fieldOf(set, m.f)?.label ?? m.f);
+  return m.how === 'sum' ? label : m.how === 'distinct' ? `${say('Different')}: ${label}` : `${say(HOW_LABELS[m.how])}: ${label}`;
 }
 export const measureKind = (set: ExploreSet, m: Measure): FieldKind => (m.how === 'count' || m.how === 'distinct' ? 'number' : (fieldOf(set, m.f)?.kind ?? 'number'));
 
@@ -137,8 +141,8 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 /** A saved choice, with whatever the app no longer knows left out. Nothing when its list is gone. */
 export function readSpec(saved: unknown): ViewSpec | undefined {
   const s = (saved ?? {}) as Partial<ViewSpec>;
-  const set = SETS.find((x) => x.id === s.set);
-  if (!set) return undefined;
+  if (!SETS.some((x) => x.id === s.set)) return undefined;
+  const set = setOf(s.set!);
   const start = startSpec(set.id);
   const known = (id: string) => Boolean(fieldOf(set, id));
   const cols = [...new Set(list(s.cols).filter(isText).filter(known))];
@@ -158,6 +162,7 @@ export function readSpec(saved: unknown): ViewSpec | undefined {
     order,
     on: isText(s.on) && (s.on === '' || fieldOf(set, s.on)?.kind === 'day') ? s.on : undefined,
     chart: s.chart === 'bars' || s.chart === 'columns' || s.chart === 'line' ? s.chart : undefined,
+    compare: s.compare === 'before' || s.compare === 'year' ? s.compare : undefined,
   };
 }
 
@@ -244,21 +249,21 @@ function test(set: ExploreSet, filter: Filter): ((row: ExploreRow) => boolean) |
 }
 
 /** What a chip says: "Site: Hatma, Narbhangpur", "Amount: from ₹1,00,000". */
-export function filterText(set: ExploreSet, filter: Filter): string {
-  if (filter.label) return filter.label;
+export function filterText(set: ExploreSet, filter: Filter, say: Say = inEnglish): string {
+  if (filter.label) return say(filter.label);
   const field = fieldOf(set, filter.f.split('@')[0]);
-  const label = field?.label ?? filter.f;
+  const label = say(field?.label ?? filter.f);
   const said = (v: number | string) => (field ? cellText(v, field.kind) : String(v));
   if (filter.in?.length) {
-    const names = filter.in.map((p) => p.label);
-    const shown = names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ');
-    return `${label}: ${filter.not ? 'not ' : ''}${shown}`;
+    const names = filter.in.map((p) => labelSaid(say, set, filter.f, p));
+    const shown = names.length > 3 ? `${names.slice(0, 2).join(', ')} ${say('and {n} more', { n: names.length - 2 })}` : names.join(', ');
+    return `${label}: ${filter.not ? say('not {names}', { names: shown }) : shown}`;
   }
-  if (filter.has?.trim()) return `${label} ${filter.not ? 'without' : 'has'} "${filter.has.trim()}"`;
-  if (filter.blank !== undefined) return filter.blank ? `${label}: none` : `${label}: any`;
+  if (filter.has?.trim()) return say(filter.not ? '{field} without "{words}"' : '{field} has "{words}"', { field: label, words: filter.has.trim() });
+  if (filter.blank !== undefined) return `${label}: ${say(filter.blank ? 'none' : 'any')}`;
   const [min, max] = [filter.min, filter.max];
-  if (min !== undefined && max !== undefined) return `${label}: ${said(min)} to ${said(max)}`;
-  return min !== undefined ? `${label}: from ${said(min)}` : `${label}: up to ${said(max ?? '')}`;
+  if (min !== undefined && max !== undefined) return `${label}: ${say('{from} to {to}', { from: said(min), to: said(max) })}`;
+  return `${label}: ${min !== undefined ? say('from {value}', { value: said(min) }) : say('up to {value}', { value: said(max ?? '') })}`;
 }
 
 const haystacks = new WeakMap<ExploreRow, string>();
@@ -442,6 +447,68 @@ export function spread(rows: readonly ExploreRow[], spec: ViewSpec, series: read
   return held.map((r) => ({ ...(r.length ? measure(r, set, spec.measures[0]) : {}), count: r.length }));
 }
 
+/* ---------- two periods side by side ---------- */
+
+const monthsOf = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
+const lastDayOf = (month: number) => new Date(Date.UTC(Math.floor(month / 12), (month % 12) + 1, 0)).getUTCDate();
+/** The day so many months earlier; the end of a month stays the end of one. */
+function monthsBack(day: string, months: number, keepEnd: boolean): string {
+  const from = monthsOf(day);
+  const to = from - months;
+  const d = Number(day.slice(8, 10));
+  const end = lastDayOf(to);
+  return `${Math.floor(to / 12)}-${String((to % 12) + 1).padStart(2, '0')}-${String(keepEnd && d === lastDayOf(from) ? end : Math.min(d, end)).padStart(2, '0')}`;
+}
+const daysOn = (day: string, n: number) => new Date(utc(day) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The two periods compared: the dates chosen, only as far as today, and as many days before them. Dates from the 1st
+ * go back by whole months, so 1 to 25 December is held against 1 to 25 November. None for all dates.
+ */
+export function comparedRanges(range: DayRange, today: string, with_: Compared): { now: DayRange; before: DayRange } | undefined {
+  if (range.from <= '1900-01-01' || range.from > today) return undefined;
+  const now = { from: range.from, to: range.to < today ? range.to : today };
+  if (with_ === 'year') return { now, before: { from: monthsBack(now.from, 12, false), to: monthsBack(now.to, 12, true) } };
+  if (now.from.endsWith('-01')) {
+    const months = monthsOf(now.to) - monthsOf(now.from) + 1;
+    return { now, before: { from: monthsBack(now.from, months, false), to: monthsBack(now.to, months, true) } };
+  }
+  const days = Math.round((utc(now.to) - utc(now.from)) / 86_400_000) + 1;
+  return { now, before: { from: daysOn(now.from, -days), to: daysOn(now.from, -1) } };
+}
+
+export interface Change {
+  /** Up or down by, in percent; none when there was nothing before. */
+  percent?: number;
+  way: 'up' | 'down' | 'same';
+}
+export function changeOf(now: Figure | undefined, before: Figure | undefined): Change | undefined {
+  if (now?.mixed || before?.mixed || (now?.unit ?? before?.unit) !== (before?.unit ?? now?.unit)) return undefined;
+  const [a, b] = [now?.value ?? 0, before?.value ?? 0];
+  if (a === b) return { way: 'same', ...(b ? { percent: 0 } : {}) };
+  return { way: a > b ? 'up' : 'down', ...(b ? { percent: Math.round(Math.abs((a - b) / b) * 1000) / 10 } : {}) };
+}
+
+export interface ComparedGroup {
+  /** Without its rows when it was there only before. */
+  now?: Group;
+  before?: Group;
+  value: string;
+  label: string;
+  dim: string;
+  inner: ComparedGroup[];
+}
+/** The groups of both periods, matched by name: those of now in their order, then those there were only before. */
+export function comparedGroups(now: readonly Group[], before: readonly Group[]): ComparedGroup[] {
+  const held = new Map(before.map((g) => [g.value, g]));
+  const pair = (a: Group | undefined, b: Group | undefined): ComparedGroup => {
+    const { value, label, dim } = (a ?? b)!;
+    return { now: a, before: b, value, label, dim, inner: comparedGroups(a?.inner ?? [], b?.inner ?? []) };
+  };
+  const names = new Set(now.map((g) => g.value));
+  return [...now.map((g) => pair(g, held.get(g.value))), ...before.filter((g) => !names.has(g.value)).map((g) => pair(undefined, g))];
+}
+
 /* ---------- in words ---------- */
 
 export function cellText(v: Cell, kind: FieldKind): string {
@@ -450,9 +517,9 @@ export function cellText(v: Cell, kind: FieldKind): string {
   if (typeof v === 'string') return kind === 'day' ? formatDate(v) : v;
   return kind === 'money' || kind === 'rate' ? formatINR(v!) : formatQty(v);
 }
-export function figureText(f: Figure | undefined, kind: FieldKind): string {
+export function figureText(f: Figure | undefined, kind: FieldKind, say: Say = inEnglish): string {
   if (!f || (f.value === undefined && !f.mixed)) return '–';
-  if (f.mixed) return 'Mixed units';
+  if (f.mixed) return say('Mixed units');
   return `${cellText(f.value, kind)}${f.unit ? ` ${f.unit}` : ''}`;
 }
 /** "₹1.2 Cr", for an axis. */
@@ -462,16 +529,47 @@ export function shortFigure(v: number, kind: FieldKind): string {
   const [by, unit] = size >= 1e7 ? [1e7, ' Cr'] : size >= 1e5 ? [1e5, ' L'] : size >= 1e3 ? [1e3, 'k'] : [1, ''];
   return `${v < 0 ? '-' : ''}${sign}${Number((size / by).toFixed(size / by >= 100 ? 0 : 1))}${unit}`;
 }
+/** Fields whose words are the app's own: a status, a step, yes or no. Any other cell is as people typed it. */
+const APP_WORDS = new Set(['status', 'next', 'stage', 'standsAt', 'counted', 'priority', 'how', 'from', 'challan', 'source', 'rest', 'proof', 'file', 'type', 'mode', 'age', 'reason', 'level', 'rateFrom', 'kind', 'active', 'listed', 'bankSaved', 'role', 'account', 'on', 'result', 'store', 'again', 'action', 'owner']);
+/** A cell on the screen, in its language. */
+export function cellSaid(say: Say, value: Cell, field: Pick<Field, 'id' | 'kind'>): string {
+  if (!APP_WORDS.has(field.id) || value === undefined) return cellText(value, field.kind);
+  return Array.isArray(value) ? value.map((v) => say(v)).join(', ') : typeof value === 'string' ? say(value) : cellText(value, field.kind);
+}
+
+/** The name of a group or of a choice: a status in the language of the screen, a site as it is. */
+export function labelSaid(say: Say, set: ExploreSet, dim: string, { value, label }: NamedValue): string {
+  const of = dimOf(set, dim);
+  if (say === inEnglish || !of || of.grain) return value === '' && of?.grain ? say(label) : label;
+  if (value === '') return say('No {field}', { field: say(of.field.label) });
+  if (value === SEVERAL) return `${say('Several')} (${say(of.field.label)})`;
+  return APP_WORDS.has(of.field.id) ? say(label) : label;
+}
+
+/** Whether each line of the totals can be held against the same line of the period before: not months, which have none. */
+export const comparesLines = (spec: ViewSpec): boolean => !spec.across && (spec.show === 'chart' ? spec.by.slice(0, 1) : spec.by).every((d) => !dimOf(setOf(spec.set), d)?.grain);
+
+export interface ComparedRows {
+  now: DayRange;
+  before: DayRange;
+  rows: ExploreRow[];
+}
+/** The rows of the period a view is compared with. Lists of things with no day of their own have none. */
+export function rowsBefore(all: readonly ExploreRow[], spec: ViewSpec, range: DayRange, today: string): ComparedRows | undefined {
+  const at = spec.compare && dayField(setOf(spec.set), spec) ? comparedRanges(range, today, spec.compare) : undefined;
+  return at && { ...at, rows: findRows(all, spec, at.before).rows };
+}
+
 export const countText = (n: number, [one, many]: [string, string]) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
 
 /** What a view is, for a name to save it under and for the board: "Purchase orders by site". */
-export function specTitle(spec: ViewSpec): string {
+export function specTitle(spec: ViewSpec, say: Say = inEnglish): string {
   const set = setOf(spec.set);
-  if (spec.show === 'list') return set.title;
-  const name = (d: string) => { const x = dimOf(set, d)!; return x.grain ? GRAINS.find((g) => g.id === x.grain)!.label : inWords(x.field.label); };
-  const by = [...(spec.show === 'chart' ? spec.by.slice(0, 1) : spec.by), ...(spec.across ? [spec.across] : [])].map(name).join(' and ');
+  if (spec.show === 'list') return say(set.title);
+  const name = (d: string) => { const x = dimOf(set, d)!; return x.grain ? say(GRAINS.find((g) => g.id === x.grain)!.label) : inWords(say(x.field.label)); };
+  const by = [...(spec.show === 'chart' ? spec.by.slice(0, 1) : spec.by), ...(spec.across ? [spec.across] : [])].map(name).reduce((a, b) => say('{a} and {b}', { a, b }));
   const first = spec.measures[0];
-  return `${set.title}${first.how === 'count' ? '' : `, ${inWords(measureLabel(set, first))}`} by ${by}`;
+  return say('{what} by {names}', { what: `${say(set.title)}${first.how === 'count' ? '' : `, ${inWords(measureLabel(set, first, say))}`}`, names: by });
 }
 
 /* ---------- the table on screen and in a file ---------- */
@@ -499,8 +597,9 @@ export function listTable(rows: readonly ExploreRow[], spec: ViewSpec): Table {
 }
 
 const ACROSS_IN_FILE = 60;
-export function totalsTable(rows: readonly ExploreRow[], spec: ViewSpec): Table {
+export function totalsTable(rows: readonly ExploreRow[], spec: ViewSpec, before?: readonly ExploreRow[]): Table {
   const set = setOf(spec.set);
+  if (before && comparesLines(spec)) return comparedTable(rows, before, spec);
   const series = acrossOf(rows, spec, ACROSS_IN_FILE);
   const columns: Table['columns'] = spec.by.map((d) => ({ label: dimLabel(set, d), kind: 'text' }));
   const withUnit = !spec.across && spec.measures.some((m) => measureKind(set, m) === 'qty');
@@ -522,14 +621,35 @@ export function totalsTable(rows: readonly ExploreRow[], spec: ViewSpec): Table 
   return { columns, rows: lines, total: [...spec.by.map((_, i) => (i === 0 ? 'Total' : undefined)), ...figures(rows)] };
 }
 
+/** Each figure, what it was before and the change in percent. */
+function comparedTable(rows: readonly ExploreRow[], before: readonly ExploreRow[], spec: ViewSpec): Table {
+  const set = setOf(spec.set);
+  const said = (f: Figure | undefined): Cell => (f?.mixed ? 'Mixed units' : f?.value);
+  const cells = (now: Figure[] | undefined, then: Figure[] | undefined): Cell[] => spec.measures.flatMap((_, i) => { const c = changeOf(now?.[i], then?.[i]); return [said(now?.[i]), said(then?.[i]), c?.percent === undefined ? undefined : c.way === 'down' ? -c.percent : c.percent]; });
+  const lines: Cell[][] = [];
+  const walk = (groups: ComparedGroup[], path: string[]) => {
+    for (const g of groups) {
+      if (g.inner.length) walk(g.inner, [...path, g.label]);
+      else lines.push([...path, g.label, ...cells(g.now?.figures, g.before?.figures)]);
+    }
+  };
+  walk(comparedGroups(groupRows(rows, spec), groupRows(before, spec)), []);
+  const all = (of: readonly ExploreRow[]) => spec.measures.map((m) => measure(of, set, m));
+  return {
+    columns: [...spec.by.map((d) => ({ label: dimLabel(set, d), kind: 'text' as const })), ...spec.measures.flatMap((m) => { const label = measureLabel(set, m); const kind = measureKind(set, m); return [{ label, kind }, { label: `${label}, before`, kind }, { label: 'Change %', kind: 'number' as const }]; })],
+    rows: lines,
+    total: [...spec.by.map((_, i) => (i === 0 ? 'Total' : undefined)), ...cells(all(rows), all(before))],
+  };
+}
+
 export type FileFormat = 'xlsx' | 'pdf' | 'csv';
 
 /** What is on the screen as a file: the totals with the records behind them in Excel, the one table shown in PDF and CSV. */
-export function exploreFile(rows: readonly ExploreRow[], spec: ViewSpec, dates: string, format: FileFormat, at = new Date()): { name: string; type: string; bytes: Uint8Array } {
+export function exploreFile(rows: readonly ExploreRow[], spec: ViewSpec, dates: string, format: FileFormat, at = new Date(), before?: { rows: readonly ExploreRow[]; dates: string }): { name: string; type: string; bytes: Uint8Array } {
   const set = setOf(spec.set);
   const title = specTitle(spec);
-  const main = spec.show === 'list' ? listTable(rows, spec) : totalsTable(rows, spec.show === 'chart' ? { ...spec, by: spec.by.slice(0, 1) } : spec);
-  const filters = [...spec.filters.map((f) => filterText(set, { ...f, label: undefined })), ...(spec.search.trim() ? [`Search: ${spec.search.trim()}`] : [])];
+  const main = spec.show === 'list' ? listTable(rows, spec) : totalsTable(rows, spec.show === 'chart' ? { ...spec, by: spec.by.slice(0, 1) } : spec, before?.rows);
+  const filters = [...(before && spec.show !== 'list' && comparesLines(spec) ? [`Compared with: ${before.dates}`] : []), ...spec.filters.map((f) => filterText(set, { ...f, label: undefined })), ...(spec.search.trim() ? [`Search: ${spec.search.trim()}`] : [])];
   const name = `AmarInfra_${title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 70)}`;
   if (format === 'csv') return { name: `${name}.csv`, type: 'text/csv;charset=utf-8', bytes: new TextEncoder().encode(`\uFEFF${buildCsv(main.columns.map((c) => c.label), [...main.rows].map((r) => r.map(flat)))}`) };
   if (format === 'pdf') return { name: `${name}.pdf`, type: 'application/pdf', bytes: new Uint8Array(explorePdf(main, { title, dates, filters, count: countText(rows.length, set.noun), note: set.note, at }).output('arraybuffer')) };
@@ -584,6 +704,7 @@ export const STARTER_BOARD: { name: string; spec: ViewSpec }[] = [
   view('Buying by material', 'order-items', { by: ['material'], show: 'chart' }),
   view('POs by where they stand', 'orders', { by: ['stage'], show: 'totals' }),
   view('Site by party, ordered', 'orders', { by: ['site'], across: 'party', show: 'totals', measures: [{ f: 'amount', how: 'sum' }] }),
+  view('Dearer than the last rate', 'rate-check', { by: ['party'], show: 'chart' }),
   view('Stock running low', 'stock', { filters: [{ f: 'level', in: [{ value: 'running low', label: 'Running low' }, { value: 'below zero', label: 'Below zero' }] }], cols: ['item', 'store', 'inHand', 'unit', 'minimum'], sort: { f: 'inHand', down: false } }),
 ];
 function view(name: string, id: SetId, more: Partial<ViewSpec>): { name: string; spec: ViewSpec } {

@@ -15,7 +15,9 @@ import { advanceLedgerDate } from './payment-ledger';
 import { changeText } from './po-revision';
 import { purchaseMoney } from './purchase-trail';
 import { requirementDateOf } from './requirement-date';
-import { AT_WORDS, lifeDays, lifeRows, type LifeRow, type LifeStep } from './requirement-lifecycle';
+import { hidesAny, type Hidden } from './private-details';
+import { rateChecks, rateResults, type RateCheck } from './rate-check';
+import { AT_WORDS, lifeDays, lifeRows, type LifeData, type LifeRow, type LifeStep } from './requirement-lifecycle';
 import { requirementQuantityText } from './requirement-quantity';
 import { approvalDateOf, challanDateOf, poDateOf, receivedDateOf } from './step-dates';
 import { isLow, minLevelOf } from './stock-view';
@@ -37,6 +39,8 @@ export interface Field {
   kind: FieldKind;
   /** Long words that are not worth adding up by (remarks, item lists). */
   long?: boolean;
+  /** Left out where the Director hides it from the login. */
+  private?: keyof Hidden;
 }
 
 export interface ExploreRow {
@@ -62,7 +66,7 @@ export const TOPICS: { id: TopicId; label: string }[] = [
 ];
 
 export type SetId =
-  | 'requirements' | 'lifecycle' | 'requirement-items' | 'orders' | 'order-items' | 'revisions'
+  | 'requirements' | 'lifecycle' | 'requirement-items' | 'orders' | 'order-items' | 'rate-check' | 'revisions'
   | 'challans' | 'challan-items' | 'deliveries' | 'returns'
   | 'bills' | 'payments' | 'advances' | 'owed' | 'credit-notes'
   | 'stock' | 'stock-moves' | 'vehicles' | 'diesel'
@@ -106,6 +110,7 @@ const MATERIALS = tags('material', 'Material');
 const PO = text('po', 'PO');
 const STATUS = text('status', 'Status');
 const ENTERED = day('entered', 'Entered on');
+const PHONE: Field = { ...text('phone', 'Phone'), private: 'phones' };
 const REMARKS = text('remarks', 'Remarks', true);
 const UNIT = text('unit', 'Unit');
 const COUNTED = text('counted', 'Approved PO');
@@ -124,7 +129,7 @@ export const SETS: ExploreSet[] = [
   {
     id: 'lifecycle', topic: 'buying', title: 'Requirement lifecycle', noun: ['requirement', 'requirements'], day: 'date', by: 'standsAt', measure: 'waited',
     note: 'POs raised without a requirement are here too. Where a step has several days, its last is shown. Days waiting are from the last thing done.',
-    fields: [text('number', 'Requirement'), day('date', 'Date'), SITE, MATERIALS, tags('parties', 'Parties'), PO, text('raisedBy', 'Raised by'), day('needed', 'Needed by'), text('standsAt', 'Stands at'), text('next', 'Where it stands'), num('waited', 'Days waiting'), day('approved', 'Approved on'), day('ordered', 'PO on'), day('sent', 'Sent on'), day('received', 'Received on'), day('billed', 'Billed on'), day('paid', 'Paid on'), num('toApprove', 'Days to approve'), num('toOrder', 'Days from approval to PO'), num('toReceive', 'Days from PO to receipt'), num('toBill', 'Days from receipt to bill'), num('toPay', 'Days from bill to payment'), num('days', 'Days in all'), num('late', 'Days late at site'), money('amount', 'Ordered'), money('receivedValue', 'Received value'), money('billedAmount', 'Billed'), money('paidAmount', 'Paid'), money('owed', 'Still to pay'), text('missing', 'Papers missing', true), text('from', 'Raised from')],
+    fields: [text('number', 'Requirement'), day('date', 'Date'), SITE, MATERIALS, tags('parties', 'Parties'), PO, text('raisedBy', 'Raised by'), day('needed', 'Needed by'), text('standsAt', 'Stands at'), text('next', 'Where it stands'), num('waited', 'Days waiting'), num('over', 'Days over the limit'), day('approved', 'Approved on'), day('ordered', 'PO on'), day('sent', 'Sent on'), day('received', 'Received on'), day('billed', 'Billed on'), day('paid', 'Paid on'), num('toApprove', 'Days to approve'), num('toOrder', 'Days from approval to PO'), num('toReceive', 'Days from PO to receipt'), num('toBill', 'Days from receipt to bill'), num('toPay', 'Days from bill to payment'), num('days', 'Days in all'), num('late', 'Days late at site'), money('amount', 'Ordered'), money('receivedValue', 'Received value'), money('billedAmount', 'Billed'), money('paidAmount', 'Paid'), money('owed', 'Still to pay'), text('missing', 'Papers missing', true), text('from', 'Raised from')],
     cols: ['date', 'number', 'site', 'material', 'approved', 'ordered', 'sent', 'received', 'billed', 'paid', 'next', 'waited'],
   },
   {
@@ -143,6 +148,12 @@ export const SETS: ExploreSet[] = [
     note: 'Freight, other charges and rounding are a line of their own, so the lines add up to the POs.',
     fields: [day('date', 'PO date'), PO, SITE, PARTY, OWNER, text('material', 'Material'), text('item', 'Item'), text('specs', 'Details', true), qty('qty', 'Quantity'), UNIT, rate('rate', 'Rate before GST'), num('gstPercent', 'GST %'), money('base', 'Before GST'), money('gst', 'GST'), money('amount', 'Amount'), qty('receivedQty', 'Received'), qty('leftQty', 'Still to come'), text('vehicle', 'For vehicle'), STATUS, COUNTED, day('delivery', 'Delivery date'), text('raisedBy', 'Raised by')],
     cols: ['date', 'po', 'site', 'party', 'item', 'qty', 'unit', 'rate', 'amount', 'leftQty'],
+  },
+  {
+    id: 'rate-check', topic: 'buying', title: 'Rate check', noun: ['item line', 'item lines'], day: 'date', by: 'party', measure: 'extra', start: { f: 'result', values: ['above the last rate', 'cheaper from another party'], label: 'Dearer than before or elsewhere' },
+    note: 'Each item bought, against the last time it was bought and against other parties’ last rates of the 90 days before. The same item name and unit, before GST and freight. Under half a percent is not counted.',
+    fields: [day('date', 'PO date'), PO, SITE, PARTY, OWNER, text('material', 'Material'), text('item', 'Item'), tags('result', 'Result'), qty('qty', 'Quantity'), UNIT, rate('rate', 'Rate before GST'), rate('lastRate', 'Last rate'), day('lastDay', 'Last bought'), text('lastParty', 'Last party'), num('rise', 'Above last rate %'), money('extra', 'Extra paid over last rate'), rate('cheaperRate', 'Cheaper rate'), text('cheaperParty', 'Cheaper party'), day('cheaperDay', 'Its date'), money('saving', 'Could have saved'), STATUS, text('raisedBy', 'Raised by'), text('approvedBy', 'Approved by')],
+    cols: ['date', 'po', 'party', 'item', 'rate', 'lastRate', 'rise', 'extra', 'cheaperRate', 'cheaperParty', 'saving'],
   },
   {
     id: 'revisions', topic: 'buying', title: 'PO changes', noun: ['change', 'changes'], day: 'date', by: 'by', measure: 'change',
@@ -221,12 +232,12 @@ export const SETS: ExploreSet[] = [
   },
   {
     id: 'sites', topic: 'places', title: 'Sites', noun: ['site', 'sites'], dates: 'figures', by: 'state', measure: 'ordered', note: TOTALS_NOTE,
-    fields: [SITE, text('code', 'Code'), text('state', 'State'), text('active', 'In use'), text('incharge', 'In charge'), text('phone', 'Phone'), num('requirements', 'Requirements'), ...TOTALS, num('parties', 'Parties'), money('budget', 'Budget'), text('address', 'Address', true)],
+    fields: [SITE, text('code', 'Code'), text('state', 'State'), text('active', 'In use'), text('incharge', 'In charge'), PHONE, num('requirements', 'Requirements'), ...TOTALS, num('parties', 'Parties'), money('budget', 'Budget'), text('address', 'Address', true)],
     cols: ['site', 'requirements', 'orders', 'ordered', 'received', 'billed', 'paid', 'owed'],
   },
   {
     id: 'parties', topic: 'places', title: 'Parties', noun: ['party', 'parties'], dates: 'figures', by: 'owner', measure: 'ordered', note: TOTALS_NOTE,
-    fields: [PARTY, OWNER, tags('material', 'Supplies'), ...TOTALS, num('sites', 'Sites'), day('lastPO', 'Last PO'), num('creditDays', 'Credit days'), text('phone', 'Phone'), text('contact', 'Contact'), text('gstin', 'GSTIN'), text('bankSaved', 'Bank details'), text('bank', 'Bank'), text('account', 'Account number'), text('ifsc', 'IFSC'), text('address', 'Address', true)],
+    fields: [PARTY, OWNER, tags('material', 'Supplies'), ...TOTALS, num('sites', 'Sites'), day('lastPO', 'Last PO'), num('creditDays', 'Credit days'), PHONE, text('contact', 'Contact'), text('gstin', 'GSTIN'), ...[text('bankSaved', 'Bank details'), text('bank', 'Bank'), text('account', 'Account number'), text('ifsc', 'IFSC')].map((f): Field => ({ ...f, private: 'bank' })), text('address', 'Address', true)],
     cols: ['party', 'owner', 'orders', 'ordered', 'received', 'billed', 'paid', 'owed'],
   },
   {
@@ -238,7 +249,7 @@ export const SETS: ExploreSet[] = [
   {
     id: 'people', topic: 'people', title: 'People', noun: ['login', 'logins'], dates: 'figures', by: 'role', measure: 'steps',
     note: 'The counts are for the dates chosen.',
-    fields: [text('person', 'Name'), text('role', 'Role'), text('phone', 'Phone'), text('account', 'Login'), tags('site', 'Sites'), tags('material', 'Materials'), text('head', 'Works under'), num('steps', 'Steps taken'), num('requirements', 'Requirements raised'), num('orders', 'POs raised'), money('ordered', 'Ordered'), num('receipts', 'Deliveries received'), day('last', 'Last step')],
+    fields: [text('person', 'Name'), text('role', 'Role'), PHONE, text('account', 'Login'), tags('site', 'Sites'), tags('material', 'Materials'), text('head', 'Works under'), num('steps', 'Steps taken'), num('requirements', 'Requirements raised'), num('orders', 'POs raised'), money('ordered', 'Ordered'), num('receipts', 'Deliveries received'), day('last', 'Last step')],
     cols: ['person', 'role', 'account', 'steps', 'requirements', 'orders', 'ordered', 'receipts', 'last'],
   },
   {
@@ -248,7 +259,15 @@ export const SETS: ExploreSet[] = [
     cols: ['date', 'time', 'person', 'action', 'number', 'comment'],
   },
 ];
-export const setOf = (id: SetId): ExploreSet => SETS.find((s) => s.id === id)!;
+let hidden: Hidden = { bank: false, phones: false };
+let hiddenSets = new Map<SetId, ExploreSet>();
+/** One login is signed in at a time: its lists are without the columns the Director hides from it. */
+export function hideColumns(next: Hidden): void {
+  if (next.bank === hidden.bank && next.phones === hidden.phones) return;
+  hidden = next;
+  hiddenSets = new Map(hidesAny(next) ? SETS.map((s) => [s.id, { ...s, fields: s.fields.filter((f) => !f.private || !next[f.private]) }]) : []);
+}
+export const setOf = (id: SetId): ExploreSet => hiddenSets.get(id) ?? SETS.find((s) => s.id === id)!;
 export const fieldOf = (set: ExploreSet, id: string): Field | undefined => set.fields.find((f) => f.id === id);
 
 export interface ExploreData extends DashboardData {
@@ -257,6 +276,10 @@ export interface ExploreData extends DashboardData {
   vehicleTotals: Map<string, ReturnType<typeof vehicleTotal>>;
   revisions: PORevision[];
   audit: AuditLog[];
+  /** Days each step may take, as the Director set them. */
+  stepDays?: LifeData['stepDays'];
+  /** What the Director hides from this login. */
+  hide?: Hidden;
   /** The rate a stock item is worth, before GST. */
   stockRate: (item: string, unit: string | undefined, on: string, store?: string) => { rate: number; from: string } | undefined;
 }
@@ -288,6 +311,7 @@ export class Explorer {
   ) {
     this.ownerLookup = creditorOwnerLookup(data.vendors);
     this.poById = new Map(data.pos.map((p) => [p.id, p]));
+    hideColumns(data.hide ?? { bank: false, phones: false });
   }
 
   rows(id: SetId): ExploreRow[] {
@@ -302,6 +326,12 @@ export class Explorer {
   /** Every requirement with where it stands, for the Lifecycle tab and the list of it here. */
   life(): LifeRow[] {
     return (this.heldLife ??= lifeRows(this.data, this.today));
+  }
+
+  private heldRates?: Map<string, RateCheck>;
+  /** Every item line against what was paid before, by `${po id}|${its place}`. */
+  rateChecks(): Map<string, RateCheck> {
+    return (this.heldRates ??= rateChecks(this.data.pos));
   }
 
   private site(id: string | undefined, saved?: string) {
@@ -357,7 +387,7 @@ export class Explorer {
           id: r.id, req: r.requirement?.id, po: r.pos.map((p) => p.id), ids: [r.id], raw: r.requirement ? [r.requirement] : r.pos,
           cells: {
             number: r.number, date: r.raisedOn, site: r.site, material: names(r.materials), parties: names(r.parties), po: r.pos.map((p) => p.po_number).join(', '), raisedBy: tidy(r.raisedBy), needed: r.neededBy,
-            standsAt: AT_WORDS[r.at], next: r.where, waited: r.since ? r.waited : undefined,
+            standsAt: AT_WORDS[r.at], next: r.where, waited: r.since ? r.waited : undefined, over: r.over,
             approved: r.steps.approved.day, ordered: r.steps.ordered.day, sent: r.steps.sent.day, received: r.steps.received.day, billed: r.steps.billed.day, paid: r.steps.paid.day,
             toApprove: lifeDays(doneOn(r, 'asked'), doneOn(r, 'approved')), toOrder: lifeDays(doneOn(r, 'approved'), doneOn(r, 'ordered')), toReceive: lifeDays(doneOn(r, 'ordered'), doneOn(r, 'received')), toBill: lifeDays(doneOn(r, 'received'), doneOn(r, 'billed')), toPay: lifeDays(doneOn(r, 'billed'), doneOn(r, 'paid')),
             days: r.days, late: r.lateBy, amount: r.ordered, receivedValue: r.received, billedAmount: r.billed, paidAmount: r.paid, owed: r.owed, missing: r.missing.join(', '), from: r.requirement ? 'A requirement' : 'Without a requirement',
@@ -413,6 +443,23 @@ export class Explorer {
           const rest = subtractMoney(po.grand_total || 0, sumMoney(lines.map((l) => l.cells.amount as number)));
           return rest ? [...lines, { id: `${po.id}#rest`, ...at, raw: [], cells: { ...common, material: FREIGHT, item: 'Freight, other charges and rounding', amount: rest } }] : lines;
         });
+      }
+      case 'rate-check': {
+        const checks = this.rateChecks();
+        return data.pos.flatMap((po) =>
+          po.items.flatMap((l, i): ExploreRow[] => {
+            const c = checks.get(`${po.id}|${i}`);
+            if (!c) return [];
+            return [{
+              id: `${po.id}#${l.id || i}#${i}`, po: [po.id], req: po.requirement_id || undefined, ids: [po.id], raw: [l],
+              cells: {
+                date: poDateOf(po), po: po.po_number, site: this.site(po.site_id, po.site_name), ...this.party(po.vendor_id, po.vendor_name), material: this.material(po, l), item: tidy(l.item_name), result: rateResults(c), qty: l.quantity, unit: tidy(l.unit), rate: l.rate,
+                lastRate: c.last?.rate, lastDay: c.last?.day, lastParty: tidy(c.last?.party), rise: c.rise, extra: c.extra, cheaperRate: c.cheaper?.rate, cheaperParty: tidy(c.cheaper?.party), cheaperDay: c.cheaper?.day, saving: c.saving,
+                status: po.status, raisedBy: tidy(po.created_by_name), approvedBy: tidy(po.approved_by_name),
+              },
+            }];
+          })
+        );
       }
       case 'revisions':
         return data.revisions.map((r) => {

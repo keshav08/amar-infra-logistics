@@ -1,4 +1,4 @@
-import type { AdvancePaymentRecord, Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement } from '@/types';
+import type { AdvancePaymentRecord, AppSettings, Challan, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, SiteRequirement } from '@/types';
 import { formatQty, subtractQty, sumMoney, sumQty } from './amounts';
 import type { DashboardData } from './dashboard-rows';
 import { isDirectBillPO } from './diesel-po';
@@ -47,6 +47,21 @@ type Steps = Record<LifeStep, StepInfo>;
 /** Where it stands: at a step, finished, or stopped (rejected or cancelled). */
 export type LifeAt = LifeStep | 'finished' | 'stopped';
 
+/** The steps a time limit is set for: the first is over the moment the requirement is sent. */
+export type TimedStep = Exclude<LifeStep, 'asked'>;
+export const TIMED_STEPS = ['approved', 'ordered', 'sent', 'received', 'billed', 'paid'] as const satisfies readonly TimedStep[];
+/** Days a step may wait until the Director sets their own. */
+export const DEFAULT_STEP_DAYS: Record<TimedStep, number> = { approved: 2, ordered: 2, sent: 5, received: 3, billed: 3, paid: 30 };
+export const stepDaysOf = (settings: Pick<AppSettings, 'step_days'>): Record<TimedStep, number> => ({ ...DEFAULT_STEP_DAYS, ...settings.step_days });
+
+/** One finished step of one PO (or of the requirement, for its approval): how long it took and who did it. */
+export interface StepSpan {
+  step: TimedStep;
+  days: number;
+  person: string;
+  party?: string;
+}
+
 export const AT_WORDS: Record<LifeAt, string> = { asked: 'Requirement', approved: 'Approval', ordered: 'PO', sent: 'Challan', received: 'Receipt', billed: 'Bill', paid: 'Payment', finished: 'Finished', stopped: 'Rejected or cancelled' };
 
 export interface LifeRow {
@@ -71,6 +86,10 @@ export interface LifeRow {
   /** The day it began to wait, and the days since. */
   since?: string;
   waited?: number;
+  /** Days past the time its step may take. */
+  over?: number;
+  /** How long each finished step took. */
+  spans: StepSpan[];
   /** Days from the day it was asked for to its last payment, or to today. */
   days?: number;
   /** Days past the day it was needed by: still not all received, or received late. */
@@ -84,7 +103,7 @@ export interface LifeRow {
   missing: string[];
 }
 
-export type LifeData = Pick<DashboardData, 'requirements' | 'pos' | 'challans' | 'grns' | 'invoices' | 'payments' | 'advances' | 'returns' | 'creditNotes' | 'sites' | 'awaitsOrder'>;
+export type LifeData = Pick<DashboardData, 'requirements' | 'pos' | 'challans' | 'grns' | 'invoices' | 'payments' | 'advances' | 'returns' | 'creditNotes' | 'sites' | 'awaitsOrder'> & { stepDays?: Partial<Record<TimedStep, number>> };
 
 const isOver = (s: StepInfo) => s.state === 'done' || s.state === 'skipped';
 const last = (days: (string | undefined)[]) => days.filter((d): d is string => Boolean(d)).sort().at(-1);
@@ -98,6 +117,7 @@ interface Branch {
   where: string;
   /** The last thing done on it up to where it stands. */
   since?: string;
+  spans: StepSpan[];
 }
 
 const FROM_ORDER = ['ordered', 'sent', 'received', 'billed', 'paid'] as const;
@@ -158,8 +178,26 @@ function branchOfPO(po: PurchaseOrder, of: { challans: Of<Challan>; grns: Of<Goo
       default: return 'Finished';
     }
   })();
-  return { steps, at, where, since: lastUpTo(steps, at) };
+  // Who did the last of each step
+  const latest = <T>(rows: Of<T>, on: (r: T) => string | undefined) => [...rows].sort((a, b) => (on(a) ?? '').localeCompare(on(b) ?? '')).at(-1);
+  const people: Record<(typeof FROM_ORDER)[number], string | undefined> = {
+    ordered: po.created_by_name,
+    sent: latest(challans, challanDateOf)?.created_by_name,
+    received: latest(of.grns, receivedDateOf)?.received_by_name,
+    billed: latest(of.invoices, (i) => i.created_at)?.uploaded_by_name,
+    paid: latest(paidParts, (p) => p.payment_date)?.paid_by,
+  };
+  return { steps, at, where, since: lastUpTo(steps, at), spans: spansOf(steps, people, po.vendor_name.trim()) };
 }
+/** From the day of the step before to the day of each finished step; the PO's own wait is counted from the approval. */
+function spansOf(steps: Branch['steps'], people: Partial<Record<LifeStep, string>>, party: string): StepSpan[] {
+  return FROM_ORDER.slice(1).flatMap((step, i): StepSpan[] => {
+    const before = FROM_ORDER.slice(0, i + 1).filter((s) => steps[s].state === 'done').map((s) => steps[s].day).filter(Boolean).at(-1);
+    const days = steps[step].state === 'done' ? lifeDays(before, steps[step].day) : undefined;
+    return days === undefined ? [] : [{ step: step as TimedStep, days, person: tidyName(people[step]), party }];
+  });
+}
+const tidyName = (name: string | undefined) => name?.replace(/\s+/g, ' ').trim() || 'Not recorded';
 /** An advance paid early does not start the wait for the bill, so what is past the step does not count. */
 const lastUpTo = (steps: Branch['steps'], at: LifeAt) => last(FROM_ORDER.slice(0, FROM_ORDER.indexOf(at as never) + 1).map((s) => steps[s].day));
 
@@ -169,6 +207,7 @@ function branchOfStock(challans: Of<Challan>): Branch {
   const sentOn = last(challans.map(challanDateOf));
   return {
     since: sentOn,
+    spans: [],
     steps: {
       ordered: { state: 'skipped', note: 'From Head Office stock' },
       sent: { state: 'done', day: sentOn },
@@ -274,6 +313,18 @@ export function lifeRows(data: LifeData, today: string): LifeRow[] {
     const neededBy = dayOf(req?.required_by_date ?? first?.delivery_date);
     const arrived = steps.received.state === 'done' ? steps.received.day : steps.received.state === 'skipped' || at === 'stopped' || at === 'finished' ? neededBy : today;
     const late = neededBy ? lifeDays(neededBy, arrived) : undefined;
+    const waited = lifeDays(since, today);
+    const limit = data.stepDays?.[at as TimedStep];
+    const over = limit && waited !== undefined && waited > limit ? waited - limit : undefined;
+    const toApprove = asked.state === 'done' && approved.state === 'done' ? lifeDays(asked.day, approved.day) : undefined;
+    const spans: StepSpan[] = [
+      ...(req && toApprove !== undefined ? [{ step: 'approved' as const, days: toApprove, person: tidyName(req.reviewed_by) }] : []),
+      ...branches.flatMap((b, i) => {
+        const po: PurchaseOrder | undefined = live[i];
+        const toOrder = po && req && b.steps.ordered.state === 'done' && approved.state === 'done' ? lifeDays(approved.day, b.steps.ordered.day) : undefined;
+        return [...(toOrder === undefined ? [] : [{ step: 'ordered' as const, days: toOrder, person: tidyName(po.created_by_name), party: po.vendor_name.trim() }]), ...b.spans];
+      }),
+    ];
     return {
       id: req?.id ?? first.id,
       number: req?.id ?? first.po_number,
@@ -288,7 +339,9 @@ export function lifeRows(data: LifeData, today: string): LifeRow[] {
       raisedBy: req?.requested_by_name ?? first.created_by_name,
       neededBy,
       steps, at, where, since,
-      waited: lifeDays(since, today),
+      waited,
+      ...(over ? { over } : {}),
+      spans,
       days: lifeDays(raisedOn, index < 0 ? lastDay : today),
       ...(late ? { lateBy: late } : {}),
       ordered: sum((m) => m.ordered), received: sum((m) => m.received), billed: sum((m) => m.invoiced), paid: sumMoney([sum((m) => m.paid), ...live.flatMap((p) => (advances.get(p.id) ?? []).filter((a) => a.status === 'Paid').map((a) => a.amount))]), owed: sum((m) => m.outstanding),

@@ -22,7 +22,7 @@ export class ViewOnlyError extends Error {
 export const STORE_CHANGES = [
   'broadcastNotification', 'approveSite', 'rejectSite', 'addSite', 'addItem', 'addVendor', 'setPartyCreditDays', 'setPartyBankDetails',
   'setAllowPastRequirementDates', 'setGrnPhotosRequired', 'setDirectorNames', 'setAllowDeletingEntries', 'setAllowStockCount',
-  'setAllowPurchaseHeadGRN', 'setGRNVerifiers', 'setQuotesRequiredAbove', 'setSignUpOpen', 'setBillingCompanies', 'verifyGRN',
+  'setAllowPurchaseHeadGRN', 'setGRNVerifiers', 'setQuotesRequiredAbove', 'setStepDays', 'setSignUpOpen', 'setBillingCompanies', 'verifyGRN',
   'createRequirement', 'replyToRequirementQuery', 'updateRequirementStatus', 'createAdvancePayment', 'requestPOAdvance',
   'approvePOAdvance', 'rejectPOAdvance', 'recordPOAdvance', 'payPOAdvance', 'createPOSet', 'createPO', 'approvePO', 'updatePOStatus',
   'recordDispatchReminder', 'validateGRNReceipt', 'createGRN', 'approvePayment', 'markPaymentPaid', 'recordPaymentDone', 'addDieselLog',
@@ -30,11 +30,11 @@ export const STORE_CHANGES = [
   'withdrawChallanEdit', 'rejectDirectDelivery', 'rejectChallan', 'receiveChallan', 'receivePODirect', 'addInvoice', 'addInvoiceGroup',
   'approveBillGroup', 'payBillGroup', 'closePOInvoicing', 'updateInvoiceStatus', 'addPurchaseReturn', 'updatePurchaseReturnStatus',
   'addVendorCreditNote', 'deleteVendorCreditNote', 'editPO', 'reapproveRevisedPO', 'overrideFinalChecklist', 'registerUser',
-  'approveUser', 'rejectUser', 'updateUserRole', 'setItemHeads', 'setTransportSettings', 'mergeStockItems', 'separateStockItem',
+  'approveUser', 'rejectUser', 'updateUserRole', 'setItemHeads', 'setHiddenDetails', 'setTransportSettings', 'mergeStockItems', 'separateStockItem',
   'receiveIntoStock', 'addVehicle', 'updateVehicle', 'importFleet', 'issueFromStock', 'markRequirementComplete', 'addOpeningStock',
   'recordStockCount', 'moveStock', 'deleteStockCount', 'importOpeningStock', 'setOpeningGroup', 'setStockMinLevel',
   'correctOpeningStock', 'deleteEntry', 'updateUserScope', 'deleteUser',
 ] as const;
 
-/** Methods that save, and are left to a view-only login: its own name and phone, and a Data explorer's own views. */
-export const STORE_CHANGES_LEFT_OPEN = ['updateUserDetails', 'saveView', 'deleteView', 'setBoard'] as const;
+/** Methods that save, and are left to a view-only login: its own name and phone, and a Data explorer's own views and what it follows. */
+export const STORE_CHANGES_LEFT_OPEN = ['updateUserDetails', 'saveView', 'deleteView', 'setBoard', 'shareView', 'followRequirement', 'noteFollowedMoves'] as const;

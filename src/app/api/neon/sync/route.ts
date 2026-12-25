@@ -70,7 +70,7 @@ function withFileRouteLinks<T>(value: T): T {
 }
 
 /** Raise this when filterForRead, or what it relies on, lets a user see records it did not before: each device then downloads afresh once. */
-const READ_RULES_VERSION = 1;
+const READ_RULES_VERSION = 2;
 
 /** What a user's downloads depend on besides the records: their account as it stands, and the read rules. */
 function readScope(user: PublicUser): string {

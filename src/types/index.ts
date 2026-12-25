@@ -41,6 +41,9 @@ export interface UserProfile {
    * any site, and date each step in the past while the Director's past-date switch is on. Off by default.
    */
   full_rights?: boolean;
+  /** A Data explorer login that is not sent bank details, or phone numbers (Sunny, 25 Dec). The Director's choice. */
+  hide_bank?: boolean;
+  hide_phones?: boolean;
   updated_at?: string;
   deleted_at?: string; // Set when the Director deletes the account
 }
@@ -1169,6 +1172,11 @@ export interface AppSettings {
    */
   quotes_required_above?: number;
   /**
+   * How many days a purchase may wait at each step before Lifecycle shows it as over its limit (Sunny, 25 Dec). A step
+   * not in it has the app's own limit (DEFAULT_STEP_DAYS); 0 is no limit.
+   */
+  step_days?: Partial<Record<'approved' | 'ordered' | 'sent' | 'received' | 'billed' | 'paid', number>>;
+  /**
    * On: T.D (with stock rights) and the Director can enter a counted quantity, which adds an adjustment (client 15
    * Dec, item 4). Off by default; every screen shows a banner while it is on.
    */
@@ -1235,6 +1243,8 @@ export type NotificationType =
   | 'INVOICE_DUE'
   /** The vendor's invoice was logged: the Director approves the payment it belongs to, if not approved yet. */
   | 'INVOICE_LOGGED'
+  /** A requirement the reader follows moved to another step (Sunny, 25 Dec): made on the device, never stored as a notice. */
+  | 'FOLLOWED_MOVED'
   /** The vendor's invoice was logged: the purchase team, who release payments, can pay it once approved. */
   | 'PAYMENT_READY'
   | 'PAYMENT_DUE'
@@ -1317,7 +1327,21 @@ export interface SavedView {
   spec: Record<string, unknown>;
   /** Its place on the login's board; not on the board when unset. */
   board?: number;
+  /** The other Data explorer logins that may open it, and those it was taken back from. Only its owner changes it. */
+  shared_with?: string[];
+  shared_before?: string[];
+  owner_name?: string;
+  /** Not a view but a requirement this login follows on Lifecycle, with the steps it has moved to since. */
+  follow?: FollowedRequirement;
   created_at: string;
   updated_at: string;
   deleted_at?: string;
+}
+
+export interface FollowedRequirement {
+  /** The requirement, or the PO of one raised without a requirement. */
+  id: string;
+  /** Where it stood when last looked at: a step of lib/requirement-lifecycle.ts. */
+  at: string;
+  moves: { at: string; where: string; on: string }[];
 }

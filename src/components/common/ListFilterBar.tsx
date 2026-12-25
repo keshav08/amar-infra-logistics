@@ -107,10 +107,10 @@ export function DateChoice({ any, testId }: { any?: { on: boolean; set: (on: boo
 }
 
 /** Takes every filter of a list off again. Shown only while one is on. */
-export function ClearFilters({ onClick, testId }: { onClick: () => void; testId: string }) {
+export function ClearFilters({ onClick, testId, label = 'Clear filters' }: { onClick: () => void; testId: string; label?: string }) {
   return (
     <button type="button" onClick={onClick} data-testid={`${testId}-clear`} className="inline-flex items-center gap-1 min-h-8 text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline">
-      <X className="w-3.5 h-3.5" aria-hidden="true" /> Clear filters
+      <X className="w-3.5 h-3.5" aria-hidden="true" /> {label}
     </button>
   );
 }

@@ -8,6 +8,7 @@ import { seesStore } from '@/lib/stock-rights';
 import { hasFullRights, isTransportAccount, mayOrderWithoutRequirement, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { isViewOnly } from '@/lib/view-only';
 import { publicUser } from './auth-store';
+import { hiddenFrom, hidesAny, withoutPrivate } from '../private-details';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import { BANK_FIELDS, bankDetailsChanged, knownBankValue } from '@/lib/party-bank';
 import { INITIAL_VENDORS } from '@/lib/seed-data';
@@ -112,7 +113,9 @@ export function filterForRead(
   visibleEntityIds?: Set<string>
 ): Record<string, Rec[]> {
   const out: Record<string, Rec[]> = {};
-  const add = (collection: string, record: Rec) => (out[collection] ??= []).push(record);
+  const hide = hiddenFrom(user);
+  // A Data explorer login is not sent the details the Director hides from it; its own phone number stays
+  const add = (collection: string, record: Rec) => (out[collection] ??= []).push(hidesAny(hide) && !(collection === C.USERS && record.id === user.id) ? withoutPrivate(record, hide) : record);
   const sites = user.role === 'site_engineer' ? engineerSites(user) : null;
 
   for (const { collection, payload } of rows) {
@@ -125,6 +128,10 @@ export function filterForRead(
 
     if (collection === C.VIEWS) {
       if (payload.user_id === user.id) add(collection, payload);
+      else if (user.role !== 'explorer' || payload.follow) continue;
+      else if (idList(payload.shared_with).includes(user.id)) add(collection, payload);
+      // Taken back: it leaves the device that has it
+      else if (idList(payload.shared_before).includes(user.id)) add(collection, { id: payload.id, user_id: payload.user_id, name: '', spec: {}, created_at: payload.created_at, updated_at: payload.updated_at, deleted_at: payload.deleted_at ?? payload.updated_at });
       continue;
     }
 
@@ -221,9 +228,14 @@ function userWrite(user: PublicUser, record: Rec, existing: Rec | undefined): Wr
 /** Room for a filter with every party ticked; keeps this one open collection from being used to store anything else. */
 const MAX_VIEW_BYTES = 60_000;
 
-/** A Data explorer login saves, changes and deletes its own views only (Sunny, 25 Dec). */
+const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+
+/**
+ * A Data explorer login saves, changes and deletes its own views only (Sunny, 25 Dec); one shared with it is its
+ * owner's to change. A Director keeps none, but follows requirements, which are held the same way.
+ */
 function viewWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
-  if (user.role !== 'explorer') return DENY('Only a Data explorer login keeps views.');
+  if (user.role !== 'explorer' && !(user.role === 'director' && record.follow)) return DENY('Only a Data explorer login keeps views.');
   if (record.user_id !== user.id || (existing && existing.user_id !== user.id)) return DENY('That view is not yours.');
   if (typeof record.name !== 'string' || !record.name.trim()) return DENY('A view needs a name.');
   if (JSON.stringify(record).length > MAX_VIEW_BYTES) return DENY('That view is too big to save.');

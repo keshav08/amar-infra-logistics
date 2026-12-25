@@ -460,7 +460,7 @@ function AppContent() {
   };
 
   const handleOpenNotification = (notification: AppNotification) => {
-    if (currentUser.role === 'explorer') {
+    if (currentUser.role === 'explorer' || notification.type === 'FOLLOWED_MOVED') {
       openLifecycle(notification.requirementId || notification.poId || notification.entityId || '');
       return;
     }
@@ -644,12 +644,12 @@ function AppContent() {
         <PhoneSectionSwitch
           activeTab={activeTab}
           onTabChange={handleNavTabChange}
-          badges={{ pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
+          badges={{ requirements: tabBadges.requirements, pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
-        {/* The Data explorer's two screens (Sunny, 25 Dec) */}
+        {/* The Data explorer's two screens (Sunny, 25 Dec); Lifecycle is the Director's too */}
         {activeTab === 'explore' && currentUser.role === 'explorer' && <ExploreScreen onLifecycle={openLifecycle} />}
-        {activeTab === 'lifecycle' && currentUser.role === 'explorer' && (
-          <LifecycleScreen key={lifecycleOf?.visit ?? 0} openId={lifecycleOf?.id} onExplore={() => handleNavTabChange('explore')} />
+        {activeTab === 'lifecycle' && (currentUser.role === 'explorer' || currentUser.role === 'director') && (
+          <LifecycleScreen key={lifecycleOf?.visit ?? 0} openId={lifecycleOf?.id} onExplore={currentUser.role === 'explorer' ? () => handleNavTabChange('explore') : undefined} />
         )}
 
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}

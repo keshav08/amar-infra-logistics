@@ -30,6 +30,7 @@ import {
   VendorCreditNote,
   Vehicle,
   SavedView,
+  FollowedRequirement,
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
@@ -48,6 +49,7 @@ import { ENGINEER_MAX_AGE_MS, MAX_AGE_MS, clearServerCopy, keepServerCopy, loadS
 import { isInHouseStoreCategory } from './inhouse-store';
 import { DIRECTOR_NOTICES, directorIsTold, type DirectorNotice } from './notice-routing';
 import { asksBillingCompany, billingCompanies, billingCompanyFields, cleanBillingCompanies } from './billing-company';
+import { lifeRows, stepDaysOf, type TimedStep } from './requirement-lifecycle';
 import { STORE_CHANGES, ViewOnlyError, isViewOnly } from './view-only';
 import { fleetNumberProblem, previewFleetImport, purchaseRates, vehicleHistory, vehicleKey, vehicleTotal, type FleetImportPreview, type VehicleHistoryRow } from './fleet';
 import { allocateBillPayment, billGroupOutstanding, billGroupProblem, billGroupRows, newBillGroupId, splitByReceivedValue } from './invoice-group';
@@ -369,6 +371,8 @@ class DatabaseStore {
   private enableRemoteSync: boolean = false;
   private syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   private lastHydratedAt: string | null = null;
+  /** What the server said this account sees, at the last download. */
+  private readScope?: string;
   private firstSyncDone = false;
   private warnedStorageFull = false;
   private unkeptLocally = new Set<string>();
@@ -1170,6 +1174,14 @@ class DatabaseStore {
       // that account will do (on a new device the account is known only once this has been asked for)
       const ownerNow = localStorage.getItem(DEVICE_OWNER_KEY);
       if (ownerNow !== owner && !(json.full && json.user === ownerNow)) return this.hydrateFromNeon();
+      // The Director changed what a Data explorer login is sent while its app was open: everything again, now and not at
+      // the next opening, so details hidden from it leave the device (Sunny, 25 Dec)
+      const seesOtherwise = this.deviceRole() === 'explorer' && !json.full && Boolean(this.readScope && json.scope) && json.scope !== this.readScope;
+      this.readScope = json.scope;
+      if (seesOtherwise) {
+        this.lastHydratedAt = null;
+        return this.hydrateFromNeon();
+      }
       const isFullDownload = !this.lastHydratedAt;
 
       if (json.latestUpdatedAt) {
@@ -2116,6 +2128,12 @@ class DatabaseStore {
     return this.changeAppSettings({ quotes_required_above: amount && amount > 0 ? Math.round(amount) : 0 }, actor);
   }
 
+  /** How many days each step of a purchase may wait before Lifecycle marks it; 0 for no limit (Sunny, 25 Dec). */
+  public setStepDays(days: Partial<Record<TimedStep, number>>, actor: Pick<UserProfile, 'name' | 'role'>): AppSettings {
+    for (const n of Object.values(days)) if (!Number.isInteger(n) || n < 0 || n > 365) throw new Error('Enter whole days, from 0 to 365.');
+    return this.changeAppSettings({ step_days: { ...stepDaysOf(this.getAppSettings()), ...days } }, actor);
+  }
+
   /** Who can be named as the Director who approved: the Director accounts and the Settings list, A to Z. */
   public getDirectorChoices(): DirectorChoice[] {
     this.init();
@@ -2135,6 +2153,7 @@ class DatabaseStore {
         | 'stock_item_aliases'
         | 'stock_min_levels'
         | 'quotes_required_above'
+        | 'step_days'
         | 'allow_stock_count'
         | 'allow_purchase_head_grn'
         | 'grn_verifier_ids'
@@ -6305,6 +6324,29 @@ class DatabaseStore {
     return user;
   }
 
+  /** Bank details and phone numbers kept from a Data explorer login (Sunny, 25 Dec): the server stops sending them. */
+  public setHiddenDetails(userId: string, hide: { bank: boolean; phones: boolean }, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): UserProfile {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director hides details from a login.');
+    const user = this.users.find((u) => u.id === userId);
+    if (!user || user.role !== 'explorer') throw new Error('Details are hidden from a Data explorer login only.');
+    user.hide_bank = hide.bank;
+    user.hide_phones = hide.phones;
+    user.updated_at = new Date().toISOString();
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.logAudit({
+      entity_type: 'user',
+      entity_id: user.id,
+      action: 'HIDDEN_DETAILS_SET',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `Hidden from ${user.name}: ${[hide.bank ? 'bank details' : '', hide.phones ? 'phone numbers' : ''].filter(Boolean).join(' and ') || 'nothing'}.`,
+    });
+    this.notify();
+    return user;
+  }
+
   /**
    * The Director's Transport Department settings (decision B), for every account at once: who is in T.D, which T.D
    * accounts may issue from Head Office stock (off by default; any account, for a store like Piyush Sir's), who approves T.D's own
@@ -6859,7 +6901,7 @@ class DatabaseStore {
   /** The signed-in Data explorer login's saved views, A to Z (Sunny, 25 Dec). */
   public getViews(userId: string): SavedView[] {
     this.init();
-    return this.views.filter((v) => v.user_id === userId && !v.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
+    return this.views.filter((v) => v.user_id === userId && !v.follow && !v.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Saves a view, or changes one; a name already used is that view, saved again. */
@@ -6884,6 +6926,88 @@ class DatabaseStore {
     this.views = this.views.map((v) => (v.id === id && v.user_id === userId ? { ...v, deleted_at: now, updated_at: now } : v));
     this.save(STORAGE_KEYS.VIEWS, this.views);
     this.notify();
+  }
+
+  /** Views other logins share with this one: to open and copy, not to change. */
+  public getSharedViews(userId: string): SavedView[] {
+    this.init();
+    return this.views.filter((v) => v.user_id !== userId && !v.follow && !v.deleted_at && v.shared_with?.includes(userId)).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Who else may open one of the login's own views. Whoever is left out loses it at their next sync. */
+  public shareView(owner: Pick<UserProfile, 'id' | 'name'>, id: string, withIds: readonly string[]): void {
+    this.init();
+    const now = new Date().toISOString();
+    this.views = this.views.map((v) => {
+      if (v.id !== id || v.user_id !== owner.id) return v;
+      const shared_with = [...new Set(withIds)].filter((u) => u !== owner.id);
+      const shared_before = [...new Set([...(v.shared_before ?? []), ...(v.shared_with ?? [])])].filter((u) => !shared_with.includes(u));
+      return { ...v, shared_with, shared_before, owner_name: owner.name, updated_at: now };
+    });
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
+  }
+
+  private followed(userId: string): (SavedView & { follow: FollowedRequirement })[] {
+    return this.views.filter((v): v is SavedView & { follow: FollowedRequirement } => v.user_id === userId && Boolean(v.follow) && !v.deleted_at);
+  }
+  public getFollowed(userId: string): FollowedRequirement[] {
+    this.init();
+    return this.followed(userId).map((v) => v.follow);
+  }
+
+  /** Stars a requirement, or takes the star off. `at` is the step it stands at now. */
+  public followRequirement(userId: string, row: { id: string; number: string; at: string }, on: boolean): void {
+    this.init();
+    const now = new Date().toISOString();
+    const id = `FOLLOW-${userId}-${row.id}`;
+    const others = this.views.filter((v) => v.id !== id);
+    const record: SavedView = { id, user_id: userId, name: `Following ${row.number}`, spec: {}, follow: { id: row.id, at: row.at, moves: [] }, created_at: now, updated_at: now };
+    this.views = [...others, on ? record : { ...record, deleted_at: now }];
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
+  }
+
+  /**
+   * Notes the followed requirements that stand at another step than before, each once: kept with the star, so the notice
+   * is the same on every device of the login. Quiet when nothing moved.
+   */
+  public noteFollowedMoves(userId: string, today = todayDateKey()): void {
+    this.init();
+    const followed = this.followed(userId);
+    if (!followed.length) return;
+    const ids = new Set(followed.map((v) => v.follow.id));
+    const pos = this.pos.filter((p) => ids.has(p.id) || ids.has(p.requirement_id));
+    const requirements = this.requirements.filter((r) => ids.has(r.id));
+    const more = new Set(requirements.flatMap((r) => [r.po_id, ...(r.po_ids ?? [])]));
+    const rows = lifeRows(
+      {
+        requirements, pos: [...pos, ...this.pos.filter((p) => more.has(p.id) && !pos.includes(p))], challans: this.challans, grns: this.grns, invoices: this.invoices, payments: this.payments,
+        advances: this.advancePayments, returns: this.purchaseReturns, creditNotes: this.creditNotes, sites: this.sites, awaitsOrder: (r) => this.awaitsOrder(r),
+      },
+      today
+    );
+    const now = new Date().toISOString();
+    const moved = new Map<string, SavedView>();
+    for (const v of followed) {
+      const row = rows.find((r) => r.id === v.follow.id);
+      if (!row || row.at === v.follow.at) continue;
+      moved.set(v.id, { ...v, follow: { ...v.follow, at: row.at, moves: [...v.follow.moves, { at: row.at, where: row.where, on: now }].slice(-10) }, updated_at: now });
+    }
+    if (!moved.size) return;
+    this.views = this.views.map((v) => moved.get(v.id) ?? v);
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
+  }
+
+  /** The moves of what the login follows, as notices for the bell. */
+  public getFollowNotices(userId: string): NotificationRecord[] {
+    this.init();
+    return this.followed(userId).flatMap((v) =>
+      v.follow.moves.map((m): NotificationRecord => ({
+        id: `${v.id}|${m.on}`, type: 'FOLLOWED_MOVED', title: `${v.name.replace('Following ', '')}: ${m.where}`, message: 'A requirement you follow has moved to another step.', entity_id: v.follow.id, requirement_id: v.follow.id, targetUserIds: [userId], created_at: m.on, updated_at: m.on,
+      }))
+    );
   }
 
   /** The views on the login's board, in this order; its other views are off it. */

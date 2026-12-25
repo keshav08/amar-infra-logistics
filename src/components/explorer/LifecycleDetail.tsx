@@ -1,24 +1,40 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
-import { Card, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
+import { ChevronLeft, FileText, Star } from 'lucide-react';
+import { mainButton, Card, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
 import type { ViewSpec } from '@/lib/explorer';
 import { filesOf, linkedRecords, type RecordRef } from '@/lib/explorer-records';
 import { setOf, type Explorer, type SetId } from '@/lib/explorer-sets';
+import { daysSaid } from '@/lib/explorer-words';
+import { lifePdf, lifePdfName } from '@/lib/life-pdf';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { LIFE_STEPS, lifeDays, lifeEvents, lifeItems, lifeRows, qtyText, type LifeRow, type LifeStep } from '@/lib/requirement-lifecycle';
+import type { PlaceRef } from '@/lib/place-page';
+import { sharePdf } from '@/lib/share-file';
 import { formatDate, formatDateTime, formatINR } from '@/lib/utils';
 import { Pills } from './ExploreParts';
-import { dayCount, StepDot, stepWords } from './LifecycleParts';
+import { StepDot, stepWords } from './LifecycleParts';
+import { RateLines } from './RateLines';
 import { Files, nameOf, RecordPanel } from './RecordPanel';
+import { useSay } from './use-say';
 
 /** The step each kind of record belongs to. */
 const STEP_OF_SET: Partial<Record<SetId, LifeStep>> = { requirements: 'asked', orders: 'ordered', revisions: 'ordered', challans: 'sent', deliveries: 'received', returns: 'received', bills: 'billed', 'credit-notes': 'billed', advances: 'paid', payments: 'paid' };
 const RECORDS_SHOWN = 6;
 
 /** One requirement from start to finish: each step with who did what and when, its records, its items and its papers. */
-export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRow; explorer: Explorer; onBack: () => void; onView: (spec: ViewSpec) => void }) {
+export function LifecycleDetail({ row, explorer, followed, onFollow, onBack, onPage, onView }: {
+  row: LifeRow;
+  explorer: Explorer;
+  followed: boolean;
+  onFollow: (on: boolean) => void;
+  onBack: () => void;
+  /** Opens the site's or the party's own page. */
+  onPage: (page: PlaceRef) => void;
+  onView?: (spec: ViewSpec) => void;
+}) {
+  const say = useSay();
   const [poId, setPoId] = useState('');
   const [records, setRecords] = useState<RecordRef[]>([]);
   useModalDismiss({ isOpen: true, onDismiss: onBack, modalId: 'lifecycle-detail', priority: 5 });
@@ -45,53 +61,81 @@ export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRo
   const files = useMemo(() => filesOf(linked.flatMap((g) => g.rows.flatMap((r) => r.raw ?? []))), [linked]);
 
   const waiting = shown.at !== 'finished' && shown.at !== 'stopped';
+  const partyRows = explorer.rows('parties');
+  const partyId = (name: string) => partyRows.find((r) => String(r.cells.party).toLowerCase() === name.toLowerCase())?.id;
+  const rates = explorer.rows('rate-check').filter((r) => (r.cells.extra || r.cells.saving) && shown.pos.some((p) => r.po?.includes(p.id)));
   const facts: [string, string][] = [
-    ['Site', row.site],
     ['Raised by', row.raisedBy],
     [row.requirement ? 'Needed by' : 'Delivery date', row.neededBy ? formatDate(row.neededBy) : ''],
-    [row.parties.length > 1 ? 'Parties' : 'Party', shown.parties.join(', ')],
   ];
   const money: [string, number][] = [['Ordered', shown.ordered], ['Received', shown.received], ['Billed', shown.billed], ['Paid', shown.paid], ['Still to pay', shown.owed]];
   return (
     <div className="space-y-4" data-testid="lifecycle-detail">
-      <button type="button" onClick={onBack} className={plainButton} data-testid="lifecycle-back">
-        <ChevronLeft className="w-4 h-4" aria-hidden="true" /> All requirements
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={onBack} className={`${plainButton} mr-auto`} data-testid="lifecycle-back">
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" /> {say('All requirements')}
+        </button>
+        <button type="button" aria-pressed={followed} onClick={() => onFollow(!followed)} className={`${plainButton} ${followed ? '!border-lane bg-lane/10' : ''}`} data-testid="lifecycle-follow">
+          <Star className={`w-4 h-4 ${followed ? 'fill-lane text-lane' : ''}`} aria-hidden="true" /> {say(followed ? 'Following' : 'Follow')}
+        </button>
+        <button type="button" onClick={() => void sharePdf(lifePdf(row, data), lifePdfName(row), row.number)} className={mainButton} data-testid="lifecycle-pdf">
+          <FileText className="w-4 h-4" aria-hidden="true" /> {say('PDF to send')}
+        </button>
+      </div>
+      {followed && <p className={noteClass}>{say('You get a notice when it moves to another step.')}</p>}
       <div>
-        <p className="text-sm text-fg-muted">{row.requirement ? row.number : `${row.number}, raised without a requirement`}</p>
+        <p className="text-sm text-fg-muted">{row.requirement ? row.number : `${row.number}, ${say('Raised without a requirement')}`}</p>
         <h1 className="text-xl sm:text-3xl font-extrabold text-fg break-words">{row.subject}</h1>
-        <p className={`text-sm font-bold mt-1 ${waiting ? 'text-lane-fg' : shown.at === 'stopped' ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} data-testid="lifecycle-where">
-          {shown.where}
-          {waiting && shown.since ? `, since ${formatDate(shown.since)}${shown.waited ? ` (${dayCount(shown.waited)})` : ''}` : ''}
-          {shown.at === 'finished' && shown.days !== undefined ? ` in ${dayCount(shown.days)}` : ''}
+        <p className={`text-sm font-bold mt-1 ${shown.over ? 'text-rose-700 dark:text-rose-400' : waiting ? 'text-lane-fg' : shown.at === 'stopped' ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} data-testid="lifecycle-where">
+          {say(shown.where)}
+          {waiting && shown.since ? `, ${say('since {day}', { day: formatDate(shown.since) })}${shown.waited ? ` (${daysSaid(say, shown.waited)})` : ''}` : ''}
+          {shown.at === 'finished' && shown.days !== undefined ? `, ${say('in {days}', { days: daysSaid(say, shown.days) })}` : ''}
         </p>
-        {shown.lateBy ? <p className="text-sm font-bold text-rose-700 dark:text-rose-400">{shown.steps.received.state === 'done' ? `Reached the site ${dayCount(shown.lateBy)} late` : `${dayCount(shown.lateBy)} past the day it was needed`}</p> : null}
+        {shown.over ? <p className="text-sm font-bold text-rose-700 dark:text-rose-400" data-testid="lifecycle-over-by">{say('{days} over the time this step may take', { days: daysSaid(say, shown.over) })}</p> : null}
+        {shown.lateBy ? <p className="text-sm font-bold text-rose-700 dark:text-rose-400">{say(shown.steps.received.state === 'done' ? 'Reached the site {days} late' : '{days} past the day it was needed', { days: daysSaid(say, shown.lateBy) })}</p> : null}
       </div>
 
-      {row.pos.length > 1 && <Pills label="Purchase orders" items={[{ id: '', label: `All ${row.pos.length} POs` }, ...row.pos.map((p) => ({ id: p.id, label: p.po_number }))]} value={poId} testId="lifecycle-po" onPick={setPoId} />}
+      {row.pos.length > 1 && <Pills label={say('Purchase orders')} items={[{ id: '', label: say('All {n} POs', { n: row.pos.length }) }, ...row.pos.map((p) => ({ id: p.id, label: p.po_number }))]} value={poId} testId="lifecycle-po" onPick={setPoId} />}
 
       <dl className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-2">
         {facts.filter(([, v]) => v).map(([k, v]) => (
           <div key={k} className="min-w-0">
-            <dt className={noteClass}>{k}</dt>
+            <dt className={noteClass}>{say(k)}</dt>
             <dd className="text-sm font-semibold text-fg break-words">{v}</dd>
           </div>
         ))}
+        <div className="min-w-0">
+          <dt className={noteClass}>{say('Site')}</dt>
+          <dd>
+            <Named name={row.site} onOpen={() => onPage({ kind: 'sites', id: row.siteId })} testId="lifecycle-site-page" />
+          </dd>
+        </div>
+        {shown.parties.length > 0 && (
+          <div className="min-w-0">
+            <dt className={noteClass}>{say(shown.parties.length > 1 ? 'Parties' : 'Party')}</dt>
+            <dd className="flex flex-wrap gap-x-3">
+              {shown.parties.map((name) => {
+                const id = partyId(name);
+                return <Named key={name} name={name} onOpen={id ? () => onPage({ kind: 'parties', id }) : undefined} testId="lifecycle-party-page" />;
+              })}
+            </dd>
+          </div>
+        )}
       </dl>
       {shown.pos.length > 0 && (
         <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2" data-testid="lifecycle-money">
           {money.map(([k, v]) => (
             <div key={k} className="rounded-xl border border-line bg-surface px-3 py-2 min-w-0 max-sm:last:col-span-2">
-              <dt className={noteClass}>{k}</dt>
+              <dt className={noteClass}>{say(k)}</dt>
               <dd className="text-sm sm:text-base font-extrabold tabular-nums text-fg">{v ? formatINR(v) : '–'}</dd>
             </div>
           ))}
         </dl>
       )}
-      {shown.missing.length > 0 && <p className="rounded-xl border border-lane bg-lane/10 px-3 py-2 text-sm text-fg"><strong>Papers missing.</strong> {shown.missing.join(', ')}</p>}
+      {shown.missing.length > 0 && <p className="rounded-xl border border-lane bg-lane/10 px-3 py-2 text-sm text-fg"><strong>{say('Papers missing')}.</strong> {shown.missing.join(', ')}</p>}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-start">
-        <Card title="Step by step">
+        <Card title={say('Step by step')}>
           <ol>
             {LIFE_STEPS.map(({ id, label }, i) => {
               const info = shown.steps[id];
@@ -102,18 +146,18 @@ export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRo
               return (
                 <li key={id} className="relative flex gap-3 pb-6 last:pb-0" data-testid={`lifecycle-step-${id}`}>
                   {i < LIFE_STEPS.length - 1 && <span aria-hidden="true" className={`absolute left-[17px] top-9 bottom-0 w-0.5 ${info.state === 'done' ? 'bg-teal-700' : 'bg-line'}`} />}
-                  <StepDot step={id} info={info} here={here} className="w-9 h-9" />
+                  <StepDot step={id} info={info} here={here} over={Boolean(shown.over)} className="w-9 h-9" />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-extrabold text-fg leading-9">
-                      {label}
-                      {took !== undefined && <span className={`${noteClass} font-normal ml-2`}>{took ? `took ${dayCount(took)}` : 'the same day'}</span>}
+                      {say(label)}
+                      {took !== undefined && <span className={`${noteClass} font-normal ml-2`}>{took ? say('took {days}', { days: daysSaid(say, took) }) : say('the same day')}</span>}
                     </h3>
-                    <p className={`text-xs ${here ? 'font-bold text-lane-fg' : 'text-fg-muted'}`}>{here ? shown.where : stepWords(info)}</p>
+                    <p className={`text-xs ${here ? 'font-bold text-lane-fg' : 'text-fg-muted'}`}>{here ? say(shown.where) : stepWords(info, say)}</p>
                     {events[id].length > 0 && (
                       <ul className="mt-2 space-y-2">
                         {events[id].map((e, n) => (
                           <li key={n} className="text-xs text-fg border-l-2 border-line pl-3">
-                            <span className={`font-bold ${e.failed ? 'text-rose-700 dark:text-rose-400' : ''}`}>{e.title}</span>
+                            <span className={`font-bold ${e.failed ? 'text-rose-700 dark:text-rose-400' : ''}`}>{say(e.title)}</span>
                             {e.ref && !(id === 'asked') && !e.detail.includes(e.ref) ? <span className="text-fg-muted"> {e.ref}</span> : null}
                             <span className="block text-fg-muted">
                               {e.at.length <= 10 ? formatDate(e.at) : formatDateTime(e.at)}
@@ -127,11 +171,11 @@ export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRo
                     {ofStep.length > 0 && (
                       <div className="flex flex-wrap gap-2 mt-2">
                         {ofStep.slice(0, RECORDS_SHOWN).map(({ set, row: r }) => (
-                          <button key={`${set}-${r.id}`} type="button" onClick={() => setRecords([{ set, id: r.id }])} aria-label={`Open ${setOf(set).noun[0]} ${nameOf(setOf(set), r)}`} className="min-h-9 max-w-full px-3 rounded-lg border border-line text-xs font-bold text-teal-700 dark:text-teal-300 hover:border-teal-500 truncate" data-testid={`lifecycle-open-${set}`}>
-                            {setOf(set).noun[0].replace(/^./, (c) => c.toUpperCase())} {nameOf(setOf(set), r)}
+                          <button key={`${set}-${r.id}`} type="button" onClick={() => setRecords([{ set, id: r.id }])} aria-label={say('Open {what}', { what: `${say(setOf(set).noun[0])} ${nameOf(setOf(set), r)}` })} className="min-h-9 max-w-full px-3 rounded-lg border border-line text-xs font-bold text-teal-700 dark:text-teal-300 hover:border-teal-500 truncate" data-testid={`lifecycle-open-${set}`}>
+                            {say(setOf(set).noun[0]).replace(/^./, (c) => c.toUpperCase())} {nameOf(setOf(set), r)}
                           </button>
                         ))}
-                        {ofStep.length > RECORDS_SHOWN && <span className={`${noteClass} self-center`}>and {ofStep.length - RECORDS_SHOWN} more</span>}
+                        {ofStep.length > RECORDS_SHOWN && <span className={`${noteClass} self-center`}>{say('and {n} more', { n: ofStep.length - RECORDS_SHOWN })}</span>}
                       </div>
                     )}
                   </div>
@@ -143,7 +187,7 @@ export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRo
 
         <div className="space-y-4 min-w-0">
           {items.length > 0 && (
-            <Card title="Item by item" testId="lifecycle-items">
+            <Card title={say('Item by item')} testId="lifecycle-items">
               <ul className="divide-y divide-line-subtle">
                 {items.map((l) => (
                   <li key={`${l.item}|${l.unit}`} className="py-3 first:pt-0 last:pb-0">
@@ -151,15 +195,20 @@ export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRo
                     <dl className="grid grid-cols-4 gap-2 mt-1 text-xs">
                       {([['Asked', l.asked], ['Ordered', l.ordered], ['Sent', l.sent], ['Received', l.received]] as const).map(([k, v]) => (
                         <div key={k} className="min-w-0">
-                          <dt className="text-fg-muted">{k}</dt>
+                          <dt className="text-fg-muted">{say(k)}</dt>
                           <dd className="font-bold tabular-nums text-fg break-words">{qtyText(v, l.unit)}</dd>
                         </div>
                       ))}
                     </dl>
-                    {l.left > 0 && shown.at !== 'stopped' && <p className="text-xs font-bold text-lane-fg mt-1">{qtyText(l.left, l.unit)} still to come</p>}
+                    {l.left > 0 && shown.at !== 'stopped' && <p className="text-xs font-bold text-lane-fg mt-1">{say('{n} still to come', { n: qtyText(l.left, l.unit) })}</p>}
                   </li>
                 ))}
               </ul>
+            </Card>
+          )}
+          {rates.length > 0 && (
+            <Card title={say('Rates to look at')} note={say(rates.length === 1 ? '{n} item bought dearer than before or elsewhere' : '{n} items bought dearer than before or elsewhere', { n: rates.length })} testId="lifecycle-rates">
+              <RateLines rows={rates} onOpen={(r) => setRecords([{ set: 'rate-check', id: r.id }])} />
             </Card>
           )}
           {files.length > 0 && (
@@ -169,7 +218,17 @@ export function LifecycleDetail({ row, explorer, onBack, onView }: { row: LifeRo
           )}
         </div>
       </div>
-      {records.length > 0 && <RecordPanel explorer={explorer} stack={records} onOpen={(to) => setRecords((held) => [...held, to])} onBack={() => setRecords((held) => held.slice(0, -1))} onClose={() => setRecords([])} onView={onView} />}
+      {records.length > 0 && <RecordPanel explorer={explorer} stack={records} onOpen={(to) => setRecords((held) => [...held, to])} onBack={() => setRecords((held) => held.slice(0, -1))} onClose={() => setRecords([])} onView={onView} onPage={onPage} />}
     </div>
+  );
+}
+
+/** A site or a party, which opens its own page. */
+function Named({ name, onOpen, testId }: { name: string; onOpen?: () => void; testId: string }) {
+  if (!onOpen) return <span className="text-sm font-semibold text-fg break-words">{name}</span>;
+  return (
+    <button type="button" onClick={onOpen} className="min-h-8 text-left text-sm font-bold text-teal-700 dark:text-teal-300 hover:underline break-words" data-testid={testId}>
+      {name}
+    </button>
   );
 }

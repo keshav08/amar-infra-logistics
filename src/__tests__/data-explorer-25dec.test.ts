@@ -262,7 +262,10 @@ describe('the login', () => {
     expect(resolveTabForRole('lifecycle', 'explorer')).toBe('lifecycle');
     expect(resolveTabForRole('payments', 'explorer')).toBe('explore');
     expect(resolveTabForRole('users', 'explorer')).toBe('explore');
-    for (const role of ['director', 'viewer', 'purchaser'] as const) for (const tab of ['explore', 'lifecycle'] as const) expect(ROLE_VISIBLE_TABS[role]).not.toContain(tab);
+    for (const role of ['viewer', 'purchaser'] as const) for (const tab of ['explore', 'lifecycle'] as const) expect(ROLE_VISIBLE_TABS[role]).not.toContain(tab);
+    // The Director has Lifecycle beside the requirements, and Home in place of Explore
+    expect(ROLE_VISIBLE_TABS.director).toContain('lifecycle');
+    expect(ROLE_VISIBLE_TABS.director).not.toContain('explore');
     expect(tabsForAccount('explorer')).toEqual(['explore', 'lifecycle']);
     expect(phoneNavEntries(tabsForAccount('explorer')).entries.map((e) => e.key)).toEqual(['explore', 'lifecycle']);
   });

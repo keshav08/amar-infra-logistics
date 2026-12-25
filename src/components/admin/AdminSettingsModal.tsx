@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { StepLimits } from '@/components/explorer/StepLimits';
 import { BillingCompaniesSetting } from '@/components/admin/BillingCompaniesSetting';
 import { grnVerifierIds, verifierChoices } from '@/lib/grn-verify';
 import { listedDirectorNames } from '@/lib/directors';
@@ -804,6 +805,14 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
               </button>
             </div>
           </form>
+        )}
+
+        {/* How long each step of a requirement may take, for the red on Lifecycle (Director only) */}
+        {currentUser.role === 'director' && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2" data-testid="step-limits-setting">
+            <h3 className="font-bold text-slate-900 dark:text-slate-100 text-xs">Time limit for each step</h3>
+            <StepLimits user={currentUser} />
+          </div>
         )}
 
         {/* The GRN document (one PDF): required or optional when goods are received (Director only) */}

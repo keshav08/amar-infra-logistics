@@ -1,16 +1,19 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { ChevronLeft, FileText, Route, X } from 'lucide-react';
+import { ChevronLeft, FileText, LayoutDashboard, Route, X } from 'lucide-react';
 import { mainButton, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
 import { useLightbox } from '@/context/LightboxContext';
-import { cellText, countText, type ViewSpec } from '@/lib/explorer';
+import { cellSaid, cellText, type ViewSpec } from '@/lib/explorer';
 import { filesOf, historyOf, jumpsOf, linkedRecords, mastersOf, savedFields, type RecordRef, type SavedField } from '@/lib/explorer-records';
+import { countSaid } from '@/lib/explorer-words';
 import { plainWords, ROLE_WORDS, setOf, type Explorer, type ExploreRow, type ExploreSet } from '@/lib/explorer-sets';
 import { documentKindOf } from '@/lib/document-kind';
+import type { PlaceRef } from '@/lib/place-page';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatDateTime } from '@/lib/utils';
 import { iconButton } from './ExploreParts';
+import { useSay } from './use-say';
 
 const SHOWN = 8;
 
@@ -27,13 +30,14 @@ function glance(set: ExploreSet, row: ExploreRow): string {
     .map((f) => (f ? cellText(row.cells[f.id], f.kind) : ''))
     .filter(Boolean)
     .slice(0, 4)
-    .join(' · ');
+    .join(', ');
 }
 
 const heading = 'text-sm font-extrabold text-fg';
 
 /** One record in full, over the list it came from. Its linked records open in the same panel, with Back. */
-export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, onLifecycle }: { explorer: Explorer; stack: readonly RecordRef[]; onOpen: (to: RecordRef) => void; onBack: () => void; onClose: () => void; onView: (spec: ViewSpec) => void; onLifecycle?: (id: string) => void }) {
+export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, onLifecycle, onPage }: { explorer: Explorer; stack: readonly RecordRef[]; onOpen: (to: RecordRef) => void; onBack: () => void; onClose: () => void; onView?: (spec: ViewSpec) => void; onLifecycle?: (id: string) => void; onPage?: (page: PlaceRef) => void }) {
+  const say = useSay();
   const at = stack[stack.length - 1];
   useModalDismiss({ isOpen: true, onDismiss: stack.length > 1 ? onBack : onClose, modalId: `explore-record-${stack.length}`, priority: 20 });
   const box = useRef<HTMLDivElement>(null);
@@ -56,36 +60,41 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
       <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="explore-record-title" onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-2xl h-full overflow-y-auto overscroll-contain bg-surface border-l border-line text-fg outline-none pb-safe" data-testid="explore-record">
         <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-surface px-3 sm:px-5 py-2 pt-safe">
           {stack.length > 1 && (
-            <button type="button" onClick={onBack} aria-label="Back to the record before" className={iconButton} data-testid="explore-record-back">
+            <button type="button" onClick={onBack} aria-label={say('Back to the record before')} className={iconButton} data-testid="explore-record-back">
               <ChevronLeft className="w-5 h-5" aria-hidden="true" />
             </button>
           )}
           <div className="flex-1 min-w-0">
-            <p className={noteClass}>{set.title}</p>
+            <p className={noteClass}>{say(set.title)}</p>
             <h2 id="explore-record-title" className="text-base font-extrabold break-words">
-              {title || 'Not here any more'}
+              {title || say('Not here any more')}
             </h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className={iconButton} data-testid="explore-record-close">
+          <button type="button" onClick={onClose} aria-label={say('Close')} className={iconButton} data-testid="explore-record-close">
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
         {!row || !parts ? (
-          <p className="p-5 text-sm text-fg-muted">This record is no longer on this device.</p>
+          <p className="p-5 text-sm text-fg-muted">{say('This record is no longer on this device.')}</p>
         ) : (
           <div className="p-4 sm:p-5 space-y-6">
-            {onLifecycle && lifeId && (
-              <button type="button" onClick={() => onLifecycle(lifeId)} className={plainButton} data-testid="explore-lifecycle">
-                <Route className="w-4 h-4" aria-hidden="true" /> See its lifecycle
+            {onPage && (at.set === 'sites' || at.set === 'parties') && (
+              <button type="button" onClick={() => onPage({ kind: at.set as PlaceRef['kind'], id: at.id })} className={mainButton} data-testid="explore-page">
+                <LayoutDashboard className="w-4 h-4" aria-hidden="true" /> {say(at.set === 'sites' ? 'Open the site page' : 'Open the party page')}
               </button>
             )}
-            {parts.jumps.length > 0 && (
-              <section aria-label="Everything of it">
-                <h3 className={`${heading} mb-2`}>Everything of it, all dates</h3>
+            {onLifecycle && lifeId && (
+              <button type="button" onClick={() => onLifecycle(lifeId)} className={plainButton} data-testid="explore-lifecycle">
+                <Route className="w-4 h-4" aria-hidden="true" /> {say('See its lifecycle')}
+              </button>
+            )}
+            {onView && parts.jumps.length > 0 && (
+              <section aria-label={say('Everything of it, all dates')}>
+                <h3 className={`${heading} mb-2`}>{say('Everything of it, all dates')}</h3>
                 <div className="flex flex-wrap gap-2">
                   {parts.jumps.map((j) => (
                     <button key={j.label} type="button" onClick={() => onView(j.spec)} className={plainButton}>
-                      {j.label} <span className="text-fg-muted tabular-nums">{j.count.toLocaleString('en-IN')}</span>
+                      {say(j.label)} <span className="text-fg-muted tabular-nums">{j.count.toLocaleString('en-IN')}</span>
                     </button>
                   ))}
                 </div>
@@ -95,21 +104,21 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3" data-testid="explore-record-fields">
               {filled.map((f) => (
                 <div key={f.id} className={f.long ? 'col-span-2' : 'min-w-0'}>
-                  <dt className={noteClass}>{f.label}</dt>
+                  <dt className={noteClass}>{say(f.label)}</dt>
                   <dd className={`text-sm break-words ${f.kind === 'money' || f.kind === 'qty' || f.kind === 'rate' || f.kind === 'number' ? 'font-bold tabular-nums' : 'font-semibold'}`}>
-                    {cellText(row.cells[f.id], f.kind)}
+                    {cellSaid(say, row.cells[f.id], f)}
                     {f.kind === 'qty' && row.cells.unit ? ` ${row.cells.unit}` : ''}
                   </dd>
                 </div>
               ))}
             </dl>
-            {empty.length > 0 && <p className={noteClass}>Not filled in: {empty.map((f) => f.label).join(', ')}.</p>}
+            {empty.length > 0 && <p className={noteClass}>{say('Not filled in')}: {empty.map((f) => say(f.label)).join(', ')}.</p>}
 
             {parts.masters.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {parts.masters.map((m) => (
                   <button key={m.set} type="button" onClick={() => onOpen({ set: m.set, id: m.row.id })} className={plainButton}>
-                    About {m.label}
+                    {say('About {name}', { name: m.label })}
                   </button>
                 ))}
               </div>
@@ -118,12 +127,12 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
             <Files files={parts.files} title={title} />
 
             {parts.linked.length > 0 && (
-              <section aria-label="The rest of this purchase" data-testid="explore-linked">
-                <h3 className={`${heading} mb-2`}>The rest of this purchase</h3>
+              <section aria-label={say('The rest of this purchase')} data-testid="explore-linked">
+                <h3 className={`${heading} mb-2`}>{say('The rest of this purchase')}</h3>
                 <div className="space-y-4">
                   {parts.linked.map(({ set: id, rows }) => (
                     <div key={id}>
-                      <p className={`${noteClass} font-bold`}>{countText(rows.length, setOf(id).noun)}</p>
+                      <p className={`${noteClass} font-bold`}>{countSaid(say, rows.length, setOf(id).noun)}</p>
                       <ul className="divide-y divide-line-subtle">
                         {rows.slice(0, SHOWN).map((r) => (
                           <li key={r.id}>
@@ -134,7 +143,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
                           </li>
                         ))}
                       </ul>
-                      {rows.length > SHOWN && <p className={noteClass}>and {rows.length - SHOWN} more</p>}
+                      {rows.length > SHOWN && <p className={noteClass}>{say('and {n} more', { n: rows.length - SHOWN })}</p>}
                     </div>
                   ))}
                 </div>
@@ -142,15 +151,15 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
             )}
 
             {parts.history.length > 0 && (
-              <section aria-label="History">
-                <h3 className={`${heading} mb-2`}>History</h3>
+              <section aria-label={say('History')}>
+                <h3 className={`${heading} mb-2`}>{say('History')}</h3>
                 <ol className="space-y-2">
                   {parts.history.map((a) => (
                     <li key={a.id} className="text-sm">
-                      <span className="font-bold">{plainWords(a.action)}</span>
+                      <span className="font-bold">{say(plainWords(a.action))}</span>
                       {a.to_status && a.from_status !== a.to_status ? `: ${a.from_status ? `${a.from_status} to ` : ''}${a.to_status}` : ''}
                       <span className={`${noteClass} block`}>
-                        {formatDateTime(a.created_at)}, {a.actor_name} ({ROLE_WORDS[a.actor_role] ?? plainWords(a.actor_role)})
+                        {formatDateTime(a.created_at)}, {a.actor_name} ({say(ROLE_WORDS[a.actor_role] ?? plainWords(a.actor_role))})
                       </span>
                       {a.comment && <span className="block text-xs">{a.comment}</span>}
                     </li>
@@ -161,7 +170,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
 
             {parts.saved.length > 0 && (
               <details className="rounded-xl border border-line" data-testid="explore-saved">
-                <summary className="min-h-11 px-3 py-3 text-sm font-extrabold cursor-pointer">Everything saved on this record</summary>
+                <summary className="min-h-11 px-3 py-3 text-sm font-extrabold cursor-pointer">{say('Everything saved on this record')}</summary>
                 <div className="px-3 pb-3 space-y-4">
                   {parts.saved.map((fields, i) => (
                     <Saved key={i} fields={fields} />
@@ -171,7 +180,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
             )}
 
             <button type="button" className={`${mainButton} w-full`} onClick={onClose}>
-              Back to the list
+              {say('Back to the list')}
             </button>
           </div>
         )}
@@ -183,10 +192,11 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
 /** Every photo and paper, to open large. */
 export function Files({ files, title }: { files: readonly { url: string; label: string }[]; title: string }) {
   const { openLightbox } = useLightbox();
+  const say = useSay();
   if (files.length === 0) return null;
   return (
-    <section aria-label="Files">
-      <h3 className={`${heading} mb-2`}>Files</h3>
+    <section aria-label={say('Files')}>
+      <h3 className={`${heading} mb-2`}>{say('Files')}</h3>
       <ul className="flex flex-wrap gap-3">
         {files.map((f, i) => (
           <li key={f.url}>
