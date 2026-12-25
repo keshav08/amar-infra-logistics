@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FileText, Search } from 'lucide-react';
+import { FileSpreadsheet, FileText, Search } from 'lucide-react';
 import { ClearFilters, filterFieldClass } from '@/components/common/ListFilterBar';
 import {
   amountColumns,
@@ -9,6 +9,7 @@ import {
   choicesOf,
   FIGURE_LISTS,
   figureListPdf,
+  figureListSheet,
   figureRows,
   filterRows,
   footCells,
@@ -22,6 +23,7 @@ import {
 } from '@/lib/dashboard-lists';
 import type { DashboardData, DayRange } from '@/lib/dashboard-rows';
 import { useModalDismiss } from '@/lib/modal-stack';
+import { downloadXlsx } from '@/lib/xlsx-writer';
 import { BackButton, cardClass, fileSafe, mainButton, noteClass, plainButton, toneClass } from './DashboardParts';
 
 const PAGE = 15;
@@ -67,8 +69,8 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
     setPage(0);
   };
   const heading = (c: ListColumn) => (c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : c.label);
-  const downloadPdf = () =>
-    figureListPdf({ def, title, dates, rows: shown, all, picks, oneDayList }).save(`AmarInfra_${fileSafe(title)}_${oneDayList ? range.from : `${range.from}_to_${range.to}`}.pdf`);
+  const fileName = `AmarInfra_${fileSafe(title)}_${oneDayList ? range.from : `${range.from}_to_${range.to}`}`;
+  const downloadPdf = () => figureListPdf({ def, title, dates, rows: shown, all, picks, oneDayList }).save(`${fileName}.pdf`);
 
   return (
     <div className="space-y-4" data-testid="figure-list" data-list={id}>
@@ -78,9 +80,14 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
           <h1 className="text-xl sm:text-3xl font-extrabold text-fg">{title}</h1>
           <p className="text-sm text-fg-muted mt-0.5">{dates}</p>
         </div>
-        <button type="button" onClick={downloadPdf} disabled={shown.length === 0} className={`${mainButton} max-sm:w-full`} data-testid="figure-list-pdf">
-          <FileText className="w-4 h-4" aria-hidden="true" /> Download list as PDF
-        </button>
+        <div className="grid grid-cols-2 sm:flex gap-2 max-sm:w-full">
+          <button type="button" onClick={() => downloadXlsx(`${fileName}.xlsx`, [figureListSheet({ def, rows: shown, oneDayList })])} disabled={shown.length === 0} className={plainButton} data-testid="figure-list-xlsx">
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> <span><span className="sr-only">Download list as </span>Excel</span>
+          </button>
+          <button type="button" onClick={downloadPdf} disabled={shown.length === 0} className={mainButton} data-testid="figure-list-pdf">
+            <FileText className="w-4 h-4" aria-hidden="true" /> <span><span className="sr-only">Download list as </span>PDF</span>
+          </button>
+        </div>
       </div>
 
       {open.tabs && (

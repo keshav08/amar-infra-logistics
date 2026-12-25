@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { ChevronRight, FileSpreadsheet, Share2 } from 'lucide-react';
 import { formatQty } from '@/lib/amounts';
-import { MONTH_TABS, OTHER_SITES, STOCK_TABS } from '@/lib/dashboard-lists';
+import { figureSheets, MONTH_LISTS, MONTH_TABS, OTHER_SITES, STOCK_TABS } from '@/lib/dashboard-lists';
 import type { OwedAge } from '@/lib/dashboard-rows';
 import { monthOverview, monthOverviewPdf, nextMonthOf, rateChange, type CloseCheck, type MonthOverview } from '@/lib/month-overview';
 import { monthlyReport, monthlyReportSheets, previousMonthOf } from '@/lib/monthly-report';
@@ -52,7 +52,10 @@ export function MonthView() {
         </Stepper>
         <div className="flex flex-col sm:flex-row gap-2 sm:ml-auto">
           <button type="button" data-testid="month-xlsx" onClick={() => downloadXlsx(`AmarInfra_Monthly_Report_${month}.xlsx`, monthlyReportSheets(monthlyReport(data, month)))} className={plainButton}>
-            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Download Excel pack
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Excel: summary
+          </button>
+          <button type="button" data-testid="month-records-xlsx" onClick={() => downloadXlsx(`AmarInfra_Month_Records_${month}.xlsx`, figureSheets(data, MONTH_LISTS, o.range, today))} className={plainButton}>
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Excel: all records
           </button>
           <button type="button" data-testid="month-pdf" onClick={() => void sharePdf(monthOverviewPdf(o), `AmarInfra_End_of_Month_${month}.pdf`, `End of month, ${o.label}`)} className={mainButton}>
             <Share2 className="w-4 h-4" aria-hidden="true" /> Send report as PDF

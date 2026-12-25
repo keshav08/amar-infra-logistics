@@ -1,7 +1,7 @@
 import type { jsPDF } from 'jspdf';
 import type { PurchaseOrder } from '@/types';
 import { formatQty, subtractQty, sumMoney, sumQty } from './amounts';
-import { clockTime } from './dashboard-lists';
+import { clockTime, DAY_TABS, FIGURE_LISTS, figureListPdf, figureRows, figureSheets, filterRows } from './dashboard-lists';
 import {
   approvedRows,
   billRows,
@@ -30,6 +30,7 @@ import { addDaysToDateKey } from './requirement-date';
 import { siteSpendLines, spendBySite } from './site-spend';
 import { stuckWork } from './stuck-work';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
+import type { XlsxCell, XlsxSheet } from './xlsx-writer';
 
 /** The Director's End of day screen: one day from requirement to payment, site by site, and what is still open. */
 
@@ -379,4 +380,33 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
     rows,
     printedAt,
   });
+}
+
+/** The day as an Excel file: its figures, its sites, and each of its six lists, the same as on the screen. */
+export function daySheets(data: DashboardData, report: DayReport, today: string): XlsxSheet[] {
+  const sites = report.sites.map((s): XlsxCell[] => [s.site, s.raised, s.ordered, s.received, s.paid, ...(report.isToday ? [s.toApprove] : [])]);
+  const headings = ['Site', 'Raised', 'Ordered (Rs.)', 'Received (Rs.)', 'Paid (Rs.)', ...(report.isToday ? ['To approve'] : [])];
+  const top: XlsxCell[][] = [
+    [`End of day, ${dayName(report.day)}`],
+    ['Step', 'Number', 'Amount (Rs.)'],
+    ...report.stages.map((s): XlsxCell[] => [s.name, s.count, s.amount]),
+    ['Owed to parties', report.owed.parties, report.owed.total],
+    [],
+  ];
+  return [
+    { name: 'Day', rows: [...top, headings, ...sites], widths: [32, 12, 16, 16, 16, 12], boldRows: [0, 1, top.length] },
+    ...figureSheets(data, DAY_TABS, oneDay(report.day), today),
+  ];
+}
+
+/** One site's day as one PDF: each of its lists that has something in it, or undefined when none has. */
+export function siteDayPdf(data: DashboardData, siteId: string, day: string, today: string, printedAt = new Date()): jsPDF | undefined {
+  const site = labelSite(siteId, data.sites).siteName;
+  const lists = DAY_TABS.map((id) => ({ def: FIGURE_LISTS[id], all: figureRows(data, id, oneDay(day), today) }))
+    .map((l) => ({ ...l, rows: filterRows(l.all, l.def, { site: siteId }) }))
+    .filter((l) => l.rows.length > 0);
+  return lists.reduce<jsPDF | undefined>(
+    (into, l, i) => figureListPdf({ ...l, title: l.def.title, dates: `${site}, ${dayName(day)}`, picks: { site: siteId }, oneDayList: true, printedAt, into, more: i < lists.length - 1 }),
+    undefined
+  );
 }

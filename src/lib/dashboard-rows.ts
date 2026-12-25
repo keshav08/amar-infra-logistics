@@ -86,6 +86,10 @@ export interface FigureRow {
   tone: Tone;
   /** Material, store, kind of return: what the list's third filter looks at. */
   group?: string;
+  /** The record's own number and the POs and party it belongs to, for the Downloads screen's columns. */
+  number?: string;
+  poIds?: string[];
+  vendorId?: string;
 }
 
 const momentOn = (iso: string | undefined, day: string) => (iso && iso.length > 10 && toLocalDateKey(iso) === day ? iso : undefined);
@@ -144,7 +148,7 @@ export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
     if (!isCommittedPO(po) || !within(day, range)) return [];
     return [{
       id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
-      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain',
+      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
     }];
   });
 }
@@ -162,7 +166,7 @@ export function deliveryRows(data: DashboardData, range: DayRange): FigureRow[] 
       grn.discrepancy_flag === 'short' ? ['Came short', 'bad'] : grn.discrepancy_flag === 'excess' ? ['Came in excess', 'wait'] : ['Received in full', 'good'];
     return [{
       id: grn.id, day, at: momentOn(grn.created_at, day), entry: `${formatQty(grn.qty_received)} ${grn.unit} ${grn.item_name}, ${grn.po_number}`, siteId: grn.site_id, site: siteLabel(data, grn.site_id, grn.site_name),
-      party: po?.vendor_name ?? '', person: grn.received_by_name, amount, status, tone,
+      party: po?.vendor_name ?? '', person: grn.received_by_name, amount, status, tone, poIds: [grn.po_id], vendorId: po?.vendor_id,
     }];
   });
 }
@@ -194,14 +198,14 @@ export function billRows(data: DashboardData, range: DayRange, on: 'entered' | '
     ...data.invoices
       .filter((i) => i.amount > 0)
       .map((i) => ({
-        key: i.bill_group_id ? `${i.bill_group_id}|${i.site_id}` : i.id, day: on === 'entered' ? toLocalDateKey(i.created_at) : billDayOf(i, paymentOf.get(billKey(i.po_id, i.invoice_number))), at: i.created_at as string | undefined, number: i.invoice_number, date: i.date, po: i.po_number,
+        key: i.bill_group_id ? `${i.bill_group_id}|${i.site_id}` : i.id, day: on === 'entered' ? toLocalDateKey(i.created_at) : billDayOf(i, paymentOf.get(billKey(i.po_id, i.invoice_number))), at: i.created_at as string | undefined, number: i.invoice_number, date: i.date, po: i.po_number, poId: i.po_id, vendorId: i.vendor_id,
         siteId: i.site_id, site: i.site_name, party: i.vendor_name, person: i.uploaded_by_name, amount: i.amount,
         status: paymentOf.get(billKey(i.po_id, i.invoice_number))?.status ?? (i.status === 'Payment Ready' ? 'Approved' : i.status),
       })),
     ...data.payments
       .filter((p) => (p.bill_amount || 0) > 0 && !p.chain_deleted && !recorded.has(billKey(p.po_id, billNumberOf(p))))
       .map((p) => ({
-        key: p.id, day: toLocalDateKey(p.bill_date || p.created_at), at: undefined, number: billNumberOf(p), date: p.bill_date ?? '', po: p.po_number,
+        key: p.id, day: toLocalDateKey(p.bill_date || p.created_at), at: undefined, number: billNumberOf(p), date: p.bill_date ?? '', po: p.po_number, poId: p.po_id, vendorId: p.vendor_id,
         siteId: p.site_id, site: p.site_name, party: p.vendor_name, person: '', amount: p.bill_amount, status: p.status as string,
       })),
   ].filter((b) => within(b.day, range));
@@ -213,6 +217,7 @@ export function billRows(data: DashboardData, range: DayRange, on: 'entered' | '
     return {
       id: key, day: first.day, at: momentOn(first.at, first.day), entry: `Bill ${first.number || 'with no number'}${first.date ? ` of ${formatDate(first.date)}` : ''}, ${joined(parts.map((p) => p.po))}`,
       siteId: first.siteId, site: siteLabel(data, first.siteId, first.site), party: first.party, person: first.person, amount: sumMoney(parts.map((p) => p.amount)), status, tone,
+      number: first.number, poIds: parts.map((p) => p.poId), vendorId: first.vendorId,
     };
   });
 }
@@ -223,6 +228,7 @@ export const monthBillRows = (data: DashboardData, month: string): FigureRow[] =
 export interface PaymentRow extends FigureRow {
   advance: boolean;
   tds: number;
+  utr?: string;
 }
 
 /** Money that went out: each payment on a bill (part payments one by one), and each advance paid. */
@@ -241,6 +247,7 @@ export function paymentRows(data: DashboardData, range: DayRange): PaymentRow[] 
     return {
       id: key, day, at: momentOn(part.at, day), entry: p.chain_deleted ? bill : `${bill}, ${joined(group.map((g) => g.p.po_number))}`, siteId: p.site_id, site: siteLabel(data, p.site_id, p.site_name),
       party: p.vendor_name, person: part.paid_by, amount: sumMoney(group.map((g) => g.part.amount)), status: part.mode ?? 'Not recorded', tone: 'plain', advance: false, tds: sumMoney(group.map((g) => g.part.tds_amount)),
+      utr: part.utr, number: billNumberOf(p), poIds: group.map((g) => g.p.po_id), vendorId: p.vendor_id,
     };
   });
   const advances = data.advances.flatMap((a): PaymentRow[] => {
@@ -249,6 +256,7 @@ export function paymentRows(data: DashboardData, range: DayRange): PaymentRow[] 
     return [{
       id: a.id, day, at: momentOn(a.paid_at, day), entry: `Advance${a.po_number ? ` on ${a.po_number}` : ''}`, siteId: a.site_id, site: siteLabel(data, a.site_id, a.site_name), party: a.vendor_name ?? '', person: a.paid_by,
       amount: a.amount, status: a.payment_mode || 'Not recorded', tone: 'plain', advance: true, tds: 0,
+      utr: a.utr_reference, poIds: a.po_id ? [a.po_id] : [], vendorId: a.vendor_id,
     }];
   });
   return [...onBills, ...advances];
@@ -262,6 +270,7 @@ export function returnRows(data: DashboardData, range: DayRange): FigureRow[] {
     return [{
       id: r.id, day, at: momentOn(r.created_at, day), entry: `${r.return_number}, ${joined(r.lines.map((l) => `${formatQty(l.qty_returned)} ${l.unit} ${l.item_name}`))}, ${r.po_number}`, siteId: r.site_id,
       site: siteLabel(data, r.site_id, r.site_name), party: r.vendor_name, person: r.created_by_name, amount: r.debit_note_amount || 0, status: r.status, tone: r.status === 'Credit received' ? 'good' : 'plain', group: 'Return',
+      number: r.return_number, poIds: [r.po_id], vendorId: r.vendor_id,
     }];
   });
   const notes = data.creditNotes.filter(isCreditNoteActive).flatMap((n): FigureRow[] => {
@@ -271,6 +280,7 @@ export function returnRows(data: DashboardData, range: DayRange): FigureRow[] {
     return [{
       id: n.id, day, at: momentOn(n.created_at, day), entry: `Credit note ${n.credit_note_number}${n.bill_number ? ` on bill ${n.bill_number}` : ''}${replaced ? ', less the return already counted' : ''}`, siteId: n.site_id,
       site: siteLabel(data, n.site_id, n.site_name), party: n.vendor_name, person: n.created_by_name, amount: subtractMoney(n.amount, replaced), status: creditNoteReasonLabel(n.reason), tone: 'plain', group: 'Credit note',
+      number: n.credit_note_number, poIds: [n.po_id], vendorId: n.vendor_id,
     }];
   });
   return [...returns, ...notes];
@@ -294,19 +304,28 @@ export function rateRows(data: DashboardData, range: DayRange, item: string, uni
 export const NO_VEHICLE = 'No vehicle named';
 const litresOf = (line: { quantity: number; unit: string }) => (/^\s*(kl|kilo\s?lit)/i.test(line.unit) ? line.quantity * 1000 : line.quantity);
 
+/** The PO lines for diesel, petrol and bio-diesel, each with its vehicle, its litres and its amount with GST. */
+export function dieselLines(data: DashboardData, range: DayRange) {
+  return data.pos
+    .filter((po) => isCommittedPO(po) && within(poDateOf(po), range))
+    .flatMap((po) =>
+      po.items.filter(isDieselLine).map((line) => ({
+        po, line, vehicle: line.for_vehicle_number || po.vehicle_number || NO_VEHICLE, litres: litresOf(line),
+        amount: sumMoney([lineAmount(line.quantity, line.rate), lineTax(line.quantity, line.rate, line.gst_percent)]),
+      }))
+    );
+}
+
 /** Diesel, petrol and bio-diesel ordered on POs, one row per vehicle, most litres first; amounts with GST. */
 export function dieselRows(data: DashboardData, range: DayRange): FigureRow[] {
-  const lines = data.pos
-    .filter((po) => isCommittedPO(po) && within(poDateOf(po), range))
-    .flatMap((po) => po.items.filter(isDieselLine).map((line) => ({ po, line, vehicle: line.for_vehicle_number || po.vehicle_number || NO_VEHICLE })));
-  return [...indexBy(lines, (l) => l.vehicle)]
+  return [...indexBy(dieselLines(data, range), (l) => l.vehicle)]
     .map(([vehicle, held]): FigureRow => {
       const sites = [...new Set(held.map((h) => h.po.site_id))];
       const fills = new Set(held.map((h) => h.po.id)).size;
       return {
         id: vehicle, day: held.map((h) => poDateOf(h.po)).sort().at(-1)!, entry: vehicle, siteId: sites.length === 1 ? sites[0] : '', site: joined(held.map((h) => siteLabel(data, h.po.site_id, h.po.site_name))),
-        party: joined(held.map((h) => h.po.vendor_name)), qty: sumQty(held.map((h) => litresOf(h.line))), unit: 'L',
-        amount: sumMoney(held.flatMap((h) => [lineAmount(h.line.quantity, h.line.rate), lineTax(h.line.quantity, h.line.rate, h.line.gst_percent)])),
+        party: joined(held.map((h) => h.po.vendor_name)), qty: sumQty(held.map((h) => h.litres)), unit: 'L',
+        amount: sumMoney(held.map((h) => h.amount)),
         status: `${fills} ${fills === 1 ? 'PO' : 'POs'}`, tone: vehicle === NO_VEHICLE ? 'wait' : 'plain',
       };
     })
@@ -429,12 +448,13 @@ export function owedAt(data: DashboardData, day: string, today: string): Owed {
       const late = (daysLate ?? 0) > 0;
       return {
         id: `${b.poId}|${b.invoiceNumber}|${i}`, day: billDay, entry: `Bill ${b.invoiceNumber || 'with no number'}, ${b.poNumber}`, ...site(b.poId, b.siteName), party: b.vendorName, amount: b.balance, age: ageOf(daysLate), dueDate, daysLate,
+        number: b.invoiceNumber, poIds: [b.poId],
         status: late ? `${daysLate} ${daysLate === 1 ? 'day' : 'days'} late` : dueDate ? (daysLate === 0 ? 'Due today' : `Due ${formatDate(dueDate)}`) : 'No due date', tone: late ? 'bad' : 'plain',
       };
     });
   const advances = ledger.vendors.flatMap((v) =>
     v.advancesDue.map((a): OwedRow => ({
-      id: a.advanceId, day: toLocalDateKey(a.date), entry: `Advance on ${a.poNumber || 'a PO'}`, ...site(a.poId, a.siteName), party: a.vendorName, amount: a.amount, age: 'No due date', status: 'Advance to pay', tone: 'wait',
+      id: a.advanceId, day: toLocalDateKey(a.date), entry: `Advance on ${a.poNumber || 'a PO'}`, ...site(a.poId, a.siteName), party: a.vendorName, amount: a.amount, age: 'No due date', status: 'Advance to pay', tone: 'wait', poIds: [a.poId],
     }))
   );
   const rows = [...bills, ...advances].sort((a, b) => (b.daysLate ?? -Infinity) - (a.daysLate ?? -Infinity) || a.day.localeCompare(b.day));

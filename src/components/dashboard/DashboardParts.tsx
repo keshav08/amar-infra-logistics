@@ -6,14 +6,25 @@ import { useAuth } from '@/context/AuthContext';
 import type { DashboardData, Tone } from '@/lib/dashboard-rows';
 import { dbStore } from '@/lib/db-store';
 import { visibleStock } from '@/lib/stock-rights';
+import type { UserProfile } from '@/types';
 
 /** What the End of day and End of month screens share: their records, cards, buttons and the road strip. */
 
 /** Every record the two screens read, up to date as records sync. Read each render: dbStore edits records in place. */
 export function useDashboardData(): DashboardData {
   const { currentUser } = useAuth();
-  const [, setTick] = useState(0);
-  useEffect(() => dbStore.subscribe(() => setTick((v) => v + 1)), []);
+  useRecordsVersion();
+  return readDashboardData(currentUser);
+}
+
+/** Goes up by one whenever a record changes, for work that is done again only then. */
+export function useRecordsVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => dbStore.subscribe(() => setVersion((v) => v + 1)), []);
+  return version;
+}
+
+export function readDashboardData(currentUser: UserProfile | null | undefined): DashboardData {
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
   return {
     requirements: dbStore.getRequirements(),

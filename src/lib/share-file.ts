@@ -14,3 +14,15 @@ export async function sharePdf(doc: jsPDF, fileName: string, title: string): Pro
   }
   doc.save(fileName);
 }
+
+/** Saves a file made in the browser. */
+export function saveFile({ name, type, bytes }: { name: string; type: string; bytes: Uint8Array }): void {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
