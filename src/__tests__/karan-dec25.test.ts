@@ -30,6 +30,7 @@ import { tabsForAccount } from '@/components/layout/BottomNav';
 import { posTakingAdvance } from '@/components/payment/RecordAdvanceModal';
 import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { dbStore } from '@/lib/db-store';
+import { DEFAULT_TERMS, DIESEL_TERMS, draftTerms, newDraft } from '@/lib/po-drafts';
 import { poTakesAdvance } from '@/lib/finance';
 import { resolveTabForRole } from '@/lib/tab-navigation';
 import type { PurchaseOrder, UserProfile } from '@/types';
@@ -67,6 +68,17 @@ describe('the person who buys only diesel', () => {
     expect(resolveTabForRole('grn', 'purchase_head', arvind)).toBe('pos');
     expect(resolveTabForRole('payments', 'purchase_head', arvind)).toBe('payments');
     expect(resolveTabForRole('challan', 'purchase_head', yogesh)).toBe('challan');
+  });
+});
+
+describe('the standard terms', () => {
+  const line = (category: string) => ({ ...newDraft('d', { material: category }).lineItems[0], item_name: category });
+  it('ask for no challan or GRN on a diesel PO, and keep typed terms', () => {
+    expect(draftTerms({ terms: DEFAULT_TERMS, lineItems: [line('Diesel')] })).toBe(DIESEL_TERMS);
+    expect(DIESEL_TERMS).not.toMatch(/challan|GRN|weighbridge/i);
+    expect(draftTerms({ terms: DEFAULT_TERMS, lineItems: [line('Steel')] })).toBe(DEFAULT_TERMS);
+    expect(draftTerms({ terms: DEFAULT_TERMS, lineItems: [line('Diesel'), line('Steel')] })).toBe(DEFAULT_TERMS);
+    expect(draftTerms({ terms: 'Pay in 7 days', lineItems: [line('Diesel')] })).toBe('Pay in 7 days');
   });
 });
 

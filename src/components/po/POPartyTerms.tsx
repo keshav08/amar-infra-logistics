@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import type { PODraft } from '@/lib/po-drafts';
+import { draftTerms, withMaterial, type PODraft } from '@/lib/po-drafts';
 import { advanceAmountFor } from '@/lib/finance';
 import { formatINR } from '@/lib/utils';
 import { NumberField } from '@/components/common/NumberField';
@@ -179,7 +179,7 @@ export function POPartyTerms({
         <textarea
           id="po-terms"
           rows={2}
-          value={draft.terms}
+          value={draftTerms({ terms: draft.terms, lineItems: withMaterial(draft.lineItems, draft.material) })}
           onChange={(e) => update({ terms: e.target.value })}
           className="w-full rounded-xl bg-slate-950 border border-slate-800 p-2 text-slate-100 focus:outline-none focus:border-amber-500 text-xs"
         />

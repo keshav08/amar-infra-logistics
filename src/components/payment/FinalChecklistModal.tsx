@@ -63,31 +63,32 @@ export function FinalChecklistModal({
   const mayPay = status.is_all_passed && !verifyHold;
 
   const directBill = Boolean(po && dbStore.isDirectBill(po));
+  // A diesel PO has no challan or GRN step; the steps are numbered as shown (Karan, 25 Dec)
   const checklistItems = [
     {
       id: 'req',
-      title: '1. Site Requirement Raised',
+      title: 'Site Requirement Raised',
       description: po?.without_requirement ? 'This PO was raised without a requirement' : 'Requisition submitted by site incharge with material specifications',
       passed: status.has_requirement,
       refId: po?.requirement_id || (po?.without_requirement ? 'Not needed' : 'REQ'),
     },
     {
       id: 'approval',
-      title: '2. Requirement Approved',
+      title: 'Requirement Approved',
       description: 'Approved by the Purchase Head, or by a Director',
       passed: status.has_approval,
       refId: po?.without_requirement ? 'Not needed' : requirement?.reviewed_by ? `Approved by ${requirement.reviewed_by}` : status.has_approval ? 'Approved' : 'Not approved',
     },
     {
       id: 'po',
-      title: '3. Official PO Issued',
+      title: 'Official PO Issued',
       description: 'Purchase Order generated with legal clauses and delivery deadlines',
       passed: status.has_po,
       refId: po?.po_number || poId,
     },
     {
       id: 'challan',
-      title: '4. Delivery Challan & GRN Kata Uploaded',
+      title: 'Delivery Challan & GRN Kata Uploaded',
       description:
         directBill
           ? 'A diesel PO needs no challan or GRN: its invoice is held against the PO amount'
@@ -99,7 +100,7 @@ export function FinalChecklistModal({
     },
     {
       id: 'invoice',
-      title: '5. Vendor Tax Invoice Uploaded',
+      title: 'Vendor Tax Invoice Uploaded',
       description: 'Vendor tax invoice scanned and bundled with procurement package',
       passed: status.has_invoice,
       refId: payment && billRefOf(payment) ? `Invoice ${billRefOf(payment)}` : 'Invoice Uploaded',
@@ -110,14 +111,16 @@ export function FinalChecklistModal({
       ? [
           {
             id: 'verified',
-            title: '6. Goods Verified by Both People',
+            title: 'Goods Verified by Both People',
             description: 'The two people named in Settings have each verified the receipt',
             passed: !verifyHold,
             refId: verifyHold ?? 'Verified',
           },
         ]
       : []),
-  ];
+  ]
+    .filter((item) => !(directBill && item.id === 'challan'))
+    .map((item, i) => ({ ...item, title: `${i + 1}. ${item.title}` }));
 
   const handleDirectorOverride = (e: React.FormEvent) => {
     e.preventDefault();

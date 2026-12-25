@@ -62,7 +62,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
       party: r.po.vendor_name,
       site: r.po.site_name,
       materials: poMaterials(r.po),
-      status: r.partBills.length > 0 ? 'Part billed' : r.directBill ? 'Diesel, no GRN' : r.po.status === 'Received' ? 'Received in full' : 'Partly received',
+      status: r.partBills.length > 0 ? 'Part billed' : r.directBill ? 'Diesel, to bill' : r.po.status === 'Received' ? 'Received in full' : 'Partly received',
       text: [r.po.po_number, r.po.vendor_name, r.po.site_name, r.material],
     }),
     (r) => r.lastReceivedAt
