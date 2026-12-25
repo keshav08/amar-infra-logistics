@@ -236,7 +236,7 @@ describe('the form', () => {
     ).toEqual({ directorKey: KARAN.id, paid: false });
   });
 
-  it('stops a PO draft with an advance until the Director and paid-or-to-pay are given', () => {
+  it('stops a PO draft with an advance until the Director and the payment are given: a new PO takes only money already paid', () => {
     const draft = newDraft('po-1', {
       vendorId: 'v1',
       deliveryDate: dateKeyDaysFromToday(5),
@@ -248,9 +248,9 @@ describe('the form', () => {
     });
     const opts = { vendorExists: () => true, needsMaterial: false };
     expect(draftProblem(draft, opts)).toBe('Advance: Pick the Director who approved the advance.');
-    const named = { ...draft, advanceDetails: { ...EMPTY_ADVANCE_DETAILS, directorKey: KARAN.id } };
-    expect(draftProblem(named, opts)).toBe('Advance: Say whether the advance is paid already or to be paid.');
-    expect(draftProblem({ ...named, advanceDetails: { ...named.advanceDetails, paidState: 'to_pay' } }, opts)).toBeNull();
+    const named = { ...draft, advanceDetails: { ...draft.advanceDetails, directorKey: KARAN.id } };
+    expect(draftProblem(named, opts)).toBe('Advance: Pick how the advance was paid.');
+    expect(draftProblem({ ...named, advanceDetails: { ...named.advanceDetails, mode: 'UPI', utr: 'U1', datePaid: todayDateKey() } }, opts)).toBeNull();
   });
 
   it('the PO form records the advance once; the PO and Payments offer "Record advance"', () => {

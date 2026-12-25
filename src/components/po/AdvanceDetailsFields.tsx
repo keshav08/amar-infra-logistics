@@ -52,7 +52,7 @@ export function AdvanceDetailsFields({
   /** Names the slip's file: the PO number, or the draft's id before it has one. */
   slipLabel: string;
   siteName?: string;
-  /** On a PO already billed, only money that has gone is recorded. */
+  /** On a new PO, and on one already billed, only money that has gone is recorded. */
   paidOnly?: boolean;
 }) {
   const t = TONES[tone];

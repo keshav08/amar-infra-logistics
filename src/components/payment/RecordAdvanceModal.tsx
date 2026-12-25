@@ -42,7 +42,7 @@ export function searchPOs(pos: PurchaseOrder[], search: string): PurchaseOrder[]
   });
 }
 
-const poLabel = (po: PurchaseOrder) => `${po.po_number}: ${po.vendor_name} (${po.site_name})`;
+const poLabel = (po: PurchaseOrder) => `${po.po_number}: ${po.vendor_name}, ${formatINR(po.grand_total)} (${po.site_name})`;
 
 /** "Record advance" from Payments (client 11 Dec, item 1): pick the PO, then the same fields as on the PO. */
 export function RecordAdvanceModal({ user, siteId, startPoId = '', onClose }: { user: UserProfile; siteId?: string; /** The PO of the bill it was opened from. */ startPoId?: string; onClose: () => void }) {
@@ -94,7 +94,7 @@ export function RecordAdvanceModal({ user, siteId, startPoId = '', onClose }: { 
                     setSearch(text);
                     setPoId('');
                   }}
-                  options={found.slice(0, SHOWN).map((p) => ({ key: p.id, label: poLabel(p), hint: formatINR(p.grand_total) }))}
+                  options={found.slice(0, SHOWN).map((p) => ({ key: p.id, label: poLabel(p) }))}
                   onPick={(o) => {
                     setPoId(o.key);
                     setSearch(o.label);

@@ -337,6 +337,24 @@ describe('the list behind a figure', () => {
     expect(footCells(FIGURE_LISTS.rate, lines)).toEqual({ qty: '34 Bags', rate: '₹323.53' });
   });
 
+  it('filters by creditor owner, on every list with parties, and the PDF names the owner and their total', () => {
+    const owned = data({ vendors: [{ ...vendors[0], assigned_owner: 'Piyush' }, { ...vendors[1], assigned_owner: 'General' }] });
+    const orders = figureRows(owned, 'orders', { from: '2026-12-01', to: TODAY }, TODAY);
+    expect(choicesOf(orders, def, {}, 'owner').map((c) => [c.label, c.count])).toEqual([['Piyush', 2], ['No creditor owner', 2]]);
+    // With no owner in the register there is nothing to choose from
+    expect(choicesOf(rows, def, {}, 'owner')).toEqual([]);
+    const picks = { owner: 'Piyush' };
+    const his = filterRows(orders, def, picks);
+    expect(his.map((r) => r.id).sort()).toEqual(['A', 'C']);
+    const text = figureListPdf({ def, title: def.title, dates: '1 to 24 December 2026', rows: his, all: orders, picks, oneDayList: false }).output();
+    for (const word of ['Creditor owner: Piyush', '1 to 24 December 2026, 2 purchase orders', 'Total of 2', '9,000.00']) expect(text).toContain(word);
+    for (const id of ['deliveries', 'billed', 'payments', 'owed'] as const) {
+      const list = figureRows(owned, id, { from: '2026-12-01', to: TODAY }, TODAY);
+      expect(list.length).toBeGreaterThan(0);
+      for (const row of list) expect(row.owner).toBe(row.party === 'Shree Cement' ? 'Piyush' : undefined);
+    }
+  });
+
   it('prints every row it shows, with its filters and total', () => {
     const picks = { site: 's1' };
     const text = figureListPdf({ def, title: def.title, dates: '1 to 24 December 2026', rows: filterRows(rows, def, picks), all: rows, picks, oneDayList: false }).output();

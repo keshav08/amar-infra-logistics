@@ -100,7 +100,7 @@ export function POPartyTerms({
         </div>
       )}
 
-      {/* Advance to the vendor, recorded once here: who approved it, and whether it is paid already (client 11 Dec, item 1) */}
+      {/* Advance to the vendor, recorded once here: who approved it, and how it was paid. Only money already given (Karan, 25 Dec evening) */}
       <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2" data-testid="po-advance-ask">
         <label className="flex items-center gap-2 font-bold text-amber-400 text-xs cursor-pointer">
           <input type="checkbox" checked={draft.advanceWanted} onChange={(e) =>
@@ -111,8 +111,9 @@ export function POPartyTerms({
                   : {}),
               })
             } className="w-4 h-4 accent-amber-500" />
-          This PO needs an advance to the vendor
+          An advance is already paid to the vendor
         </label>
+        <p className="text-xs text-slate-400">Not paid yet? Leave this off and use Record advance in Payments when the money goes.</p>
         {draft.advanceWanted && (
           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="flex gap-2 shrink-0" role="radiogroup" aria-label="Advance as">
@@ -168,6 +169,7 @@ export function POPartyTerms({
             tone="dark"
             slipLabel={draft.key}
             siteName={siteName}
+            paidOnly
           />
         )}
       </div>
