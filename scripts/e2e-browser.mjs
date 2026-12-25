@@ -40,6 +40,9 @@ if (!fs.existsSync(path.join(ROOT, '.next', 'BUILD_ID'))) {
 }
 
 const fake = await import('./e2e/fake-neon-server.mjs');
+// The run takes about 15 minutes: a Mac left alone would go to sleep part way through and the run would stand still
+if (process.platform === 'darwin') spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
+
 const dbServer = await fake.start(DB_PORT);
 
 // The server gets a test secret and the stand-in database; storage, push and AI settings are blanked so nothing leaves
@@ -75,8 +78,17 @@ if (!ver) {
 const ws = new WebSocket(ver.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r, { once: true }));
 let seq = 0; const pending = new Map(); const pageErrors = [];
-const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const id = ++seq;
-  pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result))); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+// A command Chrome never answers stops the run with its name, instead of leaving it waiting for ever
+const ANSWER_WITHIN = 60000;
+const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
+  const id = ++seq;
+  const timer = setTimeout(() => {
+    pending.delete(id);
+    rej(new Error(`${method} got no answer from Chrome in ${ANSWER_WITHIN / 1000} seconds: ${String(params.expression ?? params.url ?? '').slice(0, 200)}`));
+  }, ANSWER_WITHIN);
+  pending.set(id, (m) => { clearTimeout(timer); if (m.error) rej(new Error(`${method}: ${m.error.message}`)); else res(m.result); });
+  ws.send(JSON.stringify({ id, method, params, sessionId }));
+});
 ws.addEventListener('message', (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
@@ -439,7 +451,7 @@ try {
   await head.s('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await sleep(300);
   const unitFocus = await head.ev(`({ label: document.activeElement?.getAttribute('aria-label'), opened: document.activeElement?.dataset?.enterOpened ?? null, last: [...(document.querySelector('[aria-label="Line 1 unit"]')?.options ?? [])].at(-1)?.value })`);
-  await head.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  // No Escape first: Chrome hands it to the page, not to the open list, and the page closes the PO form
   await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(300);
   const afterUnit = await head.ev(`document.activeElement?.getAttribute('aria-label')`);
   check('21 Dec: Enter after Quantity opens the Unit list ("+ Add unit" last), and picking a unit moves on to Rate',
