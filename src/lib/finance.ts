@@ -1307,6 +1307,15 @@ export function isAdvanceOpen(advance: Pick<AdvancePaymentRecord, 'status'>): bo
 /** A PO takes an advance before its goods have all arrived, and not once it is cancelled. */
 const ADVANCE_PO_STAGES: PurchaseOrder['status'][] = ['Pending Approval', 'Issued', 'Partially Received'];
 
+/**
+ * Whether money can be recorded on the PO before its bill: until all its goods have come, and after that until they are
+ * billed (Karan, 25 Dec). A diesel PO has no receipt, so its bills alone say.
+ */
+export function poTakesAdvance(po: Pick<PurchaseOrder, 'status'>, { directBill, awaitsBill }: { directBill: boolean; awaitsBill: boolean }): boolean {
+  if (po.status === 'Received' || directBill) return awaitsBill;
+  return ADVANCE_PO_STAGES.includes(po.status);
+}
+
 /** The advance asked for: the amount given, or that percentage of the PO value, to the rupee. */
 export function advanceAmountFor(po: Pick<PurchaseOrder, 'grand_total'>, ask: { amount?: number; percent?: number }): number {
   if (ask.percent !== undefined) return roundMoney((po.grand_total * ask.percent) / 100);
@@ -1318,10 +1327,12 @@ export function advanceRequestProblem(
   po: Pick<PurchaseOrder, 'id' | 'po_number' | 'status' | 'grand_total'>,
   amount: number,
   advancesOfPO: AdvanceLike[],
-  percent?: number
+  percent?: number,
+  /** Whether the PO still takes one, when its bills are known (dbStore.takesAdvance); else its status alone says. */
+  takesAdvance = ADVANCE_PO_STAGES.includes(po.status)
 ): string | null {
-  if (!ADVANCE_PO_STAGES.includes(po.status)) {
-    return `An advance is paid before the goods arrive: ${po.po_number} is ${po.status === 'Received' ? 'fully received' : po.status}.`;
+  if (!takesAdvance) {
+    return `An advance is paid before the goods arrive: ${po.po_number} is ${po.status === 'Received' ? 'fully received' : po.status === 'Issued' ? 'fully billed' : po.status}.`;
   }
   if (percent !== undefined && !(percent > 0 && percent <= 100)) return 'Enter a percentage between 1 and 100.';
   if (!Number.isFinite(amount) || amount <= 0) return 'Enter the advance amount, or a percentage of the PO value.';

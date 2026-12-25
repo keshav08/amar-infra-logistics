@@ -11,8 +11,6 @@ import { Banknote, CheckCircle2, XCircle } from 'lucide-react';
 import { AdvancePayForm } from './AdvancePayForm';
 import { RecordAdvanceForm } from './RecordAdvanceForm';
 
-const STAGES_TAKING_ADVANCE: PurchaseOrder['status'][] = ['Pending Approval', 'Issued', 'Partially Received'];
-
 const inputClass =
   'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100';
 const primaryButton =
@@ -52,7 +50,7 @@ export function POAdvanceSection({ po }: { po: PurchaseOrder }) {
   const { currentUser } = useAuth();
   const advances = dbStore.getAdvancesForPO(po.id);
   const isDirector = currentUser.role === 'director';
-  const canAsk = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser) && STAGES_TAKING_ADVANCE.includes(po.status) && !advances.some(isAdvanceOpen);
+  const canAsk = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser) && dbStore.takesAdvance(po) && !advances.some(isAdvanceOpen);
   const actor = { id: currentUser.id, name: currentUser.name, role: currentUser.role };
 
   const [mode, setMode] = useState<'idle' | 'record' | 'reject' | 'pay'>('idle');

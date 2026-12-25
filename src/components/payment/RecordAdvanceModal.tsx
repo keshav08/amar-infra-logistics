@@ -8,18 +8,22 @@ import { isAdvanceOpen } from '@/lib/finance';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, playChime } from '@/lib/utils';
 import type { PurchaseOrder, UserProfile } from '@/types';
+import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceForm } from '@/components/po/RecordAdvanceForm';
 
-/** The POs an advance can be recorded on from Payments: issued or part received, with no advance still open. */
+/**
+ * The POs money can be recorded on from Payments before their bill: issued or part received, or all received with the
+ * bill still to come. One with an advance waiting is listed too: picking it pays that advance first.
+ */
 export function posTakingAdvance(pos: PurchaseOrder[], user: UserProfile, users: UserProfile[], siteId?: string): PurchaseOrder[] {
-  const open = new Set(dbStore.getAdvancePayments().filter(isAdvanceOpen).map((a) => a.po_id));
   return pos
     .filter(
       (po) =>
-        (po.status === 'Issued' || po.status === 'Partially Received') &&
-        !open.has(po.id) &&
-        (!siteId || po.site_id === siteId) &&
-        isPaymentVisibleToUser({ site_id: po.site_id, po_id: po.id }, user, users, pos)
+        po.status !== 'Pending Approval' &&
+        // "All sites" is no site in particular: read as a site, it left this list empty (Karan, 25 Dec)
+        (!siteId || siteId === 'all' || po.site_id === siteId) &&
+        isPaymentVisibleToUser({ site_id: po.site_id, po_id: po.id }, user, users, pos) &&
+        dbStore.takesAdvance(po)
     )
     .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
 }
@@ -29,6 +33,12 @@ export function RecordAdvanceModal({ user, siteId, onClose }: { user: UserProfil
   const pos = posTakingAdvance(dbStore.getPOs(), user, dbStore.getUsers(), siteId);
   const [poId, setPoId] = useState('');
   const po = pos.find((p) => p.id === poId);
+  const waiting = po ? dbStore.getAdvancesForPO(po.id).find(isAdvanceOpen) : undefined;
+  const actor = { id: user.id, name: user.name, role: user.role };
+  const done = () => {
+    playChime('success');
+    onClose();
+  };
   useModalDismiss({ isOpen: true, onDismiss: onClose, modalId: 'record-advance', priority: 15 });
 
   return (
@@ -51,7 +61,7 @@ export function RecordAdvanceModal({ user, siteId, onClose }: { user: UserProfil
         </div>
         {pos.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            No issued PO is waiting for an advance. An advance is recorded on an issued or part-received PO with no advance still open.
+            No PO here can take an advance. An advance is recorded on an issued PO until its bill comes; after that, pay the bill with Release Pay.
           </p>
         ) : (
           <>
@@ -73,18 +83,15 @@ export function RecordAdvanceModal({ user, siteId, onClose }: { user: UserProfil
                 ))}
               </select>
             </label>
-            {po && (
-              <RecordAdvanceForm
-                key={po.id}
-                po={po}
-                actor={{ id: user.id, name: user.name, role: user.role }}
-                onRecorded={() => {
-                  playChime('success');
-                  onClose();
-                }}
-                onCancel={onClose}
-              />
+            {waiting && (
+              <p className="text-xs text-slate-600 dark:text-slate-300" data-testid="advance-waiting">
+                {waiting.status === 'Approved'
+                  ? `An advance of ${formatINR(waiting.amount)} (${waiting.id}) was recorded as to be paid. Enter its payment here; after that another can be recorded.`
+                  : `An advance of ${formatINR(waiting.amount)} (${waiting.id}) is waiting for the Director to approve it on the PO. After that another can be recorded.`}
+              </p>
             )}
+            {waiting?.status === 'Approved' && <AdvancePayForm key={waiting.id} advance={waiting} actor={actor} onPaid={done} onCancel={onClose} />}
+            {po && !waiting && <RecordAdvanceForm key={po.id} po={po} actor={actor} onRecorded={done} onCancel={onClose} />}
           </>
         )}
       </div>

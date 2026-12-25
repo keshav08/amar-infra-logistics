@@ -3,9 +3,10 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
-import { UserRole } from '@/types';
+import type { UserProfile, UserRole } from '@/types';
 import { dbStore } from '@/lib/db-store';
 import { seesStockCard } from '@/lib/transport-dept';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -37,14 +38,22 @@ export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
   viewer: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
 };
 
-/** The tabs one account sees: its role's, less Stock for anyone who does not see Head Office stock. */
-export function tabsForAccount(role: UserRole, account?: Parameters<typeof seesStockCard>[0]): ActiveTab[] {
+/** All that the person who buys only diesel sees: no challan, GRN or stock (Karan, 25 Dec). */
+const DIESEL_BUYER_TABS: ActiveTab[] = ['requirements', 'pos', 'invoice', 'payments'];
+
+/**
+ * The tabs one account sees: its role's, less Stock for anyone who does not see Head Office stock; four for the person
+ * who buys only diesel.
+ */
+export function tabsForAccount(role: UserRole, account?: Parameters<typeof seesStockCard>[0] & Parameters<typeof buysOnlyDiesel>[0]): ActiveTab[] {
   const tabs = ROLE_VISIBLE_TABS[role] || [];
+  if (account && account.role === role && buysOnlyDiesel(account)) return tabs.filter((tab) => DIESEL_BUYER_TABS.includes(tab));
   return tabs.filter((tab) => tab !== 'stock' || seesStockCard(account ?? { id: '', role }));
 }
 
 /** The signed-in account as the store holds it, with the Transport Department settings the Director gave it. */
-const storedAccount = (user: { id: string; role: UserRole }) => dbStore.getUsers().find((u) => u.id === user.id) ?? user;
+export const storedAccount = (user: Pick<UserProfile, 'id' | 'role'> & Partial<UserProfile>): Pick<UserProfile, 'id' | 'role'> & Partial<UserProfile> =>
+  dbStore.getUsers().find((u) => u.id === user.id) ?? user;
 
 /** The most buttons the phone bar shows; more do not fit at 390 px without cutting labels. */
 export const PHONE_NAV_MAX = 5;

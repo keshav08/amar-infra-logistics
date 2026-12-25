@@ -1,4 +1,4 @@
-import { ActiveTab, ROLE_VISIBLE_TABS } from '@/components/layout/BottomNav';
+import { ActiveTab, ROLE_VISIBLE_TABS, tabsForAccount } from '@/components/layout/BottomNav';
 import { UserRole } from '@/types';
 
 const VALID_TABS = new Set<ActiveTab>([
@@ -27,9 +27,11 @@ export function getDefaultTabForRole(role: UserRole): ActiveTab {
 
 export function resolveTabForRole(
   requestedTab: string | null | undefined,
-  role: UserRole
+  role: UserRole,
+  /** The signed-in account, when some of its role's tabs are not its own (the person who buys only diesel). */
+  account?: Parameters<typeof tabsForAccount>[1]
 ): ActiveTab {
-  const allowed = ROLE_VISIBLE_TABS[role] || ROLE_VISIBLE_TABS.director;
+  const allowed = account ? tabsForAccount(role, account) : ROLE_VISIBLE_TABS[role] || ROLE_VISIBLE_TABS.director;
   if (isValidTab(requestedTab) && allowed.includes(requestedTab)) {
     return requestedTab;
   }

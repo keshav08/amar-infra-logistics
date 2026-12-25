@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { dbStore } from '@/lib/db-store';
-import { advanceAmountFor } from '@/lib/finance';
+import { advanceAmountFor, isAdvanceOpen } from '@/lib/finance';
 import { EMPTY_ADVANCE_DETAILS, advanceDetailsInput, advanceFormProblem, type AdvanceDetails } from '@/lib/advance-record';
+import { subtractMoney, sumMoney } from '@/lib/amounts';
 import { formatINR } from '@/lib/utils';
 import type { PurchaseOrder, UserRole } from '@/types';
 import { NumberField } from '@/components/common/NumberField';
@@ -38,6 +39,9 @@ export function RecordAdvanceForm({
   const [notes, setNotes] = useState('');
   const [details, setDetails] = useState<AdvanceDetails>({ ...EMPTY_ADVANCE_DETAILS, directorKey: ownKey });
   const [error, setError] = useState('');
+  // What earlier advances leave of the PO: a second or third payment is recorded the same way (Karan, 25 Dec)
+  const paidBefore = sumMoney(dbStore.getAdvancesForPO(po.id).filter((a) => a.status === 'Paid' || isAdvanceOpen(a)).map((a) => a.amount));
+  const left = Math.max(0, subtractMoney(po.grand_total, paidBefore));
   const asked = value ? advanceAmountFor(po, basis === 'percent' ? { percent: Number(value) } : { amount: Number(value) }) : 0;
 
   return (
@@ -76,7 +80,7 @@ export function RecordAdvanceForm({
       </div>
       <NumberField
         decimals={2}
-        max={basis === 'percent' ? 100 : po.grand_total}
+        max={basis === 'percent' ? 100 : left}
         value={Number(value) || undefined}
         onValueChange={(v) => setValue(v === undefined ? '' : String(v))}
         placeholder={basis === 'percent' ? 'e.g. 20' : 'e.g. 100000'}
@@ -84,6 +88,24 @@ export function RecordAdvanceForm({
         className={inputClass}
         required
       />
+      {paidBefore > 0 && (
+        <span className="block text-slate-600 dark:text-slate-300" data-testid="advance-paid-before">
+          {formatINR(paidBefore)} recorded before, {formatINR(left)} left of {formatINR(po.grand_total)}
+        </span>
+      )}
+      {left > 0 && !(basis === 'amount' && Number(value) === left) && (
+        <button
+          type="button"
+          data-testid="advance-fill-po-amount"
+          onClick={() => {
+            setBasis('amount');
+            setValue(String(left));
+          }}
+          className={quietButton}
+        >
+          {paidBefore > 0 ? 'Rest of the PO' : 'Full PO amount'} {formatINR(left)}
+        </button>
+      )}
       {basis === 'percent' && asked > 0 && (
         <span className="block text-slate-600 dark:text-slate-300">
           {formatINR(asked)} of {formatINR(po.grand_total)}

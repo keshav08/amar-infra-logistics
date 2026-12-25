@@ -54,6 +54,7 @@ import {
 import { POLinesEditor } from './POLinesEditor';
 import { POMaterialPick, POPartyPick } from './POPartyPick';
 import { POPartyTerms } from './POPartyTerms';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { advanceDetailsInput } from '@/lib/advance-record';
 
 /** With no purchase person account for a requirement: the client's material types and one Miscellaneous. */
@@ -124,6 +125,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
       }
     : undefined;
   const { currentUser } = useAuth();
+  // The person who buys only diesel is never asked about a challan (Karan, 25 Dec)
+  const noChallan = buysOnlyDiesel(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
   const { t } = useLanguage();
   const { openLightbox } = useLightbox();
 
@@ -642,7 +645,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         remarks: d.remarks,
         status: 'Issued' as const,
         is_inhouse_store: poFlowMode === 'inhouse',
-        challan_required: poFlowMode === 'inhouse' ? false : d.challanRequired,
+        challan_required: poFlowMode === 'inhouse' || noChallan ? false : d.challanRequired,
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
         ...(poDateFor() ? { po_date: poDateFor() } : {}),
@@ -1407,6 +1410,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             ownDirectorKey={ownDirectorKey}
             siteName={activeRequirement?.site_name}
             deliveryIssue={issueOf('deliveryDate')?.message}
+            noChallan={noChallan}
           />
           {['advance', 'quotes', 'other'].map((f) => {
             const issue = issueOf(f as DraftIssue['field']);

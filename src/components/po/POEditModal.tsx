@@ -5,6 +5,7 @@ import { billingCompanies } from '@/lib/billing-company';
 import { PurchaseOrder, POLineItem, POCharge } from '@/types';
 import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { useCompany } from '@/context/CompanyContext';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { formatDate, formatINR } from '@/lib/utils';
@@ -42,6 +43,7 @@ interface POEditModalProps {
 
 export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: POEditModalProps) {
   const { currentUser } = useAuth();
+  const noChallan = buysOnlyDiesel(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
   const { settings: companySettings } = useCompany();
 
   // Dismiss on Escape and Browser Back
@@ -413,7 +415,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
             </div>
           </div>
 
-          {!po.is_inhouse_store && (
+          {!po.is_inhouse_store && !noChallan && (
             <div className="p-3 rounded-xl bg-surface-muted border border-line text-xs space-y-1.5" data-testid="po-edit-challan">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <span id="po-edit-challan-label" className="font-bold text-slate-700 dark:text-slate-300">Delivery challan for this PO</span>
