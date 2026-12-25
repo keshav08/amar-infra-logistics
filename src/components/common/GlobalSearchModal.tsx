@@ -25,6 +25,8 @@ interface GlobalSearchModalProps {
   onClose: () => void;
   onNavigateTab: (tab: ActiveTab) => void;
   onNavigateToPO: (poId: string) => void;
+  /** For the login whose tabs are its own: opens the lifecycle of what was found, by a requirement's or a PO's id. */
+  onOpenLifecycle?: (id: string) => void;
 }
 
 export function GlobalSearchModal({
@@ -32,6 +34,7 @@ export function GlobalSearchModal({
   onClose,
   onNavigateTab,
   onNavigateToPO,
+  onOpenLifecycle,
 }: GlobalSearchModalProps) {
   const [query, setQuery] = useState('');
   const { currentUser } = useAuth();
@@ -54,6 +57,8 @@ export function GlobalSearchModal({
   const q = query.trim().toLowerCase();
 
   const results = useMemo(() => {
+    // An old record may lack a field; it is then not found by it
+    const has = (text: string | undefined) => (text ?? '').toLowerCase().includes(q);
     const reqs = dbStore.getRequirements();
     const pos = dbStore.getPOs();
     const challans = dbStore.getChallans();
@@ -64,10 +69,10 @@ export function GlobalSearchModal({
       .filter(
         (p) =>
           !q ||
-          p.po_number.toLowerCase().includes(q) ||
-          p.vendor_name.toLowerCase().includes(q) ||
-          p.site_name.toLowerCase().includes(q) ||
-          p.items.some((i) => i.item_name.toLowerCase().includes(q))
+          has(p.po_number) ||
+          has(p.vendor_name) ||
+          has(p.site_name) ||
+          p.items.some((i) => has(i.item_name))
       )
       .slice(0, 5);
 
@@ -75,10 +80,10 @@ export function GlobalSearchModal({
       .filter(
         (r) =>
           !q ||
-          r.id.toLowerCase().includes(q) ||
-          r.site_name.toLowerCase().includes(q) ||
-          r.item_category.toLowerCase().includes(q) ||
-          (r.item_details?.item_name || '').toLowerCase().includes(q)
+          has(r.id) ||
+          has(r.site_name) ||
+          has(r.item_category) ||
+          has(r.item_details?.item_name)
       )
       .slice(0, 4);
 
@@ -86,10 +91,10 @@ export function GlobalSearchModal({
       .filter(
         (c) =>
           !q ||
-          c.challan_number.toLowerCase().includes(q) ||
-          c.vehicle_number.toLowerCase().includes(q) ||
-          c.po_number.toLowerCase().includes(q) ||
-          c.vendor_name.toLowerCase().includes(q)
+          has(c.challan_number) ||
+          has(c.vehicle_number) ||
+          has(c.po_number) ||
+          has(c.vendor_name)
       )
       .slice(0, 4);
 
@@ -97,25 +102,26 @@ export function GlobalSearchModal({
       .filter(
         (p) =>
           !q ||
-          p.id.toLowerCase().includes(q) ||
-          p.vendor_name.toLowerCase().includes(q) ||
-          p.bill_number.toLowerCase().includes(q) ||
-          p.po_number.toLowerCase().includes(q)
+          has(p.id) ||
+          has(p.vendor_name) ||
+          has(p.bill_number) ||
+          has(p.po_number)
       )
       .slice(0, 3);
 
-    const matchedSites = sites
+    // A site has a screen of its own only on Home
+    const matchedSites = (onOpenLifecycle ? [] : sites)
       .filter(
         (s) =>
           !q ||
-          s.name.toLowerCase().includes(q) ||
-          s.code.toLowerCase().includes(q) ||
-          s.state.toLowerCase().includes(q)
+          has(s.name) ||
+          has(s.code) ||
+          has(s.state)
       )
       .slice(0, 3);
 
     return { matchedPOs, matchedReqs, matchedChallans, matchedPayments, matchedSites };
-  }, [q, noChallans]);
+  }, [q, noChallans, onOpenLifecycle]);
 
   if (!isOpen) return null;
 
@@ -176,7 +182,8 @@ export function GlobalSearchModal({
                       key={po.id}
                       type="button"
                       onClick={() => {
-                        onNavigateToPO(po.id);
+                        if (onOpenLifecycle) onOpenLifecycle(po.id);
+                        else onNavigateToPO(po.id);
                         onClose();
                       }}
                       className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between gap-2 transition-colors"
@@ -206,7 +213,8 @@ export function GlobalSearchModal({
                       key={req.id}
                       type="button"
                       onClick={() => {
-                        onNavigateTab('requirements');
+                        if (onOpenLifecycle) onOpenLifecycle(req.id);
+                        else onNavigateTab('requirements');
                         onClose();
                       }}
                       className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between gap-2 transition-colors"
@@ -236,7 +244,8 @@ export function GlobalSearchModal({
                       key={c.id}
                       type="button"
                       onClick={() => {
-                        onNavigateTab('grn');
+                        if (onOpenLifecycle) onOpenLifecycle(c.requirement_id || c.po_id);
+                        else onNavigateTab('grn');
                         onClose();
                       }}
                       className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between gap-2 transition-colors"
@@ -266,7 +275,8 @@ export function GlobalSearchModal({
                       key={p.id}
                       type="button"
                       onClick={() => {
-                        onNavigateTab('payments');
+                        if (onOpenLifecycle) onOpenLifecycle(p.po_id);
+                        else onNavigateTab('payments');
                         onClose();
                       }}
                       className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between gap-2 transition-colors"

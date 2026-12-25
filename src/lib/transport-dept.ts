@@ -1,3 +1,4 @@
+import { isViewOnly } from './view-only';
 import type { SiteMaster, SiteRequirement, UserProfile } from '@/types';
 import { TRANSPORT_DEPT_SITE } from './site-changes';
 
@@ -67,7 +68,7 @@ export function mayCountStock(u: Account | undefined | null): boolean {
  * the main store. The Director has them all (undefined).
  */
 export function storeOfAccount(u: Account | undefined | null): 'T.D' | 'Mess' | 'Main' | undefined {
-  if (!u || u.role === 'director' || u.role === 'viewer') return undefined;
+  if (!u || u.role === 'director' || isViewOnly(u)) return undefined;
   if (isTransportAccount(u)) return 'T.D';
   return takesTDSettings(u) && u.mess_store ? 'Mess' : 'Main';
 }
@@ -79,7 +80,7 @@ export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): bool
 
 /** The Head Office stock card (T.D note 2): the Director, Purchase Heads and T.D see it; engineers do not. */
 export function seesStockCard(u: Account | undefined | null): boolean {
-  return Boolean(u && (u.role === 'director' || u.role === 'viewer' || u.role === 'purchase_head' || isTransportAccount(u) || (takesTDSettings(u) && u.mess_store)));
+  return Boolean(u && (u.role === 'director' || isViewOnly(u) || u.role === 'purchase_head' || isTransportAccount(u) || (takesTDSettings(u) && u.mess_store)));
 }
 
 /**

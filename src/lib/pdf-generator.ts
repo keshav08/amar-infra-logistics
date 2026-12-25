@@ -80,7 +80,7 @@ function drawLetterhead(
 const PRINT_LINE: RGB = [148, 163, 184];
 
 /** The letterhead of a document that is printed on paper: no dark band, so it takes little ink. */
-function drawPlainLetterhead(doc: jsPDF, { title, number, dateLine }: { title: string; number: string; dateLine: string }): void {
+export function drawPlainLetterhead(doc: jsPDF, { title, number, dateLine }: { title: string; number: string; dateLine: string }): void {
   const right = doc.internal.pageSize.getWidth() - 14;
   const logoHeight = 18;
   doc.addImage(AMAR_LOGO_PNG, 'PNG', 14, 7, logoHeight * AMAR_LOGO_ASPECT, logoHeight);

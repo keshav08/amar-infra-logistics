@@ -1,3 +1,4 @@
+import { isViewOnlyRole } from '@/lib/view-only';
 import type { NotificationRecord, UserProfile, UserRole } from '@/types';
 import { lastTenDigits, publicUser, type AuthStore, type Credential } from './auth-store';
 import { hashPin, isValidPinFormat, isWeakPin, verifyPin } from './pin';
@@ -229,7 +230,7 @@ export async function registerAccount(
     return { ok: false, status: 400, code: 'WEAK_PIN', message: 'Choose a PIN that is not 1234, one repeated digit, or a straight run.' };
   }
   const role: UserRole = input.role;
-  if (role === 'viewer') return { ok: false, status: 400, code: 'BAD_REQUEST', message: 'A view-only login is made by the Director.' };
+  if (isViewOnlyRole(role)) return { ok: false, status: 400, code: 'BAD_REQUEST', message: 'A view-only login is made by the Director.' };
 
   const ipBucket = `register-ip:${input.ip}`;
   if ((await store.failures(ipBucket, 3600, now)) >= REGISTER_MAX_PER_HOUR) return throttled(3600);

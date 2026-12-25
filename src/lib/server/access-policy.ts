@@ -6,7 +6,9 @@ import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, storeOfRow, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
 import { seesStore } from '@/lib/stock-rights';
 import { hasFullRights, isTransportAccount, mayOrderWithoutRequirement, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { isViewOnly } from '@/lib/view-only';
 import { publicUser } from './auth-store';
+import { hiddenFrom, hidesAny, withoutPrivate } from '../private-details';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import { BANK_FIELDS, bankDetailsChanged, knownBankValue } from '@/lib/party-bank';
 import { INITIAL_VENDORS } from '@/lib/seed-data';
@@ -38,6 +40,8 @@ export const C = {
   SETTINGS: 'siteprocure_settings',
   /** The fleet list (client 15 Dec, item 3): the Director's; T.D may add a vehicle from an issue. */
   VEHICLES: 'siteprocure_vehicles',
+  /** A Data explorer login's saved views (Sunny, 25 Dec): read and written by that login alone. */
+  VIEWS: 'siteprocure_views',
 } as const;
 
 export const SYNCED_COLLECTIONS: readonly string[] = Object.values(C);
@@ -109,7 +113,9 @@ export function filterForRead(
   visibleEntityIds?: Set<string>
 ): Record<string, Rec[]> {
   const out: Record<string, Rec[]> = {};
-  const add = (collection: string, record: Rec) => (out[collection] ??= []).push(record);
+  const hide = hiddenFrom(user);
+  // A Data explorer login is not sent the details the Director hides from it; its own phone number stays
+  const add = (collection: string, record: Rec) => (out[collection] ??= []).push(hidesAny(hide) && !(collection === C.USERS && record.id === user.id) ? withoutPrivate(record, hide) : record);
   const sites = user.role === 'site_engineer' ? engineerSites(user) : null;
 
   for (const { collection, payload } of rows) {
@@ -117,6 +123,15 @@ export function filterForRead(
 
     if (collection === C.NOTIFICATIONS) {
       if (shouldDeliverNotification(payload as unknown as NotificationRecord, user)) add(collection, payload);
+      continue;
+    }
+
+    if (collection === C.VIEWS) {
+      if (payload.user_id === user.id) add(collection, payload);
+      else if (user.role !== 'explorer' || payload.follow) continue;
+      else if (idList(payload.shared_with).includes(user.id)) add(collection, payload);
+      // Taken back: it leaves the device that has it
+      else if (idList(payload.shared_before).includes(user.id)) add(collection, { id: payload.id, user_id: payload.user_id, name: '', spec: {}, created_at: payload.created_at, updated_at: payload.updated_at, deleted_at: payload.deleted_at ?? payload.updated_at });
       continue;
     }
 
@@ -208,6 +223,23 @@ function userWrite(user: PublicUser, record: Rec, existing: Rec | undefined): Wr
     return ALLOW;
   }
   return DENY('You can change only your own name and phone number.');
+}
+
+/** Room for a filter with every party ticked; keeps this one open collection from being used to store anything else. */
+const MAX_VIEW_BYTES = 60_000;
+
+const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+
+/**
+ * A Data explorer login saves, changes and deletes its own views only (Sunny, 25 Dec); one shared with it is its
+ * owner's to change. A Director keeps none, but follows requirements, which are held the same way.
+ */
+function viewWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (user.role !== 'explorer' && !(user.role === 'director' && record.follow)) return DENY('Only a Data explorer login keeps views.');
+  if (record.user_id !== user.id || (existing && existing.user_id !== user.id)) return DENY('That view is not yours.');
+  if (typeof record.name !== 'string' || !record.name.trim()) return DENY('A view needs a name.');
+  if (JSON.stringify(record).length > MAX_VIEW_BYTES) return DENY('That view is too big to save.');
+  return ALLOW;
 }
 
 function insertOnly(existing: Rec | undefined): WriteDecision {
@@ -613,8 +645,9 @@ export function stepDateWrite(
 export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext = NO_DELETING): WriteDecision {
   if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
   if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
+  if (item.collection === C.VIEWS) return viewWrite(user, item.record, existing);
   // A view-only login reads everything and changes nothing but its own name and phone (Sunny, 23 Dec)
-  if (user.role === 'viewer') return item.collection === C.USERS ? userWrite(user, item.record, existing) : DENY('This login is view only.');
+  if (isViewOnly(user)) return item.collection === C.USERS ? userWrite(user, item.record, existing) : DENY('This login is view only.');
   const dated = stepDateWrite(user, item, existing);
   if (dated) return dated;
   // A PO without a requirement is the Director's, or a full-rights account's, to raise (Karan, 7 Dec)

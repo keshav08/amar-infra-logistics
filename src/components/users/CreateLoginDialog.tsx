@@ -111,6 +111,7 @@ export function CreateLoginDialog({ roles, onClose, onDone }: { roles: { value: 
           </select>
         </label>
         {role === 'viewer' && <p className="text-slate-600 dark:text-slate-300">Sees everything, payments included, and can change nothing. The same phone number can also have another login with another role.</p>}
+        {role === 'explorer' && <p className="text-slate-600 dark:text-slate-300">Has two tabs. Explore: every record, to filter, add up, chart, open and download as wanted, with their own saved views. Lifecycle: each requirement from the day it was asked for to its last payment. Sees payments, bank details and phone numbers, and can change nothing. To hide bank details or phone numbers, make the login first, then use its Hidden details button in Users. The same phone number can also have another login with another role.</p>}
         {role === 'site_engineer' && (
           <fieldset className="space-y-1">
             <legend className="font-semibold">Sites *</legend>

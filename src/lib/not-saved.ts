@@ -62,6 +62,8 @@ export function describeRecord(collection: string, record: Rec): string {
         return po ? `Revision of ${po}` : 'A PO revision';
       case 'siteprocure_stock':
         return record.item_category === 'Opening stock' ? `Opening stock of ${item || id}` : `Stock of ${item || id}`;
+      case 'siteprocure_views':
+        return `View ${name || id}`;
       case 'siteprocure_vendors':
         return `Party ${name || id}`;
       case 'siteprocure_vehicles':

@@ -19,23 +19,27 @@ import {
   Package,
   ReceiptIndianRupee,
   Warehouse,
+  Telescope,
+  Route,
 } from 'lucide-react';
 import { badgeText } from '@/lib/badges';
 
-export type ActiveTab = 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'stock' | 'invoice' | 'payments' | 'users';
+export type ActiveTab = 'explore' | 'lifecycle' | 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'stock' | 'invoice' | 'payments' | 'users';
 
 // Visible options for each role, strictly adhering to the Master Owner Sequence:
 // 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Upload Invoice -> 7. Payments -> 8. Users (Approvers only)
 // Stock (client 11 Dec, item 2.5) is for the Director, Purchase Heads and T.D accounts: a purchaser outside T.D does
 // not get it (see tabsForAccount), and a site engineer never does.
 export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
-  director: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
+  director: ['dashboard', 'requirements', 'lifecycle', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
   // A site login sees only Requirement and GRN (Karan, 30 Nov voice note): POs are received on the GRN tab
   site_engineer: ['requirements', 'grn'],
   purchase_head: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users'],
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
   // Sees everything, payments included, and changes nothing (Sunny, 23 Dec); accounts stay the Director's
   viewer: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
+  // Two tabs of its own and no other (Sunny, 25 Dec): every record, and each requirement from start to finish
+  explorer: ['explore', 'lifecycle'],
 };
 
 /** All that the person who buys only diesel sees: no challan, GRN or stock (Karan, 25 Dec). */
@@ -60,6 +64,8 @@ export const PHONE_NAV_MAX = 5;
 
 /** Tabs that share one button on the phone bar, with a switch at the top of the page between them. */
 export const PHONE_NAV_GROUPS = [
+  // The Director's Lifecycle (Sunny, 25 Dec) sits beside the requirements it follows
+  { id: 'needs', tabs: ['requirements', 'lifecycle'] as ActiveTab[] },
   { id: 'orders', tabs: ['pos', 'challan'] as ActiveTab[] },
   // "GRN | Stock" (client 11 Dec, B2): the Director already has five buttons
   { id: 'store', tabs: ['grn', 'stock'] as ActiveTab[] },
@@ -141,6 +147,8 @@ export function BottomNav({
 
   // Master sequence of tabs (Owner lifecycle sequence)
   const masterNavItems = [
+    { id: 'explore' as ActiveTab, label: t('nav_explore'), shortLabel: t('nav_short_explore'), icon: Telescope },
+    { id: 'lifecycle' as ActiveTab, label: t('nav_lifecycle'), shortLabel: t('nav_short_lifecycle'), icon: Route },
     { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), shortLabel: t('nav_short_dashboard'), icon: LayoutDashboard },
     { id: 'requirements' as ActiveTab, label: t('nav_requirements'), shortLabel: t('nav_short_requirements'), icon: ClipboardList, badge: pendingRequirementsCount },
     { id: 'pos' as ActiveTab, label: t('nav_pos'), shortLabel: t('nav_short_pos'), icon: FileSpreadsheet, badge: pendingPOsCount },
@@ -156,11 +164,12 @@ export function BottomNav({
   // Use 'director' during SSR/hydration so server and initial client render match, then switch to currentUser.role after mount
   const effectiveRole = mounted ? currentUser.role : 'director';
   const allowedTabs = mounted ? tabsForAccount(currentUser.role, storedAccount(currentUser)) : ROLE_VISIBLE_TABS[effectiveRole] || ROLE_VISIBLE_TABS.director;
-  const navItems = masterNavItems.filter((item) => allowedTabs.includes(item.id));
   const itemFor = (tab: ActiveTab) => masterNavItems.find((item) => item.id === tab)!;
+  const navItems = allowedTabs.map(itemFor);
 
   // Phone bar: at most five buttons, grouped tabs share one
   const groupLook: Record<PhoneNavGroupId, { label: string; icon: typeof Package }> = {
+    needs: { label: t('nav_short_requirements'), icon: ClipboardList },
     orders: { label: t('nav_short_orders'), icon: Package },
     store: { label: t('nav_short_grn'), icon: Truck },
     bills: { label: t('nav_short_bills'), icon: ReceiptIndianRupee },
@@ -291,6 +300,8 @@ export function PhoneSectionSwitch({
   const group = phoneGroupOf(activeTab, allowedTabs);
   if (!group) return null;
   const labels: Partial<Record<ActiveTab, string>> = {
+    requirements: t('nav_short_requirements'),
+    lifecycle: t('nav_short_lifecycle'),
     pos: t('nav_short_pos'),
     challan: t('nav_short_challan'),
     grn: t('nav_short_grn'),

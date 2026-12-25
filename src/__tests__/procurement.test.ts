@@ -589,6 +589,7 @@ describe('Amar Infra SiteProcure — Core Logic & Workflows', () => {
     expect(ROLE_VISIBLE_TABS.director).toEqual([
       'dashboard',
       'requirements',
+      'lifecycle',
       'pos',
       'challan',
       'grn',

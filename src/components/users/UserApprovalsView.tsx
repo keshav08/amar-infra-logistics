@@ -28,10 +28,13 @@ import {
   KeyRound,
   Trash2,
   Boxes,
+  EyeOff,
+  Telescope,
   Truck,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
 import { DeleteUserDialog } from '@/components/users/DeleteUserDialog';
+import { HiddenDetailsDialog } from '@/components/users/HiddenDetailsDialog';
 import { ItemHeadsDialog } from '@/components/users/ItemHeadsDialog';
 import { TransportSettingsDialog } from '@/components/users/TransportSettingsDialog';
 import { tdBadges } from '@/lib/transport-dept';
@@ -46,6 +49,7 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'purchaser', label: 'Purchase Associate' },
   { value: 'director', label: 'Admin / Director' },
   { value: 'viewer', label: 'View only' },
+  { value: 'explorer', label: 'Data explorer' },
 ];
 
 const ROLE_META: Record<
@@ -57,6 +61,7 @@ const ROLE_META: Record<
   purchaser: { label: 'Purchase Associate', icon: ShoppingCart },
   director: { label: 'Admin / Director', icon: Crown },
   viewer: { label: 'View only', icon: Eye },
+  explorer: { label: 'Data explorer', icon: Telescope },
 };
 
 const STATUS_TEXT: Record<'Pending' | 'Approved' | 'Rejected', string> = {
@@ -92,6 +97,7 @@ export function UserApprovalsView() {
   const [pinFor, setPinFor] = useState<UserProfile | null>(null);
   const [deleteFor, setDeleteFor] = useState<UserProfile | null>(null);
   // The Director sets a Purchase Head's item heads (Changes.pdf point 7)
+  const [hidingFor, setHidingFor] = useState<UserProfile | null>(null);
   const [headsFor, setHeadsFor] = useState<UserProfile | null>(null);
   const [transportOpen, setTransportOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -207,6 +213,7 @@ export function UserApprovalsView() {
           onDone={(message) => showToast(message, 'success')}
         />
       )}
+      {hidingFor && <HiddenDetailsDialog person={hidingFor} actor={currentUser} onClose={() => setHidingFor(null)} onDone={(message) => showToast(message, 'success')} />}
       {headsFor && (
         <ItemHeadsDialog
           person={headsFor}
@@ -462,6 +469,18 @@ export function UserApprovalsView() {
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {isDirector && u.role === 'explorer' && (u.account_status || 'Approved') === 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() => setHidingFor(u)}
+                              aria-label={`Details hidden from ${u.name}`}
+                              title="Hidden details"
+                              className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                              data-testid="hidden-details"
+                            >
+                              <EyeOff className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {isDirector && u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved' && (
                             <button
                               type="button"
@@ -685,6 +704,18 @@ export function UserApprovalsView() {
                                   className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isDirector && u.role === 'explorer' && (u.account_status || 'Approved') === 'Approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setHidingFor(u)}
+                                  aria-label={`Details hidden from ${u.name}`}
+                                  title="Hidden details"
+                                  className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                                  data-testid="hidden-details"
+                                >
+                                  <EyeOff className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {isDirector && u.role === 'purchase_head' && (u.account_status || 'Approved') === 'Approved' && (

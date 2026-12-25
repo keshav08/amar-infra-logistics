@@ -2271,6 +2271,82 @@ try {
     saved.length === 3 && saved.every((f) => /^AmarInfra_/.test(f.name) && f.size > 500) && saved[0].start.startsWith('PK') && saved[1].start === '%PDF' && /Left out: it has no party/.test(picked.summary) && picked.wide, JSON.stringify({ saved, picked }));
   await owner.clickSel('[data-testid="home-view-overview"]');
 
+  // Sunny, 25 Dec: the Data explorer login opens on Explore, cuts the lists as it likes, and can write only its own views
+  const { hashPin } = await import(path.join(ROOT, 'src/lib/server/pin.ts'));
+  fake.db.put('siteprocure_users', { id: 'user-explorer', name: 'Data Viewer', phone: '9826100077', role: 'explorer', account_status: 'Approved', updated_at: new Date().toISOString() });
+  fake.db.credentials.set('user-explorer', { user_id: 'user-explorer', pin_hash: await hashPin('4826'), pin_version: 1, failed_attempts: 0, locked_until: null });
+  const explorer = await phone('explorer');
+  await explorer.go('/login');
+  await explorer.signIn('9826100077', 'Data explorer', '4826');
+  await sleep(4000);
+  const exploreText = (id) => explorer.ev(`document.querySelector('[data-testid="${id}"]')?.innerText ?? ''`);
+  const exploreCount = async () => Number((await exploreText('explore-count')).match(/^[\d,]+/)?.[0].replace(/,/g, '') ?? 0);
+  const tiles = await explorer.ev(`document.querySelectorAll('[data-testid="explore-tile"]').length`);
+  await explorer.shot('38-explore-board');
+  await explorer.clickSel('[data-testid="explore-topic-buying"]'); await sleep(400);
+  await explorer.clickSel('[data-testid="explore-set-orders"]'); await sleep(500);
+  const every = await exploreCount();
+  await explorer.clickSel('[data-testid="explore-show-totals"]'); await sleep(500);
+  await explorer.clickSel('[data-testid="explore-group"] button'); await sleep(500);
+  const behindTotal = await exploreCount();
+  await explorer.clickSel('[data-testid="explore-card"]'); await sleep(600);
+  await explorer.shot('38b-explore-record');
+  const recordText = await exploreText('explore-record');
+  await explorer.clickSel('[data-testid="explore-record-close"]'); await sleep(300);
+  await explorer.clickSel('[data-testid="explore-open-save"]'); await sleep(300);
+  await explorer.clickSel('[data-testid="explore-save-go"]'); await sleep(3500);
+  const exploreWide = await explorer.ev('document.documentElement.scrollWidth <= innerWidth');
+  const keptViews = (await explorer.api('/api/neon/sync')).body;
+  await explorer.api('/api/neon/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'siteprocure_sites', records: [{ id: 'site-x', name: 'X', updated_at: new Date().toISOString() }] }) });
+  const wroteSite = /"site-x"/.test((await explorer.api('/api/neon/sync')).body);
+  check('Data explorer: opens on its board, a total opens the records behind it, a record opens in full, its view is kept on the server, and it writes nothing else',
+    tiles > 3 && every > 0 && behindTotal > 0 && behindTotal <= every && /Everything saved on this record/.test(recordText) && exploreWide && /siteprocure_views/.test(keptViews) && !wroteSite,
+    JSON.stringify({ tiles, every, behindTotal, exploreWide, views: /siteprocure_views/.test(keptViews), wroteSite }));
+
+  // Sunny, 25 Dec: that login has Explore and Lifecycle alone; Lifecycle takes a requirement from start to finish
+  const explorerTabs = await explorer.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].filter((b) => b.offsetParent).map((b) => b.innerText.trim()).join('|')`);
+  await explorer.tab('Lifecycle'); await sleep(1500);
+  await explorer.shot('39-lifecycle');
+  const lifeCount = async () => Number((await exploreText('lifecycle-count')).match(/^[\d,]+/)?.[0].replace(/,/g, '') ?? 0);
+  const lifeAll = await lifeCount();
+  const atSteps = await explorer.ev(`['approved','ordered','sent','received','billed','paid','finished'].reduce((n, s) => n + Number(document.querySelector('[data-testid="lifecycle-at-' + s + '"]').innerText.match(/\\d+/)[0]), 0)`);
+  const lifeWide = await explorer.ev('document.documentElement.scrollWidth <= innerWidth');
+  await explorer.clickSel('[data-testid="lifecycle-row"]'); await sleep(700);
+  await explorer.shot('39b-lifecycle-one');
+  const lifeSteps = await explorer.ev(`document.querySelectorAll('[data-testid^="lifecycle-step-"]').length`);
+  await explorer.ev('history.back()'); await sleep(700);
+  const lifeBack = await explorer.ev(`document.querySelectorAll('[data-testid="lifecycle-row"]').length`);
+  check('Data explorer: two tabs only; Lifecycle counts every requirement at its step, opens one with its seven steps, and Back returns to the list',
+    explorerTabs === 'Explore|Lifecycle' && lifeAll > 0 && atSteps > 0 && atSteps <= lifeAll && lifeSteps === 7 && lifeBack > 0 && lifeWide,
+    JSON.stringify({ explorerTabs, lifeAll, atSteps, lifeSteps, lifeBack, lifeWide }));
+
+  // Sunny, 25 Dec: the Director has Lifecycle too and sets the time limit for each step; an explorer follows a
+  // requirement and hears when it moves; bank details the Director hides never reach that login
+  await explorer.ev('history.back()'); await sleep(500);
+  fake.db.put('siteprocure_requirements', { ...fake.db.payload('siteprocure_requirements', 'REQ-2026-003'), id: 'REQ-2025-777', status: 'Submitted', po_id: undefined, po_ids: undefined, input_mode: undefined, media_url: undefined, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  await explorer.go('/'); await sleep(5000);
+  await explorer.tab('Lifecycle'); await sleep(1500);
+  await explorer.set(`document.querySelector('[data-testid="lifecycle-search"]')`, 'REQ-2025-777'); await sleep(800);
+  await explorer.clickSel('[data-testid="lifecycle-row"]'); await sleep(700);
+  await explorer.clickSel('[data-testid="lifecycle-follow"]'); await sleep(3500);
+  const bankSeen = /123456789012/.test((await explorer.api('/api/neon/sync')).body);
+  await rest.go('/'); await sleep(3500);
+  await rest.tab('Lifecycle'); await sleep(1500);
+  await rest.clickSel('[data-testid="lifecycle-limits"]'); await sleep(400);
+  await rest.set(`document.querySelector('[data-testid="step-limit-sent"]')`, '9'); await sleep(200);
+  await rest.clickSel('[data-testid="step-limits-save"]'); await sleep(3500);
+  await rest.shot('40-lifecycle-director');
+  const limits = JSON.stringify(fake.db.payload('siteprocure_settings', 'app-settings')?.step_days ?? null);
+  fake.db.put('siteprocure_users', { ...fake.db.payload('siteprocure_users', 'user-explorer'), hide_bank: true, updated_at: new Date().toISOString() });
+  fake.db.put('siteprocure_requirements', { ...fake.db.payload('siteprocure_requirements', 'REQ-2025-777'), status: 'Approved', updated_at: new Date().toISOString() });
+  await explorer.go('/'); await sleep(7000);
+  const bankAfter = /123456789012/.test((await explorer.api('/api/neon/sync')).body);
+  await explorer.clickSel('button[aria-label*="otification"]'); await sleep(800);
+  await explorer.shot('40b-followed-moved');
+  const noticed = /REQ-2025-777: /.test(await explorer.text());
+  check('Data explorer: the Director sets a step limit on Lifecycle, a followed requirement that moves gives a notice, and hidden bank details are not sent',
+    /"sent":9/.test(limits) && noticed && bankSeen && !bankAfter, JSON.stringify({ limits, noticed, bankSeen, bankAfter }));
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

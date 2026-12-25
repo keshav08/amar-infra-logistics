@@ -26,7 +26,8 @@ export function usePagedRows<T>(all: readonly T[], resetKey: string, focused?: (
   };
 }
 
-export function ShowMore<T>({ paged, className = '' }: { paged: PagedRows<T>; className?: string }) {
+/** `words` says it in another language. */
+export function ShowMore<T>({ paged, className = '', words }: { paged: PagedRows<T>; className?: string; words?: (next: number, left: number) => string }) {
   if (paged.left === 0) return null;
   return (
     <button
@@ -35,7 +36,7 @@ export function ShowMore<T>({ paged, className = '' }: { paged: PagedRows<T>; cl
       data-testid="show-more"
       className={`w-full py-3 text-xs font-bold text-teal-700 dark:text-teal-300 hover:bg-surface-muted ${className}`}
     >
-      Show {Math.min(LIST_PAGE, paged.left)} more of {paged.left} remaining
+      {words ? words(Math.min(LIST_PAGE, paged.left), paged.left) : `Show ${Math.min(LIST_PAGE, paged.left)} more of ${paged.left} remaining`}
     </button>
   );
 }

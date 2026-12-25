@@ -41,7 +41,8 @@ beforeEach(() => {
 describe('a view-only login', () => {
   it('downloads every collection and sees the payments', () => {
     const rows = Object.values(C).filter((c) => c !== C.NOTIFICATIONS).map((collection) => ({ collection, payload: { id: 'x', site_id: 'any' } }));
-    expect(Object.keys(filterForRead(viewer as PublicUser, rows)).sort()).toEqual(rows.map((r) => r.collection).sort());
+    // But another login's saved views (Data explorer, 25 Dec)
+    expect(Object.keys(filterForRead(viewer as PublicUser, rows)).sort()).toEqual(rows.map((r) => r.collection).filter((c) => c !== C.VIEWS).sort());
     expect(isPaymentVisibleToUser({ site_id: 'any' }, viewer, [], [])).toBe(true);
     expect(resolveTabForRole('payments', 'viewer')).toBe('payments');
     expect(resolveTabForRole('users', 'viewer')).toBe('dashboard');

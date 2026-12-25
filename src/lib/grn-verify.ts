@@ -1,3 +1,4 @@
+import { isViewOnly } from './view-only';
 import type { AppSettings, GoodsReceiptNote, GRNVerification, PaymentRecord, UserProfile } from '@/types';
 
 /**
@@ -24,7 +25,7 @@ export function isGRNVerifier(userId: string, settings: VerifySettings): boolean
 /** Accounts that can be named: approved, and not a Site Engineer, who receives the goods and sees only their own sites. */
 export function verifierChoices<T extends Pick<UserProfile, 'id' | 'name' | 'role' | 'account_status'> & { deleted_at?: string }>(users: T[]): T[] {
   return users
-    .filter((u) => u.role !== 'site_engineer' && u.role !== 'viewer' && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at)
+    .filter((u) => u.role !== 'site_engineer' && !isViewOnly(u) && (u.account_status || 'Approved') === 'Approved' && !u.deleted_at)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

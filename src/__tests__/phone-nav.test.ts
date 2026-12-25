@@ -29,7 +29,7 @@ describe('phone bottom bar', () => {
 
   it('moves the Director’s Users tab to the account menu, keeping every other tab reachable', () => {
     const { entries, inAccountMenu } = phoneNavEntries(ROLE_VISIBLE_TABS.director);
-    expect(entries.map((e) => e.key)).toEqual(['dashboard', 'requirements', 'orders', 'store', 'bills']);
+    expect(entries.map((e) => e.key)).toEqual(['dashboard', 'needs', 'orders', 'store', 'bills']);
     expect(inAccountMenu).toEqual(['users']);
     const reachable = [...entries.flatMap((e) => e.tabs), ...inAccountMenu].sort();
     expect(reachable).toEqual([...ROLE_VISIBLE_TABS.director].sort());

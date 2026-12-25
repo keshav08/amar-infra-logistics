@@ -103,6 +103,14 @@
   --road-base: #D3D6CF;
   --road-base-hatch: #BFC3BA;
 
+  /* Charts with several series, in this order; checked for colour blindness on the surface colour */
+  --series-1: #257DE0;
+  --series-2: #F47230;
+  --series-3: #00B894;
+  --series-4: #F2A600;
+  --series-5: #EE7FAC;
+  --series-other: #9AA3AB;
+
   /* Status chips (Light mode) */
   --chip-pending-text: #B45309;
   --chip-pending-bg: #FEF3C7;
@@ -138,6 +146,13 @@
   --road-mark: #E8EEF7;
   --road-base: #1B2E4D;
   --road-base-hatch: #2A4170;
+
+  --series-1: #338CED;
+  --series-2: #E76624;
+  --series-3: #00A888;
+  --series-4: #D28E05;
+  --series-5: #E24D8B;
+  --series-other: #6F7F99;
 
   /* Status chips (Dark mode) */
   --chip-pending-text: #FCD34D;

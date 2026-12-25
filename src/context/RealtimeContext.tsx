@@ -47,6 +47,9 @@ interface RealtimeContextType {
   setPopupsMuted: (muted: boolean) => void;
 }
 
+/** The stored notices, with those of the requirements this login follows (Sunny, 25 Dec). */
+const noticesFor = (userId: string): NotificationRecord[] => [...dbStore.getFollowNotices(userId), ...dbStore.getNotifications()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+
 const RealtimeContext = createContext<RealtimeContextType | undefined>(undefined);
 
 /** A stored notification as the screen shows it (unread until the reader opens it). */
@@ -111,7 +114,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     ? (() => {
         // A notice about an entry deleted since leaves the bell: it would open a record that is gone
         const deleted = dbStore.deletedRecordIds();
-        return dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser) && !dbStore.isAboutDeletedRecord(n, deleted));
+        return noticesFor(currentUser.id).filter((n) => shouldDeliverNotification(n, currentUser) && !dbStore.isAboutDeletedRecord(n, deleted));
       })()
     : [];
 
@@ -155,7 +158,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     const waiting = new Map<string, { note: NotificationRecord; since: number }>();
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const announceNew = () => {
-      const mine = dbStore.getNotifications().filter((n) => shouldDeliverNotification(n, currentUser));
+      const mine = noticesFor(currentUser.id).filter((n) => shouldDeliverNotification(n, currentUser));
       const paymentExists = (id: string) => dbStore.getPayments().some((p) => p.id === id);
       const awaitsApproval = (id: string) => dbStore.getPayments().some((p) => p.id === id && !paymentApprovalSettled(p));
       const arrivals = arrivalsFor(seenIdsRef.current, mine, currentUser.role, paymentExists, announceSince, awaitsApproval);
@@ -201,12 +204,20 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     announceNew();
+    // Once the records are up to date and have settled: has a requirement this login follows moved on?
+    let looking: ReturnType<typeof setTimeout> | undefined;
+    const lookAtFollowed = () => {
+      clearTimeout(looking);
+      looking = setTimeout(() => dbStore.hasFinishedFirstSync() && dbStore.noteFollowedMoves(currentUser.id), 800);
+    };
     const unsubscribe = dbStore.subscribe(() => {
       setStoreTick((v) => v + 1);
       announceNew();
+      lookAtFollowed();
     });
     return () => {
       unsubscribe();
+      clearTimeout(looking);
       timers.forEach(clearTimeout);
     };
   }, [currentUser]);
@@ -262,7 +273,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     setReadIds(ids);
     try {
       // Only ids still on the list are worth remembering
-      const current = new Set(dbStore.getNotifications().map((n) => n.id));
+      const current = new Set(noticesFor(currentUser.id).map((n) => n.id));
       localStorage.setItem(readStorageKey(currentUser.id), JSON.stringify([...ids].filter((id) => current.has(id))));
     } catch {
       // ignore

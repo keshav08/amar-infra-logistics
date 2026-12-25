@@ -45,6 +45,14 @@ const DirectorApprovalPopup = dynamic(
   SCREENS.DirectorApprovalPopup,
   { ssr: false }
 );
+const LifecycleScreen = dynamic(
+  SCREENS.LifecycleScreen,
+  { ssr: false, loading: TabLoader }
+);
+const ExploreScreen = dynamic(
+  SCREENS.ExploreScreen,
+  { ssr: false, loading: TabLoader }
+);
 const DirectorHome = dynamic(
   SCREENS.DirectorHome,
   { ssr: false, loading: TabLoader }
@@ -435,6 +443,15 @@ function AppContent() {
     navigateToTab('challan');
   };
 
+  // The Data explorer sees a requirement or a PO on its Lifecycle tab
+  const [lifecycleOf, setLifecycleOf] = useState<{ id: string; visit: number }>();
+  const openLifecycle = useCallback(
+    (id: string) => {
+      setLifecycleOf((held) => ({ id, visit: (held?.visit ?? 0) + 1 }));
+      navigateToTab('lifecycle');
+    },
+    [navigateToTab]
+  );
   const handleNavigateToPO = (poId: string) => {
     navigateToTab('pos');
     setPoSubView('list');
@@ -443,6 +460,10 @@ function AppContent() {
   };
 
   const handleOpenNotification = (notification: AppNotification) => {
+    if (currentUser.role === 'explorer' || notification.type === 'FOLLOWED_MOVED') {
+      openLifecycle(notification.requirementId || notification.poId || notification.entityId || '');
+      return;
+    }
     const target = notificationTarget(notification, currentUser.role, {
       pos: dbStore.getPOs(),
       payments: dbStore.getPayments(),
@@ -540,6 +561,7 @@ function AppContent() {
   // Tapping Stock again goes back to the stock list from an item's trail (QA 1312 minor 9)
   const [stockVisit, setStockVisit] = useState(0);
   const handleNavTabChange = (tab: ActiveTab) => {
+    setLifecycleOf(undefined);
     if (tab === 'stock') setStockVisit((n) => n + 1);
     navigateToTab(tab);
     setIsCreatingRequirement(false);
@@ -622,8 +644,14 @@ function AppContent() {
         <PhoneSectionSwitch
           activeTab={activeTab}
           onTabChange={handleNavTabChange}
-          badges={{ pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
+          badges={{ requirements: tabBadges.requirements, pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
+        {/* The Data explorer's two screens (Sunny, 25 Dec); Lifecycle is the Director's too */}
+        {activeTab === 'explore' && currentUser.role === 'explorer' && <ExploreScreen onLifecycle={openLifecycle} />}
+        {activeTab === 'lifecycle' && (currentUser.role === 'explorer' || currentUser.role === 'director') && (
+          <LifecycleScreen key={lifecycleOf?.visit ?? 0} openId={lifecycleOf?.id} onExplore={currentUser.role === 'explorer' ? () => handleNavTabChange('explore') : undefined} />
+        )}
+
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
         {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director' || isViewOnly(currentUser)) && (
           <DirectorHome
@@ -1147,6 +1175,7 @@ function AppContent() {
         onClose={() => setIsSearchOpen(false)}
         onNavigateTab={navigateToTab}
         onNavigateToPO={handleNavigateToPO}
+        onOpenLifecycle={currentUser.role === 'explorer' ? openLifecycle : undefined}
       />
 
       {/* Mobile Bottom Thumb Navigation */}

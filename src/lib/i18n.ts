@@ -43,6 +43,7 @@ export const translations = {
     role_purchase_head: 'Purchase Head',
     role_purchaser: 'Purchase Associate',
     role_viewer: 'View only',
+    role_explorer: 'Data explorer',
 
     // Statuses
     status_draft: 'Draft',
@@ -59,6 +60,8 @@ export const translations = {
     status_paid: 'Paid',
 
     // Navigation
+    nav_explore: 'Explore',
+    nav_lifecycle: 'Lifecycle',
     nav_dashboard: 'Dashboard',
     nav_requirements: 'Requirements',
     nav_pos: 'Purchase Orders',
@@ -68,6 +71,8 @@ export const translations = {
     nav_invoice: 'Upload Invoice',
     nav_payments: 'Payments',
     nav_users: 'Users',
+    nav_short_explore: 'Explore',
+    nav_short_lifecycle: 'Lifecycle',
     nav_short_dashboard: 'Home',
     nav_short_requirements: 'Requests',
     nav_short_pos: 'POs',
@@ -268,6 +273,7 @@ export const translations = {
     role_purchase_head: 'परचेज हेड (PO अनुमोदन)',
     role_purchaser: 'परचेज एसोसिएट',
     role_viewer: 'केवल देखें',
+    role_explorer: 'डेटा एक्सप्लोरर',
 
     // Statuses
     status_draft: 'ड्राफ्ट',
@@ -284,6 +290,8 @@ export const translations = {
     status_paid: 'भुगतान पूर्ण (Paid)',
 
     // Navigation
+    nav_explore: 'सारा डेटा',
+    nav_lifecycle: 'पूरा सफर',
     nav_dashboard: 'डैशबोर्ड',
     nav_requirements: 'सामग्री मांग',
     nav_pos: 'परचेज ऑर्डर (PO)',
@@ -293,6 +301,8 @@ export const translations = {
     nav_invoice: 'बिल अपलोड',
     nav_payments: 'भुगतान (Payments)',
     nav_users: 'यूज़र्स (Users)',
+    nav_short_explore: 'डेटा',
+    nav_short_lifecycle: 'सफर',
     nav_short_dashboard: 'होम',
     nav_short_requirements: 'मांग',
     nav_short_pos: 'PO',
