@@ -33,7 +33,7 @@ export interface PODraft {
   advanceWanted: boolean;
   advanceBasis: 'amount' | 'percent';
   advanceValue: string;
-  /** Who approved the advance, and whether it is paid already (client 11 Dec, item 1). */
+  /** Who approved the advance, and how and when it was paid (client 11 Dec, item 1). */
   advanceDetails: AdvanceDetails;
   vehicleNumber: string;
   terms: string;
@@ -83,7 +83,8 @@ export function newDraft(key: string, init: Partial<PODraft> = {}): PODraft {
     advanceWanted: false,
     advanceBasis: 'percent',
     advanceValue: '',
-    advanceDetails: EMPTY_ADVANCE_DETAILS,
+    // Only money that has gone is put on a new PO (Karan, 25 Dec evening); one still to pay is recorded in Payments
+    advanceDetails: { ...EMPTY_ADVANCE_DETAILS, paidState: 'paid' },
     vehicleNumber: '',
     terms: DEFAULT_TERMS,
     gstPicked: [],

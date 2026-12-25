@@ -77,6 +77,8 @@ export interface FigureRow {
   siteId: string;
   site: string;
   party: string;
+  /** The party's creditor owner; the lists that filter by it fill it in. */
+  owner?: string;
   person?: string;
   amount?: number;
   qty?: number;

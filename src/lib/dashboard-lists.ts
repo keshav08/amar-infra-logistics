@@ -23,6 +23,7 @@ import {
   type FigureRow,
   type OwedRow,
 } from './dashboard-rows';
+import { creditorOwnerLookup, NO_OWNER, NO_OWNER_LABEL } from './invoice-queue-export';
 import { generateListPDF, listPdfMoney } from './pdf-generator';
 import { formatDate, formatINR, formatRate } from './utils';
 import type { XlsxCell, XlsxSheet } from './xlsx-writer';
@@ -40,7 +41,7 @@ export interface ListColumn {
   /** Share of the table's width. */
   width: number;
 }
-export type ListFilterKey = 'site' | 'party' | 'status' | 'group' | 'age';
+export type ListFilterKey = 'site' | 'owner' | 'party' | 'status' | 'group' | 'age';
 
 export interface FigureListDef {
   id: FigureListId;
@@ -55,6 +56,8 @@ export interface FigureListDef {
 }
 
 const site = { key: 'site', label: 'Site', all: 'All sites' } as const;
+/** Whose purchase it is: the Purchase Head the party belongs to (Karan, 25 Dec evening). */
+const owner = { key: 'owner', label: 'Creditor owner', all: 'All creditor owners' } as const;
 const party = { key: 'party', label: 'Party', all: 'All parties' } as const;
 const money: ListColumn = { key: 'amount', label: 'Amount', width: 12 };
 const col = (key: ListColumnKey, label: string, width: number): ListColumn => ({ key, label, width });
@@ -73,32 +76,32 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   orders: {
     id: 'orders', title: 'Purchase orders', tab: 'Purchase orders', noun: ['purchase order', 'purchase orders'], foot: 'amount',
     columns: [col('when', 'Time', 10), col('entry', 'Purchase order', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
-    filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
+    filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
   deliveries: {
     id: 'deliveries', title: 'Deliveries received', tab: 'Deliveries', noun: ['delivery', 'deliveries'], foot: 'amount',
     columns: [col('when', 'Time', 10), col('entry', 'Delivery', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Receipt', 13)],
-    filters: [site, party, { key: 'status', label: 'Receipt', all: 'Any receipt' }],
+    filters: [site, owner, party, { key: 'status', label: 'Receipt', all: 'Any receipt' }],
   },
   bills: {
     id: 'bills', title: 'Invoices logged', tab: 'Invoices', noun: ['invoice', 'invoices'], foot: 'amount',
     columns: [col('when', 'Time', 10), col('entry', 'Invoice', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
-    filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
+    filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
   billed: {
     id: 'billed', title: 'Bills of the month', tab: 'Bills', noun: ['bill', 'bills'], foot: 'amount',
     columns: [col('when', 'Bill date', 10), col('entry', 'Bill', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
-    filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
+    filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
   payments: {
     id: 'payments', title: 'Payments made', tab: 'Payments', noun: ['payment', 'payments'], foot: 'amount',
     columns: [col('when', 'Time', 10), col('entry', 'Payment', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Paid by', 13)],
-    filters: [site, party, { key: 'status', label: 'Paid by', all: 'Any way' }],
+    filters: [site, owner, party, { key: 'status', label: 'Paid by', all: 'Any way' }],
   },
   owed: {
     id: 'owed', title: 'Owed to parties', tab: 'Owed', noun: ['unpaid bill', 'unpaid bills'], foot: 'amount',
     columns: [col('when', 'Bill date', 11), col('entry', 'Bill', 25), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Due', 14)],
-    filters: [party, site, { key: 'age', label: 'Age', all: 'Any age' }],
+    filters: [owner, party, site, { key: 'age', label: 'Age', all: 'Any age' }],
   },
   rate: {
     id: 'rate', title: 'Rates', tab: 'Rates', noun: ['purchase order', 'purchase orders'], foot: 'average',
@@ -128,7 +131,7 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   returns: {
     id: 'returns', title: 'Returns and credit notes', tab: 'Returns', noun: ['entry', 'entries'], foot: 'amount',
     columns: [col('when', 'Time', 10), col('entry', 'Entry', 31), col('site', 'Site', 18), col('party', 'Party', 18), money, col('status', 'Reason or status', 15)],
-    filters: [{ key: 'group', label: 'Type', all: 'Returns and credit notes' }, site, party],
+    filters: [{ key: 'group', label: 'Type', all: 'Returns and credit notes' }, site, owner, party],
   },
 };
 
@@ -146,6 +149,13 @@ export interface RateItem {
 
 /** The rows of a list, in the order it opens in: by time for a day, newest first for a month. */
 export function figureRows(data: DashboardData, id: FigureListId, range: DayRange, today: string, rate?: RateItem): FigureRow[] {
+  const rows = rowsOf(data, id, range, today, rate);
+  if (!FIGURE_LISTS[id].filters.some((f) => f.key === 'owner')) return rows;
+  const ownerOf = creditorOwnerLookup(data.vendors);
+  return rows.map((row) => ({ ...row, owner: ownerOf(row.vendorId, row.party) }));
+}
+
+function rowsOf(data: DashboardData, id: FigureListId, range: DayRange, today: string, rate?: RateItem): FigureRow[] {
   const dated = (rows: FigureRow[]) => (range.from === range.to ? rows.sort(inTimeOrder) : rows.sort((a, b) => inTimeOrder(b, a)));
   switch (id) {
     case 'raised':
@@ -192,6 +202,8 @@ function facet(row: FigureRow, key: ListFilterKey): { value: string; label: stri
   switch (key) {
     case 'site':
       return { value: row.siteId || row.site, label: row.site };
+    case 'owner':
+      return { value: row.owner ?? NO_OWNER, label: row.owner ?? NO_OWNER_LABEL };
     case 'party':
       return { value: partyKey(row.party), label: row.party.trim() };
     case 'status':
@@ -212,7 +224,7 @@ export function filterRows<R extends FigureRow>(rows: readonly R[], def: FigureL
       const { value } = facet(row, key);
       if (key === 'site' && pick === OTHER_SITES ? picks.notSites?.includes(value) : value !== pick) return false;
     }
-    return !q || [row.entry, row.site, row.party, row.person, row.status, row.group].some((v) => v?.toLowerCase().includes(q));
+    return !q || [row.entry, row.site, row.party, row.owner, row.person, row.status, row.group].some((v) => v?.toLowerCase().includes(q));
   });
 }
 
@@ -237,9 +249,15 @@ export function choicesOf(rows: readonly FigureRow[], def: FigureListDef, picks:
   const list = [...found.values()];
   // The value picked stays a choice when its last row goes, or the box would show another
   const pick = picks[key];
-  if (pick && pick !== OTHER_SITES && !found.has(pick)) list.push({ value: pick, label: pick, count: 0 });
+  if (pick && pick !== OTHER_SITES && !found.has(pick)) list.push({ value: pick, label: pick === NO_OWNER ? NO_OWNER_LABEL : pick, count: 0 });
   if (key === 'age') list.sort((a, b) => OWED_AGES.indexOf(a.label as never) - OWED_AGES.indexOf(b.label as never));
   else list.sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true, sensitivity: 'base' }));
+  // "No creditor owner" goes last, and is no choice at all while no row has an owner
+  if (key === 'owner') {
+    const none = list.findIndex((c) => c.value === NO_OWNER);
+    if (none >= 0) list.push(...list.splice(none, 1));
+    if (list.length === 1 && none === 0 && !pick) return [];
+  }
   if (key === 'site' && picks.notSites?.length) {
     const others = filterRows(reach, def, { site: OTHER_SITES, notSites: picks.notSites });
     list.unshift({ value: OTHER_SITES, label: 'The other sites', count: others.length });
@@ -298,6 +316,9 @@ export function footCells(def: FigureListDef, shown: readonly FigureRow[]): Part
 }
 export const footLabel = (def: FigureListDef, shown: number): string => (def.foot === 'average' ? 'Average rate' : `Total of ${shown}`);
 
+/** The creditor owner a list is narrowed to, by name. */
+export const ownerPicked = (picks: ListPicks): string | undefined => (picks.owner === NO_OWNER ? 'none' : picks.owner || undefined);
+
 /** The filters in words, for the PDF: "Site: OD-01 Narbhangpur Odisha". */
 export function picksInWords(rows: readonly FigureRow[], def: FigureListDef, picks: ListPicks): string[] {
   const words = def.filters.flatMap(({ key, label }) => {
@@ -328,11 +349,14 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
   const heading = (c: ListColumn) => (c.key === 'when' && !oneDayList && c.label === 'Time' ? 'Date' : c.key === 'amount' || c.key === 'rate' ? `${c.label} (Rs.)` : c.label);
   const cell = (row: FigureRow, key: ListColumnKey) => (key === 'amount' ? listPdfMoney(row.amount) : key === 'rate' ? formatRate(row.rate).replace('₹', '') : cellText(row, key, oneDayList));
   const foot = footCells(def, rows);
+  const count = countText(rows.length, def.noun);
+  // One owner's list says whose it is under the title, over the date (Karan, 25 Dec evening)
+  const ownerWords = ownerPicked(picks);
   return generateListPDF({
     title: title.toUpperCase(),
-    subtitle: dates,
+    subtitle: ownerWords ? `${dates}, ${count}` : dates,
     filters: words,
-    plain: { heading: countText(rows.length, def.noun), intro: `Filters: ${words.length ? words.join('; ') : 'none, the whole list'}.` },
+    plain: { heading: ownerWords ? `Creditor owner: ${ownerWords}` : count, intro: `Filters: ${words.length ? words.join('; ') : 'none, the whole list'}.` },
     columns: def.columns.map((c) => ({ header: heading(c), width: c.width, align: amountColumns.includes(c.key) ? 'right' : 'left' })),
     rows: rows.map((row) => def.columns.map((c) => cell(row, c.key))),
     ...(foot

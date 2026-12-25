@@ -14,6 +14,7 @@ import {
   filterRows,
   footCells,
   footLabel,
+  ownerPicked,
   summaryText,
   whenText,
   type FigureListId,
@@ -62,14 +63,17 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
     setPage(0);
   };
   const showTab = (next: FigureListId) => {
-    // The site stays picked where the next list has it; its other filters start again
+    // The site stays picked where the next list has it; the other filters start again
     const keepsSite = picks.site && filterRows(figureRows(data, next, range, today), FIGURE_LISTS[next], { site: picks.site, notSites: picks.notSites }).length > 0;
     setId(next);
-    setPicks(keepsSite ? { site: picks.site, notSites: picks.notSites } : {});
+    // So does the creditor owner, even with nothing of theirs there: "Piyush's payments: none" is the answer
+    const keepsOwner = picks.owner && FIGURE_LISTS[next].filters.some((f) => f.key === 'owner');
+    setPicks({ ...(keepsSite ? { site: picks.site, notSites: picks.notSites } : {}), ...(keepsOwner ? { owner: picks.owner } : {}) });
     setPage(0);
   };
   const heading = (c: ListColumn) => (c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : c.label);
-  const fileName = `AmarInfra_${fileSafe(title)}_${oneDayList ? range.from : `${range.from}_to_${range.to}`}`;
+  const owner = ownerPicked(picks);
+  const fileName = `AmarInfra_${fileSafe(title)}${owner ? `_${fileSafe(owner)}` : ''}_${oneDayList ? range.from : `${range.from}_to_${range.to}`}`;
   const downloadPdf = () => figureListPdf({ def, title, dates, rows: shown, all, picks, oneDayList }).save(`${fileName}.pdf`);
 
   return (
@@ -111,7 +115,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
       )}
 
       <section aria-label={title} className={cardClass}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
           <div className="relative">
             <Search className="w-4 h-4 text-fg-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             <input
@@ -124,16 +128,21 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
               className={`${filterFieldClass} h-11 pl-9`}
             />
           </div>
-          {def.filters.map((f) => (
-            <select key={f.key} aria-label={f.label} data-testid={`figure-list-${f.key}`} value={picks[f.key] ?? ''} onChange={(e) => pick({ [f.key]: e.target.value })} className={`${filterFieldClass} h-11`}>
-              <option value="">{f.all}</option>
-              {choicesOf(all, def, picks, f.key).map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label} ({c.count})
-                </option>
-              ))}
-            </select>
-          ))}
+          {def.filters.map((f) => {
+            const choices = choicesOf(all, def, picks, f.key);
+            // No party of the list has a creditor owner: nothing to choose from
+            if (f.key === 'owner' && choices.length === 0) return null;
+            return (
+              <select key={f.key} aria-label={f.label} data-testid={`figure-list-${f.key}`} value={picks[f.key] ?? ''} onChange={(e) => pick({ [f.key]: e.target.value })} className={`${filterFieldClass} h-11`}>
+                <option value="">{f.all}</option>
+                {choices.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label} ({c.count})
+                  </option>
+                ))}
+              </select>
+            );
+          })}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 mt-3 min-h-8">
           <p className="text-sm text-fg-muted tabular-nums" role="status" data-testid="figure-list-summary">

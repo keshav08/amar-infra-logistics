@@ -476,15 +476,13 @@ try {
   const blocking = await head.ev(`[...document.querySelectorAll('form :invalid')].map(e => (e.name || e.id || e.placeholder || e.tagName) + '=' + JSON.stringify(e.value)).join(', ')`);
   // Material that comes straight to site: no challan, so the site receives it against the PO (step 6)
   await head.click('No, Not Required');
-  // The vendor wants 10% of the PO value in advance: recorded once with the PO, naming the Director who approved it,
-  // to be paid later (client 11 Dec, item 1). Nothing is picked for the Purchase Head.
-  await head.click('This PO needs an advance', 'label'); await sleep(300);
-  await head.type('[data-testid="po-advance-ask"] input[data-number-field]', '10');
-  const advanceStart = await head.ev(`({ director: document.querySelector('[data-testid="po-advance-ask"] [data-testid="director-select"]')?.value ?? null, paid: [...document.querySelectorAll('[data-testid="po-advance-ask"] [role="radio"]')].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent.trim()) })`);
-  check('item 1: the advance on the PO form asks who approved it and whether it is paid, with nothing picked',
-    advanceStart.director === '' && advanceStart.paid.length === 1 && /% of PO value/.test(advanceStart.paid[0]), JSON.stringify(advanceStart));
-  await head.set(`document.querySelector('[data-testid="po-advance-ask"] [data-testid="director-select"]')`, 'user-karan'); await sleep(200);
-  await head.click('To be paid'); await sleep(200);
+  // Karan, 25 Dec evening: a new PO takes only an advance already paid, so nothing asks "To be paid" here
+  await head.click('An advance is already paid', 'label'); await sleep(300);
+  const advanceStart = await head.ev(`(() => { const box = document.querySelector('[data-testid="po-advance-ask"]'); return { director: box?.querySelector('[data-testid="director-select"]')?.value ?? null, choices: [...(box?.querySelectorAll('[role="radio"]') ?? [])].map((b) => b.textContent.trim()), text: box?.innerText ?? '' }; })()`);
+  await head.shot('8d-head-po-advance-paid-only');
+  check('25 Dec: the advance on the PO form asks who approved it and how it was paid, with no "To be paid"',
+    advanceStart.director === '' && advanceStart.choices.length === 2 && !/To be paid/.test(advanceStart.text) && /Paid by/.test(advanceStart.text) && /UTR/.test(advanceStart.text), JSON.stringify(advanceStart));
+  await head.click('An advance is already paid', 'label'); await sleep(200);
   // Item 6 (QA 1112, B4): GST starts as "Select GST"; issuing without it is refused by the form, naming the line
   const gstStart = await head.ev(`document.querySelector('[aria-label="Line 1 GST"]')?.value ?? null`);
   await head.click('Linked to REQ-2026-003', 'button[type="submit"]'); await sleep(800);
@@ -577,14 +575,38 @@ try {
       setPOs.every((p) => p.po_set_size === 2 && p.purchase_person_id === 'user-yogesh' && p.material === 'Steel') && setReq?.po_ids?.length === 2,
     JSON.stringify({ partyCount, po2Start, po1Kept, issuedTwo, pos: setPOs.map((p) => ({ n: p.po_number, v: p.vendor_id, set: `${p.po_set_index}/${p.po_set_size}`, total: p.grand_total })), poIds: setReq?.po_ids, alert: await head.alert() }));
 
-  // ---- 5b. The advance: recorded with the PO as approved by Karan, to be paid (item 1); paid by the purchase team from Payments ----
+  // ---- 5b. The advance: recorded in Payments as approved by Karan, to be paid (item 1), then paid from there ----
+  await head.go('/'); await sleep(2000);
+  await head.tab('Payments'); await sleep(1200);
+  // Karan, 25 Dec evening: the PO in "Record advance" is found by typing, not by scrolling a long list
+  await head.clickSel('[data-testid="record-advance-phone"]'); await sleep(400);
+  const poSearch = '[data-testid="record-advance-po"] input';
+  await head.type(poSearch, 'zzz no such po'); await sleep(200);
+  const noMatch = await head.ev(`document.querySelector('[role="dialog"][aria-label="Record advance"]')?.innerText ?? ''`);
+  await head.type(poSearch, headPO?.payload.po_number.toLowerCase()); await sleep(200);
+  await head.shot('9d-head-record-advance-search');
+  const foundPOs = await head.ev(`[...document.querySelectorAll('[data-testid="record-advance-po-list"] [role="option"]')].map((o) => o.textContent)`);
+  await head.clickSel('[data-testid="record-advance-po-list"] [role="option"]'); await sleep(300);
+  await head.shot('9d-head-record-advance-picked');
+  const pickedPO = await head.ev(`({ box: document.querySelector('${poSearch}')?.value, form: Boolean(document.querySelector('[role="dialog"][aria-label="Record advance"] [data-testid="advance-details"]')) })`);
+  check('25 Dec: Record advance finds a PO by its number, says when none matches, and opens its form once picked',
+    /No PO matches/.test(noMatch) && foundPOs.length === 1 && foundPOs[0].includes(headPO?.payload.po_number) && pickedPO.box?.startsWith(headPO?.payload.po_number) && pickedPO.form,
+    JSON.stringify({ noMatch, foundPOs, pickedPO }));
+  // The vendor wants 10% of the PO value in advance: recorded once, naming the Director who approved it, to be paid later
+  // (client 11 Dec, item 1)
+  const advanceDialog = '[role="dialog"][aria-label="Record advance"]';
+  await head.click('% of PO value', `${advanceDialog} label`); await sleep(200);
+  await head.type(`${advanceDialog} input[data-number-field]`, '10');
+  await head.set(`document.querySelector('${advanceDialog} [data-testid="director-select"]')`, 'user-karan'); await sleep(200);
+  await head.click('To be paid', `${advanceDialog} button`); await sleep(200);
+  await head.click('Record advance', `${advanceDialog} button[type="submit"]`); await sleep(2500);
   const advanceOf = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_advance' && r.payload.po_id === headPO?.payload.id)?.payload;
   const asked = advanceOf();
   // 10% to the paisa: 10 MT at ₹57,800.50 + 18% GST is ₹6,82,045.90, so ₹68,204.59
   const paise = (n) => Math.round(n * 100) / 100;
   const tenPercent = paise((headPO?.payload.grand_total ?? 0) / 10);
   const askNote = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_app_notifications' && r.payload.type === 'ADVANCE_APPROVED' && r.payload.entity_id === asked?.id);
-  check('item 1: the advance recorded with the PO is approved by the Director named, with no approval step, and Karan is told at once',
+  check('item 1: the advance recorded on the PO is approved by the Director named, with no approval step, and Karan is told at once',
     asked?.status === 'Approved' && asked?.recorded_at_po === true && asked?.approved_by_name === 'Karan' && asked?.amount === tenPercent &&
       askNote?.payload.targetUserIds?.includes('user-karan') && /approved by you, to be paid, entered by/.test(askNote?.payload.message ?? ''),
     JSON.stringify({ status: asked?.status, by: asked?.approved_by_name, amount: asked?.amount, tenPercent, notice: askNote?.payload.message }));
@@ -2205,6 +2227,19 @@ try {
   const monthWide = await owner.ev('document.documentElement.scrollWidth <= innerWidth');
   check('End of month: each of the four amounts opens a list that adds up to it, and Back returns to the month',
     heads.length === 4 && heads.some((h) => h.value > 0) && monthWide && monthLists.every((l) => l.open && l.back && l.wide && Math.abs(rupees(l.summary) - l.value) < 0.01), JSON.stringify(monthLists).slice(0, 700));
+  // Karan, 25 Dec evening: the lists filter by creditor owner, and add up that owner's purchases
+  await owner.clickSel('[data-testid="month-head-orders"]'); await sleep(500);
+  const allOrders = await owner.ev(`document.querySelector('[data-testid="figure-list-summary"]')?.textContent ?? ''`);
+  const ownerNames = await owner.ev(`[...document.querySelectorAll('[data-testid="figure-list-owner"] option')].map((o) => o.value)`);
+  await owner.set(`document.querySelector('[data-testid="figure-list-owner"]')`, ownerNames[1] ?? ''); await sleep(400);
+  await owner.shot('36c-list-by-creditor-owner');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: true }); await sleep(600);
+  await owner.shot('36d-list-by-creditor-owner-tablet');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(400);
+  const ownersOrders = await owner.ev(`document.querySelector('[data-testid="figure-list-summary"]')?.textContent ?? ''`);
+  check('25 Dec: the month\'s purchase list filters by creditor owner, with its own count and total',
+    ownerNames.length > 1 && / of \d+ purchase orders?, ₹/.test(ownersOrders) && ownersOrders !== allOrders, JSON.stringify({ allOrders, ownerNames, ownersOrders }));
+  await owner.ev('history.back()'); await sleep(600);
   // The Downloads screen (25 Dec): two lists added up by site then month make an Excel, a PDF and a zip of CSVs; a party
   // picked leaves out the list with no party. The files are caught as the page saves them
   await owner.clickSel('[data-testid="home-view-downloads"]'); await sleep(800);

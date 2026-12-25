@@ -656,7 +656,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
     setIsSubmitting(true);
     try {
       const created = dbStore.createPOSet(orders, currentUser.name, currentUser.role);
-      // Each advance is recorded once, with the Director who approved it and whether it is paid (client 11 Dec, item 1)
+      // Each advance is recorded once, with the Director who approved it and how it was paid (client 11 Dec, item 1)
       created.forEach((po, i) => {
         const ask = draftAdvanceAsk(drafts[i]);
         if (ask)
