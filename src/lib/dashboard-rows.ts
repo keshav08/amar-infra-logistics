@@ -177,19 +177,24 @@ const BILL_STATUS: Record<string, [string, Tone]> = {
   Paid: ['Paid', 'good'],
 };
 
+/** The bill's own date, as the Reports tab reads it; the day it was entered when no date was given. */
+const billDayOf = (invoice: Pick<Invoice, 'date' | 'created_at'> | undefined, payment: Pick<PaymentRecord, 'bill_date' | 'created_at'> | undefined): string =>
+  toLocalDateKey(payment?.bill_date || invoice?.date || payment?.created_at || invoice?.created_at || '');
+
 /**
- * One row per vendor bill, on the day it was logged. One bill for several POs is one row for each site it covers, for
+ * One row per vendor bill: on the day it was entered in the app for a day's work, or on the bill's own date for a month,
+ * which is how the Monthly report on the Reports tab counts it. One bill for several POs is one row for each site it covers, for
  * that site's share. A payment row that carries a bill with no invoice record (from before those were kept) counts too,
  * on its bill date, as on the Creditors ledger.
  */
-export function billRows(data: DashboardData, range: DayRange): FigureRow[] {
+export function billRows(data: DashboardData, range: DayRange, on: 'entered' | 'bill date' = 'entered'): FigureRow[] {
   const paymentOf = new Map(data.payments.filter((p) => (p.bill_amount || 0) > 0).map((p) => [billKey(p.po_id, billNumberOf(p)), p]));
   const recorded = new Set(data.invoices.map((i) => billKey(i.po_id, i.invoice_number)));
   const bills = [
     ...data.invoices
       .filter((i) => i.amount > 0)
       .map((i) => ({
-        key: i.bill_group_id ? `${i.bill_group_id}|${i.site_id}` : i.id, day: toLocalDateKey(i.created_at), at: i.created_at as string | undefined, number: i.invoice_number, date: i.date, po: i.po_number,
+        key: i.bill_group_id ? `${i.bill_group_id}|${i.site_id}` : i.id, day: on === 'entered' ? toLocalDateKey(i.created_at) : billDayOf(i, paymentOf.get(billKey(i.po_id, i.invoice_number))), at: i.created_at as string | undefined, number: i.invoice_number, date: i.date, po: i.po_number,
         siteId: i.site_id, site: i.site_name, party: i.vendor_name, person: i.uploaded_by_name, amount: i.amount,
         status: paymentOf.get(billKey(i.po_id, i.invoice_number))?.status ?? (i.status === 'Payment Ready' ? 'Approved' : i.status),
       })),
@@ -211,6 +216,9 @@ export function billRows(data: DashboardData, range: DayRange): FigureRow[] {
     };
   });
 }
+
+/** The bills dated in a month ("YYYY-MM"), all of it even while it runs: the bills of the Monthly report on the Reports tab. */
+export const monthBillRows = (data: DashboardData, month: string): FigureRow[] => billRows(data, { from: `${month}-01`, to: `${month}-31` }, 'bill date');
 
 export interface PaymentRow extends FigureRow {
   advance: boolean;
@@ -353,20 +361,21 @@ function ageOf(daysLate: number | undefined): OwedAge {
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 /**
- * The records as they stood at the end of `day`, for what was owed then: bills logged by then, less what had been paid,
+ * The records as they stood at the end of `day`, for what was owed then: bills dated by then, less what had been paid,
  * deducted, returned and credited by then. Worked out from the records as they are now, so a bill or payment deleted
  * since is not in it.
  */
 export function recordsAsOf(data: DashboardData, day: string): Pick<DashboardData, 'pos' | 'invoices' | 'payments' | 'returns' | 'advances' | 'creditNotes'> {
   const by = (iso: string | undefined) => Boolean(iso) && toLocalDateKey(iso!) <= day;
-  const loggedOn = new Map(data.invoices.map((i) => [billKey(i.po_id, i.invoice_number), i.created_at]));
+  const invoiceOf = new Map(data.invoices.map((i) => [billKey(i.po_id, i.invoice_number), i]));
+  const paymentOf = new Map(data.payments.filter((p) => (p.bill_amount || 0) > 0).map((p) => [billKey(p.po_id, billNumberOf(p)), p]));
   const laterNotes = indexBy(data.creditNotes.filter((n) => isCreditNoteActive(n) && !by(n.created_at)), (n) => n.payment_id);
   const laterReturns = indexBy(data.returns.filter((r) => !by(r.created_at)), (r) => r.po_id);
   const payments = data.payments.flatMap((p): PaymentRecord[] => {
     if (p.chain_deleted) return [];
     if (!((p.bill_amount || 0) > 0)) return [p];
-    // The bill was not in yet: nothing owed on it, and nothing set against it
-    if (!by(loggedOn.get(billKey(p.po_id, billNumberOf(p))) ?? (p.bill_date || p.created_at))) return [{ ...p, bill_amount: 0, bill_number: '', invoice_number: undefined, status: 'Pending', amount_paid: 0, paid_amount: 0, tds_amount: 0, retention_amount: 0, credit_note_adjusted: 0, debit_note_adjusted: 0 }];
+    // The bill is dated later: nothing owed on it yet, and nothing set against it
+    if (billDayOf(invoiceOf.get(billKey(p.po_id, billNumberOf(p))), p) > day) return [{ ...p, bill_amount: 0, bill_number: '', invoice_number: undefined, status: 'Pending', amount_paid: 0, paid_amount: 0, tds_amount: 0, retention_amount: 0, credit_note_adjusted: 0, debit_note_adjusted: 0 }];
     const paid = paidAmountOf(p);
     const parts = paid > 0 ? paymentPartsOf({ ...p, amount_paid: paid }) : [];
     const then = parts.filter((part) => by(part.date || part.at || p.payment_date || p.updated_at));
@@ -387,7 +396,7 @@ export function recordsAsOf(data: DashboardData, day: string): Pick<DashboardDat
   });
   return {
     pos: data.pos,
-    invoices: data.invoices.filter((i) => by(i.created_at)),
+    invoices: data.invoices.filter((i) => billDayOf(i, paymentOf.get(billKey(i.po_id, i.invoice_number))) <= day),
     payments,
     returns: data.returns.filter((r) => by(r.created_at)),
     creditNotes: data.creditNotes.filter((n) => by(n.created_at)),

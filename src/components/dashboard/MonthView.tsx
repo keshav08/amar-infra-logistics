@@ -224,7 +224,7 @@ function OwedCard({ o, onOpen }: { o: MonthOverview; onOpen: (age?: OwedAge) => 
       </p>
       <dl className="mt-3 pt-3 border-t border-line-subtle space-y-1.5" data-testid="month-bridge">
         <Line quiet label={`Owed on 1 ${o.name}`} value={formatINR(bridge.opening)} />
-        <Line quiet label="Bills logged this month" value={`+ ${formatINR(bridge.bills)}`} />
+        <Line quiet label="Bills dated this month" value={`+ ${formatINR(bridge.bills)}`} />
         <Line quiet label="Paid this month" value={`− ${formatINR(bridge.paid)}`} />
         <Line quiet label="Returns and credit notes" value={`− ${formatINR(bridge.returns)}`} />
         {bridge.other !== 0 && <Line quiet label="Advances set off, TDS and other" value={`${bridge.other > 0 ? '+' : '−'} ${formatINR(Math.abs(bridge.other))}`} />}
