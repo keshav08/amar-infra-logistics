@@ -1,0 +1,329 @@
+import type { jsPDF } from 'jspdf';
+import { formatQty, roundMoney } from './amounts';
+import {
+  approvedRows,
+  billRows,
+  deliveryRows,
+  dieselRows,
+  inTimeOrder,
+  lowStockRows,
+  OWED_AGES,
+  orderRows,
+  owedAt,
+  paymentRows,
+  raisedRows,
+  rateRows,
+  returnRows,
+  stockRows,
+  totalAmount,
+  totalQty,
+  type DashboardData,
+  type DayRange,
+  type FigureRow,
+  type OwedRow,
+} from './dashboard-rows';
+import { generateListPDF, listPdfMoney } from './pdf-generator';
+import { formatDate, formatINR, formatRate } from './utils';
+
+/**
+ * The list behind a figure on the End of day and End of month screens: its columns, its filters (made from its own
+ * rows) and its PDF. The screen, the phone's cards and the PDF all read the same definition.
+ */
+export type FigureListId = 'raised' | 'approved' | 'orders' | 'deliveries' | 'bills' | 'payments' | 'owed' | 'rate' | 'diesel' | 'stock-out' | 'stock-in' | 'stock-low' | 'returns';
+
+export type ListColumnKey = 'when' | 'entry' | 'site' | 'party' | 'person' | 'group' | 'qty' | 'rate' | 'amount' | 'status';
+export interface ListColumn {
+  key: ListColumnKey;
+  label: string;
+  /** Share of the table's width. */
+  width: number;
+}
+export type ListFilterKey = 'site' | 'party' | 'status' | 'group' | 'age';
+
+export interface FigureListDef {
+  id: FigureListId;
+  title: string;
+  /** The tab's name, where lists sit side by side. */
+  tab: string;
+  noun: [string, string];
+  columns: ListColumn[];
+  filters: { key: ListFilterKey; label: string; all: string }[];
+  /** What the last row adds up: rupees, a quantity, or an average rate. */
+  foot: 'amount' | 'qty' | 'average' | 'none';
+}
+
+const site = { key: 'site', label: 'Site', all: 'All sites' } as const;
+const party = { key: 'party', label: 'Party', all: 'All parties' } as const;
+const money: ListColumn = { key: 'amount', label: 'Amount', width: 12 };
+const col = (key: ListColumnKey, label: string, width: number): ListColumn => ({ key, label, width });
+
+export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
+  raised: {
+    id: 'raised', title: 'Requirements raised', tab: 'Raised', noun: ['requirement', 'requirements'], foot: 'none',
+    columns: [col('when', 'Time', 10), col('entry', 'Requirement', 28), col('site', 'Site', 24), col('person', 'Raised by', 20), col('status', 'Status', 18)],
+    filters: [site, { key: 'group', label: 'Material', all: 'All materials' }, { key: 'status', label: 'Status', all: 'Every status' }],
+  },
+  approved: {
+    id: 'approved', title: 'Requirements approved', tab: 'Approved', noun: ['requirement', 'requirements'], foot: 'none',
+    columns: [col('when', 'Time', 10), col('entry', 'Requirement', 28), col('site', 'Site', 24), col('person', 'Approved by', 20), col('status', 'Next step', 18)],
+    filters: [site, { key: 'group', label: 'Material', all: 'All materials' }, { key: 'status', label: 'Next step', all: 'Every step' }],
+  },
+  orders: {
+    id: 'orders', title: 'Purchase orders', tab: 'Purchase orders', noun: ['purchase order', 'purchase orders'], foot: 'amount',
+    columns: [col('when', 'Time', 10), col('entry', 'Purchase order', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
+    filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
+  },
+  deliveries: {
+    id: 'deliveries', title: 'Deliveries received', tab: 'Deliveries', noun: ['delivery', 'deliveries'], foot: 'amount',
+    columns: [col('when', 'Time', 10), col('entry', 'Delivery', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Receipt', 13)],
+    filters: [site, party, { key: 'status', label: 'Receipt', all: 'Any receipt' }],
+  },
+  bills: {
+    id: 'bills', title: 'Invoices logged', tab: 'Invoices', noun: ['invoice', 'invoices'], foot: 'amount',
+    columns: [col('when', 'Time', 10), col('entry', 'Invoice', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
+    filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
+  },
+  payments: {
+    id: 'payments', title: 'Payments made', tab: 'Payments', noun: ['payment', 'payments'], foot: 'amount',
+    columns: [col('when', 'Time', 10), col('entry', 'Payment', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Paid by', 13)],
+    filters: [site, party, { key: 'status', label: 'Paid by', all: 'Any way' }],
+  },
+  owed: {
+    id: 'owed', title: 'Owed to parties', tab: 'Owed', noun: ['unpaid bill', 'unpaid bills'], foot: 'amount',
+    columns: [col('when', 'Bill date', 11), col('entry', 'Bill', 25), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Due', 14)],
+    filters: [party, site, { key: 'age', label: 'Age', all: 'Any age' }],
+  },
+  rate: {
+    id: 'rate', title: 'Rates', tab: 'Rates', noun: ['purchase order', 'purchase orders'], foot: 'average',
+    columns: [col('when', 'Date', 12), col('entry', 'Purchase order', 16), col('site', 'Site', 24), col('party', 'Party', 24), col('qty', 'Quantity', 12), col('rate', 'Rate', 12)],
+    filters: [site, party],
+  },
+  diesel: {
+    id: 'diesel', title: 'Diesel by vehicle', tab: 'Diesel', noun: ['vehicle', 'vehicles'], foot: 'qty',
+    columns: [col('entry', 'Vehicle', 20), col('site', 'Site', 25), col('party', 'Party', 23), col('status', 'POs', 8), col('qty', 'Litres', 11), money],
+    filters: [site, party],
+  },
+  'stock-out': {
+    id: 'stock-out', title: 'Issued from Head Office stock', tab: 'Issues', noun: ['issue', 'issues'], foot: 'none',
+    columns: [col('when', 'Time', 11), col('entry', 'Item', 29), col('site', 'Sent to', 22), col('person', 'Challan', 14), col('group', 'Store', 11), col('qty', 'Quantity', 13)],
+    filters: [site, { key: 'group', label: 'Store', all: 'All stores' }],
+  },
+  'stock-in': {
+    id: 'stock-in', title: 'Received into Head Office stock', tab: 'Receipts', noun: ['receipt', 'receipts'], foot: 'none',
+    columns: [col('when', 'Time', 11), col('entry', 'Item', 32), col('person', 'GRN', 16), col('group', 'Store', 13), col('status', 'How it came', 15), col('qty', 'Quantity', 13)],
+    filters: [{ key: 'group', label: 'Store', all: 'All stores' }, { key: 'status', label: 'How it came', all: 'Any way' }],
+  },
+  'stock-low': {
+    id: 'stock-low', title: 'Items running low', tab: 'Running low', noun: ['item', 'items'], foot: 'none',
+    columns: [col('entry', 'Item', 42), col('group', 'Store', 18), col('qty', 'In hand', 18), col('status', 'Set minimum', 22)],
+    filters: [{ key: 'group', label: 'Store', all: 'All stores' }],
+  },
+  returns: {
+    id: 'returns', title: 'Returns and credit notes', tab: 'Returns', noun: ['entry', 'entries'], foot: 'amount',
+    columns: [col('when', 'Time', 10), col('entry', 'Entry', 31), col('site', 'Site', 18), col('party', 'Party', 18), money, col('status', 'Reason or status', 15)],
+    filters: [{ key: 'group', label: 'Type', all: 'Returns and credit notes' }, site, party],
+  },
+};
+
+/** Lists shown side by side as tabs: the day's six steps, the month's four, and stock's three. */
+export const DAY_TABS: FigureListId[] = ['raised', 'approved', 'orders', 'deliveries', 'bills', 'payments'];
+export const MONTH_TABS: FigureListId[] = ['orders', 'deliveries', 'bills', 'payments'];
+export const STOCK_TABS: FigureListId[] = ['stock-out', 'stock-in', 'stock-low'];
+
+export interface RateItem {
+  item: string;
+  unit: string;
+}
+
+/** The rows of a list, in the order it opens in: by time for a day, newest first for a month. */
+export function figureRows(data: DashboardData, id: FigureListId, range: DayRange, today: string, rate?: RateItem): FigureRow[] {
+  const dated = (rows: FigureRow[]) => (range.from === range.to ? rows.sort(inTimeOrder) : rows.sort((a, b) => inTimeOrder(b, a)));
+  switch (id) {
+    case 'raised':
+      return dated(raisedRows(data, range));
+    case 'approved':
+      return dated(approvedRows(data, range));
+    case 'orders':
+      return dated(orderRows(data, range));
+    case 'deliveries':
+      return dated(deliveryRows(data, range));
+    case 'bills':
+      return dated(billRows(data, range));
+    case 'payments':
+      return dated(paymentRows(data, range));
+    case 'returns':
+      return dated(returnRows(data, range));
+    case 'rate':
+      return rate ? dated(rateRows(data, range, rate.item, rate.unit)) : [];
+    case 'stock-out':
+      return dated(stockRows(data, range, 'out'));
+    case 'stock-in':
+      return dated(stockRows(data, range, 'in'));
+    case 'stock-low':
+      return lowStockRows(data, today);
+    case 'diesel':
+      return dieselRows(data, range);
+    case 'owed':
+      return owedAt(data, range.to, today).rows;
+  }
+}
+
+export const ANY = '';
+/** Every site but the ones named: the month's "The other 15 sites". */
+export const OTHER_SITES = '__others';
+
+export type ListPicks = Partial<Record<ListFilterKey, string>> & { search?: string; /** The sites OTHER_SITES leaves out. */ notSites?: readonly string[] };
+
+const partyKey = (name: string) => name.trim().toLowerCase();
+
+/** What a row says for a filter: the value picked, and the name shown. */
+function facet(row: FigureRow, key: ListFilterKey): { value: string; label: string } {
+  switch (key) {
+    case 'site':
+      return { value: row.siteId || row.site, label: row.site };
+    case 'party':
+      return { value: partyKey(row.party), label: row.party.trim() };
+    case 'status':
+      return { value: row.status, label: row.status };
+    case 'group':
+      return { value: row.group ?? '', label: row.group ?? '' };
+    case 'age':
+      return { value: (row as OwedRow).age ?? '', label: (row as OwedRow).age ?? '' };
+  }
+}
+
+export function filterRows<R extends FigureRow>(rows: readonly R[], def: FigureListDef, picks: ListPicks): R[] {
+  const q = picks.search?.trim().toLowerCase();
+  return rows.filter((row) => {
+    for (const { key } of def.filters) {
+      const pick = picks[key];
+      if (!pick) continue;
+      const { value } = facet(row, key);
+      if (key === 'site' && pick === OTHER_SITES ? picks.notSites?.includes(value) : value !== pick) return false;
+    }
+    return !q || [row.entry, row.site, row.party, row.person, row.status, row.group].some((v) => v?.toLowerCase().includes(q));
+  });
+}
+
+export interface FilterChoice {
+  value: string;
+  label: string;
+  count: number;
+}
+
+/** A filter's choices, each with how many rows it would show with the other filters as they are. */
+export function choicesOf(rows: readonly FigureRow[], def: FigureListDef, picks: ListPicks, key: ListFilterKey): FilterChoice[] {
+  const reach = filterRows(rows, def, { ...picks, [key]: ANY });
+  const found = new Map<string, FilterChoice>();
+  for (const row of rows) {
+    const { value, label } = facet(row, key);
+    if (value && !found.has(value)) found.set(value, { value, label, count: 0 });
+  }
+  for (const row of reach) {
+    const choice = found.get(facet(row, key).value);
+    if (choice) choice.count++;
+  }
+  const list = [...found.values()];
+  // The value picked stays a choice when its last row goes, or the box would show another
+  const pick = picks[key];
+  if (pick && pick !== OTHER_SITES && !found.has(pick)) list.push({ value: pick, label: pick, count: 0 });
+  if (key === 'age') list.sort((a, b) => OWED_AGES.indexOf(a.label as never) - OWED_AGES.indexOf(b.label as never));
+  else list.sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true, sensitivity: 'base' }));
+  if (key === 'site' && picks.notSites?.length) {
+    const others = filterRows(reach, def, { site: OTHER_SITES, notSites: picks.notSites });
+    list.unshift({ value: OTHER_SITES, label: 'The other sites', count: others.length });
+  }
+  return list;
+}
+
+const timeFormat = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
+/** "9:12 AM". */
+export const clockTime = (iso: string): string => timeFormat.format(new Date(iso)).toUpperCase();
+
+/** A day list shows the time, or "No time" for a step dated on another day than it was entered; a month list, the day. */
+export function whenText(row: FigureRow, oneDayList: boolean): string {
+  if (!oneDayList) return formatDate(row.day);
+  return row.at ? clockTime(row.at) : 'No time';
+}
+
+export const amountColumns: readonly ListColumnKey[] = ['amount', 'qty', 'rate'];
+
+export function cellText(row: FigureRow, key: ListColumnKey, oneDayList: boolean): string {
+  switch (key) {
+    case 'when':
+      return whenText(row, oneDayList);
+    case 'qty':
+      return `${formatQty(row.qty)} ${row.unit ?? ''}`.trim();
+    case 'rate':
+      return formatRate(row.rate);
+    case 'amount':
+      return formatINR(row.amount);
+    default:
+      return row[key] ?? '';
+  }
+}
+
+/** The average rate of these PO lines, weighted by quantity: the figure of the month's rates table. */
+export function averageRate(rows: readonly FigureRow[]): number {
+  const quantity = totalQty(rows);
+  return quantity > 0 ? roundMoney(totalAmount(rows) / quantity) : 0;
+}
+
+const countText = (n: number, [one, many]: [string, string]) => `${n} ${n === 1 ? one : many}`;
+
+/** "2 of 9 purchase orders, ₹5,12,400." */
+export function summaryText(def: FigureListDef, shown: readonly FigureRow[], all: number): string {
+  const count = shown.length === all ? countText(all, def.noun) : `${shown.length} of ${countText(all, def.noun)}`;
+  const figure =
+    def.foot === 'amount' ? `, ${formatINR(totalAmount(shown))}` : def.foot === 'qty' ? `, ${formatQty(totalQty(shown))} L, ${formatINR(totalAmount(shown))}` : def.foot === 'average' && shown.length ? `, average ${formatRate(averageRate(shown))}` : '';
+  return `${count}${figure}.`;
+}
+
+/** The last row, by column; nothing when there is nothing to add up. */
+export function footCells(def: FigureListDef, shown: readonly FigureRow[]): Partial<Record<ListColumnKey, string>> | null {
+  if (def.foot === 'none' || shown.length === 0) return null;
+  if (def.foot === 'average') return { qty: `${formatQty(totalQty(shown))} ${shown[0].unit ?? ''}`.trim(), rate: formatRate(averageRate(shown)) };
+  return { amount: formatINR(totalAmount(shown)), ...(def.foot === 'qty' ? { qty: `${formatQty(totalQty(shown))} L` } : {}) };
+}
+export const footLabel = (def: FigureListDef, shown: number): string => (def.foot === 'average' ? 'Average rate' : `Total of ${shown}`);
+
+/** The filters in words, for the PDF: "Site: OD-01 Narbhangpur Odisha". */
+export function picksInWords(rows: readonly FigureRow[], def: FigureListDef, picks: ListPicks): string[] {
+  const words = def.filters.flatMap(({ key, label }) => {
+    const pick = picks[key];
+    if (!pick) return [];
+    return [`${label}: ${choicesOf(rows, def, picks, key).find((c) => c.value === pick)?.label ?? pick}`];
+  });
+  return picks.search?.trim() ? [...words, `Search: "${picks.search.trim()}"`] : words;
+}
+
+/** The list as it is filtered on screen, every page of it. */
+export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList, printedAt = new Date() }: {
+  def: FigureListDef;
+  title: string;
+  dates: string;
+  /** The rows shown. */
+  rows: readonly FigureRow[];
+  /** Every row of the list, to name the filters. */
+  all: readonly FigureRow[];
+  picks: ListPicks;
+  oneDayList: boolean;
+  printedAt?: Date;
+}): jsPDF {
+  const words = picksInWords(all, def, picks);
+  const heading = (c: ListColumn) => (c.key === 'when' && !oneDayList && c.label === 'Time' ? 'Date' : c.key === 'amount' || c.key === 'rate' ? `${c.label} (Rs.)` : c.label);
+  const cell = (row: FigureRow, key: ListColumnKey) => (key === 'amount' ? listPdfMoney(row.amount) : key === 'rate' ? formatRate(row.rate).replace('₹', '') : cellText(row, key, oneDayList));
+  const foot = footCells(def, rows);
+  return generateListPDF({
+    title: title.toUpperCase(),
+    subtitle: dates,
+    filters: words,
+    plain: { heading: countText(rows.length, def.noun), intro: `Filters: ${words.length ? words.join('; ') : 'none, the whole list'}.` },
+    columns: def.columns.map((c) => ({ header: heading(c), width: c.width, align: amountColumns.includes(c.key) ? 'right' : 'left' })),
+    rows: rows.map((row) => def.columns.map((c) => cell(row, c.key))),
+    ...(foot
+      ? { totals: def.columns.map((c, i) => (i === 0 ? footLabel(def, rows.length) : c.key === 'amount' ? listPdfMoney(totalAmount(rows)) : (foot[c.key] ?? '').replace('₹', ''))) }
+      : {}),
+    printedAt,
+  });
+}
