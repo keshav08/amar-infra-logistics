@@ -2181,8 +2181,8 @@ try {
   await owner.go('/'); await sleep(2500);
   await owner.ev(`document.querySelector('[role="dialog"]') && window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(500);
   const homeSwitch = await owner.ev(`({ views: [...document.querySelectorAll('[data-testid^="home-view-"]')].map((b) => b.textContent.trim()), overview: !!document.querySelector('[data-testid="dashboard-tab-reports"]') })`);
-  check('the Director\'s Home opens on the overview, with End of day and End of month beside it',
-    JSON.stringify(homeSwitch) === JSON.stringify({ views: ['Overview', 'End of day', 'End of month'], overview: true }), JSON.stringify(homeSwitch));
+  check('the Director\'s Home opens on the overview, with End of day, End of month and Downloads beside it',
+    JSON.stringify(homeSwitch) === JSON.stringify({ views: ['Overview', 'End of day', 'End of month', 'Downloads'], overview: true }), JSON.stringify(homeSwitch));
   const listOf = async (figure) => {
     await owner.clickSel(figure); await sleep(500);
     const list = await owner.ev(`({ open: !!document.querySelector('[data-testid="figure-list"]'), summary: document.querySelector('[data-testid="figure-list-summary"]')?.textContent ?? '', wide: document.documentElement.scrollWidth <= innerWidth })`);
@@ -2205,6 +2205,21 @@ try {
   const monthWide = await owner.ev('document.documentElement.scrollWidth <= innerWidth');
   check('End of month: each of the four amounts opens a list that adds up to it, and Back returns to the month',
     heads.length === 4 && heads.some((h) => h.value > 0) && monthWide && monthLists.every((l) => l.open && l.back && l.wide && Math.abs(rupees(l.summary) - l.value) < 0.01), JSON.stringify(monthLists).slice(0, 700));
+  // The Downloads screen (25 Dec): two lists added up by site then month make an Excel, a PDF and a zip of CSVs; a party
+  // picked leaves out the list with no party. The files are caught as the page saves them
+  await owner.clickSel('[data-testid="home-view-downloads"]'); await sleep(800);
+  await owner.ev(`(() => { window.__saved = []; HTMLAnchorElement.prototype.click = function () { if (this.download) { const name = this.download; fetch(this.href).then((r) => r.arrayBuffer()).then((b) => window.__saved.push({ name, size: b.byteLength, start: String.fromCharCode(...new Uint8Array(b).slice(0, 4)) })); } }; return true; })()`);
+  await owner.clickSel('[data-testid="downloads-list-stock-in"]'); await sleep(300);
+  await owner.set(`document.querySelector('[data-testid="downloads-by-0"]')`, 'site'); await sleep(300);
+  await owner.set(`document.querySelector('[data-testid="downloads-by-1"]')`, 'month'); await sleep(300);
+  for (const format of ['xlsx', 'pdf', 'csv']) { await owner.clickSel(`[data-testid="downloads-${format}"]`); await sleep(1500); }
+  const saved = await owner.ev('window.__saved');
+  await owner.clickSel('[data-testid="downloads-filter-party"]'); await sleep(300);
+  await owner.clickSel('[data-testid="downloads-picker-panel"] input[type="checkbox"]'); await sleep(300);
+  const picked = await owner.ev(`({ summary: document.querySelector('[data-testid="downloads-summary"]')?.innerText ?? '', preview: document.querySelector('[data-testid="downloads-preview"] h2 + p, [data-testid="downloads-preview"] table caption')?.textContent, wide: document.documentElement.scrollWidth <= innerWidth })`);
+  await owner.shot('36c-downloads');
+  check('Downloads: two lists added up by site and month are saved as Excel, PDF and CSV, and a filter leaves out the list that lacks it',
+    saved.length === 3 && saved.every((f) => /^AmarInfra_/.test(f.name) && f.size > 500) && saved[0].start.startsWith('PK') && saved[1].start === '%PDF' && /Left out: it has no party/.test(picked.summary) && picked.wide, JSON.stringify({ saved, picked }));
   await owner.clickSel('[data-testid="home-view-overview"]');
 
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service

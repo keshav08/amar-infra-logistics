@@ -14,6 +14,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
+import { downloadXlsx } from '@/lib/xlsx-writer';
 import { sortAZ } from '@/lib/sort-az';
 import { CHART_PALETTE_LIGHT, CHART_PALETTE_DARK } from '@/lib/theme-constants';
 import { POOutstandingView } from '@/components/challan/POOutstandingView';
@@ -546,6 +547,8 @@ export function OwnerDashboard({
   );
   const sortedMaterialSplit = materialSplitSort.apply(drilldownMaterialData?.siteSplit ?? []);
 
+  const periodInName = range.from <= '1900-01-01' ? 'all_dates' : `${range.from}_to_${range.to}`;
+
   return (
     <div className="space-y-6 pb-12 font-sans">
       <PurchaseOverviewHero
@@ -837,6 +840,28 @@ export function OwnerDashboard({
                   <SortMenu sort={siteSort} />
 
                   <ViewModeToggle value={siteViewMode} onChange={setSiteViewMode} />
+
+                  <ExcelButton
+                    testId="sites-xlsx"
+                    disabled={sortedSites.length === 0}
+                    onClick={() =>
+                      downloadXlsx(`AmarInfra_Sites_${periodInName}.xlsx`, [
+                        {
+                          name: 'Sites',
+                          rows: [
+                            ['Code', 'Site', 'Incharge', 'POs', 'Deliveries', 'Spend (Rs.)', 'Budget (Rs.)', 'Budget used %'],
+                            ...sortedSites.map((s) => {
+                              const m = siteMetricsMap[s.id];
+                              return [s.code, s.name, s.incharge_name, m?.poCount ?? 0, m?.challanCount ?? 0, m?.spend ?? 0, m?.budget || '', m?.budget ? m.budgetPct : ''];
+                            }),
+                          ],
+                          widths: [10, 34, 24, 8, 11, 16, 16, 14],
+                          boldRows: [0],
+                          filterRows: sortedSites.length + 1,
+                        },
+                      ])
+                    }
+                  />
 
                   {!dbStore.isViewOnlyDevice() && (
 <button
@@ -1397,6 +1422,30 @@ export function OwnerDashboard({
                   </div>
 
                   <ViewModeToggle value={materialViewMode} onChange={setMaterialViewMode} />
+
+                  <ExcelButton
+                    testId="materials-xlsx"
+                    disabled={sortedMaterials.length === 0}
+                    onClick={() => {
+                      const split = sortedMaterials.flatMap((m) => m.siteSplit.map((s) => [m.category, s.siteCode, s.siteName, s.qty, m.unit, s.spend, s.sharePct]));
+                      downloadXlsx(`AmarInfra_Materials_${periodInName}.xlsx`, [
+                        {
+                          name: 'Materials',
+                          rows: [['Material', 'Lead', 'Quantity', 'Unit', 'Spend before GST (Rs.)', 'Sites'], ...sortedMaterials.map((m) => [m.category, m.responsiblePerson, m.totalQty, m.unit, m.totalSpend, m.sitesCount])],
+                          widths: [24, 22, 14, 10, 22, 8],
+                          boldRows: [0],
+                          filterRows: sortedMaterials.length + 1,
+                        },
+                        {
+                          name: 'By site',
+                          rows: [['Material', 'Site code', 'Site', 'Quantity', 'Unit', 'Spend before GST (Rs.)', 'Share %'], ...split],
+                          widths: [24, 10, 34, 14, 10, 22, 9],
+                          boldRows: [0],
+                          filterRows: split.length + 1,
+                        },
+                      ]);
+                    }}
+                  />
                 </div>
               </div>
 
@@ -1860,5 +1909,20 @@ export function OwnerDashboard({
         }}
       />
     </div>
+  );
+}
+
+/** The table of a tab as an Excel file, filtered and sorted as it is on screen. */
+function ExcelButton({ onClick, disabled, testId }: { onClick: () => void; disabled: boolean; testId: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      data-testid={testId}
+      className="h-9 px-3 rounded-xl bg-surface border border-line text-slate-700 dark:text-slate-200 text-xs font-bold shrink-0 flex items-center gap-1.5 cursor-pointer hover:border-teal-500 disabled:opacity-40"
+    >
+      <Download className="w-3.5 h-3.5" aria-hidden="true" /> <span className="sr-only">Download as </span>Excel
+    </button>
   );
 }

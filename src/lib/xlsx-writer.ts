@@ -4,7 +4,8 @@
  * spreadsheet program reads. Text is written as text, so a name that starts with "=" is never run as a formula.
  */
 
-export type XlsxCell = string | number | null | undefined;
+/** `{ day: '2026-12-25' }` is a real date, which Excel sorts and filters by year and month. */
+export type XlsxCell = string | number | { day: string } | null | undefined;
 
 export interface XlsxSheet {
   /** The tab's name: up to 31 characters, without [ ] : * ? / \ */
@@ -14,6 +15,8 @@ export interface XlsxSheet {
   widths?: number[];
   /** Rows to print bold (0 is the first): headings and totals. */
   boldRows?: number[];
+  /** Excel's filter arrows on the first row, over this many rows with it; the row stays in view when scrolling. */
+  filterRows?: number;
 }
 
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -42,9 +45,16 @@ export function sheetName(name: string): string {
   return name.replace(/[[\]:*?/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Sheet';
 }
 
+/** Excel counts days from 30 Dec 1899. */
+const DAYS_TO_1970 = 25_569;
+
 function cellXml(value: XlsxCell, ref: string, bold: boolean): string {
   const style = bold ? ' s="1"' : '';
   if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'object') {
+    const days = Date.parse(`${value.day}T00:00:00Z`) / 86_400_000 + DAYS_TO_1970;
+    return Number.isFinite(days) ? `<c r="${ref}" s="2"><v>${days}</v></c>` : '';
+  }
   if (typeof value === 'number') {
     // A number is written without binary noise (111.72, never 111.71999999999999)
     return Number.isFinite(value) ? `<c r="${ref}"${style}><v>${Number(value.toPrecision(15))}</v></c>` : '';
@@ -60,10 +70,12 @@ function sheetXml(sheet: XlsxSheet): string {
   const rows = sheet.rows
     .map((row, r) => `<row r="${r + 1}">${row.map((value, c) => cellXml(value, `${columnName(c)}${r + 1}`, bold.has(r))).join('')}</row>`)
     .join('');
-  return `${XML_HEAD}<worksheet xmlns="${MAIN_NS}">${cols}<sheetData>${rows}</sheetData></worksheet>`;
+  const frozen = sheet.filterRows ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : '';
+  const filter = sheet.filterRows && sheet.rows[0]?.length ? `<autoFilter ref="A1:${columnName(sheet.rows[0].length - 1)}${sheet.filterRows}"/>` : '';
+  return `${XML_HEAD}<worksheet xmlns="${MAIN_NS}">${frozen}${cols}<sheetData>${rows}</sheetData>${filter}</worksheet>`;
 }
 
-const STYLES = `${XML_HEAD}<styleSheet xmlns="${MAIN_NS}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+const STYLES = `${XML_HEAD}<styleSheet xmlns="${MAIN_NS}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\ mmm\\ yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 /** The XML parts of a workbook, by their path in the zip. */
 export function xlsxParts(sheets: readonly XlsxSheet[]): { path: string; text: string }[] {

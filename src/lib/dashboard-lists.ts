@@ -25,6 +25,7 @@ import {
 } from './dashboard-rows';
 import { generateListPDF, listPdfMoney } from './pdf-generator';
 import { formatDate, formatINR, formatRate } from './utils';
+import type { XlsxCell, XlsxSheet } from './xlsx-writer';
 
 /**
  * The list behind a figure on the End of day and End of month screens: its columns, its filters (made from its own
@@ -135,6 +136,8 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
 export const DAY_TABS: FigureListId[] = ['raised', 'approved', 'orders', 'deliveries', 'bills', 'payments'];
 export const MONTH_TABS: FigureListId[] = ['orders', 'deliveries', 'billed', 'payments'];
 export const STOCK_TABS: FigureListId[] = ['stock-out', 'stock-in', 'stock-low'];
+/** Every record behind the End of month screen. */
+export const MONTH_LISTS: FigureListId[] = ['raised', 'approved', ...MONTH_TABS, 'owed', 'diesel', 'returns', ...STOCK_TABS];
 
 export interface RateItem {
   item: string;
@@ -306,7 +309,7 @@ export function picksInWords(rows: readonly FigureRow[], def: FigureListDef, pic
 }
 
 /** The list as it is filtered on screen, every page of it. */
-export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList, printedAt = new Date() }: {
+export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList, printedAt = new Date(), into, more }: {
   def: FigureListDef;
   title: string;
   dates: string;
@@ -317,6 +320,9 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
   picks: ListPicks;
   oneDayList: boolean;
   printedAt?: Date;
+  /** Several lists in one PDF: the one this goes on after, and whether another follows. */
+  into?: jsPDF;
+  more?: boolean;
 }): jsPDF {
   const words = picksInWords(all, def, picks);
   const heading = (c: ListColumn) => (c.key === 'when' && !oneDayList && c.label === 'Time' ? 'Date' : c.key === 'amount' || c.key === 'rate' ? `${c.label} (Rs.)` : c.label);
@@ -333,5 +339,38 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
       ? { totals: def.columns.map((c, i) => (i === 0 ? footLabel(def, rows.length) : c.key === 'amount' ? listPdfMoney(totalAmount(rows)) : (foot[c.key] ?? '').replace('₹', ''))) }
       : {}),
     printedAt,
+    into,
+    more,
   });
 }
+
+/** The list as a sheet of an Excel file: numbers and dates as such, a quantity's unit in a column of its own. */
+export function figureListSheet({ def, name = def.tab, rows, oneDayList }: { def: FigureListDef; name?: string; rows: readonly FigureRow[]; oneDayList: boolean }): XlsxSheet {
+  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, amount: 16 };
+  const cells = (row: FigureRow, key: ListColumnKey): XlsxCell[] =>
+    key === 'when' ? [oneDayList ? whenText(row, true) : { day: row.day }] : key === 'qty' ? [row.qty, row.unit] : key === 'rate' ? [row.rate] : key === 'amount' ? [row.amount] : [row[key]];
+  const headings = def.columns.flatMap((c) => (c.key === 'qty' ? [c.label, 'Unit'] : [c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : c.key === 'amount' || c.key === 'rate' ? `${c.label} (Rs.)` : c.label]));
+  const total =
+    def.foot === 'none' || rows.length === 0
+      ? undefined
+      : def.columns.flatMap((c, i): XlsxCell[] =>
+          i === 0
+            ? [footLabel(def, rows.length)]
+            : c.key === 'qty'
+              ? [totalQty(rows), rows[0].unit]
+              : c.key === 'rate'
+                ? [averageRate(rows)]
+                : [c.key === 'amount' ? totalAmount(rows) : '']
+        );
+  return {
+    name,
+    rows: [headings, ...rows.map((row) => def.columns.flatMap((c) => cells(row, c.key))), ...(total ? [total] : [])],
+    widths: def.columns.flatMap((c) => (c.key === 'qty' ? [12, 9] : [chars[c.key] ?? 24])),
+    boldRows: [0, ...(total ? [rows.length + 1] : [])],
+    filterRows: rows.length + 1,
+  };
+}
+
+/** The lists of some dates as sheets, one each, whole or for one site. A list with nothing in it keeps its headings. */
+export const figureSheets = (data: DashboardData, ids: readonly FigureListId[], range: DayRange, today: string, picks: ListPicks = {}): XlsxSheet[] =>
+  ids.map((id) => figureListSheet({ def: FIGURE_LISTS[id], rows: filterRows(figureRows(data, id, range, today), FIGURE_LISTS[id], picks), oneDayList: range.from === range.to }));
