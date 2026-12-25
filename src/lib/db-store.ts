@@ -90,6 +90,7 @@ import { offlineSyncManager } from './offline-sync';
 import {
   advanceAmountFor,
   advanceRequestProblem,
+  owedOnUntouchedBills,
   poTakesAdvance,
   isAdvanceOpen,
   advanceToTakeOffTasks,
@@ -2746,6 +2747,10 @@ class DatabaseStore {
     const amount = advanceAmountFor(po, ask);
     const problem = advanceRequestProblem(po, amount, this.getAdvancesForPO(po.id), input.percent, this.takesAdvance(po)) ?? advanceDetailsProblem(input);
     if (problem) throw new Error(problem);
+    // After the bill only money that has gone is recorded: what is still to go is paid with Release Pay
+    const billLimit = this.billedAdvanceLimit(po);
+    if (billLimit !== null && !input.paid) throw new Error(`${po.po_number} is billed already: record what has been paid, and pay the rest with Release Pay.`);
+    if (billLimit !== null && amount > billLimit) throw new Error(`The bills of ${po.po_number} owe ₹${billLimit.toLocaleString('en-IN')}: the amount is more than that.`);
     const director = directorChoices(this.users, this.getAppSettings()).find((d) => d.key === input.directorKey);
     if (!director) throw new Error('Pick the Director who approved the advance.');
 
@@ -2782,6 +2787,7 @@ class DatabaseStore {
     this.advancePayments = [advance, ...this.advancePayments];
     this.save(STORAGE_KEYS.ADVANCE, this.advancePayments);
     if (input.paid) this.applyPaidAdvance(po, amount, now);
+    if (input.paid) this.syncInvoiceSettlement(po.id);
 
     const rupees = `₹${amount.toLocaleString('en-IN')}`;
     const paidText = input.paid
@@ -5323,9 +5329,22 @@ class DatabaseStore {
     return isDirectBillPO(po, this.challans);
   }
 
-  /** Whether money can be recorded on this PO before its bill (see poTakesAdvance). */
+  /** Whether money can be recorded on this PO: before its bill (see poTakesAdvance), or on what its bills still owe. */
   public takesAdvance(po: PurchaseOrder): boolean {
+    return this.takesAdvanceBeforeBill(po) || this.billedAdvanceLimit(po) !== null;
+  }
+
+  private takesAdvanceBeforeBill(po: PurchaseOrder): boolean {
     return poTakesAdvance(po, { directBill: this.isDirectBill(po), awaitsBill: this.getDeliveriesAwaitingInvoice(po.id).length > 0 });
+  }
+
+  /**
+   * On a PO already billed, the most that can be recorded as paid: what its bills still owe (Karan, 25 Dec). Null
+   * before the bill, or with nothing owed.
+   */
+  public billedAdvanceLimit(po: PurchaseOrder): number | null {
+    if (po.status === 'Cancelled' || po.status === 'Pending Approval' || this.takesAdvanceBeforeBill(po)) return null;
+    return owedOnUntouchedBills(this.payments.filter((p) => p.po_id === po.id)) || null;
   }
 
   /**

@@ -36,6 +36,7 @@ import { stuckWork } from '@/lib/stuck-work';
 import { getTabBadges } from '@/lib/badges';
 import { outstandingAmountOf, poBalancePayable } from '@/lib/finance';
 import { sumMoney } from '@/lib/amounts';
+import { authorizeWrite } from '@/lib/server/access-policy';
 import type { POLineItem, PurchaseOrder } from '@/types';
 import { createTwoLinePO } from './helpers/lifecycle-fixtures';
 
@@ -242,5 +243,46 @@ describe('what it refuses, and what it says', () => {
     const base = { requirements: [], pos: [po], payments: [], advances: [], vendors: [], awaitsOrder: () => false };
     expect(stuckWork({ ...base, challans: [], invoices: [] }, '2026-12-24').map((l) => [l.id, l.count, l.oldestDays])).toEqual([['diesel_not_invoiced', 1, 14]]);
     expect(stuckWork({ ...base, challans: [{ po_id: po.id, status: 'Dispatched', lines: [] }], invoices: [] }, '2026-12-24').map((l) => l.id)).toEqual(['late_deliveries']);
+  });
+});
+
+describe('money recorded after the bill has come (Karan, 25 Dec, 1:21 PM)', () => {
+  const key = () => dbStore.getDirectorChoices()[0].key;
+  const actor = { id: head.id, name: head.name, role: 'purchase_head' as const };
+  const paid = (amount: number, utr: string) => ({ amount, directorKey: key(), paid: true, mode: 'NEFT/RTGS' as const, utr, datePaid: '2026-12-24' });
+  const task = (po: PurchaseOrder) => dbStore.getPayments().find((p) => p.po_id === po.id)!;
+  const billed = () => {
+    const po = raise();
+    const inv = invoice(po, po.grand_total);
+    return { po: now(po), inv };
+  };
+
+  it('comes off the unapproved bill, in parts, by a Purchase Head', () => {
+    const { po, inv } = billed();
+    const half = Math.round(po.grand_total / 2);
+    expect(dbStore.takesAdvance(po)).toBe(true);
+    const before = structuredClone(task(po));
+    dbStore.recordPOAdvance(po.id, paid(half, 'U1'), actor);
+    expect(task(po)).toMatchObject({ status: 'Pending', amount_to_pay: po.grand_total - half, advance_adjusted: half });
+    expect(authorizeWrite({ ...head } as never, { collection: 'siteprocure_payments', record: task(po) as never }, before as never).ok).toBe(true);
+    expect(dbStore.getInvoices().find((i) => i.id === inv.id)!.status).toBe('Partially Paid');
+    dbStore.recordPOAdvance(po.id, paid(po.grand_total - half, 'U2'), actor);
+    expect(task(po).amount_to_pay).toBe(0);
+    expect(dbStore.getInvoices().find((i) => i.id === inv.id)!.status).toBe('Paid');
+    expect(dbStore.takesAdvance(now(po))).toBe(false);
+  });
+
+  it('never goes over what the bill owes, and is money already paid', () => {
+    const { po } = billed();
+    expect(() => dbStore.recordPOAdvance(po.id, { amount: 100, directorKey: key(), paid: false }, actor)).toThrow(/billed already/);
+    expect(() => dbStore.recordPOAdvance(po.id, paid(po.grand_total + 1, 'U1'), actor)).toThrow();
+    expect(task(po).amount_to_pay).toBe(po.grand_total);
+  });
+
+  it('leaves a bill part paid with Release Pay to Release Pay', () => {
+    const { po } = billed();
+    dbStore.approvePayment(task(po).id, 'Karan', 'director');
+    dbStore.markPaymentPaid(task(po).id, 100, 'NEFT/RTGS', 'R1', '', true, head.name);
+    expect(dbStore.takesAdvance(now(po))).toBe(false);
   });
 });

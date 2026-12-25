@@ -1316,6 +1316,23 @@ export function poTakesAdvance(po: Pick<PurchaseOrder, 'status'>, { directBill, 
   return ADVANCE_PO_STAGES.includes(po.status);
 }
 
+type AdvanceTask = PaymentAmounts & Pick<PaymentRecord, 'id' | 'created_at'> & Partial<Pick<PaymentRecord, 'chain_deleted'>>;
+
+/** The payment tasks a paid advance comes off: those nothing has been paid from yet, oldest first. */
+function advanceTasks<T extends AdvanceTask>(tasks: T[]): T[] {
+  return tasks
+    .filter((t) => !t.chain_deleted && (t.status === 'Pending' || t.status === 'Approved') && !(t.amount_paid > 0) && t.balance_outstanding === undefined)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+/**
+ * What a billed PO still owes on bills nothing has been paid from: money already given to the vendor can be recorded up
+ * to this after the bill has come (Karan, 25 Dec, 1:21 PM). A bill part paid already is finished with Release Pay.
+ */
+export function owedOnUntouchedBills(tasks: AdvanceTask[]): number {
+  return sumMoney(advanceTasks(tasks).map((t) => Math.max(0, t.amount_to_pay)));
+}
+
 /** The advance asked for: the amount given, or that percentage of the PO value, to the rupee. */
 export function advanceAmountFor(po: Pick<PurchaseOrder, 'grand_total'>, ask: { amount?: number; percent?: number }): number {
   if (ask.percent !== undefined) return roundMoney((po.grand_total * ask.percent) / 100);
@@ -1351,15 +1368,12 @@ export function advanceRequestProblem(
  * each; what is left over comes off lots still to arrive.
  */
 export function advanceToTakeOffTasks(
-  tasks: (PaymentAmounts & Pick<PaymentRecord, 'id' | 'created_at'>)[],
+  tasks: AdvanceTask[],
   amount: number
 ): { id: string; take: number }[] {
   let left = amount;
   const takes: { id: string; take: number }[] = [];
-  const untouched = tasks
-    .filter((t) => (t.status === 'Pending' || t.status === 'Approved') && !(t.amount_paid > 0) && t.balance_outstanding === undefined)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at));
-  for (const task of untouched) {
+  for (const task of advanceTasks(tasks)) {
     if (left <= 0) break;
     const take = Math.min(left, Math.max(0, task.amount_to_pay));
     if (take > 0) takes.push({ id: task.id, take });

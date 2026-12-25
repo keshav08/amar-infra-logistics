@@ -12,8 +12,8 @@ import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceForm } from '@/components/po/RecordAdvanceForm';
 
 /**
- * The POs money can be recorded on from Payments before their bill: issued or part received, or all received with the
- * bill still to come. One with an advance waiting is listed too: picking it pays that advance first.
+ * The POs money can be recorded on from Payments: before their bill, or after it while the bill is still owed (Karan,
+ * 25 Dec). One with an advance waiting is listed too: picking it pays that advance first.
  */
 export function posTakingAdvance(pos: PurchaseOrder[], user: UserProfile, users: UserProfile[], siteId?: string): PurchaseOrder[] {
   return pos
@@ -29,9 +29,9 @@ export function posTakingAdvance(pos: PurchaseOrder[], user: UserProfile, users:
 }
 
 /** "Record advance" from Payments (client 11 Dec, item 1): pick the PO, then the same fields as on the PO. */
-export function RecordAdvanceModal({ user, siteId, onClose }: { user: UserProfile; siteId?: string; onClose: () => void }) {
+export function RecordAdvanceModal({ user, siteId, startPoId = '', onClose }: { user: UserProfile; siteId?: string; /** The PO of the bill it was opened from. */ startPoId?: string; onClose: () => void }) {
   const pos = posTakingAdvance(dbStore.getPOs(), user, dbStore.getUsers(), siteId);
-  const [poId, setPoId] = useState('');
+  const [poId, setPoId] = useState(startPoId);
   const po = pos.find((p) => p.id === poId);
   const waiting = po ? dbStore.getAdvancesForPO(po.id).find(isAdvanceOpen) : undefined;
   const actor = { id: user.id, name: user.name, role: user.role };
@@ -61,7 +61,7 @@ export function RecordAdvanceModal({ user, siteId, onClose }: { user: UserProfil
         </div>
         {pos.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            No PO here can take an advance. An advance is recorded on an issued PO until its bill comes; after that, pay the bill with Release Pay.
+            No PO here can take an advance. An advance is recorded on an issued PO until its bills are paid.
           </p>
         ) : (
           <>
