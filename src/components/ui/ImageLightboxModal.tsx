@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLightbox } from '@/context/LightboxContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { documentKindOf, documentKindOfBytes, downloadName, type DocumentKind } from '@/lib/document-kind';
+import { saveDocument } from '@/lib/share-file';
 import { PdfPages } from './PdfPages';
 import {
   X,
@@ -39,7 +40,7 @@ async function readFile(url: string): Promise<Opened> {
     const res = await fetch(url);
     if (!res.ok) return { url, problem: res.status === 401 ? PROBLEM.signedOut : res.status === 404 ? PROBLEM.missing : PROBLEM.unreadable };
     const bytes = new Uint8Array(await res.arrayBuffer());
-    return documentKindOfBytes(bytes) === 'pdf' ? { url, kind: 'pdf', bytes } : { url, kind: 'image' };
+    return { url, kind: documentKindOfBytes(bytes), bytes };
   } catch {
     return { url, problem: PROBLEM.offline };
   }
@@ -222,13 +223,17 @@ export function ImageLightboxModal() {
     setIsDragging(false);
   };
 
-  const handleDownload = () => {
-    const link = document.createElement('a');
-    link.href = currentImage.url;
-    link.download = downloadName(currentImage.title, kind ?? 'image', currentImage.url);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  // The file is read before it is saved, so one that cannot be had says why instead of saving nothing or an error page
+  const handleDownload = async () => {
+    const { url, title } = currentImage;
+    const read = current?.bytes ? current : await readFile(url);
+    if (!read.bytes || !read.kind) {
+      setFile(read);
+      return;
+    }
+    const name = downloadName(title, read.kind, url);
+    const type = read.kind === 'pdf' ? 'application/pdf' : `image/${/\.(png|webp)$/.exec(name)?.[1] ?? 'jpeg'}`;
+    await saveDocument({ name, type, bytes: read.bytes }, title ?? name);
   };
 
   const toggleFullscreen = () => {
@@ -306,7 +311,7 @@ export function ImageLightboxModal() {
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
           <button
-            onClick={handleDownload}
+            onClick={() => void handleDownload()}
             className="p-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-all flex items-center justify-center"
             title="Download Document"
           >

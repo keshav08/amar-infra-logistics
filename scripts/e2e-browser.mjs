@@ -2053,6 +2053,20 @@ try {
   check('Karan 24 Dec: a PDF bill opens in the viewer, every page drawn', (await pagesDrawn()) === 2, `${await pagesDrawn()} pages`);
   await owner.clickSel('button[title^="Close Lightbox"]');
 
+  // Sunny, 25 Dec: a bill scanned in black and white opened as an empty white page, though the viewer counted it as drawn
+  const scanAt = new Date().toISOString();
+  fake.db.put('siteprocure_invoices', { ...fake.db.payload('siteprocure_invoices', 'INV-E2E-PDF'), id: 'INV-E2E-SCAN', invoice_number: 'E2E-SCAN-332', created_at: scanAt, updated_at: scanAt,
+    files: [{ file_name: 'scan.pdf', file_url: `data:application/pdf;base64,${fs.readFileSync(path.join(ROOT, 'scripts/e2e/scanned-bill.pdf')).toString('base64')}` }] });
+  const scanRow = `[...document.querySelectorAll('tr')].find((r) => r.offsetParent && r.textContent.includes('E2E-SCAN-332'))`;
+  for (let t = 0; t < 70 && !(await owner.ev(`Boolean(${scanRow})`)); t++) await sleep(500);
+  await owner.ev(`[...(${scanRow}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes('View'))?.click(); true`);
+  for (let t = 0; t < 30 && (await pagesDrawn()) < 1; t++) await sleep(500);
+  const scanInk = await owner.ev(`(() => { const c = document.querySelector('[data-testid="pdf-page"]'); if (!c) return -1;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let dark = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 128) dark++; return dark / (c.width * c.height); })()`);
+  await owner.shot('36c-invoice-scan');
+  check('Sunny 25 Dec: a black-and-white scanned bill shows its writing, not an empty page', scanInk > 0.005 && scanInk < 0.5, `${scanInk}`);
+  await owner.clickSel('button[title^="Close Lightbox"]');
+
   // Karan's PDF of 24 Dec, point 5: the diesel PO issued above goes straight to its invoice, with no challan or GRN
   const dieselRow = `[...document.querySelectorAll('[data-invoice-po="${dieselPO.id}"]')].find((n) => n.offsetParent)`;
   for (let t = 0; t < 20 && !(await owner.ev(`Boolean(${dieselRow})`)); t++) await sleep(500);

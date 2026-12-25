@@ -8,11 +8,17 @@ const MAX_PAGES = 30;
 /** Widest a page is drawn, in device pixels: sharp when zoomed, within what a phone's canvas can hold. */
 const MAX_PAGE_PIXELS = 2000;
 
+/**
+ * What the reader fetches when a PDF needs it, copied from pdfjs-dist into public/pdfjs (a test keeps the copy the same as
+ * the package). A scanner's black-and-white or JPEG 2000 pages cannot be read without them, and came out blank.
+ */
+const readerFiles = (folder: 'wasm' | 'standard_fonts' | 'iccs') => new URL(`/pdfjs/${folder}/`, window.location.origin).toString();
+
 /** The PDF reader, loaded only when a PDF is opened. The "legacy" build runs on the older phones at the sites too. */
 async function openPdf(bytes: Uint8Array): Promise<PDFDocumentProxy> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).toString();
-  return pdfjs.getDocument({ data: bytes }).promise as Promise<PDFDocumentProxy>;
+  return pdfjs.getDocument({ data: bytes, wasmUrl: readerFiles('wasm'), standardFontDataUrl: readerFiles('standard_fonts'), iccUrl: readerFiles('iccs') }).promise as Promise<PDFDocumentProxy>;
 }
 
 function PdfPage({ doc, number }: { doc: PDFDocumentProxy; number: number }) {
