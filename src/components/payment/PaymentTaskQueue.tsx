@@ -195,6 +195,7 @@ export function PaymentTaskQueue({
   const mayUploadCreditNote = currentUser.role === 'director' || currentUser.role === 'purchase_head' || currentUser.role === 'purchaser';
   // An advance recorded from here, on a PO picked in the dialog (client 11 Dec, item 1)
   const [recordingAdvance, setRecordingAdvance] = useState(false);
+  const [advancePoId, setAdvancePoId] = useState('');
   useModalDismiss({
     isOpen: Boolean(payingAdvance),
     onDismiss: () => setPayingAdvance(null),
@@ -1310,12 +1311,28 @@ export function PaymentTaskQueue({
                                 <span>Approve</span>
                               </button>
                             ) : (
+                              <>
                               <span
                                 data-testid="awaiting-approval"
                                 className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap"
                               >
                                 Awaiting approval
                               </span>
+                              {/* Money already given is recorded without waiting for Release Pay (Karan, 25 Dec) */}
+                              {!isViewOnly(currentUser) && dbStore.getPOs().some((o) => o.id === p.po_id && dbStore.takesAdvance(o)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAdvancePoId(p.po_id);
+                                    setRecordingAdvance(true);
+                                  }}
+                                  data-testid="row-record-advance"
+                                  className="block mx-auto mt-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline"
+                                >
+                                  Record advance
+                                </button>
+                              )}
+                              </>
                             )
                           ) : isViewOnly(currentUser) ? (
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-line whitespace-nowrap">
@@ -1482,7 +1499,7 @@ export function PaymentTaskQueue({
         {filteredRows.length > 0 && <ShowMore paged={paged} className="border-t border-line" />}
       </div>
 
-      {recordingAdvance && <RecordAdvanceModal user={currentUser} siteId={selectedSiteId} onClose={() => setRecordingAdvance(false)} />}
+      {recordingAdvance && <RecordAdvanceModal user={currentUser} siteId={selectedSiteId} startPoId={advancePoId} onClose={() => { setRecordingAdvance(false); setAdvancePoId(''); }} />}
       {creditNoteFor && <CreditNoteModal payment={creditNoteFor} onClose={() => setCreditNoteFor(null)} />}
 
       {/* Paying an approved advance */}

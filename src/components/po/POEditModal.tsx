@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { POAdvanceSection } from './POAdvanceSection';
 import { billingCompanies } from '@/lib/billing-company';
 import { PurchaseOrder, POLineItem, POCharge } from '@/types';
 import { dbStore, DEFAULT_REAPPROVAL_THRESHOLD_PCT } from '@/lib/db-store';
@@ -87,6 +88,9 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
 
   if (!isOpen) return null;
 
+  // As saved now: an advance recorded while this is open counts
+  const current = dbStore.getPOById(po.id) ?? po;
+
   // The PO's material, given to the added lines so the item names suggested are this material's
   const material = po.items.find((line) => line.category)?.category ?? '';
   const allItems = [...items, ...withMaterial(addedLines, material)];
@@ -122,7 +126,7 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
   const edited = editedLinesAndCharges(allItems, chargeRows);
   const { totals, fields: totalsFields } = poTotalsFields(edited.items, edited.charges);
   const newGrandTotal = totals.grandTotal;
-  const newBalancePayable = Math.max(0, subtractMoney(newGrandTotal, po.advance_amount_paid || 0));
+  const newBalancePayable = Math.max(0, subtractMoney(newGrandTotal, current.advance_amount_paid || 0));
 
   const threshold = companySettings.reapproval_threshold_percentage ?? DEFAULT_REAPPROVAL_THRESHOLD_PCT;
   const approvedBaseline = po.approved_grand_total ?? po.grand_total;
@@ -241,6 +245,11 @@ export function POEditModal({ po, isOpen, onClose, onSuccess, onAddChallan }: PO
             <span>{errorMsg}</span>
           </div>
         )}
+
+        {/* Money given to the vendor is recorded here too, before or after the bill (Karan, 25 Dec); not a revision */}
+        <div className="mt-4">
+          <POAdvanceSection po={current} />
+        </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {/* Editable Line Items */}

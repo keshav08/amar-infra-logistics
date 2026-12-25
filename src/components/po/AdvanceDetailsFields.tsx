@@ -43,6 +43,7 @@ export function AdvanceDetailsFields({
   tone,
   slipLabel,
   siteName,
+  paidOnly = false,
 }: {
   value: AdvanceDetails;
   onChange: (patch: Partial<AdvanceDetails>) => void;
@@ -51,6 +52,8 @@ export function AdvanceDetailsFields({
   /** Names the slip's file: the PO number, or the draft's id before it has one. */
   slipLabel: string;
   siteName?: string;
+  /** On a PO already billed, only money that has gone is recorded. */
+  paidOnly?: boolean;
 }) {
   const t = TONES[tone];
   const id = useId();
@@ -88,7 +91,7 @@ export function AdvanceDetailsFields({
           className={t.box}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Is the advance paid already?">
+      {!paidOnly && <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Is the advance paid already?">
         {(
           [
             ['paid', 'Paid already'],
@@ -106,7 +109,7 @@ export function AdvanceDetailsFields({
             {text}
           </button>
         ))}
-      </div>
+      </div>}
       {value.paidState === 'to_pay' && <p className={t.hint}>It shows in Payments as an advance to pay. Record the payment there when it goes.</p>}
       {value.paidState === 'paid' && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

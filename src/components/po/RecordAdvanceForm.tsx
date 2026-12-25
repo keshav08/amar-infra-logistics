@@ -34,14 +34,17 @@ export function RecordAdvanceForm({
 }) {
   const directors = dbStore.getDirectorChoices();
   const ownKey = actor.role === 'director' ? (directors.find((d) => d.userId === actor.id)?.key ?? '') : '';
+  // Billed already: what is recorded comes off the bill, up to what it owes (Karan, 25 Dec)
+  const billLimit = dbStore.billedAdvanceLimit(po);
   const [basis, setBasis] = useState<'amount' | 'percent'>('amount');
   const [value, setValue] = useState('');
   const [notes, setNotes] = useState('');
-  const [details, setDetails] = useState<AdvanceDetails>({ ...EMPTY_ADVANCE_DETAILS, directorKey: ownKey });
+  const [details, setDetails] = useState<AdvanceDetails>({ ...EMPTY_ADVANCE_DETAILS, directorKey: ownKey, ...(billLimit !== null ? { paidState: 'paid' as const } : {}) });
   const [error, setError] = useState('');
   // What earlier advances leave of the PO: a second or third payment is recorded the same way (Karan, 25 Dec)
   const paidBefore = sumMoney(dbStore.getAdvancesForPO(po.id).filter((a) => a.status === 'Paid' || isAdvanceOpen(a)).map((a) => a.amount));
-  const left = Math.max(0, subtractMoney(po.grand_total, paidBefore));
+  const leftOfPO = Math.max(0, subtractMoney(po.grand_total, paidBefore));
+  const left = billLimit === null ? leftOfPO : Math.min(leftOfPO, billLimit);
   const asked = value ? advanceAmountFor(po, basis === 'percent' ? { percent: Number(value) } : { amount: Number(value) }) : 0;
 
   return (
@@ -65,6 +68,11 @@ export function RecordAdvanceForm({
         }
       }}
     >
+      {billLimit !== null && (
+        <p className="text-slate-600 dark:text-slate-300" data-testid="advance-after-bill">
+          The bill has come. Record money already given to the vendor: it comes off the bill, which owes {formatINR(billLimit)}.
+        </p>
+      )}
       <div className="flex gap-2" role="radiogroup" aria-label="Advance as">
         {(['amount', 'percent'] as const).map((b) => (
           <label
@@ -90,7 +98,7 @@ export function RecordAdvanceForm({
       />
       {paidBefore > 0 && (
         <span className="block text-slate-600 dark:text-slate-300" data-testid="advance-paid-before">
-          {formatINR(paidBefore)} recorded before, {formatINR(left)} left of {formatINR(po.grand_total)}
+          {formatINR(paidBefore)} recorded before, {formatINR(leftOfPO)} left of {formatINR(po.grand_total)}
         </span>
       )}
       {left > 0 && !(basis === 'amount' && Number(value) === left) && (
@@ -103,7 +111,7 @@ export function RecordAdvanceForm({
           }}
           className={quietButton}
         >
-          {paidBefore > 0 ? 'Rest of the PO' : 'Full PO amount'} {formatINR(left)}
+          {billLimit !== null ? 'All that is owed' : paidBefore > 0 ? 'Rest of the PO' : 'Full PO amount'} {formatINR(left)}
         </button>
       )}
       {basis === 'percent' && asked > 0 && (
@@ -119,6 +127,7 @@ export function RecordAdvanceForm({
         tone="page"
         slipLabel={po.po_number}
         siteName={po.site_name}
+        paidOnly={billLimit !== null}
       />
       {error && (
         <p role="alert" className="text-rose-600 dark:text-rose-400">
