@@ -628,6 +628,22 @@ try {
   check('item 1, A3: the date paid refuses tomorrow and keeps an earlier day', futurePaid && advanceOf()?.paid_on === yesterdayKey,
     JSON.stringify({ futurePaid, paidOn: advanceOf()?.paid_on, yesterdayKey }));
 
+  // Karan, 25 Dec evening: the PO in "Record advance" is found by typing, not by scrolling a long list
+  await head.clickSel('[data-testid="record-advance-phone"]'); await sleep(400);
+  const poSearch = '[data-testid="record-advance-po"] input';
+  await head.type(poSearch, 'zzz no such po'); await sleep(200);
+  const noMatch = await head.ev(`document.querySelector('[role="dialog"][aria-label="Record advance"]')?.innerText ?? ''`);
+  await head.type(poSearch, headPO?.payload.po_number.toLowerCase()); await sleep(200);
+  await head.shot('9d-head-record-advance-search');
+  const foundPOs = await head.ev(`[...document.querySelectorAll('[data-testid="record-advance-po-list"] [role="option"]')].map((o) => o.textContent)`);
+  await head.clickSel('[data-testid="record-advance-po-list"] [role="option"]'); await sleep(300);
+  await head.shot('9d-head-record-advance-picked');
+  const pickedPO = await head.ev(`({ box: document.querySelector('${poSearch}')?.value, form: Boolean(document.querySelector('[role="dialog"][aria-label="Record advance"] [data-testid="advance-details"]')) })`);
+  check('25 Dec: Record advance finds a PO by its number, says when none matches, and opens its form once picked',
+    /No PO matches/.test(noMatch) && foundPOs.length === 1 && foundPOs[0].includes(headPO?.payload.po_number) && pickedPO.box?.startsWith(headPO?.payload.po_number) && pickedPO.form,
+    JSON.stringify({ noMatch, foundPOs, pickedPO }));
+  await head.clickSel('[role="dialog"][aria-label="Record advance"] button[aria-label="Close"]'); await sleep(300);
+
   // ---- 6. No challan: the site receives it against the PO, and the purchase team is asked for the invoice ----
   const poId = headPO?.payload.id;
   const poNumber = headPO?.payload.po_number;

@@ -27,7 +27,7 @@ const { memoryStorage } = vi.hoisted(() => {
 });
 
 import { tabsForAccount } from '@/components/layout/BottomNav';
-import { posTakingAdvance } from '@/components/payment/RecordAdvanceModal';
+import { posTakingAdvance, searchPOs } from '@/components/payment/RecordAdvanceModal';
 import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { dbStore } from '@/lib/db-store';
 import { DEFAULT_TERMS, DIESEL_TERMS, draftTerms, newDraft } from '@/lib/po-drafts';
@@ -97,6 +97,19 @@ describe('an advance on an existing PO, from Payments', () => {
     expect(listed(po)).toBe(true);
     expect(listed(po, po.site_id)).toBe(true);
     expect(listed(po, 'another-site')).toBe(false);
+  });
+
+  it('finds a PO by its number, party, site, item or amount, in any order of words', () => {
+    const po = raise({ vendor_name: 'Shree Nakoda Traders' });
+    const other = raise({ vendor_name: 'Ajay Gupta' });
+    const ids = (search: string) => searchPOs([po, other], search).map((p) => p.id);
+    expect(ids('  ')).toEqual([po.id, other.id]);
+    expect(ids('nakoda')).toEqual([po.id]);
+    expect(ids(`traders ${po.po_number.slice(-4)}`)).toEqual([po.id]);
+    expect(ids(po.items[0].item_name.toUpperCase())).toEqual([po.id, other.id]);
+    expect(ids(po.site_name)).toHaveLength(2);
+    expect(ids(String(po.grand_total))).toHaveLength(2);
+    expect(ids('nakoda gupta')).toEqual([]);
   });
 
   it('records a second payment after the first, up to the PO value', () => {
