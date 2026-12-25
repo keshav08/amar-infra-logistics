@@ -40,6 +40,9 @@ if (!fs.existsSync(path.join(ROOT, '.next', 'BUILD_ID'))) {
 }
 
 const fake = await import('./e2e/fake-neon-server.mjs');
+// The run takes about 15 minutes: a Mac left alone would go to sleep part way through and the run would stand still
+if (process.platform === 'darwin') spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
+
 const dbServer = await fake.start(DB_PORT);
 
 // The server gets a test secret and the stand-in database; storage, push and AI settings are blanked so nothing leaves
@@ -75,8 +78,17 @@ if (!ver) {
 const ws = new WebSocket(ver.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r, { once: true }));
 let seq = 0; const pending = new Map(); const pageErrors = [];
-const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const id = ++seq;
-  pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result))); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+// A command Chrome never answers stops the run with its name, instead of leaving it waiting for ever
+const ANSWER_WITHIN = 60000;
+const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
+  const id = ++seq;
+  const timer = setTimeout(() => {
+    pending.delete(id);
+    rej(new Error(`${method} got no answer from Chrome in ${ANSWER_WITHIN / 1000} seconds: ${String(params.expression ?? params.url ?? '').slice(0, 200)}`));
+  }, ANSWER_WITHIN);
+  pending.set(id, (m) => { clearTimeout(timer); if (m.error) rej(new Error(`${method}: ${m.error.message}`)); else res(m.result); });
+  ws.send(JSON.stringify({ id, method, params, sessionId }));
+});
 ws.addEventListener('message', (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
@@ -439,7 +451,7 @@ try {
   await head.s('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await sleep(300);
   const unitFocus = await head.ev(`({ label: document.activeElement?.getAttribute('aria-label'), opened: document.activeElement?.dataset?.enterOpened ?? null, last: [...(document.querySelector('[aria-label="Line 1 unit"]')?.options ?? [])].at(-1)?.value })`);
-  await head.s('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  // No Escape first: Chrome hands it to the page, not to the open list, and the page closes the PO form
   await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'MT'); await sleep(300);
   const afterUnit = await head.ev(`document.activeElement?.getAttribute('aria-label')`);
   check('21 Dec: Enter after Quantity opens the Unit list ("+ Add unit" last), and picking a unit moves on to Rate',
@@ -2163,6 +2175,37 @@ try {
   await rest.shot('40b-material-vendors-tablet');
   check('24 Dec: tapping a material shows its vendors and past purchases, the new PO among them',
     /Test Vendor/.test(bought.vendors ?? '') && Boolean(directPO) && (bought.rows ?? '').includes(directPO.po_number) && bought.wide, JSON.stringify(bought).slice(0, 500));
+
+  // The Director's End of day and End of month screens: every figure opens the list it was counted from, Back returns,
+  // and nothing runs off the side of a phone
+  await owner.go('/'); await sleep(2500);
+  await owner.ev(`document.querySelector('[role="dialog"]') && window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(500);
+  const homeSwitch = await owner.ev(`({ views: [...document.querySelectorAll('[data-testid^="home-view-"]')].map((b) => b.textContent.trim()), overview: !!document.querySelector('[data-testid="dashboard-tab-reports"]') })`);
+  check('the Director\'s Home opens on the overview, with End of day and End of month beside it',
+    JSON.stringify(homeSwitch) === JSON.stringify({ views: ['Overview', 'End of day', 'End of month'], overview: true }), JSON.stringify(homeSwitch));
+  const listOf = async (figure) => {
+    await owner.clickSel(figure); await sleep(500);
+    const list = await owner.ev(`({ open: !!document.querySelector('[data-testid="figure-list"]'), summary: document.querySelector('[data-testid="figure-list-summary"]')?.textContent ?? '', wide: document.documentElement.scrollWidth <= innerWidth })`);
+    await owner.ev('history.back()'); await sleep(600);
+    return { ...list, back: await owner.ev(`!!document.querySelector(${JSON.stringify(figure)})`) };
+  };
+  await owner.clickSel('[data-testid="home-view-day"]'); await sleep(800);
+  await owner.shot('36a-end-of-day');
+  const stages = await owner.ev(`[...document.querySelectorAll('[data-testid^="day-stage-"]')].map((b) => ({ id: b.dataset.testid, count: b.dataset.count }))`);
+  const dayLists = [];
+  for (const s of stages) dayLists.push({ ...s, ...(await listOf(`[data-testid="${s.id}"]`)) });
+  check('End of day: each of the six steps opens its own list with the same count, and Back returns to the day',
+    stages.length === 6 && stages.some((s) => Number(s.count) > 0) && dayLists.every((l) => l.open && l.back && l.wide && l.summary.startsWith(`${l.count} `)), JSON.stringify(dayLists).slice(0, 700));
+  await owner.clickSel('[data-testid="home-view-month"]'); await sleep(800);
+  await owner.shot('36b-end-of-month');
+  const heads = await owner.ev(`[...document.querySelectorAll('[data-testid^="month-head-"]')].map((b) => ({ id: b.dataset.testid, value: Number(b.dataset.value) }))`);
+  const monthLists = [];
+  for (const h of heads) monthLists.push({ ...h, ...(await listOf(`[data-testid="${h.id}"]`)) });
+  const rupees = (text) => Number((text.split('₹')[1] ?? '0').replace(/,/g, '').replace(/\.$/, ''));
+  const monthWide = await owner.ev('document.documentElement.scrollWidth <= innerWidth');
+  check('End of month: each of the four amounts opens a list that adds up to it, and Back returns to the month',
+    heads.length === 4 && heads.some((h) => h.value > 0) && monthWide && monthLists.every((l) => l.open && l.back && l.wide && Math.abs(rupees(l.summary) - l.value) < 0.01), JSON.stringify(monthLists).slice(0, 700));
+  await owner.clickSel('[data-testid="home-view-overview"]');
 
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
