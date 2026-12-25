@@ -3,36 +3,24 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { BarChart3, ChevronLeft, Columns3, Download, List, Save, Search, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { ClearFilters, filterFieldClass } from '@/components/common/ListFilterBar';
-import { mainButton, noteClass, plainButton, readDashboardData, useRecordsVersion } from '@/components/dashboard/DashboardParts';
+import { mainButton, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
 import { useAuth } from '@/context/AuthContext';
-import { usePeriodFilter } from '@/context/PeriodFilterContext';
 import { rangeText } from '@/lib/dashboard-export';
 import { dbStore } from '@/lib/db-store';
 import { countText, dayField, drill, exploreFile, filterText, findRows, specTitle, startSpec, type FileFormat, type Show, type ViewSpec } from '@/lib/explorer';
 import type { RecordRef } from '@/lib/explorer-records';
-import { Explorer, fieldOf, setOf, SETS, TOPICS, type SetId, type TopicId } from '@/lib/explorer-sets';
+import { fieldOf, type Explorer, setOf, SETS, TOPICS, type SetId, type TopicId } from '@/lib/explorer-sets';
 import { saveFile } from '@/lib/share-file';
-import { formatDate, todayDateKey } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
 import type { SavedView } from '@/types';
 import { boardIds, BoardView } from './BoardView';
 import { Panel, Pills } from './ExploreParts';
 import { ChartResult, ListResult, TotalsResult, type DrillPath } from './ExploreResult';
+import { keptPlace, useExplorer, type Place, type Stop } from './explore-place';
 import { AddUpPanel, ColumnPanel, FilterPanel } from './ExploreTools';
 import { RecordPanel } from './RecordPanel';
 
-/** One stop on the way: a view, and the saved one it was opened from. */
-interface Stop {
-  spec: ViewSpec;
-  viewId?: string;
-}
-interface Place {
-  /** The views gone through, the one on screen last. Empty: the board. */
-  trail: Stop[];
-  records: RecordRef[];
-}
 const BOARD: Place = { trail: [], records: [] };
-/** Kept while the app is open, so a look at another tab does not lose a view being built. For the login that built it. */
-let kept: { userId: string; place: Place } | undefined;
 
 type Tool = 'filters' | 'columns' | 'addup' | 'save' | 'download';
 const PLACES = [{ id: 'board' as const, label: 'My board' }, ...TOPICS];
@@ -47,28 +35,16 @@ const SHOWS: { id: Show; label: string; icon: typeof List }[] = [
  * shown on the go). Every record of the app in one place: as a list, added up or drawn, with any filter and column.
  * It only reads; the views it saves are the login's own.
  */
-export function ExploreScreen() {
+export function ExploreScreen({ onLifecycle }: { onLifecycle: (id: string) => void }) {
   const { currentUser } = useAuth();
   const userId = currentUser?.id ?? '';
-  const version = useRecordsVersion();
-  const { range } = usePeriodFilter();
-  const today = todayDateKey();
-  const [place, setPlace] = useState<Place>(() => (kept?.userId === userId ? kept.place : BOARD));
+  const [place, setPlace] = useState<Place>(() => (keptPlace.at?.userId === userId ? keptPlace.at.place : BOARD));
   const [tool, setTool] = useState<Tool | null>(null);
   useEffect(() => {
-    kept = { userId, place };
+    keptPlace.at = { userId, place };
   }, [userId, place]);
 
-  // Every list is worked out from the records once, when it is first looked at; again only when a record or the dates change
-  const explorer = useMemo(() => {
-    const rates = dbStore.stockRates();
-    return new Explorer(
-      { ...readDashboardData(currentUser), users: dbStore.getUsers(), vehicles: dbStore.getVehicles(), vehicleTotals: dbStore.getVehicleTotals(), revisions: dbStore.getPORevisions(), audit: dbStore.getAuditLogs(), stockRate: rates },
-      range,
-      today
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, currentUser, range, today]);
+  const explorer = useExplorer();
   const views = dbStore.getViews(userId);
 
   const stop = place.trail[place.trail.length - 1];
@@ -110,6 +86,7 @@ export function ExploreScreen() {
           onBack={() => setPlace((held) => ({ ...held, records: held.records.slice(0, -1) }))}
           onClose={() => setPlace((held) => ({ ...held, records: [] }))}
           onView={(spec) => goTo({ spec })}
+          onLifecycle={onLifecycle}
         />
       )}
     </div>

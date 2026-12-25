@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { ChevronLeft, FileText, X } from 'lucide-react';
+import { ChevronLeft, FileText, Route, X } from 'lucide-react';
 import { mainButton, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
 import { useLightbox } from '@/context/LightboxContext';
 import { cellText, countText, type ViewSpec } from '@/lib/explorer';
@@ -15,7 +15,7 @@ import { iconButton } from './ExploreParts';
 const SHOWN = 8;
 
 /** What a record is called in a list of others. */
-function nameOf(set: ExploreSet, row: ExploreRow): string {
+export function nameOf(set: ExploreSet, row: ExploreRow): string {
   const field = ['number', 'po', 'item', 'party', 'site', 'vehicle', 'person'].map((id) => set.fields.find((f) => f.id === id)).find((f) => f && f.id !== (set.id === 'sites' ? 'party' : '') && cellText(row.cells[f.id], f.kind));
   const own = ({ orders: 'po', 'order-items': 'item', revisions: 'po', parties: 'party', sites: 'site', people: 'person', vehicles: 'vehicle', advances: 'po', items: 'item', stock: 'item' } as Record<string, string>)[set.id];
   return String((own && row.cells[own]) || (field && row.cells[field.id]) || set.noun[0]);
@@ -33,10 +33,9 @@ function glance(set: ExploreSet, row: ExploreRow): string {
 const heading = 'text-sm font-extrabold text-fg';
 
 /** One record in full, over the list it came from. Its linked records open in the same panel, with Back. */
-export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView }: { explorer: Explorer; stack: readonly RecordRef[]; onOpen: (to: RecordRef) => void; onBack: () => void; onClose: () => void; onView: (spec: ViewSpec) => void }) {
+export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, onLifecycle }: { explorer: Explorer; stack: readonly RecordRef[]; onOpen: (to: RecordRef) => void; onBack: () => void; onClose: () => void; onView: (spec: ViewSpec) => void; onLifecycle?: (id: string) => void }) {
   const at = stack[stack.length - 1];
   useModalDismiss({ isOpen: true, onDismiss: stack.length > 1 ? onBack : onClose, modalId: `explore-record-${stack.length}`, priority: 20 });
-  const { openLightbox } = useLightbox();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     box.current?.scrollTo(0, 0);
@@ -51,6 +50,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView }
   const filled = row ? set.fields.filter((f) => cellText(row.cells[f.id], f.kind)) : [];
   const empty = set.fields.filter((f) => !filled.includes(f));
   const title = row ? nameOf(set, row) : '';
+  const lifeId = row?.req || row?.po?.[0];
   return (
     <div className="fixed inset-0 z-60 bg-black/60 flex justify-end" onClick={onClose}>
       <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="explore-record-title" onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-2xl h-full overflow-y-auto overscroll-contain bg-surface border-l border-line text-fg outline-none pb-safe" data-testid="explore-record">
@@ -74,6 +74,11 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView }
           <p className="p-5 text-sm text-fg-muted">This record is no longer on this device.</p>
         ) : (
           <div className="p-4 sm:p-5 space-y-6">
+            {onLifecycle && lifeId && (
+              <button type="button" onClick={() => onLifecycle(lifeId)} className={plainButton} data-testid="explore-lifecycle">
+                <Route className="w-4 h-4" aria-hidden="true" /> See its lifecycle
+              </button>
+            )}
             {parts.jumps.length > 0 && (
               <section aria-label="Everything of it">
                 <h3 className={`${heading} mb-2`}>Everything of it, all dates</h3>
@@ -110,31 +115,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView }
               </div>
             )}
 
-            {parts.files.length > 0 && (
-              <section aria-label="Files">
-                <h3 className={`${heading} mb-2`}>Files</h3>
-                <ul className="flex flex-wrap gap-3">
-                  {parts.files.map((f, i) => (
-                    <li key={f.url}>
-                      <button type="button" onClick={() => openLightbox({ url: f.url, title: `${title}, ${f.label.toLowerCase()}`, files: parts.files.map((x) => ({ url: x.url, name: x.label })) })} className="w-24 text-left" data-testid="explore-file">
-                        <span className="grid place-items-center w-24 h-20 rounded-xl border border-line bg-surface-muted overflow-hidden">
-                          {documentKindOf(f.url) === 'image' ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={f.url} alt="" loading="lazy" className="w-full h-full object-cover" />
-                          ) : (
-                            <FileText className="w-6 h-6 text-fg-muted" aria-hidden="true" />
-                          )}
-                        </span>
-                        <span className={`${noteClass} mt-1 block break-words`}>
-                          {f.label}
-                          {parts.files.length > 1 ? ` ${i + 1}` : ''}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            <Files files={parts.files} title={title} />
 
             {parts.linked.length > 0 && (
               <section aria-label="The rest of this purchase" data-testid="explore-linked">
@@ -196,6 +177,37 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView }
         )}
       </div>
     </div>
+  );
+}
+
+/** Every photo and paper, to open large. */
+export function Files({ files, title }: { files: readonly { url: string; label: string }[]; title: string }) {
+  const { openLightbox } = useLightbox();
+  if (files.length === 0) return null;
+  return (
+    <section aria-label="Files">
+      <h3 className={`${heading} mb-2`}>Files</h3>
+      <ul className="flex flex-wrap gap-3">
+        {files.map((f, i) => (
+          <li key={f.url}>
+            <button type="button" onClick={() => openLightbox({ url: f.url, title: `${title}, ${f.label.toLowerCase()}`, files: files.map((x) => ({ url: x.url, name: x.label })) })} className="w-24 text-left" data-testid="explore-file">
+              <span className="grid place-items-center w-24 h-20 rounded-xl border border-line bg-surface-muted overflow-hidden">
+                {documentKindOf(f.url) === 'image' ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={f.url} alt="" loading="lazy" className="w-full h-full object-cover" />
+                ) : (
+                  <FileText className="w-6 h-6 text-fg-muted" aria-hidden="true" />
+                )}
+              </span>
+              <span className={`${noteClass} mt-1 block break-words`}>
+                {f.label}
+                {files.length > 1 ? ` ${i + 1}` : ''}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -1,0 +1,71 @@
+'use client';
+
+import React from 'react';
+import { ClipboardList, FileText, Flag, IndianRupee, LayoutList, PackageCheck, Receipt, ShieldCheck, Truck, X, type LucideIcon } from 'lucide-react';
+import { LIFE_STEPS, type LifeAt, type LifeRow, type LifeStep, type StepInfo } from '@/lib/requirement-lifecycle';
+import { formatDate } from '@/lib/utils';
+
+export const STEP_ICON: Record<LifeAt | 'all', LucideIcon> = { all: LayoutList, asked: ClipboardList, approved: ShieldCheck, ordered: FileText, sent: Truck, received: PackageCheck, billed: Receipt, paid: IndianRupee, finished: Flag, stopped: X };
+
+export const dayCount = (n: number) => (n === 1 ? '1 day' : `${n.toLocaleString('en-IN')} days`);
+/** "12 Dec", for the narrow space under a step. */
+const shortDay = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+/** How a step stands, in words. */
+export function stepWords(info: StepInfo): string {
+  switch (info.state) {
+    case 'done': return info.day ? `Done on ${formatDate(info.day)}` : 'Done';
+    case 'part': return info.note ?? (info.day ? `Part done, last on ${formatDate(info.day)}` : 'Part done');
+    case 'waiting': return info.note ?? 'Waiting';
+    case 'skipped': return info.note ?? 'Not needed';
+    case 'failed': return info.note ?? 'Refused';
+    default: return 'Not yet';
+  }
+}
+
+const LOOK: Record<StepInfo['state'], string> = {
+  done: 'bg-teal-700 border-teal-700 text-white',
+  part: 'bg-surface border-teal-600 text-teal-800 dark:text-teal-200',
+  waiting: 'bg-surface border-line text-fg-muted',
+  later: 'bg-surface border-line text-fg-muted/60',
+  skipped: 'bg-surface border-dashed border-line text-fg-muted/60',
+  failed: 'bg-rose-600 border-rose-600 text-white',
+};
+
+export function StepDot({ step, info, here, className = 'w-8 h-8' }: { step: LifeStep; info: StepInfo; here: boolean; className?: string }) {
+  const Icon = info.state === 'failed' ? X : STEP_ICON[step];
+  return (
+    <span aria-hidden="true" className={`relative z-1 grid place-items-center shrink-0 rounded-full border-2 ${here ? 'bg-lane border-lane text-slate-950' : LOOK[info.state]} ${className}`}>
+      <Icon className="w-4 h-4" />
+    </span>
+  );
+}
+
+/** The seven steps in a row: filled when done, yellow where it stands now, dashed where it is not needed. */
+export function StepTrack({ row }: { row: LifeRow }) {
+  return (
+    <span className="grid grid-cols-7 isolate" role="list" aria-label="Steps">
+      {LIFE_STEPS.map(({ id, label, short }, i) => {
+        const info = row.steps[id];
+        const here = row.at === id;
+        const reached = i > 0 && ['done', 'part'].includes(info.state);
+        return (
+          <span key={id} role="listitem" className="relative flex flex-col items-center min-w-0 text-center">
+            {i > 0 && <span aria-hidden="true" className={`absolute top-[15px] right-1/2 w-full h-0.5 ${reached ? 'bg-teal-700' : 'bg-line'}`} />}
+            <StepDot step={id} info={info} here={here} />
+            <span aria-hidden="true" className="hidden sm:block text-xs font-bold text-fg mt-1">
+              {short}
+            </span>
+            <span aria-hidden="true" className={`text-xs tabular-nums max-sm:mt-1 ${here ? 'font-bold text-lane-fg' : 'text-fg-muted'}`}>
+              {info.day && !(here && info.state !== 'part') ? shortDay(info.day) : here ? 'Now' : '–'}
+            </span>
+            <span className="sr-only">
+              {label}: {stepWords(info)}
+              {here ? `. ${row.where}` : ''}
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}

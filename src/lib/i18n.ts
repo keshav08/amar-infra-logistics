@@ -61,6 +61,7 @@ export const translations = {
 
     // Navigation
     nav_explore: 'Explore',
+    nav_lifecycle: 'Lifecycle',
     nav_dashboard: 'Dashboard',
     nav_requirements: 'Requirements',
     nav_pos: 'Purchase Orders',
@@ -71,6 +72,7 @@ export const translations = {
     nav_payments: 'Payments',
     nav_users: 'Users',
     nav_short_explore: 'Explore',
+    nav_short_lifecycle: 'Lifecycle',
     nav_short_dashboard: 'Home',
     nav_short_requirements: 'Requests',
     nav_short_pos: 'POs',
@@ -289,6 +291,7 @@ export const translations = {
 
     // Navigation
     nav_explore: 'सारा डेटा',
+    nav_lifecycle: 'पूरा सफर',
     nav_dashboard: 'डैशबोर्ड',
     nav_requirements: 'सामग्री मांग',
     nav_pos: 'परचेज ऑर्डर (PO)',
@@ -299,6 +302,7 @@ export const translations = {
     nav_payments: 'भुगतान (Payments)',
     nav_users: 'यूज़र्स (Users)',
     nav_short_explore: 'डेटा',
+    nav_short_lifecycle: 'सफर',
     nav_short_dashboard: 'होम',
     nav_short_requirements: 'मांग',
     nav_short_pos: 'PO',

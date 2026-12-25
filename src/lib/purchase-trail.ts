@@ -78,7 +78,7 @@ export interface PurchaseData {
   creditNotes?: VendorCreditNote[];
 }
 
-function requirementMaterials(req: SiteRequirement): string[] {
+export function requirementMaterials(req: SiteRequirement): string[] {
   const named = [
     ...(req.categories || []),
     ...(req.items || []).map((it) => it.category),

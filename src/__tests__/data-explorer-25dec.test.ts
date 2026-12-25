@@ -257,13 +257,14 @@ describe('the login', () => {
     dbStore.resetToDefaults();
   });
 
-  it('opens on Explore, sees every tab but Users, and has five buttons at most on a phone', () => {
+  it('opens on Explore, and has that and Lifecycle alone', () => {
     expect(resolveTabForRole(undefined as never, 'explorer')).toBe('explore');
-    expect(resolveTabForRole('payments', 'explorer')).toBe('payments');
+    expect(resolveTabForRole('lifecycle', 'explorer')).toBe('lifecycle');
+    expect(resolveTabForRole('payments', 'explorer')).toBe('explore');
     expect(resolveTabForRole('users', 'explorer')).toBe('explore');
-    for (const role of ['director', 'viewer', 'purchaser'] as const) expect(ROLE_VISIBLE_TABS[role]).not.toContain('explore');
-    const tabs = tabsForAccount('explorer');
-    expect(phoneNavEntries(tabs).entries.length).toBeLessThanOrEqual(5);
+    for (const role of ['director', 'viewer', 'purchaser'] as const) for (const tab of ['explore', 'lifecycle'] as const) expect(ROLE_VISIBLE_TABS[role]).not.toContain(tab);
+    expect(tabsForAccount('explorer')).toEqual(['explore', 'lifecycle']);
+    expect(phoneNavEntries(tabsForAccount('explorer')).entries.map((e) => e.key)).toEqual(['explore', 'lifecycle']);
   });
 
   it('changes nothing on its device but its own views', () => {

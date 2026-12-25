@@ -2303,6 +2303,23 @@ try {
     tiles > 3 && every > 0 && behindTotal > 0 && behindTotal <= every && /Everything saved on this record/.test(recordText) && exploreWide && /siteprocure_views/.test(keptViews) && !wroteSite,
     JSON.stringify({ tiles, every, behindTotal, exploreWide, views: /siteprocure_views/.test(keptViews), wroteSite }));
 
+  // Sunny, 25 Dec: that login has Explore and Lifecycle alone; Lifecycle takes a requirement from start to finish
+  const explorerTabs = await explorer.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].filter((b) => b.offsetParent).map((b) => b.innerText.trim()).join('|')`);
+  await explorer.tab('Lifecycle'); await sleep(1500);
+  await explorer.shot('39-lifecycle');
+  const lifeCount = async () => Number((await exploreText('lifecycle-count')).match(/^[\d,]+/)?.[0].replace(/,/g, '') ?? 0);
+  const lifeAll = await lifeCount();
+  const atSteps = await explorer.ev(`['approved','ordered','sent','received','billed','paid','finished'].reduce((n, s) => n + Number(document.querySelector('[data-testid="lifecycle-at-' + s + '"]').innerText.match(/\\d+/)[0]), 0)`);
+  const lifeWide = await explorer.ev('document.documentElement.scrollWidth <= innerWidth');
+  await explorer.clickSel('[data-testid="lifecycle-row"]'); await sleep(700);
+  await explorer.shot('39b-lifecycle-one');
+  const lifeSteps = await explorer.ev(`document.querySelectorAll('[data-testid^="lifecycle-step-"]').length`);
+  await explorer.ev('history.back()'); await sleep(700);
+  const lifeBack = await explorer.ev(`document.querySelectorAll('[data-testid="lifecycle-row"]').length`);
+  check('Data explorer: two tabs only; Lifecycle counts every requirement at its step, opens one with its seven steps, and Back returns to the list',
+    explorerTabs === 'Explore|Lifecycle' && lifeAll > 0 && atSteps > 0 && atSteps <= lifeAll && lifeSteps === 7 && lifeBack > 0 && lifeWide,
+    JSON.stringify({ explorerTabs, lifeAll, atSteps, lifeSteps, lifeBack, lifeWide }));
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

@@ -15,6 +15,7 @@ import { advanceLedgerDate } from './payment-ledger';
 import { changeText } from './po-revision';
 import { purchaseMoney } from './purchase-trail';
 import { requirementDateOf } from './requirement-date';
+import { AT_WORDS, lifeDays, lifeRows, type LifeRow, type LifeStep } from './requirement-lifecycle';
 import { requirementQuantityText } from './requirement-quantity';
 import { approvalDateOf, challanDateOf, poDateOf, receivedDateOf } from './step-dates';
 import { isLow, minLevelOf } from './stock-view';
@@ -61,7 +62,7 @@ export const TOPICS: { id: TopicId; label: string }[] = [
 ];
 
 export type SetId =
-  | 'requirements' | 'requirement-items' | 'orders' | 'order-items' | 'revisions'
+  | 'requirements' | 'lifecycle' | 'requirement-items' | 'orders' | 'order-items' | 'revisions'
   | 'challans' | 'challan-items' | 'deliveries' | 'returns'
   | 'bills' | 'payments' | 'advances' | 'owed' | 'credit-notes'
   | 'stock' | 'stock-moves' | 'vehicles' | 'diesel'
@@ -119,6 +120,12 @@ export const SETS: ExploreSet[] = [
     id: 'requirements', topic: 'buying', title: 'Requirements', noun: ['requirement', 'requirements'], day: 'date', by: 'site',
     fields: [text('number', 'Requirement'), day('date', 'Date'), SITE, MATERIALS, text('items', 'Asked for', true), num('lines', 'Items'), STATUS, text('next', 'Where it stands'), text('priority', 'Priority'), day('needed', 'Needed by'), text('raisedBy', 'Raised by'), text('sentTo', 'Sent to'), day('approved', 'Approved on'), text('approvedBy', 'Approved by'), text('director', 'Director named'), num('daysToApprove', 'Days to approve'), PO, num('pos', 'POs'), num('daysToPO', 'Days from approval to PO'), text('how', 'How it was sent'), text('comment', 'Comment', true), ENTERED],
     cols: ['date', 'number', 'items', 'site', 'material', 'raisedBy', 'status', 'next'],
+  },
+  {
+    id: 'lifecycle', topic: 'buying', title: 'Requirement lifecycle', noun: ['requirement', 'requirements'], day: 'date', by: 'standsAt', measure: 'waited',
+    note: 'POs raised without a requirement are here too. Where a step has several days, its last is shown. Days waiting are from the last thing done.',
+    fields: [text('number', 'Requirement'), day('date', 'Date'), SITE, MATERIALS, tags('parties', 'Parties'), PO, text('raisedBy', 'Raised by'), day('needed', 'Needed by'), text('standsAt', 'Stands at'), text('next', 'Where it stands'), num('waited', 'Days waiting'), day('approved', 'Approved on'), day('ordered', 'PO on'), day('sent', 'Sent on'), day('received', 'Received on'), day('billed', 'Billed on'), day('paid', 'Paid on'), num('toApprove', 'Days to approve'), num('toOrder', 'Days from approval to PO'), num('toReceive', 'Days from PO to receipt'), num('toBill', 'Days from receipt to bill'), num('toPay', 'Days from bill to payment'), num('days', 'Days in all'), num('late', 'Days late at site'), money('amount', 'Ordered'), money('receivedValue', 'Received value'), money('billedAmount', 'Billed'), money('paidAmount', 'Paid'), money('owed', 'Still to pay'), text('missing', 'Papers missing', true), text('from', 'Raised from')],
+    cols: ['date', 'number', 'site', 'material', 'approved', 'ordered', 'sent', 'received', 'billed', 'paid', 'next', 'waited'],
   },
   {
     id: 'requirement-items', topic: 'buying', title: 'Items asked for', noun: ['item line', 'item lines'], day: 'date', by: 'material', measure: 'qty',
@@ -291,6 +298,12 @@ export class Explorer {
     return rows;
   }
 
+  private heldLife?: LifeRow[];
+  /** Every requirement with where it stands, for the Lifecycle tab and the list of it here. */
+  life(): LifeRow[] {
+    return (this.heldLife ??= lifeRows(this.data, this.today));
+  }
+
   private site(id: string | undefined, saved?: string) {
     return labelSite(id ?? '', this.data.sites, saved).siteName;
   }
@@ -337,6 +350,19 @@ export class Explorer {
             },
           };
         });
+      }
+      case 'lifecycle': {
+        const doneOn = (r: LifeRow, s: LifeStep) => (r.steps[s].state === 'done' ? r.steps[s].day : undefined);
+        return this.life().map((r) => ({
+          id: r.id, req: r.requirement?.id, po: r.pos.map((p) => p.id), ids: [r.id], raw: r.requirement ? [r.requirement] : r.pos,
+          cells: {
+            number: r.number, date: r.raisedOn, site: r.site, material: names(r.materials), parties: names(r.parties), po: r.pos.map((p) => p.po_number).join(', '), raisedBy: tidy(r.raisedBy), needed: r.neededBy,
+            standsAt: AT_WORDS[r.at], next: r.where, waited: r.since ? r.waited : undefined,
+            approved: r.steps.approved.day, ordered: r.steps.ordered.day, sent: r.steps.sent.day, received: r.steps.received.day, billed: r.steps.billed.day, paid: r.steps.paid.day,
+            toApprove: lifeDays(doneOn(r, 'asked'), doneOn(r, 'approved')), toOrder: lifeDays(doneOn(r, 'approved'), doneOn(r, 'ordered')), toReceive: lifeDays(doneOn(r, 'ordered'), doneOn(r, 'received')), toBill: lifeDays(doneOn(r, 'received'), doneOn(r, 'billed')), toPay: lifeDays(doneOn(r, 'billed'), doneOn(r, 'paid')),
+            days: r.days, late: r.lateBy, amount: r.ordered, receivedValue: r.received, billedAmount: r.billed, paidAmount: r.paid, owed: r.owed, missing: r.missing.join(', '), from: r.requirement ? 'A requirement' : 'Without a requirement',
+          },
+        }));
       }
       case 'requirement-items':
         return data.requirements.flatMap((r) =>

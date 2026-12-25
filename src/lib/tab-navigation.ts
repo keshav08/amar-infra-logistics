@@ -3,6 +3,7 @@ import { UserRole } from '@/types';
 
 const VALID_TABS = new Set<ActiveTab>([
   'explore',
+  'lifecycle',
   'dashboard',
   'requirements',
   'pos',

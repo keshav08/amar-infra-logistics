@@ -13,6 +13,7 @@ type Load = () => Promise<unknown>;
  */
 export const SCREENS = {
   ExploreScreen: () => import('@/components/explorer/ExploreScreen').then((m) => m.ExploreScreen),
+  LifecycleScreen: () => import('@/components/explorer/LifecycleScreen').then((m) => m.LifecycleScreen),
   GlobalSearchModal: () => import('@/components/common/GlobalSearchModal').then((m) => m.GlobalSearchModal),
   DirectorApprovalPopup: () => import('@/components/layout/DirectorApprovalPopup').then((m) => m.DirectorApprovalPopup),
   DirectorHome: () => import('@/components/dashboard/DirectorHome').then((m) => m.DirectorHome),
@@ -48,6 +49,7 @@ const ON_EVERY_SCREEN: Load[] = [SCREENS.GlobalSearchModal, SCREENS.ImageLightbo
 /** What each tab opens, its windows included. A screen added to SCREENS must be added here: demo-test-fixes-23dec.test.ts checks. */
 const BY_TAB: Record<ActiveTab, Load[]> = {
   explore: [SCREENS.ExploreScreen],
+  lifecycle: [SCREENS.LifecycleScreen],
   dashboard: [
     SCREENS.DirectorHome,
     SCREENS.OwnerDashboard,

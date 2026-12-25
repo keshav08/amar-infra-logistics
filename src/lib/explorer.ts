@@ -558,7 +558,9 @@ const flat = (v: Cell): string | number | undefined => (Array.isArray(v) ? v.joi
 const PDF_COLUMNS = 12;
 function explorePdf(t: Table, about: { title: string; dates: string; filters: string[]; count: string; note?: string; at: Date }): jsPDF {
   const shown = t.columns.slice(0, PDF_COLUMNS);
-  const width = (i: number) => Math.min(30, Math.max(8, t.columns[i].label.length * 0.8, ...t.rows.slice(0, 100).map((r) => cellText(r[i], t.columns[i].kind).length * 0.8)));
+  // Room for the longest word as well: a number cut in two cannot be read
+  const room = (said: string) => Math.max(said.length * 0.8, ...said.split(' ').map((w) => w.length * 1.1));
+  const width = (i: number) => Math.min(30, Math.max(8, t.columns[i].label.length, ...t.rows.slice(0, 100).map((r) => (t.columns[i].kind === 'day' ? 11 : room(cellText(r[i], t.columns[i].kind))))));
   const print = (row: Cell[]) => shown.map((c, i) => (typeof row[i] === 'number' && (c.kind === 'money' || c.kind === 'rate') ? listPdfMoney(row[i] as number) : cellText(row[i], typeof row[i] === 'string' && c.kind !== 'day' ? 'text' : c.kind)));
   return generateListPDF({
     title: about.title.toUpperCase(),
