@@ -24,6 +24,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     ".agents/**",
+    // Copied as they are from pdfjs-dist
+    "public/pdfjs/**",
     "next-env.d.ts",
   ]),
 ]);
