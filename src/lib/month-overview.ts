@@ -1,10 +1,10 @@
 import type { jsPDF } from 'jspdf';
 import { formatQty, sumMoney } from './amounts';
 import {
-  billRows,
   deliveryRows,
   dieselRows,
   lowStockRows,
+  monthBillRows,
   NO_VEHICLE,
   OWED_AGES,
   orderRows,
@@ -31,7 +31,7 @@ import { formatDate, formatINR, formatRate, toLocalDateKey } from './utils';
 
 /** The Director's End of month screen: what the month ordered, received, billed and paid, and what is open before it closes. */
 
-export type HeadId = 'orders' | 'deliveries' | 'bills' | 'payments';
+export type HeadId = 'orders' | 'deliveries' | 'billed' | 'payments';
 export interface MonthHead {
   id: HeadId;
   name: string;
@@ -168,7 +168,7 @@ export function monthOverview(data: DashboardData, month: string, today: string)
 
   const orders = orderRows(data, range);
   const deliveries = deliveryRows(data, range);
-  const bills = billRows(data, range);
+  const bills = monthBillRows(data, month);
   const payments = paymentRows(data, range);
   const returned = returnRows(data, range);
   const report = monthlyReport(data, month);
@@ -218,7 +218,7 @@ export function monthOverview(data: DashboardData, month: string, today: string)
     heads: [
       { id: 'orders', name: 'Ordered', amount: ordered, note: against(ordered, totalAmount(orderRows(data, before)), previousLabel) },
       { id: 'deliveries', name: 'Received', amount: totalAmount(deliveries), note: against(totalAmount(deliveries), totalAmount(deliveryRows(data, before)), previousLabel) },
-      { id: 'bills', name: 'Bills logged', amount: billed, note: bills.length ? `${plural(bills.length, 'bill')} from ${plural(partiesOf(bills), 'party', 'parties')}` : 'No bills logged' },
+      { id: 'billed', name: 'Billed', amount: billed, note: bills.length ? `${plural(bills.length, 'bill')} from ${plural(partiesOf(bills), 'party', 'parties')}, by bill date` : `No bill is dated in ${monthName(month)}` },
       { id: 'payments', name: 'Paid', amount: paid, note: against(paid, totalAmount(paymentRows(data, before)), previousLabel) },
     ],
     sites: [...siteTotals.values()].sort((a, b) => b.amount - a.amount || a.site.localeCompare(b.site)),
@@ -275,7 +275,7 @@ export function monthOverviewPdf(o: MonthOverview, printedAt = new Date()): jsPD
     line('Owed in all', o.owed.total),
     group('How it got there'),
     line(`Owed when ${o.name} began`, b.opening),
-    line('Bills logged', b.bills),
+    line(`Bills dated in ${o.name}`, b.bills),
     line('Paid', -b.paid),
     line('Returns and credit notes', -b.returns),
     ...(b.other ? [line('Advances set off, TDS and other', b.other)] : []),

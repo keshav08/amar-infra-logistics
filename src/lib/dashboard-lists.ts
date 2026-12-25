@@ -7,6 +7,7 @@ import {
   dieselRows,
   inTimeOrder,
   lowStockRows,
+  monthBillRows,
   OWED_AGES,
   orderRows,
   owedAt,
@@ -29,7 +30,7 @@ import { formatDate, formatINR, formatRate } from './utils';
  * The list behind a figure on the End of day and End of month screens: its columns, its filters (made from its own
  * rows) and its PDF. The screen, the phone's cards and the PDF all read the same definition.
  */
-export type FigureListId = 'raised' | 'approved' | 'orders' | 'deliveries' | 'bills' | 'payments' | 'owed' | 'rate' | 'diesel' | 'stock-out' | 'stock-in' | 'stock-low' | 'returns';
+export type FigureListId = 'raised' | 'approved' | 'orders' | 'deliveries' | 'bills' | 'billed' | 'payments' | 'owed' | 'rate' | 'diesel' | 'stock-out' | 'stock-in' | 'stock-low' | 'returns';
 
 export type ListColumnKey = 'when' | 'entry' | 'site' | 'party' | 'person' | 'group' | 'qty' | 'rate' | 'amount' | 'status';
 export interface ListColumn {
@@ -83,6 +84,11 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
     columns: [col('when', 'Time', 10), col('entry', 'Invoice', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
     filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
+  billed: {
+    id: 'billed', title: 'Bills of the month', tab: 'Bills', noun: ['bill', 'bills'], foot: 'amount',
+    columns: [col('when', 'Bill date', 10), col('entry', 'Bill', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
+    filters: [site, party, { key: 'status', label: 'Status', all: 'Every status' }],
+  },
   payments: {
     id: 'payments', title: 'Payments made', tab: 'Payments', noun: ['payment', 'payments'], foot: 'amount',
     columns: [col('when', 'Time', 10), col('entry', 'Payment', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Paid by', 13)],
@@ -127,7 +133,7 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
 
 /** Lists shown side by side as tabs: the day's six steps, the month's four, and stock's three. */
 export const DAY_TABS: FigureListId[] = ['raised', 'approved', 'orders', 'deliveries', 'bills', 'payments'];
-export const MONTH_TABS: FigureListId[] = ['orders', 'deliveries', 'bills', 'payments'];
+export const MONTH_TABS: FigureListId[] = ['orders', 'deliveries', 'billed', 'payments'];
 export const STOCK_TABS: FigureListId[] = ['stock-out', 'stock-in', 'stock-low'];
 
 export interface RateItem {
@@ -149,6 +155,8 @@ export function figureRows(data: DashboardData, id: FigureListId, range: DayRang
       return dated(deliveryRows(data, range));
     case 'bills':
       return dated(billRows(data, range));
+    case 'billed':
+      return dated(monthBillRows(data, range.from.slice(0, 7)));
     case 'payments':
       return dated(paymentRows(data, range));
     case 'returns':

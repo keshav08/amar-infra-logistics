@@ -5,7 +5,7 @@ import { creditorsForOwner } from '@/lib/creditors-view';
 import { dayName, dayReport, dayReportPdf, siteDay } from '@/lib/day-report';
 import { monthOverview, monthOverviewPdf, monthRange, rateChange } from '@/lib/month-overview';
 import { monthlyReport } from '@/lib/monthly-report';
-import { dailyPurchases } from '@/lib/purchase-reports';
+import { dailyPurchases, monthlyByOwner } from '@/lib/purchase-reports';
 import type { AdvancePaymentRecord, GoodsReceiptNote, Invoice, PaymentRecord, PurchaseOrder, PurchaseReturn, SiteMaster, SiteRequirement, VendorCreditNote, VendorMaster } from '@/types';
 
 /** The Director's End of day and End of month screens. "Today" is 24 Dec 2026. */
@@ -160,6 +160,41 @@ describe('end of day', () => {
   });
 });
 
+describe('a bill entered after its own month', () => {
+  // Dated 24 November, entered on 11 December, paid on 28 November and written down later
+  const late = invoice('L', poN, '2026-12-11', 1200, { date: '2026-11-24' });
+  const latePaid = payment('L', late, { status: 'Partially Paid', amount_paid: 500, paid_amount: 500, balance_outstanding: 700, payment_mode: 'Cash', payment_date: '2026-11-28' });
+  const d = data({ invoices: [billC, billN, late], payments: [payment('C', billC), paidN, latePaid] });
+  const reports = (month: string) => monthlyByOwner({ payments: d.payments, advances: d.advances, returns: d.returns, vendors: d.vendors }, month).purchase;
+
+  it('counts in the month of its bill date, the same total as the Monthly report on the Reports tab', () => {
+    for (const [month, total] of [['2026-11', 5000], ['2026-12', 4000]] as const) {
+      expect(monthOverview(d, month, TODAY).heads.find((h) => h.id === 'billed')?.amount).toBe(total);
+      expect(reports(month)).toBe(total);
+      expect(totalAmount(figureRows(d, 'billed', monthRange(month, TODAY), TODAY))).toBe(total);
+    }
+  });
+
+  it('still shows on the day it was entered in that day\'s work', () => {
+    expect(billRows(d, oneDay('2026-12-11')).map((r) => r.amount)).toEqual([1200]);
+    expect(billRows(d, oneDay('2026-11-24'))).toEqual([]);
+  });
+
+  it('is owed from its bill date, so the month closes on what is left of it', () => {
+    // 3,800 less the 1,000 paid in November, and 1,200 less 500
+    expect(owedAt(d, '2026-11-30', TODAY).total).toBe(2800 + 700);
+    const { opening, bills, paid, returns, other } = monthOverview(d, '2026-11', TODAY).owed.bridge;
+    expect({ opening, bills, paid, returns, other }).toEqual({ opening: 0, bills: 5000, paid: 1500, returns: 0, other: 0 });
+  });
+
+  it('counts a bill dated later in the running month, as Reports does', () => {
+    const ahead = invoice('F', poC, TODAY, 300, { date: '2026-12-28' });
+    const f = data({ invoices: [billC, billN, ahead], payments: [payment('C', billC), paidN, payment('F', ahead)] });
+    expect(monthOverview(f, '2026-12', TODAY).heads.find((h) => h.id === 'billed')?.amount).toBe(4300);
+    expect(monthlyByOwner({ payments: f.payments, advances: f.advances, returns: f.returns, vendors: f.vendors }, '2026-12').purchase).toBe(4300);
+  });
+});
+
 describe('bills and payments that cover several POs', () => {
   const g1 = invoice('G', poA, TODAY, 300, { bill_group_id: 'grp', invoice_number: 'BIG' });
   const g2 = invoice('H', poC, TODAY, 700, { bill_group_id: 'grp', invoice_number: 'BIG' });
@@ -207,7 +242,7 @@ describe('end of month', () => {
 
   it('compares a running month with the same days of the one before', () => {
     expect(o).toMatchObject({ label: 'December 2026', isCurrent: true, day: 24, days: 31, previousLabel: '1 to 24 November' });
-    expect(o.heads.map((h) => [h.name, h.amount])).toEqual([['Ordered', 11000], ['Received', 4300], ['Bills logged', 4000], ['Paid', 2500]]);
+    expect(o.heads.map((h) => [h.name, h.amount])).toEqual([['Ordered', 11000], ['Received', 4300], ['Billed', 4000], ['Paid', 2500]]);
     expect(o.heads[0].note).toBe('189% more than 1 to 24 November');
     // The November payment was on the 28th: nothing in the same days
     expect(o.heads[3].note).toBe('Nothing in 1 to 24 November');
