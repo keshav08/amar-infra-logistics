@@ -859,6 +859,19 @@ export function PaymentTaskQueue({
           </div>
         </div>
 
+        {/* Phones: Record advance in sight, not in the More menu (demo test, 25 Dec) */}
+        {!isViewOnly(currentUser) && (
+          <button
+            type="button"
+            onClick={() => setRecordingAdvance(true)}
+            data-testid="record-advance-phone"
+            className="sm:hidden w-full h-10 px-3 rounded-xl border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95"
+          >
+            <Banknote className="w-4 h-4" aria-hidden="true" />
+            <span>Record advance</span>
+          </button>
+        )}
+
         {/* Phones: search, then Filters and More */}
         <div className="flex items-center gap-2 sm:hidden">
           <label className="relative flex-1 min-w-0">
@@ -892,7 +905,7 @@ export function PaymentTaskQueue({
               onClick={() => setShowMoreMenu((v) => !v)}
               aria-expanded={showMoreMenu}
               aria-haspopup="menu"
-              aria-label="More: exports, invoice upload and advance"
+              aria-label="More: exports and invoice upload"
               className="h-10 w-10 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center"
             >
               <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
@@ -914,19 +927,6 @@ export function PaymentTaskQueue({
                       <Upload className="w-4 h-4 text-teal-600" aria-hidden="true" /> Upload vendor invoice
                     </button>
                   )}
-                  {!isViewOnly(currentUser) && (
-<button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowMoreMenu(false);
-                      setRecordingAdvance(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
-                  >
-                    <Banknote className="w-4 h-4 text-teal-600" aria-hidden="true" /> Record advance
-                  </button>
-)}
                   {[
                     { label: activeTab === 'party' ? 'Ledger by party (CSV)' : 'Ledger (CSV)', icon: Download, run: handleExportLedgerCSV },
                     ...(activeTab === 'party'

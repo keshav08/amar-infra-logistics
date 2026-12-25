@@ -77,7 +77,7 @@ export function POPartyTerms({
 
       {!inhouse && directBill && (
         <p className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-300" data-testid="po-direct-bill-note">
-          <span className="font-bold text-amber-400">6. No challan or GRN for diesel.</span> Once this PO is issued, upload the
+          <span className="font-bold text-amber-400">6. Straight to the invoice.</span> Once this PO is issued, upload the
           vendor&apos;s invoice against it, and it moves to payment.
         </p>
       )}
