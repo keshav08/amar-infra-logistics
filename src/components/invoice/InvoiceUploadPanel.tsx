@@ -729,7 +729,7 @@ export function InvoiceUploadPanel({
 
               {directBill && (
                 <p className="p-2.5 rounded-xl bg-teal-500/5 border border-teal-500/30 text-xs text-slate-700 dark:text-slate-200" data-testid="invoice-direct-bill">
-                  Diesel PO: no challan or GRN. This invoice is held against the PO amount
+                  Diesel PO: this invoice is held against the PO amount
                   {activeQueueRow && activeQueueRow.invoicedSoFar > 0 ? ` still to bill, ${formatINR(poAmount)}` : ''}.
                 </p>
               )}

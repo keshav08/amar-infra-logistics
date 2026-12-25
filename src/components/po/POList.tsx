@@ -464,7 +464,7 @@ export function POList({
                                       <span className="text-xs text-slate-500 block mb-1.5">Rate: {formatRate(it.rate)}/{it.unit}{it.rate_incl_gst ? ` (${formatRate(it.rate_incl_gst)} incl. GST)` : ''}{typedSpecification(it) ? ` • ${typedSpecification(it)}` : ''}</span>
                                       {directBill ? (
                                         <p className="text-xs text-slate-600 dark:text-slate-300" data-testid="po-direct-bill">
-                                          Ordered <strong>{formatQty(it.quantity)} {it.unit}</strong>. Diesel needs no challan or GRN: upload the invoice.
+                                          Ordered <strong>{formatQty(it.quantity)} {it.unit}</strong>. Diesel: upload the invoice next.
                                         </p>
                                       ) : (
                                       <div className="grid grid-cols-4 gap-1 text-xs text-center">

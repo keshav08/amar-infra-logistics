@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronRight, Warehouse } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { useAuth } from '@/context/AuthContext';
 import { seesStockCard } from '@/lib/transport-dept';
 import { itemsInHand } from '@/lib/stock-view';
@@ -12,7 +13,7 @@ import { openTab } from '@/lib/open-tab';
 /**
  * "Head Office stock" on Home and in Requirements (Changes.pdf point 9), now a short card (client 11 Dec, item 2.5):
  * how many items are in hand, and "View stock", which opens the Stock page with the list, each item's trail, the
- * exports and Manage. The Director, Purchase Heads and T.D see it, kept up to date as records sync.
+ * exports and Manage. The Director, Purchase Heads (not one who buys only diesel) and T.D see it, kept up to date as records sync.
  */
 export function HeadOfficeStockCard() {
   const { currentUser } = useAuth();
@@ -20,7 +21,7 @@ export function HeadOfficeStockCard() {
   useEffect(() => dbStore.subscribe(() => setTick((v) => v + 1)), []);
 
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
-  if (!currentUser || !seesStockCard(account)) return null;
+  if (!currentUser || !seesStockCard(account) || buysOnlyDiesel(account)) return null;
   // Without T.D's spare parts for anyone outside T.D (Karan, 21 Dec evening)
   const items = visibleStock(dbStore.getHeadOfficeStock(), account);
   const inHand = itemsInHand(items);
