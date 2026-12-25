@@ -2176,6 +2176,37 @@ try {
   check('24 Dec: tapping a material shows its vendors and past purchases, the new PO among them',
     /Test Vendor/.test(bought.vendors ?? '') && Boolean(directPO) && (bought.rows ?? '').includes(directPO.po_number) && bought.wide, JSON.stringify(bought).slice(0, 500));
 
+  // The Director's End of day and End of month screens: every figure opens the list it was counted from, Back returns,
+  // and nothing runs off the side of a phone
+  await owner.go('/'); await sleep(2500);
+  await owner.ev(`document.querySelector('[role="dialog"]') && window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(500);
+  const homeSwitch = await owner.ev(`({ views: [...document.querySelectorAll('[data-testid^="home-view-"]')].map((b) => b.textContent.trim()), overview: !!document.querySelector('[data-testid="dashboard-tab-reports"]') })`);
+  check('the Director\'s Home opens on the overview, with End of day and End of month beside it',
+    JSON.stringify(homeSwitch) === JSON.stringify({ views: ['Overview', 'End of day', 'End of month'], overview: true }), JSON.stringify(homeSwitch));
+  const listOf = async (figure) => {
+    await owner.clickSel(figure); await sleep(500);
+    const list = await owner.ev(`({ open: !!document.querySelector('[data-testid="figure-list"]'), summary: document.querySelector('[data-testid="figure-list-summary"]')?.textContent ?? '', wide: document.documentElement.scrollWidth <= innerWidth })`);
+    await owner.ev('history.back()'); await sleep(600);
+    return { ...list, back: await owner.ev(`!!document.querySelector(${JSON.stringify(figure)})`) };
+  };
+  await owner.clickSel('[data-testid="home-view-day"]'); await sleep(800);
+  await owner.shot('36a-end-of-day');
+  const stages = await owner.ev(`[...document.querySelectorAll('[data-testid^="day-stage-"]')].map((b) => ({ id: b.dataset.testid, count: b.dataset.count }))`);
+  const dayLists = [];
+  for (const s of stages) dayLists.push({ ...s, ...(await listOf(`[data-testid="${s.id}"]`)) });
+  check('End of day: each of the six steps opens its own list with the same count, and Back returns to the day',
+    stages.length === 6 && stages.some((s) => Number(s.count) > 0) && dayLists.every((l) => l.open && l.back && l.wide && l.summary.startsWith(`${l.count} `)), JSON.stringify(dayLists).slice(0, 700));
+  await owner.clickSel('[data-testid="home-view-month"]'); await sleep(800);
+  await owner.shot('36b-end-of-month');
+  const heads = await owner.ev(`[...document.querySelectorAll('[data-testid^="month-head-"]')].map((b) => ({ id: b.dataset.testid, value: Number(b.dataset.value) }))`);
+  const monthLists = [];
+  for (const h of heads) monthLists.push({ ...h, ...(await listOf(`[data-testid="${h.id}"]`)) });
+  const rupees = (text) => Number((text.split('₹')[1] ?? '0').replace(/,/g, '').replace(/\.$/, ''));
+  const monthWide = await owner.ev('document.documentElement.scrollWidth <= innerWidth');
+  check('End of month: each of the four amounts opens a list that adds up to it, and Back returns to the month',
+    heads.length === 4 && heads.some((h) => h.value > 0) && monthWide && monthLists.every((l) => l.open && l.back && l.wide && Math.abs(rupees(l.summary) - l.value) < 0.01), JSON.stringify(monthLists).slice(0, 700));
+  await owner.clickSel('[data-testid="home-view-overview"]');
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');
