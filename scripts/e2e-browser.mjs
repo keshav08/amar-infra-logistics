@@ -2271,6 +2271,38 @@ try {
     saved.length === 3 && saved.every((f) => /^AmarInfra_/.test(f.name) && f.size > 500) && saved[0].start.startsWith('PK') && saved[1].start === '%PDF' && /Left out: it has no party/.test(picked.summary) && picked.wide, JSON.stringify({ saved, picked }));
   await owner.clickSel('[data-testid="home-view-overview"]');
 
+  // Sunny, 25 Dec: the Data explorer login opens on Explore, cuts the lists as it likes, and can write only its own views
+  const { hashPin } = await import(path.join(ROOT, 'src/lib/server/pin.ts'));
+  fake.db.put('siteprocure_users', { id: 'user-explorer', name: 'Data Viewer', phone: '9826100077', role: 'explorer', account_status: 'Approved', updated_at: new Date().toISOString() });
+  fake.db.credentials.set('user-explorer', { user_id: 'user-explorer', pin_hash: await hashPin('4826'), pin_version: 1, failed_attempts: 0, locked_until: null });
+  const explorer = await phone('explorer');
+  await explorer.go('/login');
+  await explorer.signIn('9826100077', 'Data explorer', '4826');
+  await sleep(4000);
+  const exploreText = (id) => explorer.ev(`document.querySelector('[data-testid="${id}"]')?.innerText ?? ''`);
+  const exploreCount = async () => Number((await exploreText('explore-count')).match(/^[\d,]+/)?.[0].replace(/,/g, '') ?? 0);
+  const tiles = await explorer.ev(`document.querySelectorAll('[data-testid="explore-tile"]').length`);
+  await explorer.shot('38-explore-board');
+  await explorer.clickSel('[data-testid="explore-topic-buying"]'); await sleep(400);
+  await explorer.clickSel('[data-testid="explore-set-orders"]'); await sleep(500);
+  const every = await exploreCount();
+  await explorer.clickSel('[data-testid="explore-show-totals"]'); await sleep(500);
+  await explorer.clickSel('[data-testid="explore-group"] button'); await sleep(500);
+  const behindTotal = await exploreCount();
+  await explorer.clickSel('[data-testid="explore-card"]'); await sleep(600);
+  await explorer.shot('38b-explore-record');
+  const recordText = await exploreText('explore-record');
+  await explorer.clickSel('[data-testid="explore-record-close"]'); await sleep(300);
+  await explorer.clickSel('[data-testid="explore-open-save"]'); await sleep(300);
+  await explorer.clickSel('[data-testid="explore-save-go"]'); await sleep(3500);
+  const exploreWide = await explorer.ev('document.documentElement.scrollWidth <= innerWidth');
+  const keptViews = (await explorer.api('/api/neon/sync')).body;
+  await explorer.api('/api/neon/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'siteprocure_sites', records: [{ id: 'site-x', name: 'X', updated_at: new Date().toISOString() }] }) });
+  const wroteSite = /"site-x"/.test((await explorer.api('/api/neon/sync')).body);
+  check('Data explorer: opens on its board, a total opens the records behind it, a record opens in full, its view is kept on the server, and it writes nothing else',
+    tiles > 3 && every > 0 && behindTotal > 0 && behindTotal <= every && /Everything saved on this record/.test(recordText) && exploreWide && /siteprocure_views/.test(keptViews) && !wroteSite,
+    JSON.stringify({ tiles, every, behindTotal, exploreWide, views: /siteprocure_views/.test(keptViews), wroteSite }));
+
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service
   // worker, so what counts is that opening the tab asks for no file at all
   const field = await phone('field');

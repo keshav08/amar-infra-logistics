@@ -6,6 +6,7 @@ import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
 import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, storeOfRow, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
 import { seesStore } from '@/lib/stock-rights';
 import { hasFullRights, isTransportAccount, mayOrderWithoutRequirement, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
+import { isViewOnly } from '@/lib/view-only';
 import { publicUser } from './auth-store';
 import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import { BANK_FIELDS, bankDetailsChanged, knownBankValue } from '@/lib/party-bank';
@@ -38,6 +39,8 @@ export const C = {
   SETTINGS: 'siteprocure_settings',
   /** The fleet list (client 15 Dec, item 3): the Director's; T.D may add a vehicle from an issue. */
   VEHICLES: 'siteprocure_vehicles',
+  /** A Data explorer login's saved views (Sunny, 25 Dec): read and written by that login alone. */
+  VIEWS: 'siteprocure_views',
 } as const;
 
 export const SYNCED_COLLECTIONS: readonly string[] = Object.values(C);
@@ -117,6 +120,11 @@ export function filterForRead(
 
     if (collection === C.NOTIFICATIONS) {
       if (shouldDeliverNotification(payload as unknown as NotificationRecord, user)) add(collection, payload);
+      continue;
+    }
+
+    if (collection === C.VIEWS) {
+      if (payload.user_id === user.id) add(collection, payload);
       continue;
     }
 
@@ -208,6 +216,18 @@ function userWrite(user: PublicUser, record: Rec, existing: Rec | undefined): Wr
     return ALLOW;
   }
   return DENY('You can change only your own name and phone number.');
+}
+
+/** Room for a filter with every party ticked; keeps this one open collection from being used to store anything else. */
+const MAX_VIEW_BYTES = 60_000;
+
+/** A Data explorer login saves, changes and deletes its own views only (Sunny, 25 Dec). */
+function viewWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
+  if (user.role !== 'explorer') return DENY('Only a Data explorer login keeps views.');
+  if (record.user_id !== user.id || (existing && existing.user_id !== user.id)) return DENY('That view is not yours.');
+  if (typeof record.name !== 'string' || !record.name.trim()) return DENY('A view needs a name.');
+  if (JSON.stringify(record).length > MAX_VIEW_BYTES) return DENY('That view is too big to save.');
+  return ALLOW;
 }
 
 function insertOnly(existing: Rec | undefined): WriteDecision {
@@ -613,8 +633,9 @@ export function stepDateWrite(
 export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec | undefined, ctx: DeleteContext = NO_DELETING): WriteDecision {
   if (!SYNCED_COLLECTIONS.includes(item.collection)) return DENY('Unknown collection.');
   if (typeof item.record.id !== 'string' || !item.record.id || item.record.id.length > 200) return DENY('Missing record id.');
+  if (item.collection === C.VIEWS) return viewWrite(user, item.record, existing);
   // A view-only login reads everything and changes nothing but its own name and phone (Sunny, 23 Dec)
-  if (user.role === 'viewer') return item.collection === C.USERS ? userWrite(user, item.record, existing) : DENY('This login is view only.');
+  if (isViewOnly(user)) return item.collection === C.USERS ? userWrite(user, item.record, existing) : DENY('This login is view only.');
   const dated = stepDateWrite(user, item, existing);
   if (dated) return dated;
   // A PO without a requirement is the Director's, or a full-rights account's, to raise (Karan, 7 Dec)

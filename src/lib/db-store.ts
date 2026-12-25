@@ -29,6 +29,7 @@ import {
   PurchaseReturn,
   VendorCreditNote,
   Vehicle,
+  SavedView,
   PORevision,
   UserItemPermission,
   FinalChecklistStatus,
@@ -254,6 +255,7 @@ const STORAGE_KEYS = {
   NOTIFICATIONS: 'siteprocure_app_notifications',
   SETTINGS: 'siteprocure_settings',
   VEHICLES: 'siteprocure_vehicles',
+  VIEWS: 'siteprocure_views',
 };
 
 /**
@@ -339,6 +341,7 @@ class DatabaseStore {
   private purchaseReturns: PurchaseReturn[] = [];
   private creditNotes: VendorCreditNote[] = [];
   private vehicles: Vehicle[] = [];
+  private views: SavedView[] = [];
   private poRevisions: PORevision[] = [];
   private userItemPermissions: UserItemPermission[] = [];
   private users: UserProfile[] = [];
@@ -411,6 +414,7 @@ class DatabaseStore {
         this.purchaseReturns = this.load(STORAGE_KEYS.RETURNS, sample(INITIAL_PURCHASE_RETURNS));
         this.creditNotes = this.load<VendorCreditNote[]>(STORAGE_KEYS.CREDIT_NOTES, []);
         this.vehicles = this.load<Vehicle[]>(STORAGE_KEYS.VEHICLES, []);
+        this.views = this.load<SavedView[]>(STORAGE_KEYS.VIEWS, []);
         this.poRevisions = this.load(STORAGE_KEYS.REVISIONS, sample(INITIAL_PO_REVISIONS));
         this.userItemPermissions = this.load(STORAGE_KEYS.PERMISSIONS, INITIAL_USER_ITEM_PERMISSIONS);
         this.notifications = this.load<NotificationRecord[]>(STORAGE_KEYS.NOTIFICATIONS, []);
@@ -967,6 +971,7 @@ class DatabaseStore {
     this.purchaseReturns = [];
     this.creditNotes = [];
     this.vehicles = [];
+    this.views = [];
     this.poRevisions = [];
     this.userItemPermissions = [];
     this.users = [];
@@ -1104,6 +1109,7 @@ class DatabaseStore {
       [STORAGE_KEYS.RETURNS, this.purchaseReturns],
       [STORAGE_KEYS.CREDIT_NOTES, this.creditNotes],
       [STORAGE_KEYS.VEHICLES, this.vehicles],
+      [STORAGE_KEYS.VIEWS, this.views],
       [STORAGE_KEYS.REVISIONS, this.poRevisions],
       [STORAGE_KEYS.USERS, this.users],
       [STORAGE_KEYS.PERMISSIONS, this.userItemPermissions],
@@ -1275,6 +1281,10 @@ class DatabaseStore {
           this.vehicles = mergeById(this.vehicles, collections[STORAGE_KEYS.VEHICLES] as Vehicle[]);
           this.writeLocal(STORAGE_KEYS.VEHICLES, this.vehicles);
         }
+        if (collections[STORAGE_KEYS.VIEWS]) {
+          this.views = mergeById(this.views, collections[STORAGE_KEYS.VIEWS] as SavedView[]);
+          this.writeLocal(STORAGE_KEYS.VIEWS, this.views);
+        }
         if (collections[STORAGE_KEYS.CREDIT_NOTES]) {
           this.creditNotes = mergeById(this.creditNotes, collections[STORAGE_KEYS.CREDIT_NOTES] as VendorCreditNote[]);
           this.writeLocal(STORAGE_KEYS.CREDIT_NOTES, this.creditNotes);
@@ -1339,6 +1349,7 @@ class DatabaseStore {
     this.purchaseReturns = [...INITIAL_PURCHASE_RETURNS];
     this.creditNotes = [];
     this.vehicles = [];
+    this.views = [];
     this.poRevisions = [...INITIAL_PO_REVISIONS];
     this.userItemPermissions = [...INITIAL_USER_ITEM_PERMISSIONS];
     this.checklistOverrides = {};
@@ -6843,6 +6854,49 @@ class DatabaseStore {
     });
     this.notify();
     return { added: added.length, updated };
+  }
+
+  /** The signed-in Data explorer login's saved views, A to Z (Sunny, 25 Dec). */
+  public getViews(userId: string): SavedView[] {
+    this.init();
+    return this.views.filter((v) => v.user_id === userId && !v.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Saves a view, or changes one; a name already used is that view, saved again. */
+  public saveView(userId: string, input: Pick<SavedView, 'name' | 'spec'> & Partial<Pick<SavedView, 'id' | 'board'>>): SavedView {
+    this.init();
+    const name = input.name.trim().slice(0, 60);
+    if (!name) throw new Error('Give the view a name.');
+    const mine = this.getViews(userId);
+    const held = mine.find((v) => v.id === input.id) ?? mine.find((v) => v.name.toLowerCase() === name.toLowerCase());
+    const now = new Date().toISOString();
+    const view: SavedView = { id: held?.id ?? `VIEW-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, user_id: userId, created_at: held?.created_at ?? now, board: held?.board, ...input, name, updated_at: now };
+    view.id = held?.id ?? view.id;
+    this.views = [...this.views.filter((v) => v.id !== view.id), view];
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
+    return view;
+  }
+
+  public deleteView(userId: string, id: string): void {
+    this.init();
+    const now = new Date().toISOString();
+    this.views = this.views.map((v) => (v.id === id && v.user_id === userId ? { ...v, deleted_at: now, updated_at: now } : v));
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
+  }
+
+  /** The views on the login's board, in this order; its other views are off it. */
+  public setBoard(userId: string, ids: readonly string[]): void {
+    this.init();
+    const now = new Date().toISOString();
+    this.views = this.views.map((v) => {
+      const place = ids.indexOf(v.id);
+      const board = place < 0 ? undefined : place;
+      return v.user_id !== userId || v.board === board ? v : { ...v, board, updated_at: now };
+    });
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
   }
 
   /** Everything issued or bought for a vehicle, newest first. */

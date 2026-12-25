@@ -1,3 +1,4 @@
+import { isViewOnly } from '@/lib/view-only';
 import { NextResponse } from 'next/server';
 import { uploadToNeonStorage } from '@/lib/neon-storage';
 import { jsonError, requireUser, serverError } from '@/lib/server/request-auth';
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
     const signedIn = await requireUser(request);
     if (signedIn instanceof NextResponse) return signedIn;
 
-    if (signedIn.user.role === 'viewer') return jsonError(403, 'This login is view only.');
+    if (isViewOnly(signedIn.user)) return jsonError(403, 'This login is view only.');
 
     const length = Number(request.headers.get('content-length') || '0');
     if (length > MAX_UPLOAD_REQUEST_BYTES) return jsonError(413, 'The file is too large.');

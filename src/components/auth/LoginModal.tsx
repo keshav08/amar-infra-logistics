@@ -1,5 +1,6 @@
 'use client';
 
+import { isViewOnlyRole } from '@/lib/view-only';
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
@@ -31,6 +32,7 @@ import {
   Building2,
   Package,
   ChevronDown,
+  Telescope,
 } from 'lucide-react';
 
 const ROLE_OPTIONS: {
@@ -74,6 +76,13 @@ const ROLE_OPTIONS: {
     subtitle: 'Sees all, changes nothing',
     approvalRule: '',
     icon: Eye,
+  },
+  {
+    role: 'explorer',
+    label: 'Data explorer',
+    subtitle: 'Every record, any way',
+    approvalRule: '',
+    icon: Telescope,
   },
 ];
 
@@ -226,7 +235,7 @@ export function LoginModal({ variant }: LoginModalProps) {
     setPendingNotice('');
     if (nextMode === 'register') {
       // A view-only login is made by the Director, never asked for
-      if (selectedRole === 'viewer') setSelectedRole('site_engineer');
+      if (isViewOnlyRole(selectedRole)) setSelectedRole('site_engineer');
       setName('');
       setPhone('');
       setPinDigits(['', '', '', '']);
@@ -439,7 +448,7 @@ export function LoginModal({ variant }: LoginModalProps) {
           Select Role <span className="text-rose-500">*</span>
         </span>
         <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
-          {ROLE_OPTIONS.filter((opt) => mode === 'login' || opt.role !== 'viewer').map((opt) => {
+          {ROLE_OPTIONS.filter((opt) => mode === 'login' || !isViewOnlyRole(opt.role)).map((opt) => {
             const Icon = opt.icon;
             const active = selectedRole === opt.role;
             return (

@@ -45,6 +45,10 @@ const DirectorApprovalPopup = dynamic(
   SCREENS.DirectorApprovalPopup,
   { ssr: false }
 );
+const ExploreScreen = dynamic(
+  SCREENS.ExploreScreen,
+  { ssr: false, loading: TabLoader }
+);
 const DirectorHome = dynamic(
   SCREENS.DirectorHome,
   { ssr: false, loading: TabLoader }
@@ -624,6 +628,9 @@ function AppContent() {
           onTabChange={handleNavTabChange}
           badges={{ pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
+        {/* The Data explorer's own screen (Sunny, 25 Dec) */}
+        {activeTab === 'explore' && currentUser.role === 'explorer' && <ExploreScreen />}
+
         {/* TAB 1: OWNER DASHBOARD (Admin / Director Only) */}
         {activeTab === 'dashboard' && (!mounted || currentUser.role === 'director' || isViewOnly(currentUser)) && (
           <DirectorHome

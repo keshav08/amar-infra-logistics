@@ -7,6 +7,7 @@ import { poDateOf } from './step-dates';
 import { isDirectBillPO } from './diesel-po';
 import { formatDate, formatINR, toLocalDateKey } from './utils';
 import { subtractMoney, sumMoney } from './amounts';
+import { indexBy } from './index-by';
 import { poChargesWithGst } from './po-charges';
 import { billInPaymentsLedger } from './payment-ledger';
 import { CLOSING_REASONS, differenceText } from './invoice-difference';
@@ -65,7 +66,7 @@ export interface PurchaseTotals {
 }
 
 export interface PurchaseData {
-  requirements: SiteRequirement[];
+  requirements: readonly SiteRequirement[];
   pos: PurchaseOrder[];
   challans: Challan[];
   grns: GoodsReceiptNote[];
@@ -121,6 +122,21 @@ function moneyFor(pos: PurchaseOrder[], data: PurchaseData) {
       .map((inv) => `${inv.invoice_number}: ${differenceText(inv)}`),
     missingDocs: missingDocsOf(pos, data),
   };
+}
+
+/** The money and missing papers of one PO at a time, its records found once for the whole list. */
+export function purchaseMoney(data: PurchaseData): (po: PurchaseOrder) => ReturnType<typeof moneyFor> {
+  const byPO = <T extends { po_id: string }>(rows: T[] = []) => indexBy(rows, (r) => r.po_id);
+  const [grns, invoices, payments, returns, notes] = [byPO(data.grns), byPO(data.invoices), byPO(data.payments), byPO(data.returns), byPO(data.creditNotes)];
+  // A challan of the 17 Dec interim build, and its invoice, names several POs
+  const several = { challans: data.challans.filter((c) => c.po_ids?.length || c.lines.some((l) => l.po_id)), invoices: data.invoices.filter((i) => i.po_ids?.length) };
+  const challans = byPO(data.challans);
+  const withSeveral = <T>(own: T[] = [], more: T[]) => (more.length ? [...new Set([...own, ...more])] : own);
+  return (po) =>
+    moneyFor([po], {
+      requirements: [], pos: [po], grns: grns.get(po.id) ?? [], payments: payments.get(po.id) ?? [], returns: returns.get(po.id) ?? [], creditNotes: notes.get(po.id) ?? [],
+      challans: withSeveral(challans.get(po.id), several.challans), invoices: withSeveral(invoices.get(po.id), several.invoices),
+    });
 }
 
 /** The documents a purchase's POs still lack: each received PO's invoice and its file, its challan, and payment proofs. */

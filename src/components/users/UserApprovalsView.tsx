@@ -28,6 +28,7 @@ import {
   KeyRound,
   Trash2,
   Boxes,
+  Telescope,
   Truck,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
@@ -46,6 +47,7 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'purchaser', label: 'Purchase Associate' },
   { value: 'director', label: 'Admin / Director' },
   { value: 'viewer', label: 'View only' },
+  { value: 'explorer', label: 'Data explorer' },
 ];
 
 const ROLE_META: Record<
@@ -57,6 +59,7 @@ const ROLE_META: Record<
   purchaser: { label: 'Purchase Associate', icon: ShoppingCart },
   director: { label: 'Admin / Director', icon: Crown },
   viewer: { label: 'View only', icon: Eye },
+  explorer: { label: 'Data explorer', icon: Telescope },
 };
 
 const STATUS_TEXT: Record<'Pending' | 'Approved' | 'Rejected', string> = {

@@ -137,7 +137,7 @@ describe('3. what stock sent is not still outstanding on the challan of the PO f
 
 describe('4. a tab not opened before works with no signal', () => {
   it('fetches every screen the app loads on demand, with the same functions the screens use', () => {
-    const all = screensFor(['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users']);
+    const all = screensFor(['explore', 'dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments', 'users']);
     // The sign-in window is of no use without signal
     const missing = Object.entries(SCREENS).filter(([name, load]) => name !== 'LoginModal' && !all.includes(load)).map(([name]) => name);
     expect(missing).toEqual([]);

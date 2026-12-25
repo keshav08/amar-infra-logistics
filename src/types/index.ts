@@ -1,5 +1,8 @@
-/** `viewer` (Sunny, 23 Dec): sees everything, payments included, and changes nothing. */
-export type UserRole = 'director' | 'site_engineer' | 'purchase_head' | 'purchaser' | 'viewer';
+/**
+ * `viewer` (Sunny, 23 Dec): sees everything, payments included, and changes nothing. `explorer` (Sunny, 25 Dec): the
+ * same, and opens on the Explore screen, where every record can be filtered, added up and followed as wanted.
+ */
+export type UserRole = 'director' | 'site_engineer' | 'purchase_head' | 'purchaser' | 'viewer' | 'explorer';
 
 
 export interface UserProfile {
@@ -1302,5 +1305,19 @@ export interface Vehicle {
   created_by_name?: string;
   created_at: string;
   updated_at?: string;
+  deleted_at?: string;
+}
+
+/** A view a Data explorer login saved: its own on every device it signs in on, and nobody else's (Sunny, 25 Dec). */
+export interface SavedView {
+  id: string;
+  user_id: string;
+  name: string;
+  /** What is shown and how: lib/explorer.ts reads it, and drops what it no longer knows. */
+  spec: Record<string, unknown>;
+  /** Its place on the login's board; not on the board when unset. */
+  board?: number;
+  created_at: string;
+  updated_at: string;
   deleted_at?: string;
 }

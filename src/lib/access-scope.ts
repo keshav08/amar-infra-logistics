@@ -10,6 +10,7 @@ import {
 import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
 import { isForPurchasePerson } from './purchase-person';
 import { isTDOwnRequirement } from './transport-dept';
+import { isViewOnly, isViewOnlyRole } from './view-only';
 
 export const CORE_MATERIAL_CATEGORIES = [
   'Steel',
@@ -137,7 +138,7 @@ export function isRequirementVisibleToUser(
   user: UserProfile,
   allUsers: UserProfile[]
 ): boolean {
-  if (user.role === 'director' || user.role === 'viewer') return true;
+  if (user.role === 'director' || isViewOnly(user)) return true;
   if (!isSiteVisibleToUser(req.site_id, user)) return false;
   // T.D's own requirements go to whoever the Director named to approve them, whatever their materials
   if (user.approves_td_requirements && isTDOwnRequirement(req, [{ id: req.site_id, code: '', name: req.site_name }])) return true;
@@ -161,7 +162,7 @@ export function isPOVisibleToUser(
   user: UserProfile,
   allUsers: UserProfile[]
 ): boolean {
-  if (user.role === 'director' || user.role === 'viewer') return true;
+  if (user.role === 'director' || isViewOnly(user)) return true;
   if (!isSiteVisibleToUser(po.site_id, user)) return false;
   const forPerson = isForPurchasePerson(po, user);
   if (forPerson !== undefined) return forPerson;
@@ -181,7 +182,7 @@ export function isGRNVisibleToUser(
   allUsers: UserProfile[],
   allPOs: PurchaseOrder[]
 ): boolean {
-  if (user.role === 'director' || user.role === 'viewer') return true;
+  if (user.role === 'director' || isViewOnly(user)) return true;
   if (!isSiteVisibleToUser(grn.site_id, user)) return false;
 
   const matScope = getEffectiveMaterialScope(user, allUsers);
@@ -193,7 +194,7 @@ export function isGRNVisibleToUser(
 }
 
 export function isChallanVisibleToUser(challan: Challan, user: UserProfile): boolean {
-  if (user.role === 'director' || user.role === 'viewer') return true;
+  if (user.role === 'director' || isViewOnly(user)) return true;
   const siteScope = getEffectiveSiteScope(user);
   if (!siteScope) return true;
   return siteScope.includes(challan.site_to_id);
@@ -206,7 +207,7 @@ export function isPaymentVisibleToUser(
   allUsers: UserProfile[],
   allPOs: PurchaseOrder[]
 ): boolean {
-  if (user.role === 'director' || user.role === 'viewer') return true;
+  if (user.role === 'director' || isViewOnly(user)) return true;
   // Site Engineers record receipts; payments are a purchase and accounts matter
   if (user.role === 'site_engineer') return false;
   if (!isSiteVisibleToUser(payment.site_id, user)) return false;
@@ -220,5 +221,5 @@ export function isPaymentVisibleToUser(
 
 /** The Site Engineer receives goods at site; every other role may record a dispatch. */
 export function canDispatchChallan(role: UserRole): boolean {
-  return role !== 'site_engineer' && role !== 'viewer';
+  return role !== 'site_engineer' && !isViewOnlyRole(role);
 }

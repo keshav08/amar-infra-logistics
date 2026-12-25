@@ -2,6 +2,7 @@ import { ActiveTab, ROLE_VISIBLE_TABS, tabsForAccount } from '@/components/layou
 import { UserRole } from '@/types';
 
 const VALID_TABS = new Set<ActiveTab>([
+  'explore',
   'dashboard',
   'requirements',
   'pos',
@@ -20,6 +21,7 @@ export function isValidTab(tab: string | null | undefined): tab is ActiveTab {
 export function getDefaultTabForRole(role: UserRole): ActiveTab {
   if (role === 'site_engineer') return 'requirements';
   if (role === 'purchaser' || role === 'purchase_head') return 'pos';
+  if (role === 'explorer') return 'explore';
   if (role === 'director' || role === 'viewer') return 'dashboard';
   const allowed = ROLE_VISIBLE_TABS[role] || ROLE_VISIBLE_TABS.director;
   return allowed[0];

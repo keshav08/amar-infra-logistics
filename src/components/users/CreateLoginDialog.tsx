@@ -111,6 +111,7 @@ export function CreateLoginDialog({ roles, onClose, onDone }: { roles: { value: 
           </select>
         </label>
         {role === 'viewer' && <p className="text-slate-600 dark:text-slate-300">Sees everything, payments included, and can change nothing. The same phone number can also have another login with another role.</p>}
+        {role === 'explorer' && <p className="text-slate-600 dark:text-slate-300">Opens on the Explore screen: every record, to filter, add up, chart, open and download as wanted, with their own saved views. Sees payments and bank details, and can change nothing. The same phone number can also have another login with another role.</p>}
         {role === 'site_engineer' && (
           <fieldset className="space-y-1">
             <legend className="font-semibold">Sites *</legend>
