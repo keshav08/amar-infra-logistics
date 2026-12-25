@@ -5,7 +5,9 @@ import { dbStore } from '@/lib/db-store';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatINR } from '@/lib/utils';
 import { billRefOf } from '@/lib/finance';
-import { ActiveTab } from '@/components/layout/BottomNav';
+import { ActiveTab, storedAccount } from '@/components/layout/BottomNav';
+import { useAuth } from '@/context/AuthContext';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import {
   Search,
   X,
@@ -32,6 +34,9 @@ export function GlobalSearchModal({
   onNavigateToPO,
 }: GlobalSearchModalProps) {
   const [query, setQuery] = useState('');
+  const { currentUser } = useAuth();
+  // The person who buys only diesel has no challans (Karan, 25 Dec)
+  const noChallans = buysOnlyDiesel(storedAccount(currentUser));
 
   useModalDismiss({
     isOpen,
@@ -77,7 +82,7 @@ export function GlobalSearchModal({
       )
       .slice(0, 4);
 
-    const matchedChallans = challans
+    const matchedChallans = (noChallans ? [] : challans)
       .filter(
         (c) =>
           !q ||
@@ -110,7 +115,7 @@ export function GlobalSearchModal({
       .slice(0, 3);
 
     return { matchedPOs, matchedReqs, matchedChallans, matchedPayments, matchedSites };
-  }, [q]);
+  }, [q, noChallans]);
 
   if (!isOpen) return null;
 

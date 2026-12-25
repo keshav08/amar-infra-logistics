@@ -21,6 +21,7 @@ import {
 } from '@/lib/pdf-generator';
 import { useLightbox } from '@/context/LightboxContext';
 import { useAuth } from '@/context/AuthContext';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { useToast } from '@/context/ToastContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import confetti from 'canvas-confetti';
@@ -84,6 +85,8 @@ export function RequirementLifecycleModal({
 }: RequirementLifecycleModalProps) {
   const { currentUser } = useAuth();
   // Raising a PO and logging an invoice are the purchase team's work; a Site Engineer follows the trail only
+  // The person who buys only diesel sees no challan or GRN step (Karan, 25 Dec)
+  const noChallan = buysOnlyDiesel(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
   const purchaseTeam = currentUser.role !== 'site_engineer' && !isViewOnly(currentUser);
   const onCreatePO = purchaseTeam ? onCreatePOProp : undefined;
   const onOpenInvoiceUpload = purchaseTeam ? onOpenInvoiceUploadProp : undefined;
@@ -539,7 +542,7 @@ export function RequirementLifecycleModal({
         {/* Horizontal Visual Stepper */}
         <div className="p-3 sm:p-4 bg-slate-100 dark:bg-slate-950 border-b border-line shrink-0 overflow-x-auto scrollbar-none">
           <div className="flex items-center justify-between min-w-[640px] gap-2">
-            {stages.map((st, idx) => {
+            {stages.filter((st) => !noChallan || st.id !== 4).map((st, idx, shown) => {
               const Icon = st.icon;
               const isPast = st.status === 'complete';
               const isCurrent = st.status === 'current';
@@ -596,7 +599,7 @@ export function RequirementLifecycleModal({
                     </div>
                   </div>
 
-                  {idx < stages.length - 1 && (
+                  {idx < shown.length - 1 && (
                     <div
                       className={`w-4 h-0.5 shrink-0 ${
                         isPast ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-800'
@@ -1300,6 +1303,7 @@ export function RequirementLifecycleModal({
           {/* ========================================================= */}
           <div
             id="stage-4"
+            hidden={noChallan}
             className="p-4 rounded-2xl bg-elevated border border-line space-y-3 transition-all"
           >
             <div

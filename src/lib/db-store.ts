@@ -90,6 +90,7 @@ import { offlineSyncManager } from './offline-sync';
 import {
   advanceAmountFor,
   advanceRequestProblem,
+  poTakesAdvance,
   isAdvanceOpen,
   advanceToTakeOffTasks,
   allocateCredit,
@@ -2743,7 +2744,7 @@ class DatabaseStore {
     if (!po) throw new Error('Purchase order not found.');
     const ask = input.percent !== undefined ? { percent: input.percent } : { amount: input.amount };
     const amount = advanceAmountFor(po, ask);
-    const problem = advanceRequestProblem(po, amount, this.getAdvancesForPO(po.id), input.percent) ?? advanceDetailsProblem(input);
+    const problem = advanceRequestProblem(po, amount, this.getAdvancesForPO(po.id), input.percent, this.takesAdvance(po)) ?? advanceDetailsProblem(input);
     if (problem) throw new Error(problem);
     const director = directorChoices(this.users, this.getAppSettings()).find((d) => d.key === input.directorKey);
     if (!director) throw new Error('Pick the Director who approved the advance.');
@@ -5320,6 +5321,11 @@ class DatabaseStore {
   /** Whether the PO is billed straight away, with no challan or GRN: a diesel PO (Karan's PDF of 24 Dec, point 5). */
   public isDirectBill(po: PurchaseOrder): boolean {
     return isDirectBillPO(po, this.challans);
+  }
+
+  /** Whether money can be recorded on this PO before its bill (see poTakesAdvance). */
+  public takesAdvance(po: PurchaseOrder): boolean {
+    return poTakesAdvance(po, { directBill: this.isDirectBill(po), awaitsBill: this.getDeliveriesAwaitingInvoice(po.id).length > 0 });
   }
 
   /**

@@ -20,7 +20,7 @@ import { StorageFullBanner } from '@/components/common/StorageFullBanner';
 import { HeadOfficeStockCard } from '@/components/dashboard/HeadOfficeStockCard';
 import { SCREENS, keepScreensForOffline } from '@/lib/offline-screens';
 import { Navbar } from '@/components/layout/Navbar';
-import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, tabsForAccount } from '@/components/layout/BottomNav';
+import { BottomNav, ActiveTab, PhoneSectionSwitch, phoneNavEntries, storedAccount, tabsForAccount } from '@/components/layout/BottomNav';
 import { StockPage } from '@/components/stock/StockPage';
 import { poRaisedToast } from '@/lib/po-drafts';
 import { OPEN_TAB_EVENT } from '@/lib/open-tab';
@@ -133,6 +133,7 @@ import { notificationTarget } from '@/lib/notification-links';
 import type { AppNotification } from '@/context/RealtimeContext';
 import { waitsForVerifier } from '@/lib/grn-verify';
 import { getTabBadges } from '@/lib/badges';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { canCreatePO, canDispatchChallan } from '@/lib/access-scope';
 import { SiteMoveRedirect } from '@/components/layout/SiteMoveRedirect';
 import { initFirebaseBrowser } from '@/lib/firebase';
@@ -172,7 +173,7 @@ function AppContent() {
 
   const navigateToTab = useCallback(
     (nextTab: ActiveTab, options?: { replace?: boolean }) => {
-      const safeTab = resolveTabForRole(nextTab, currentUser.role);
+      const safeTab = resolveTabForRole(nextTab, currentUser.role, storedAccount({ id: currentUser.id, role: currentUser.role }));
       setActiveTab(safeTab);
       if (typeof window !== 'undefined') {
         const nextUrl = buildTabUrl(window.location.href, safeTab);
@@ -186,19 +187,19 @@ function AppContent() {
         }
       }
     },
-    [currentUser.role]
+    [currentUser.id, currentUser.role]
   );
 
   // Sync browser Back/Forward navigation with ?tab=...
   useEffect(() => {
     const handlePopState = () => {
       const urlTab = new URLSearchParams(window.location.search).get('tab');
-      const resolved = resolveTabForRole(urlTab, currentUser.role);
+      const resolved = resolveTabForRole(urlTab, currentUser.role, storedAccount({ id: currentUser.id, role: currentUser.role }));
       setActiveTab(resolved);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [currentUser.role]);
+  }, [currentUser.id, currentUser.role]);
   // "View stock" and other links inside a screen open a tab as its button would (client 11 Dec, item 2.5)
   useEffect(() => {
     const handleOpenTab = (e: Event) => {
@@ -384,8 +385,8 @@ function AppContent() {
   // Every screen this account can open is fetched once online, so a tab not opened before opens with no signal too
   useEffect(() => {
     if (!mounted || !isLoggedIn) return;
-    return keepScreensForOffline(tabsForAccount(currentUser.role));
-  }, [mounted, isLoggedIn, currentUser.role]);
+    return keepScreensForOffline(tabsForAccount(currentUser.role, storedAccount({ id: currentUser.id, role: currentUser.role })));
+  }, [mounted, isLoggedIn, currentUser.id, currentUser.role]);
 
   // Redirect unauthenticated users to /login
   useEffect(() => {
@@ -407,7 +408,7 @@ function AppContent() {
 
       const targetTab = roleChanged
         ? getDefaultTabForRole(currentUser.role)
-        : resolveTabForRole(urlTab, currentUser.role);
+        : resolveTabForRole(urlTab, currentUser.role, storedAccount({ id: currentUser.id, role: currentUser.role }));
 
       navigateToTab(targetTab, { replace: !roleChanged });
 
@@ -419,7 +420,7 @@ function AppContent() {
       setIsCreatingGRN(false);
     }, 0);
     return () => clearTimeout(t);
-  }, [isLoggedIn, currentUser.role, currentUser.site_id, navigateToTab]);
+  }, [isLoggedIn, currentUser.id, currentUser.role, currentUser.site_id, navigateToTab]);
 
   // Handlers
   const handleOpenCreatePO = (req?: SiteRequirement, vehicleRest?: VehicleRestLine[]) => {
@@ -545,8 +546,10 @@ function AppContent() {
     setIsCreatingPO(false);
     setIsCreatingGRN(false);
   };
+  // The person who buys only diesel raises no challan and receives nothing (Karan, 25 Dec)
+  const dieselBuyer = buysOnlyDiesel(storedAccount(currentUser));
   // On a phone the bar holds five buttons; the Director's Users tab moves to the account menu
-  const usersInAccountMenu = phoneNavEntries(tabsForAccount(currentUser.role, dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser)).inAccountMenu.includes('users');
+  const usersInAccountMenu = phoneNavEntries(tabsForAccount(currentUser.role, storedAccount(currentUser))).inAccountMenu.includes('users');
 
   if (!mounted || !isLoggedIn) {
     return (
@@ -700,7 +703,7 @@ function AppContent() {
               <RequirementList
                 onOpenAudit={handleOpenAudit}
                 onCreatePO={handleOpenCreatePO}
-                onSelectPOForGRN={handleOpenCreateGRN}
+                onSelectPOForGRN={dieselBuyer ? undefined : handleOpenCreateGRN}
                 onNavigateToPO={handleNavigateToPO}
                 onOpenInvoiceUpload={handleOpenInvoiceModal}
                 onNavigateToTab={(tab) => navigateToTab(tab as ActiveTab)}
@@ -749,7 +752,8 @@ function AppContent() {
             </div>
 
             {/* Sub-view switcher: PO Register vs PO Outstanding */}
-            {!isCreatingPO && (
+            {/* The person who buys only diesel has no deliveries to follow, so only the list */}
+            {!isCreatingPO && !dieselBuyer && (
               <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
                 <button
                   onClick={() => setPoSubView('list')}
@@ -786,7 +790,7 @@ function AppContent() {
                 }}
                 onCancel={() => setIsCreatingPO(false)}
               />
-            ) : poSubView === 'outstanding' ? (
+            ) : poSubView === 'outstanding' && !dieselBuyer ? (
               <POOutstandingView
                 onSelectPO={(poId) => {
                   setPoSubView('list');
@@ -797,11 +801,11 @@ function AppContent() {
               <POList
                 onOpenAudit={handleOpenAudit}
                 selectedSiteId={selectedSiteId}
-                onSelectPOForGRN={handleOpenCreateGRN}
+                onSelectPOForGRN={dieselBuyer ? undefined : handleOpenCreateGRN}
                 onCreatePO={handleOpenCreatePO}
                 onOpenInvoiceUpload={handleOpenInvoiceModal}
                 onOpenPurchaseReturn={handleOpenPurchaseReturnModal}
-                onOpenOutstandingView={() => setPoSubView('outstanding')}
+                onOpenOutstandingView={dieselBuyer ? undefined : () => setPoSubView('outstanding')}
                 highlightedPOId={highlightedPOId}
                 onClearHighlight={() => setHighlightedPOId(null)}
               />

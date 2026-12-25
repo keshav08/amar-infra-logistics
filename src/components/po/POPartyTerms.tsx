@@ -22,6 +22,7 @@ export function POPartyTerms({
   ownDirectorKey,
   siteName,
   deliveryIssue,
+  noChallan = false,
 }: {
   draft: PODraft;
   update: (patch: Partial<PODraft>) => void;
@@ -37,6 +38,8 @@ export function POPartyTerms({
   siteName?: string;
   /** After a refused submit: what is wrong with the delivery date, shown red beside it (client 15 Dec, item 8). */
   deliveryIssue?: string;
+  /** The person who buys only diesel is never asked about a challan (Karan, 25 Dec). */
+  noChallan?: boolean;
 }) {
   const box = 'w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500';
   // Diesel alone: no challan or GRN, so nothing to choose (Karan's PDF of 24 Dec, point 5)
@@ -78,7 +81,7 @@ export function POPartyTerms({
           vendor&apos;s invoice against it, and it moves to payment.
         </p>
       )}
-      {!inhouse && !directBill && (
+      {!inhouse && !directBill && !noChallan && (
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
@@ -135,6 +138,17 @@ export function POPartyTerms({
               aria-label={draft.advanceBasis === 'percent' ? 'Advance as a percentage of the PO value' : 'Advance amount in rupees'}
               className="w-full sm:w-40 h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 focus:outline-none focus:border-amber-500"
             />
+            {/* One tap for a full advance; a part of it is typed (Karan, 25 Dec) */}
+            {grandTotal > 0 && !(draft.advanceBasis === 'amount' && Number(draft.advanceValue) === grandTotal) && (
+              <button
+                type="button"
+                data-testid="advance-fill-po-amount"
+                onClick={() => update({ advanceBasis: 'amount', advanceValue: String(grandTotal) })}
+                className={`${pill(false, '')} shrink-0`}
+              >
+                Full PO amount {formatINR(grandTotal)}
+              </button>
+            )}
             <span className="text-xs text-slate-400">
               {Number(draft.advanceValue) > 0 &&
                 `${formatINR(

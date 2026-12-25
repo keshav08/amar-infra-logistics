@@ -4,6 +4,10 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { Check, ClipboardList, UserCheck, FileSpreadsheet, Truck, FileUp, CreditCard } from 'lucide-react';
 
+import { useAuth } from '@/context/AuthContext';
+import { dbStore } from '@/lib/db-store';
+import { buysOnlyDiesel } from '@/lib/diesel-buyer';
+
 export type WorkflowStepId = 'requirement' | 'approval' | 'po' | 'challan' | 'invoice' | 'payment';
 
 export interface WorkflowStepperProps {
@@ -12,27 +16,22 @@ export interface WorkflowStepperProps {
   compact?: boolean;
 }
 
-const STEPS: { id: WorkflowStepId; stepNumber: number; label: string; shortLabel: string; icon: React.ElementType }[] = [
-  { id: 'requirement', stepNumber: 1, label: 'Requirement', shortLabel: 'Request', icon: ClipboardList },
-  { id: 'approval', stepNumber: 2, label: 'Approval', shortLabel: 'Approve', icon: UserCheck },
-  { id: 'po', stepNumber: 3, label: 'PO', shortLabel: 'PO', icon: FileSpreadsheet },
-  { id: 'challan', stepNumber: 4, label: 'Challan (Delivery)', shortLabel: 'Challan', icon: Truck },
-  { id: 'invoice', stepNumber: 5, label: 'Invoice Upload', shortLabel: 'Invoice', icon: FileUp },
-  { id: 'payment', stepNumber: 6, label: 'Payment', shortLabel: 'Payment', icon: CreditCard },
+const STEPS: { id: WorkflowStepId; label: string; shortLabel: string; icon: React.ElementType }[] = [
+  { id: 'requirement', label: 'Requirement', shortLabel: 'Request', icon: ClipboardList },
+  { id: 'approval', label: 'Approval', shortLabel: 'Approve', icon: UserCheck },
+  { id: 'po', label: 'PO', shortLabel: 'PO', icon: FileSpreadsheet },
+  { id: 'challan', label: 'Challan (Delivery)', shortLabel: 'Challan', icon: Truck },
+  { id: 'invoice', label: 'Invoice Upload', shortLabel: 'Invoice', icon: FileUp },
+  { id: 'payment', label: 'Payment', shortLabel: 'Payment', icon: CreditCard },
 ];
 
-const STEP_INDEX: Record<WorkflowStepId, number> = {
-  requirement: 0,
-  approval: 1,
-  po: 2,
-  challan: 3,
-  invoice: 4,
-  payment: 5,
-};
-
 export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = false }: WorkflowStepperProps) {
-  const currentIndex = STEP_INDEX[currentStep] ?? 0;
-  const progressPercent = (currentIndex / (STEPS.length - 1)) * 100;
+  const { currentUser } = useAuth();
+  // The person who buys only diesel has no challan step (Karan, 25 Dec)
+  const noChallan = buysOnlyDiesel(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
+  const steps = noChallan ? STEPS.filter((s) => s.id !== 'challan') : STEPS;
+  const currentIndex = Math.max(0, steps.findIndex((s) => s.id === currentStep));
+  const progressPercent = (currentIndex / (steps.length - 1)) * 100;
 
   return (
     <div className={`hidden sm:block w-full py-3 px-2 sm:px-4 bg-slate-50/80 dark:bg-surface/70 rounded-xl border border-slate-200/80 dark:border-line/80 ${compact ? 'py-2' : 'py-3'}`}>
@@ -49,7 +48,7 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
         />
 
         {/* Step Nodes */}
-        {STEPS.map((step, idx) => {
+        {steps.map((step, idx) => {
           const isCompleted = idx < currentIndex || stepStatuses[step.id] === 'completed';
           const isCurrent = idx === currentIndex;
 
@@ -77,7 +76,7 @@ export function WorkflowStepper({ currentStep, stepStatuses = {}, compact = fals
                 {isCompleted ? (
                   <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]" />
                 ) : (
-                  <span>{step.stepNumber}</span>
+                  <span>{idx + 1}</span>
                 )}
               </motion.div>
 
