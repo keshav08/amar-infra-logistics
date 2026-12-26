@@ -19,7 +19,7 @@ import { keptPlace, useExplorer } from './explore-place';
 import { labelClass, linkClass, Panel } from './ExploreParts';
 import { dateRangeSaid } from './dates-said';
 import { LifecycleDetail } from './LifecycleDetail';
-import { STEP_ICON, StepTrack } from './LifecycleParts';
+import { isRed, STEP_ICON, StepTrack } from './LifecycleParts';
 import { LifecycleTimes } from './LifecycleTimes';
 import { PlaceScreen } from './PlaceScreen';
 import { StepLimits } from './StepLimits';
@@ -367,7 +367,7 @@ function Row({ row, followed, onOpen }: { row: LifeRow; followed: boolean; onOpe
           {row.number}, {row.site}
           {row.parties.length ? `, ${row.parties.length > 2 ? say('{n} parties', { n: row.parties.length }) : row.parties.join(', ')}` : ''}
         </span>
-        <span className={`block text-xs font-bold mt-1 ${row.over ? 'text-rose-700 dark:text-rose-400' : waiting ? 'text-lane-fg' : row.at === 'stopped' ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+        <span className={`block text-xs font-bold mt-1 ${isRed(row) ? 'text-rose-700 dark:text-rose-400' : waiting ? 'text-lane-fg' : row.at === 'stopped' ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
           {say(row.where)}
           {waiting && row.waited ? `, ${daysSaid(say, row.waited)}` : ''}
           {row.over ? ` (${say('{days} over the limit', { days: daysSaid(say, row.over) })})` : ''}

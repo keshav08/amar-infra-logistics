@@ -107,7 +107,7 @@ describe('the Payments PDF', () => {
     const pages = doc.getNumberOfPages();
     expect(pages).toBeGreaterThan(1);
     const pdf = doc.output();
-    expect(pdf.split('Balance O/S \\(Rs.\\)').length - 1).toBe(pages);
+    expect(pdf.split('(Balance O/S)').length - 1).toBe(pages);
     expect(pdf.split('Filters: Period: All Time').length - 1).toBe(pages);
     expect(pdf).toContain(`Page ${pages} of ${pages}`);
     expect(pdf).toContain('60,000.00');

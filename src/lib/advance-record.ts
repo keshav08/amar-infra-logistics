@@ -1,5 +1,6 @@
 import type { PaymentMode } from '@/types';
 import { todayDateKey } from './utils';
+import { referenceMissing } from './payment-reference';
 
 /**
  * An advance recorded once (client 11 Dec, item 1): at the PO, or with "Record advance" in Payments or on the PO.
@@ -30,7 +31,7 @@ export function advanceDetailsProblem(
   if (!input.directorKey) return 'Pick the Director who approved the advance.';
   if (!input.paid) return null;
   if (!input.mode) return 'Pick how the advance was paid.';
-  if (!input.utr?.trim()) return 'Enter the bank UTR / reference of the advance.';
+  if (!input.utr?.trim()) return referenceMissing(input.mode, 'advance');
   return paidOnProblem(input.datePaid, today);
 }
 

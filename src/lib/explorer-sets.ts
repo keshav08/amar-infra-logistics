@@ -5,7 +5,7 @@ import { exportRows, FREIGHT, type ExportRow } from './dashboard-export';
 import { billRows, deliveryRows, NO_VEHICLE, owedAt, paymentRows, type DashboardData, type DayRange } from './dashboard-rows';
 import { isCommittedPO, labelSite, poDeliveryMatrix, poLineOf, resolveMaterialCategory } from './finance';
 import { vehicleKey, vehicleTotal } from './fleet';
-import { MOVEMENT_LABEL, STORE_NAME, inOutOf, withBalance } from './head-office-stock';
+import { MOVEMENT_LABEL, STORE_SHORT, inOutOf, withBalance } from './head-office-stock';
 import { indexBy } from './index-by';
 import { creditorOwnerLookup, NO_OWNER_LABEL } from './invoice-queue-export';
 import { differenceText } from './invoice-difference';
@@ -484,7 +484,7 @@ export class Explorer {
             const came = l.qty_received_site;
             return {
               id: `${c.id}#${l.id || i}#${i}`, po: poIdsOf(c), req: c.requirement_id, ids: [c.id], raw: [l],
-              cells: { ...this.challan(c), date: dayOf(challanDateOf(c)), item: tidy(l.item_name), shop: l.qty_received_shop, sent: l.qty_sent_site, received: came, short: came !== undefined && came < l.qty_sent_site ? subtractQty(l.qty_sent_site, came) : undefined, unit: tidy(l.unit || po?.items.find((x) => x.id === l.po_line_id)?.unit || (po && poLineOf(po, l.item_name)?.unit)), store: l.stock_store && STORE_NAME[l.stock_store], forVehicle: tidy(l.for_vehicle_number) },
+              cells: { ...this.challan(c), date: dayOf(challanDateOf(c)), item: tidy(l.item_name), shop: l.qty_received_shop, sent: l.qty_sent_site, received: came, short: came !== undefined && came < l.qty_sent_site ? subtractQty(l.qty_sent_site, came) : undefined, unit: tidy(l.unit || po?.items.find((x) => x.id === l.po_line_id)?.unit || (po && poLineOf(po, l.item_name)?.unit)), store: l.stock_store && STORE_SHORT[l.stock_store], forVehicle: tidy(l.for_vehicle_number) },
             };
           })
         );
@@ -562,7 +562,7 @@ export class Explorer {
           return {
             id: s.key, raw: [],
             cells: {
-              item: s.item, store: STORE_NAME[s.store], inHand: s.inHand, unit: s.unit, opening: optional(sumQty(moved.filter((m) => m.kind === 'opening').map((m) => m.in))), in: sumQty(shown.map((m) => m.in)), out: sumQty(shown.map((m) => m.out)), rate: worth?.rate, rateFrom: worth?.from, value: worth ? lineAmount(Math.max(0, s.inHand), worth.rate) : undefined,
+              item: s.item, store: STORE_SHORT[s.store], inHand: s.inHand, unit: s.unit, opening: optional(sumQty(moved.filter((m) => m.kind === 'opening').map((m) => m.in))), in: sumQty(shown.map((m) => m.in)), out: sumQty(shown.map((m) => m.out)), rate: worth?.rate, rateFrom: worth?.from, value: worth ? lineAmount(Math.max(0, s.inHand), worth.rate) : undefined,
               minimum: minLevelOf(s, data.stockLevels), level: s.inHand < 0 ? 'Below zero' : isLow(s, data.stockLevels) ? 'Running low' : s.inHand === 0 ? 'None left' : 'In stock', lastIn, lastOut, idle: daysBetween([lastIn, lastOut].filter(Boolean).sort().at(-1), today),
             },
           };
@@ -572,7 +572,7 @@ export class Explorer {
         return data.stock.flatMap((s) =>
           withBalance(s.movements).map((m, i): ExploreRow => {
             const { in: came, out } = inOutOf(m);
-            return { id: `${s.key}#${i}`, raw: [m], cells: { date: dayOf(m.date), item: s.item, store: STORE_NAME[s.store], kind: MOVEMENT_LABEL[m.kind], in: came || undefined, out: out || undefined, balance: m.balance, unit: s.unit, site: m.site ? (siteOf.get(m.site) ?? m.site) : undefined, ref: tidy(m.ref), detail: tidy(m.detail) } };
+            return { id: `${s.key}#${i}`, raw: [m], cells: { date: dayOf(m.date), item: s.item, store: STORE_SHORT[s.store], kind: MOVEMENT_LABEL[m.kind], in: came || undefined, out: out || undefined, balance: m.balance, unit: s.unit, site: m.site ? (siteOf.get(m.site) ?? m.site) : undefined, ref: tidy(m.ref), detail: tidy(m.detail) } };
           })
         );
       }

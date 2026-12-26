@@ -9,6 +9,7 @@ import { filesOf, historyOf, jumpsOf, linkedRecords, mastersOf, savedFields, typ
 import { countSaid } from '@/lib/explorer-words';
 import { plainWords, ROLE_WORDS, setOf, type Explorer, type ExploreRow, type ExploreSet } from '@/lib/explorer-sets';
 import { documentKindOf } from '@/lib/document-kind';
+import { ourPapers, type OurPaper } from '@/lib/our-papers';
 import type { PlaceRef } from '@/lib/place-page';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatDateTime } from '@/lib/utils';
@@ -48,7 +49,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
   const set = setOf(at.set);
   const row = explorer.rows(at.set).find((r) => r.id === at.id);
   const parts = useMemo(
-    () => row && { linked: linkedRecords(explorer, at.set, row), history: historyOf(explorer.data.audit, row), jumps: jumpsOf(explorer, at.set, row), masters: mastersOf(explorer, at.set, row), files: filesOf(row.raw), saved: (row.raw ?? []).map(savedFields).filter((f) => f.length) },
+    () => row && { linked: linkedRecords(explorer, at.set, row), history: historyOf(explorer.data.audit, row), jumps: jumpsOf(explorer, at.set, row), masters: mastersOf(explorer, at.set, row), files: filesOf(row.raw), papers: ourPapers(at.set, row.raw), saved: (row.raw ?? []).map(savedFields).filter((f) => f.length) },
     [explorer, at.set, row]
   );
   const filled = row ? set.fields.filter((f) => cellText(row.cells[f.id], f.kind)) : [];
@@ -124,7 +125,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
               </div>
             )}
 
-            <Files files={parts.files} title={title} />
+            <Files files={parts.files} papers={parts.papers} title={title} />
 
             {parts.linked.length > 0 && (
               <section aria-label={say('The rest of this purchase')} data-testid="explore-linked">
@@ -189,15 +190,27 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
   );
 }
 
-/** Every photo and paper, to open large. */
-export function Files({ files, title }: { files: readonly { url: string; label: string }[]; title: string }) {
+/** Every photo and paper, to open large: the PO's and the challan's own PDF first, drawn when it is opened. */
+export function Files({ files, papers = [], title }: { files: readonly { url: string; label: string }[]; papers?: readonly OurPaper[]; title: string }) {
   const { openLightbox } = useLightbox();
   const say = useSay();
-  if (files.length === 0) return null;
+  if (files.length + papers.length === 0) return null;
   return (
     <section aria-label={say('Files')}>
       <h3 className={`${heading} mb-2`}>{say('Files')}</h3>
       <ul className="flex flex-wrap gap-3">
+        {papers.map((p) => (
+          <li key={p.id}>
+            <button type="button" onClick={() => openLightbox({ url: p.make().output('datauristring'), title: `${p.label} ${p.number}` })} aria-label={say('Open {what}', { what: `${say(p.label)} ${p.number}` })} className="w-24 text-left" data-testid="explore-paper">
+              <span className="grid place-items-center w-24 h-20 rounded-xl border border-teal-600/50 bg-teal-500/10">
+                <FileText className="w-6 h-6 text-teal-700 dark:text-teal-300" aria-hidden="true" />
+              </span>
+              <span className={`${noteClass} mt-1 block break-words`}>
+                <span className="font-bold text-fg">{say(p.label)}</span> {p.number}
+              </span>
+            </button>
+          </li>
+        ))}
         {files.map((f, i) => (
           <li key={f.url}>
             <button type="button" onClick={() => openLightbox({ url: f.url, title: `${title}, ${f.label.toLowerCase()}`, files: files.map((x) => ({ url: x.url, name: x.label })) })} className="w-24 text-left" data-testid="explore-file">

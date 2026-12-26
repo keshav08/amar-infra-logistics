@@ -17,6 +17,8 @@ export interface StoreLine {
   itemName: string;
   unit: string;
   qty: number;
+  /** What the site asked for, printed on the challan as on the PO's items (Karan, 26 Dec evening). */
+  requirement?: number;
   store?: StoreId;
 }
 
@@ -66,7 +68,7 @@ export function StoreItemsSection({
             const held = inHand(l.key);
             const left = subtractQty(held, l.qty);
             return (
-              <li key={l.key} data-testid="challan-store-line" className="grid grid-cols-3 sm:grid-cols-[1fr_7rem_7rem_7rem_2.25rem] gap-2 items-end p-2 rounded-lg border border-line bg-surface">
+              <li key={l.key} data-testid="challan-store-line" className="grid grid-cols-3 sm:grid-cols-[1fr_6rem_6.5rem_6.5rem_6rem_2.25rem] gap-2 items-end p-2 rounded-lg border border-line bg-surface">
                 <span className="col-span-3 sm:col-span-1 sm:self-center font-semibold text-slate-900 dark:text-slate-100">
                   {l.itemName}
                   <StockRateNote rate={rates(l.itemName, l.unit, todayDateKey(), l.store)} qty={l.qty} unit={l.unit} />
@@ -75,6 +77,18 @@ export function StoreItemsSection({
                   <span className="block font-bold text-slate-500 dark:text-slate-400 mb-1">In hand</span>
                   <span className="block h-9 leading-9 font-mono">{formatQty(held)} {l.unit}</span>
                 </span>
+                <label className="font-bold text-slate-500 dark:text-slate-400">
+                  <span className="block mb-1">Requirement</span>
+                  <NumberField
+                    value={l.requirement ?? null}
+                    decimals={3}
+                    onValueChange={(v) => onChange(lines.map((x) => (x.key === l.key ? { ...x, requirement: v ?? undefined } : x)))}
+                    placeholder="Optional"
+                    aria-label={`${l.itemName} requirement, from store`}
+                    data-testid="challan-store-requirement"
+                    className={`${INPUT} font-bold text-amber-700 dark:text-amber-300`}
+                  />
+                </label>
                 <label className="font-bold text-slate-500 dark:text-slate-400">
                   <span className="block mb-1">Sent to Site</span>
                   <NumberField

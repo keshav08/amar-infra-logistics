@@ -121,6 +121,20 @@ describe('opening the app again', () => {
     expect(again.hasFinishedFirstSync()).toBe(true);
   });
 
+  it('tells the screens when the first download and its upload are done, however long that takes', async () => {
+    device.storage = new Map();
+    device.parts = new Map();
+    device.cookie = `__session=${encodeURIComponent(signSession({ uid: 'user-karan', role: DEMO_USERS.find((u) => u.id === 'user-karan')!.role, pv: 1 }))}`;
+    vi.resetModules();
+    const { dbStore } = await import('@/lib/db-store');
+    dbStore.beginSession('user-karan');
+    const heard: boolean[] = [];
+    dbStore.subscribe(() => heard.push(dbStore.hasFinishedFirstSync()));
+    await dbStore.hydrateFromNeon();
+    expect(heard[0]).toBe(false);
+    expect(heard.at(-1)).toBe(true);
+  });
+
   it('works when the phone lost its other storage: every record comes from the kept copy', async () => {
     const d = newDevice();
     await open('user-karan', d);

@@ -34,6 +34,13 @@ const LOOK: Record<StepInfo['state'], string> = {
   failed: 'bg-rose-600 border-rose-600 text-white',
 };
 
+/** The payment step in words, so a bill still to be paid never reads "Paid" (Karan, 26 Dec evening). */
+export function payWord(info: StepInfo): string {
+  return info.state === 'done' ? 'Paid' : info.state === 'part' ? 'Part paid' : info.state === 'waiting' ? 'Not paid' : 'Payment';
+}
+/** Red where it stands: a step that takes too long, and a bill that is not paid. */
+export const isRed = (row: Pick<LifeRow, 'at' | 'over'>): boolean => Boolean(row.over) || row.at === 'paid';
+
 export function StepDot({ step, info, here, over, className = 'w-8 h-8' }: { step: LifeStep; info: StepInfo; here: boolean; over?: boolean; className?: string }) {
   const Icon = info.state === 'failed' ? X : STEP_ICON[step];
   return (
@@ -43,7 +50,7 @@ export function StepDot({ step, info, here, over, className = 'w-8 h-8' }: { ste
   );
 }
 
-/** The seven steps in a row: filled when done, yellow where it stands now (red when that takes too long), dashed where it is not needed. */
+/** The seven steps in a row: filled when done, yellow where it stands now (red when that takes too long, or the bill is not paid), dashed where it is not needed. */
 export function StepTrack({ row }: { row: LifeRow }) {
   const say = useSay();
   return (
@@ -55,12 +62,12 @@ export function StepTrack({ row }: { row: LifeRow }) {
         return (
           <span key={id} role="listitem" className="relative flex flex-col items-center min-w-0 text-center">
             {i > 0 && <span aria-hidden="true" className={`absolute top-[15px] right-1/2 w-full h-0.5 ${reached ? 'bg-teal-700' : 'bg-line'}`} />}
-            <StepDot step={id} info={info} here={here} over={Boolean(row.over)} />
+            <StepDot step={id} info={info} here={here} over={isRed(row)} />
             <span aria-hidden="true" className="hidden sm:block text-xs font-bold text-fg mt-1">
-              {say(short)}
+              {say(id === 'paid' ? payWord(info) : short)}
             </span>
-            <span aria-hidden="true" className={`text-xs tabular-nums max-sm:mt-1 ${here ? `font-bold ${row.over ? 'text-rose-700 dark:text-rose-400' : 'text-lane-fg'}` : 'text-fg-muted'}`}>
-              {info.day && !(here && info.state !== 'part') ? shortDay(info.day) : here ? say('Now') : '–'}
+            <span aria-hidden="true" className={`text-xs tabular-nums max-sm:mt-1 ${here ? `font-bold ${isRed(row) ? 'text-rose-700 dark:text-rose-400' : 'text-lane-fg'}` : 'text-fg-muted'}`}>
+              {info.day && !(here && info.state !== 'part') ? shortDay(info.day) : here ? (id === 'paid' ? <><span className="sm:hidden">{say('Not paid')}</span><span className="max-sm:hidden">{say('Now')}</span></> : say('Now')) : '–'}
             </span>
             <span className="sr-only">
               {say(label)}: {stepWords(info, say)}

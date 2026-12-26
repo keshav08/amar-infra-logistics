@@ -239,6 +239,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                       {main && <span className="tabular-nums whitespace-nowrap">{cellText(row, main, oneDayList)}</span>}
                     </div>
                     {has('site') && <div className={noteClass}>{row.site}</div>}
+                    {has('rates') && row.rates && <div className="text-xs text-fg break-words">Rate before GST: {row.rates}</div>}
                     <div className="flex justify-between gap-3 text-xs">
                       <span className="min-w-0 text-fg-muted">{second}</span>
                       <span className={`text-right ${has('status') ? toneClass[row.tone] : has('balance') && row.balance ? toneClass.wait : 'text-fg-muted'}`}>

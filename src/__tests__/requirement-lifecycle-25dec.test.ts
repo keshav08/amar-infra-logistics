@@ -37,7 +37,7 @@ describe('where a requirement stands', () => {
       [{ pos: [po('1')], challans: [challan('1', 'Dispatched', 4)] }, 'received', 'On the way to the site', 17, 'done done done part waiting later later'],
       [{ pos: [po('1', { status: 'Partially Received' })], challans: [challan('1', 'Received', 4)], grns: [grn('1', 4)] }, 'sent', 'Rest of the goods still to be sent', 17, 'done done done part part waiting later'],
       [{ pos: [po('1', { status: 'Received' })], challans: [challan('1', 'Received')], grns: [grn('1')] }, 'billed', 'Waiting for the bill', 12, 'done done done done done waiting later'],
-      [{ pos: [po('1', { status: 'Received' })], challans: [challan('1', 'Received')], grns: [grn('1')], invoices: [invoice('1')], payments: [payment('1', 0)] }, 'paid', 'Waiting for payment', 10, 'done done done done done done waiting'],
+      [{ pos: [po('1', { status: 'Received' })], challans: [challan('1', 'Received')], grns: [grn('1')], invoices: [invoice('1')], payments: [payment('1', 0)] }, 'paid', 'Bill in, not paid yet', 10, 'done done done done done done waiting'],
       [{ pos: [po('1', { status: 'Received' })], grns: [grn('1')], invoices: [invoice('1')], payments: [payment('1', 400)] }, 'paid', 'Part paid', 4, 'done done done skipped done done part'],
       [{ pos: [po('1', { status: 'Received' })], grns: [grn('1')], invoices: [invoice('1')], payments: [payment('1', 1000)] }, 'finished', 'Finished', undefined, 'done done done skipped done done done'],
     ];

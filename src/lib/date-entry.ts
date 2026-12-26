@@ -64,3 +64,19 @@ export function dateLimitProblem(key: string, min?: string, max?: string): strin
   if (max && key > max) return `Pick a date up to ${dateKeyToDisplay(max)}.`;
   return undefined;
 }
+
+/** A month (YYYY-MM) moved by so many months. */
+export function shiftMonth(month: string, by: number): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+}
+
+/** A month (YYYY-MM) as calendar weeks from Monday: its days as YYYY-MM-DD, null where the week lies outside it. */
+export function calendarWeeks(month: string): (string | null)[][] {
+  const [y, m] = month.split('-').map(Number);
+  const lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
+  const days = Array.from({ length: daysInMonth(y, m) }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+  const cells: (string | null)[] = [...Array<null>(lead).fill(null), ...days];
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
+}

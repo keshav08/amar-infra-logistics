@@ -15,6 +15,7 @@ import { requirementSubject } from './purchase-person';
 import { requirementServing } from './stock-issue';
 import { servedStage } from './lifecycle';
 import { changeText } from './po-revision';
+import { referenceWord } from './payment-reference';
 
 
 /** One purchase from start to finish: a requirement and everything raised against it, or a PO raised without one. */
@@ -571,7 +572,7 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
           // approval. The change is stored in UTC, so it is compared as a local day.
           at: pay.updated_at && toLocalDateKey(pay.updated_at) === pay.payment_date ? pay.updated_at : pay.payment_date || pay.updated_at,
           by: pay.paid_by,
-          detail: `${rupees(paid)} paid${pay.utr_number ? `, UTR ${pay.utr_number}` : ''}${
+          detail: `${rupees(paid)} paid${pay.utr_number ? `, ${referenceWord(pay.payment_mode)} ${pay.utr_number}` : ''}${
             pay.status === 'Paid' ? '' : `; ${rupees(outstandingAmountOf(pay))} still to pay`
           }`,
           ref: pay.id,

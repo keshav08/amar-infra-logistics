@@ -17,7 +17,7 @@ import { AT_WORDS, TIMED_STEPS, type LifeRow, type TimedStep } from '@/lib/requi
 import { receivedDateOf } from '@/lib/step-dates';
 import { formatDate, formatINR } from '@/lib/utils';
 import { linkClass } from './ExploreParts';
-import { STEP_ICON } from './LifecycleParts';
+import { isRed, STEP_ICON } from './LifecycleParts';
 import { dateRangeSaid } from './dates-said';
 import { RateLines } from './RateLines';
 import { RecordPanel } from './RecordPanel';
@@ -248,7 +248,7 @@ function Waiting({ rows, onWaiting, onRequirement }: { rows: LifeRow[]; onWaitin
                   <span className="block text-sm font-semibold text-fg break-words">
                     {r.subject} <span className={`${noteClass} font-normal`}>{r.number}</span>
                   </span>
-                  <span className={`block text-xs font-bold ${r.over ? 'text-rose-700 dark:text-rose-400' : 'text-lane-fg'}`}>
+                  <span className={`block text-xs font-bold ${isRed(r) ? 'text-rose-700 dark:text-rose-400' : 'text-lane-fg'}`}>
                     {say(r.where)}
                     {r.waited ? `, ${daysSaid(say, r.waited)}` : ''}
                   </span>

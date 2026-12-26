@@ -4,7 +4,7 @@ import { advanceLedgerDate, ledgerRowAmounts, ledgerTotals, type LedgerRow, type
 import { sumMoney } from './amounts';
 import { formatDate } from './utils';
 import { paymentPartsOf } from './payment-parts';
-import { differenceReasonLabel } from './invoice-difference';
+import { differenceNeedsReason, differenceReasonLabel } from './invoice-difference';
 
 /**
  * The Payments list as it leaves the screen (Changes.pdf 6.2 and 6.3): the CSV and the PDF hold the rows shown, in
@@ -125,25 +125,47 @@ export function paymentsLedgerCsv(rows: LedgerRow[], { ownerOf, poValueOf }: Exp
   return { headers, rows: [...body, totalRow] };
 }
 
+/**
+ * What the goods of a bill come to at the PO's rates, and how far the bill is from it (Karan, 26 Dec evening: "PO 6,000,
+ * bill 8,000, the PDF must show both"). Nothing for an advance, or a bill logged before the two were compared.
+ */
+export function billAgainstPO(row: LedgerRow): { poAmount?: number; difference?: number } {
+  if (row.kind !== 'bill' || row.payment.chain_deleted || row.payment.bill_po_amount === undefined) return {};
+  return { poAmount: row.payment.bill_po_amount, difference: row.payment.bill_difference ?? 0 };
+}
+/** The two in print: a dash where there is nothing to compare, a plus where the bill is more than the PO. */
+const againstPOCells = ({ poAmount, difference }: { poAmount?: number; difference?: number }): [string, string] => [
+  poAmount === undefined ? '-' : listPdfMoney(poAmount),
+  difference === undefined ? '-' : `${difference > 0 ? '+' : ''}${listPdfMoney(difference)}`,
+];
+const againstPOTotal = (rows: readonly LedgerRow[]) => {
+  const known = rows.map(billAgainstPO).filter((r) => r.poAmount !== undefined);
+  return known.length ? { poAmount: sumMoney(known.map((r) => r.poAmount)), difference: sumMoney(known.map((r) => r.difference)) } : {};
+};
+const PO_AMOUNT_NOTE = "PO amount is what the bill's goods come to at the PO's rates, with GST; Difference is the bill less that. A dash: the bill was logged before the two were compared.";
+
 const PDF_COLUMNS: ListPDFColumn[] = [
-  { header: 'Date', width: 16 },
-  { header: 'Party', width: 36 },
-  { header: 'Site', width: 22 },
-  { header: 'Creditor owner', width: 18 },
-  { header: 'Invoice / PO', width: 36 },
-  { header: 'Bill (Rs.)', width: 22, align: 'right' },
-  { header: 'Advance (Rs.)', width: 22, align: 'right' },
-  { header: 'Credit note (Rs.)', width: 22, align: 'right' },
-  { header: 'Paid (Rs.)', width: 22, align: 'right' },
-  { header: 'Balance O/S (Rs.)', width: 22, align: 'right' },
-  { header: 'Status', width: 22 },
+  { header: 'Date', width: 13 },
+  { header: 'Party', width: 28 },
+  { header: 'Site', width: 17 },
+  { header: 'Owner', width: 15 },
+  { header: 'Invoice / PO', width: 26 },
+  { header: 'PO amount', width: 24, align: 'right' },
+  { header: 'Bill', width: 24, align: 'right' },
+  { header: 'Difference', width: 22, align: 'right' },
+  { header: 'Advance', width: 20, align: 'right' },
+  { header: 'Credit note', width: 18, align: 'right' },
+  { header: 'Paid', width: 22, align: 'right' },
+  { header: 'Balance O/S', width: 24, align: 'right' },
+  { header: 'Status', width: 17 },
 ];
 
 /** The PDF of the list: the letterhead, the filters in its heading, the rows and the Total row. */
 export function paymentsLedgerPdf(rows: LedgerRow[], { ownerOf, filters, printedAt }: ExportLookups & { filters: string[]; printedAt?: Date }) {
   const totals = ledgerTotals(rows);
   const notes = [
-    'On a bill, Balance O/S = Bill - Advance - Credit note - Paid. Paid includes TDS and retention held.',
+    'All amounts are in rupees. On a bill, Balance O/S = Bill - Advance - Credit note - Paid. Paid includes TDS and retention held.',
+    PO_AMOUNT_NOTE,
     'Bills and advances still to pay are listed whatever their date; paid ones only when paid within the period.',
   ];
   if (totals.advancesToPay > 0) {
@@ -163,13 +185,16 @@ export function paymentsLedgerPdf(rows: LedgerRow[], { ownerOf, filters, printed
     rows: rows.map((row) => {
       const { bill, advance, creditNote, paid, balance } = ledgerRowAmounts(row);
       const record = recordOf(row);
+      const [poAmount, difference] = againstPOCells(billAgainstPO(row));
       return [
         formatDate(ledgerRowDate(row)),
         record.vendor_name ?? '',
         record.site_name ?? '',
         ownerOf(row) ?? '',
         refOf(row),
+        poAmount,
         bill === undefined ? '-' : listPdfMoney(bill),
+        difference,
         listPdfMoney(advance),
         row.kind === 'advance' ? '-' : listPdfMoney(creditNote),
         row.kind === 'advance' && row.stage === 'unbilled' ? '-' : listPdfMoney(paid),
@@ -183,7 +208,9 @@ export function paymentsLedgerPdf(rows: LedgerRow[], { ownerOf, filters, printed
       '',
       '',
       '',
+      againstPOCells(againstPOTotal(rows))[0],
       listPdfMoney(totals.bill),
+      againstPOCells(againstPOTotal(rows))[1],
       listPdfMoney(totals.advance),
       listPdfMoney(totals.creditNote),
       listPdfMoney(totals.paid),
@@ -195,9 +222,11 @@ export function paymentsLedgerPdf(rows: LedgerRow[], { ownerOf, filters, printed
   });
 }
 
-/** A party's totals in the party-wise ledger's columns: Purchase | Advance | Credit note | Paid | Balance O/S. */
-const partyMoney = (t: Pick<LedgerTotals, 'bill' | 'advance' | 'creditNote' | 'paid' | 'balance'>) =>
-  [t.bill, t.advance, t.creditNote, t.paid, t.balance].map(listPdfMoney);
+/** A party's totals in the party-wise ledger's columns: PO amount | Purchase | Difference | Advance | Credit note | Paid | Balance O/S. */
+const partyMoney = (t: Pick<LedgerTotals, 'bill' | 'advance' | 'creditNote' | 'paid' | 'balance'>, rows: readonly LedgerRow[]) => {
+  const [poAmount, difference] = againstPOCells(againstPOTotal(rows));
+  return [poAmount, listPdfMoney(t.bill), difference, ...[t.advance, t.creditNote, t.paid, t.balance].map(listPdfMoney)];
+};
 
 /** The grand total of the parties shown: the sums of their totals, which are the sums of their rows. */
 export function partyGrandTotals(parties: PartyLedger[]): LedgerTotals {
@@ -232,12 +261,14 @@ export function paymentsPartyCsv(parties: PartyLedger[], { ownerOfParty }: { own
 
 const PARTY_PDF_COLUMNS: ListPDFColumn[] = [
   { header: 'Party / bill', width: 60 },
-  { header: 'Creditor owner / date', width: 24 },
-  { header: 'Purchase (Rs.)', width: 24, align: 'right' },
-  { header: 'Advance (Rs.)', width: 22, align: 'right' },
-  { header: 'Credit note (Rs.)', width: 22, align: 'right' },
-  { header: 'Paid (Rs.)', width: 22, align: 'right' },
-  { header: 'Balance O/S (Rs.)', width: 24, align: 'right' },
+  { header: 'Creditor owner / date', width: 31 },
+  { header: 'PO amount', width: 22, align: 'right' },
+  { header: 'Purchase (bill)', width: 23, align: 'right' },
+  { header: 'Difference', width: 20, align: 'right' },
+  { header: 'Advance', width: 20, align: 'right' },
+  { header: 'Credit note', width: 20, align: 'right' },
+  { header: 'Paid', width: 21, align: 'right' },
+  { header: 'Balance O/S', width: 22, align: 'right' },
 ];
 
 /**
@@ -265,10 +296,13 @@ export function paymentsPartyPdf(
   const total = partyGrandTotals(parties);
   const billLine = (row: LedgerRow): string[] => {
     const { bill, advance, creditNote, paid, balance } = ledgerRowAmounts(row);
+    const [poAmount, difference] = againstPOCells(billAgainstPO(row));
     return [
       `   ${refOf(row)}`,
       formatDate(ledgerRowDate(row)),
+      poAmount,
       bill === undefined ? '-' : listPdfMoney(bill),
+      difference,
       listPdfMoney(advance),
       row.kind === 'advance' ? '-' : listPdfMoney(creditNote),
       row.kind === 'advance' && row.stage === 'unbilled' ? '-' : listPdfMoney(paid),
@@ -279,10 +313,10 @@ export function paymentsPartyPdf(
     ? parties.flatMap((p): ListPDFRow[] => [
         { kind: 'group', label: `${p.name}${ownerOfParty(p) ? ` (${ownerOfParty(p)})` : ''}` },
         ...p.rows.map(billLine),
-        { kind: 'subtotal', cells: [`${p.name}: ${p.totals.bills === 1 ? '1 bill' : `${p.totals.bills} bills`}`, '', ...partyMoney(p.totals)] },
+        { kind: 'subtotal', cells: [`${p.name}: ${p.totals.bills === 1 ? '1 bill' : `${p.totals.bills} bills`}`, '', ...partyMoney(p.totals, p.rows)] },
       ])
-    : parties.map((p) => [`${p.name} (${p.totals.bills === 1 ? '1 bill' : `${p.totals.bills} bills`})`, ownerOfParty(p) ?? '', ...partyMoney(p.totals)]);
-  const notes = ['On a bill, Balance O/S = Purchase - Advance - Credit note - Paid. Paid includes TDS and retention held.'];
+    : parties.map((p) => [`${p.name} (${p.totals.bills === 1 ? '1 bill' : `${p.totals.bills} bills`})`, ownerOfParty(p) ?? '', ...partyMoney(p.totals, p.rows)]);
+  const notes = ['All amounts are in rupees. On a bill, Balance O/S = Purchase - Advance - Credit note - Paid. Paid includes TDS and retention held.', PO_AMOUNT_NOTE];
   if (total.advancesToPay > 0) notes.unshift(`Balance O/S includes Rs. ${listPdfMoney(total.advancesToPay)} of approved advances still to pay.`);
   if (total.advancesUnbilled > 0) notes.unshift(`Rs. ${listPdfMoney(total.advancesUnbilled)} of advances paid is not yet billed: it comes off the vendor's next bill.`);
   const owesBack = sumMoney(parties.map((p) => p.totals.owesBack));
@@ -294,8 +328,56 @@ export function paymentsPartyPdf(
     filters,
     columns: PARTY_PDF_COLUMNS,
     rows,
-    totals: [`Total, ${parties.length === 1 ? '1 party' : `${parties.length} parties`}`, '', ...partyMoney(total)],
+    totals: [`Total, ${parties.length === 1 ? '1 party' : `${parties.length} parties`}`, '', ...partyMoney(total, parties.flatMap((p) => p.rows))],
     notes,
+    printedAt,
+  });
+}
+
+/**
+ * The bills that are more or less than their PO (Karan, 26 Dec evening: the rate difference as a list of its own). A
+ * part bill is not one: the rest of its goods is still to be billed. Nor is a rounding under a rupee.
+ */
+export const billsOffThePO = (rows: readonly LedgerRow[]): Extract<LedgerRow, { kind: 'bill' }>[] =>
+  rows.filter((row): row is Extract<LedgerRow, { kind: 'bill' }> => row.kind === 'bill' && row.payment.bill_difference_reason !== 'part_bill' && differenceNeedsReason(billAgainstPO(row).difference ?? 0));
+
+export function rateDifferencePdf(rows: readonly LedgerRow[], { ownerOf, filters, owner, printedAt }: ExportLookups & { filters: string[]; owner?: string; printedAt?: Date }) {
+  const found = billsOffThePO(rows);
+  const differences = found.map((row) => row.payment.bill_difference ?? 0);
+  const [poTotal, differenceTotal] = againstPOCells(againstPOTotal(found));
+  const above = sumMoney(differences.filter((d) => d > 0));
+  const below = sumMoney(differences.filter((d) => d < 0));
+  const count = found.length === 1 ? '1 bill' : `${found.length} bills`;
+  return generateListPDF({
+    title: 'RATE DIFFERENCE, PO AGAINST BILL',
+    subtitle: count,
+    filters,
+    plain: { heading: owner ? `Creditor owner: ${owner}` : 'All creditor owners' },
+    columns: [
+      { header: 'Date', width: 17 },
+      { header: 'Party', width: 42 },
+      { header: 'Site', width: 28 },
+      { header: 'Creditor owner', width: 24 },
+      { header: 'PO', width: 26 },
+      { header: 'Bill no.', width: 28 },
+      { header: 'PO amount (Rs.)', width: 26, align: 'right' },
+      { header: 'Bill (Rs.)', width: 24, align: 'right' },
+      { header: 'Difference (Rs.)', width: 26, align: 'right' },
+      { header: 'Reason', width: 36 },
+    ],
+    rows: found.map((row) => {
+      const p = row.payment;
+      const [poAmount, difference] = againstPOCells(billAgainstPO(row));
+      return [
+        formatDate(ledgerRowDate(row)), p.vendor_name ?? '', p.site_name ?? '', ownerOf(row) ?? '', p.po_number ?? '', billRefOf(p) ?? '', poAmount, listPdfMoney(p.bill_amount), difference,
+        [differenceReasonLabel(p.bill_difference_reason), p.bill_difference_note].filter(Boolean).join(': ') || 'Not given',
+      ];
+    }),
+    totals: ['Total', count, '', '', '', '', poTotal, listPdfMoney(sumMoney(found.map((row) => row.payment.bill_amount))), differenceTotal, ''],
+    notes: [
+      `Billed above the PO: Rs. ${listPdfMoney(above)}. Billed below it: Rs. ${listPdfMoney(Math.abs(below))}.`,
+      "PO amount is what the bill's goods come to at the PO's rates, with GST. Part bills are left out: the rest of their goods is still to be billed.",
+    ],
     printedAt,
   });
 }

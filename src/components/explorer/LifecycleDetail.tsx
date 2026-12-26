@@ -10,11 +10,12 @@ import { daysSaid } from '@/lib/explorer-words';
 import { lifePdf, lifePdfName } from '@/lib/life-pdf';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { LIFE_STEPS, lifeDays, lifeEvents, lifeItems, lifeRows, qtyText, type LifeRow, type LifeStep } from '@/lib/requirement-lifecycle';
+import { ourPapers } from '@/lib/our-papers';
 import type { PlaceRef } from '@/lib/place-page';
 import { sharePdf } from '@/lib/share-file';
 import { formatDate, formatDateTime, formatINR } from '@/lib/utils';
 import { Pills } from './ExploreParts';
-import { StepDot, stepWords } from './LifecycleParts';
+import { isRed, StepDot, stepWords } from './LifecycleParts';
 import { RateLines } from './RateLines';
 import { Files, nameOf, RecordPanel } from './RecordPanel';
 import { useSay } from './use-say';
@@ -60,6 +61,8 @@ export function LifecycleDetail({ row, explorer, followed, onFollow, onBack, onP
   }, [explorer, row, poId]);
   const files = useMemo(() => filesOf(linked.flatMap((g) => g.rows.flatMap((r) => r.raw ?? []))), [linked]);
 
+  const papers = useMemo(() => linked.flatMap((g) => g.rows.flatMap((r) => ourPapers(g.set, r.raw))), [linked]);
+
   const waiting = shown.at !== 'finished' && shown.at !== 'stopped';
   const partyRows = explorer.rows('parties');
   const partyId = (name: string) => partyRows.find((r) => String(r.cells.party).toLowerCase() === name.toLowerCase())?.id;
@@ -86,7 +89,7 @@ export function LifecycleDetail({ row, explorer, followed, onFollow, onBack, onP
       <div>
         <p className="text-sm text-fg-muted">{row.requirement ? row.number : `${row.number}, ${say('Raised without a requirement')}`}</p>
         <h1 className="text-xl sm:text-3xl font-extrabold text-fg break-words">{row.subject}</h1>
-        <p className={`text-sm font-bold mt-1 ${shown.over ? 'text-rose-700 dark:text-rose-400' : waiting ? 'text-lane-fg' : shown.at === 'stopped' ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} data-testid="lifecycle-where">
+        <p className={`text-sm font-bold mt-1 ${isRed(shown) ? 'text-rose-700 dark:text-rose-400' : waiting ? 'text-lane-fg' : shown.at === 'stopped' ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} data-testid="lifecycle-where">
           {say(shown.where)}
           {waiting && shown.since ? `, ${say('since {day}', { day: formatDate(shown.since) })}${shown.waited ? ` (${daysSaid(say, shown.waited)})` : ''}` : ''}
           {shown.at === 'finished' && shown.days !== undefined ? `, ${say('in {days}', { days: daysSaid(say, shown.days) })}` : ''}
@@ -146,13 +149,13 @@ export function LifecycleDetail({ row, explorer, followed, onFollow, onBack, onP
               return (
                 <li key={id} className="relative flex gap-3 pb-6 last:pb-0" data-testid={`lifecycle-step-${id}`}>
                   {i < LIFE_STEPS.length - 1 && <span aria-hidden="true" className={`absolute left-[17px] top-9 bottom-0 w-0.5 ${info.state === 'done' ? 'bg-teal-700' : 'bg-line'}`} />}
-                  <StepDot step={id} info={info} here={here} over={Boolean(shown.over)} className="w-9 h-9" />
+                  <StepDot step={id} info={info} here={here} over={isRed(shown)} className="w-9 h-9" />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-extrabold text-fg leading-9">
                       {say(label)}
                       {took !== undefined && <span className={`${noteClass} font-normal ml-2`}>{took ? say('took {days}', { days: daysSaid(say, took) }) : say('the same day')}</span>}
                     </h3>
-                    <p className={`text-xs ${here ? 'font-bold text-lane-fg' : 'text-fg-muted'}`}>{here ? say(shown.where) : stepWords(info, say)}</p>
+                    <p className={`text-xs ${here ? `font-bold ${isRed(shown) ? 'text-rose-700 dark:text-rose-400' : 'text-lane-fg'}` : 'text-fg-muted'}`}>{here ? say(shown.where) : stepWords(info, say)}</p>
                     {events[id].length > 0 && (
                       <ul className="mt-2 space-y-2">
                         {events[id].map((e, n) => (
@@ -211,9 +214,9 @@ export function LifecycleDetail({ row, explorer, followed, onFollow, onBack, onP
               <RateLines rows={rates} onOpen={(r) => setRecords([{ set: 'rate-check', id: r.id }])} />
             </Card>
           )}
-          {files.length > 0 && (
+          {files.length + papers.length > 0 && (
             <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
-              <Files files={files} title={row.number} />
+              <Files files={files} papers={papers} title={row.number} />
             </div>
           )}
         </div>

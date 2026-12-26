@@ -20,6 +20,7 @@ import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 import { requirementSubject } from './purchase-person';
 import { poDateOf } from './step-dates';
 import { DEFAULT_TERMS } from './po-drafts';
+import { referenceLabel } from './payment-reference';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
 const pdfMoney = (amount: number | undefined | null): string =>
@@ -607,7 +608,7 @@ export function generatePaymentAdvicePDF(
   doc.text(`Site Destination: ${payment.site_name}`, 18, y + 34);
   doc.text(`Payment Mode: ${payment.payment_mode || 'NEFT/RTGS'}`, 18, y + 40);
 
-  doc.text(`Bank UTR / Ref No: ${payment.utr_number || 'Pending Entry'}`, pageWidth / 2 + 10, y + 16);
+  doc.text(`${referenceLabel(payment.payment_mode)}: ${payment.utr_number || 'Pending Entry'}`, pageWidth / 2 + 10, y + 16);
   doc.text(`Prepared By: ${payment.paid_by || 'Store Accounts'}`, pageWidth / 2 + 10, y + 22);
   doc.text(`Director Approval: ${payment.approved_by || 'Awaiting approval'}`, pageWidth / 2 + 10, y + 28);
 

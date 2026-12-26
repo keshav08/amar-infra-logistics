@@ -67,14 +67,14 @@ describe('the Directors to pick from', () => {
     expect(choices.find((d) => d.name === 'Sushil B.')).toEqual({ key: 'name:Sushil B.', name: 'Sushil B.' });
   });
 
-  it("are Karan's seven names until a Director saves the list, which then stands (24 Dec)", () => {
-    const seven = ['C.B Sir', 'Deven Sir', 'Mondal Sir', 'Narendra Sir', 'Raghav Sir', 'Surendra Sir', 'Sushil Sir'];
+  it("are Karan's nine names until a Director saves the list, which then stands (24 and 26 Dec)", () => {
+    const names = ['Aditya Sir', 'C.B Sir', 'Deven Sir', 'Mondal Sir', 'Narendra Sir', 'Raghav Sir', 'Surendra Sir', 'Sushil Sir', 'Yash Sir'];
     const listed = () => dbStore.getDirectorChoices().filter((d) => !d.userId).map((d) => d.name);
-    expect(listed()).toEqual(seven);
+    expect(listed()).toEqual(names);
     const req = submitted();
     dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Yogesh Sir', 'purchase_head', { name: 'Surendra Sir' });
     expect(dbStore.getRequirementById(req.id)?.confirmed_with_director_name).toBe('Surendra Sir');
-    dbStore.setDirectorNames(seven.filter((n) => n !== 'Mondal Sir'), KARAN);
+    dbStore.setDirectorNames(names.filter((n) => n !== 'Mondal Sir'), KARAN);
     expect(listed()).not.toContain('Mondal Sir');
     dbStore.setDirectorNames([], KARAN);
     expect(listed()).toEqual([]);

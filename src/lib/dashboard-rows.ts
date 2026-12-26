@@ -17,8 +17,8 @@ import { formatQty, lineAmount, lineTax, subtractMoney, sumMoney, sumQty } from 
 import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
 import { creditorsForOwner } from './creditors-view';
 import { isDieselLine } from './diesel-po';
-import { computeGrnValue, isCommittedPO, labelSite, paidAmountOf, poBalancePayable, receivedBeforeOnLine } from './finance';
-import type { HeadOfficeItem } from './head-office-stock';
+import { computeGrnValue, isCommittedPO, labelSite, paidAmountOf, poBalancePayable, poLineOf, receivedBeforeOnLine } from './finance';
+import { STORE_SHORT, type HeadOfficeItem } from './head-office-stock';
 import { indexBy } from './index-by';
 import { rateItemKey } from './monthly-report';
 import { advanceLedgerDate } from './payment-ledger';
@@ -28,7 +28,7 @@ import { requirementDateOf } from './requirement-date';
 import { requirementQuantityText } from './requirement-quantity';
 import { approvalDateOf, poDateOf, receivedDateOf } from './step-dates';
 import { isLow, minLevelOf } from './stock-view';
-import { formatDate, toLocalDateKey } from './utils';
+import { formatDate, formatRate, toLocalDateKey } from './utils';
 
 /**
  * The records behind the Director's End of day and End of month screens. Every figure there is the count or the sum of
@@ -84,6 +84,8 @@ export interface FigureRow {
   qty?: number;
   unit?: string;
   rate?: number;
+  /** The rate of each item, before GST, in words: "₹360 per Bag", with the item's name where there are several. */
+  rates?: string;
   /** On a PO: the money given so far, advance and bills, and what is still to be paid on it. */
   paid?: number;
   balance?: number;
@@ -104,6 +106,16 @@ const joined = (names: readonly string[], most = 2) => {
 };
 /** By the moment each happened, oldest first; a step with no time comes after those of its day that have one. */
 export const inTimeOrder = (a: FigureRow, b: FigureRow) => a.day.localeCompare(b.day) || (a.at ?? '~').localeCompare(b.at ?? '~') || a.id.localeCompare(b.id);
+
+/**
+ * The rates of PO lines in words (Karan, 26 Dec evening: "End of the day vaale mein rate zarur show ho, report mein").
+ * Before GST, as they are typed on the PO. One item: "₹360 per Bag"; several: each with its name.
+ */
+export function ratesText(lines: readonly { item_name: string; unit: string; rate: number }[]): string {
+  const priced = lines.filter((l) => l.rate > 0);
+  const oneItem = new Set(lines.map((l) => l.item_name.trim().toLowerCase())).size === 1;
+  return [...new Set(priced.map((l) => `${oneItem ? '' : `${l.item_name.trim()} `}${formatRate(l.rate)} per ${l.unit}`))].join('; ');
+}
 
 const siteLabel = (data: Pick<DashboardData, 'sites'>, id: string, saved?: string) => labelSite(id, data.sites, saved).siteName;
 
@@ -153,7 +165,7 @@ export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
     if (!isCommittedPO(po) || !within(day, range)) return [];
     return [{
       id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
-      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
+      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: ratesText(po.items), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
     }];
   });
 }
@@ -178,11 +190,12 @@ export function deliveryRows(data: DashboardData, range: DayRange): FigureRow[] 
     if (!within(day, range)) return [];
     const po = pos.get(grn.po_id);
     const amount = po ? computeGrnValue(po, grn.item_name, grn.qty_received, grn.po_line_id, receivedBeforeOnLine(po, grn, byPO.get(grn.po_id) ?? [])).value : 0;
+    const line = po && poLineOf(po, grn.item_name, grn.po_line_id);
     const [status, tone]: [string, Tone] =
       grn.discrepancy_flag === 'short' ? ['Came short', 'bad'] : grn.discrepancy_flag === 'excess' ? ['Came in excess', 'wait'] : ['Received in full', 'good'];
     return [{
       id: grn.id, day, at: momentOn(grn.created_at, day), entry: `${formatQty(grn.qty_received)} ${grn.unit} ${grn.item_name}, ${grn.po_number}`, siteId: grn.site_id, site: siteLabel(data, grn.site_id, grn.site_name),
-      party: po?.vendor_name ?? '', person: grn.received_by_name, amount, status, tone, poIds: [grn.po_id], vendorId: po?.vendor_id,
+      party: po?.vendor_name ?? '', person: grn.received_by_name, amount, status, tone, rates: line && ratesText([line]), poIds: [grn.po_id], vendorId: po?.vendor_id,
     }];
   });
 }
@@ -342,13 +355,12 @@ export function dieselRows(data: DashboardData, range: DayRange): FigureRow[] {
         id: vehicle, day: held.map((h) => poDateOf(h.po)).sort().at(-1)!, entry: vehicle, siteId: sites.length === 1 ? sites[0] : '', site: joined(held.map((h) => siteLabel(data, h.po.site_id, h.po.site_name))),
         party: joined(held.map((h) => h.po.vendor_name)), qty: sumQty(held.map((h) => h.litres)), unit: 'L',
         amount: sumMoney(held.map((h) => h.amount)),
+        rates: ratesText(held.map((h) => h.line)),
         status: `${fills} ${fills === 1 ? 'PO' : 'POs'}`, tone: vehicle === NO_VEHICLE ? 'wait' : 'plain',
       };
     })
     .sort((a, b) => (b.qty ?? 0) - (a.qty ?? 0));
 }
-
-const STORE_LABEL: Record<HeadOfficeItem['store'], string> = { Main: 'Main store', 'T.D': 'T.D store', Mess: 'Mess store' };
 
 /** What went out of Head Office stock to sites, or came into it. Quantities only: stock moves no money. */
 export function stockRows(data: Pick<DashboardData, 'stock' | 'sites'>, range: DayRange, way: 'out' | 'in'): FigureRow[] {
@@ -360,7 +372,7 @@ export function stockRows(data: Pick<DashboardData, 'stock' | 'sites'>, range: D
       if ((way === 'out' ? m.kind !== 'out' : m.kind !== 'in' && m.kind !== 'kept') || !within(day, range)) return [];
       return [{
         id: `${item.key}#${i}`, day, at: momentOn(m.date, day), entry: item.item, siteId: byCode.get(m.site ?? '')?.id ?? '', site: way === 'out' ? byCode.get(m.site ?? '')?.name ?? m.site ?? '' : 'Head Office', party: '', person: m.ref,
-        qty: m.qty, unit: item.unit, status: way === 'out' ? 'Sent to site' : m.kind === 'kept' ? 'Kept from a challan' : 'Received', tone: 'plain', group: STORE_LABEL[item.store],
+        qty: m.qty, unit: item.unit, status: way === 'out' ? 'Sent to site' : m.kind === 'kept' ? 'Kept from a challan' : 'Received', tone: 'plain', group: STORE_SHORT[item.store],
       }];
     })
   );
@@ -371,7 +383,7 @@ export function lowStockRows(data: Pick<DashboardData, 'stock' | 'stockLevels'>,
   return data.stock
     .filter((i) => isLow(i, data.stockLevels))
     .map((i): FigureRow => ({
-      id: i.key, day: today, entry: i.item, siteId: '', site: 'Head Office', party: '', qty: i.inHand, unit: i.unit, status: `Minimum ${formatQty(minLevelOf(i, data.stockLevels))} ${i.unit}`.trim(), tone: 'wait', group: STORE_LABEL[i.store],
+      id: i.key, day: today, entry: i.item, siteId: '', site: 'Head Office', party: '', qty: i.inHand, unit: i.unit, status: `Minimum ${formatQty(minLevelOf(i, data.stockLevels))} ${i.unit}`.trim(), tone: 'wait', group: STORE_SHORT[i.store],
     }));
 }
 

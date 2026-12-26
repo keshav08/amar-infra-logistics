@@ -53,7 +53,7 @@ import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { AdvancePayForm } from '@/components/po/AdvancePayForm';
 import { RecordAdvanceModal } from './RecordAdvanceModal';
 import { CreditNoteModal } from './CreditNoteModal';
-import { BillGroupPanel } from './BillGroupPanel';
+import { BillGroupPayDialog } from './BillGroupPayDialog';
 import { ClearFilters, DateChoice, filterFieldClass } from '@/components/common/ListFilterBar';
 import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
 import { BillCreditNotes } from './BillCreditNotes';
@@ -77,12 +77,13 @@ import {
   paymentsLedgerRows,
   type LedgerRow,
 } from '@/lib/payment-ledger';
-import { paymentsLedgerCsv, paymentsLedgerPdf, paymentsPartyCsv, paymentsPartyPdf } from '@/lib/payments-ledger-export';
+import { billsOffThePO, paymentsLedgerCsv, paymentsLedgerPdf, paymentsPartyCsv, paymentsPartyPdf, rateDifferencePdf } from '@/lib/payments-ledger-export';
 import { downloadCsv } from '@/lib/csv-export';
 import { periodDescription } from '@/lib/period-presets';
 import { toLocalDateKey } from '@/lib/utils';
 import { sortNamesAZ } from '@/lib/sort-az';
 import { paymentDifferenceText } from '@/lib/invoice-difference';
+import { referenceExample, referenceLabel, referenceMissing, referenceWord } from '@/lib/payment-reference';
 
 interface PaymentTaskQueueProps {
   onOpenAudit: (entityType: string, entityId: string) => void;
@@ -167,6 +168,9 @@ export function PaymentTaskQueue({
   const [checklistPayment, setChecklistPayment] = useState<PaymentRecord | null>(null);
   const checklistPOId = checklistPayment?.po_id ?? null;
   const [activePaymentForModal, setActivePaymentForModal] = useState<PaymentRecord | null>(null);
+  // A bill for several POs being paid whole
+  const [payingBill, setPayingBill] = useState<PaymentRecord | null>(null);
+  const [approveError, setApproveError] = useState('');
 
   useModalDismiss({
     isOpen: Boolean(activePaymentForModal),
@@ -418,9 +422,35 @@ export function PaymentTaskQueue({
   };
 
   const handleOpenChecklistOrPay = (pay: PaymentRecord) => {
+    // One bill for several POs is paid whole, unless this is the last of them still to pay
+    if (pay.bill_group_id && dbStore.getBillGroupRows(pay.bill_group_id).filter((r) => outstandingAmountOf(r) > 0).length > 1) {
+      setPayingBill(pay);
+      return;
+    }
+    openChecklist(pay);
+  };
+
+  const openChecklist = (pay: PaymentRecord) => {
     // The checklist alone: the disbursal form waits for "Proceed to Payment Release"
     setActivePaymentForModal(null);
     setChecklistPayment(pay);
+  };
+
+  /**
+   * Approve goes straight on to Release Pay (Karan, 26 Dec evening); closing that leaves the bill approved, to pay
+   * later. A bill for several POs is approved whole.
+   */
+  const handleApprove = (pay: PaymentRecord) => {
+    setApproveError('');
+    try {
+      if (pay.bill_group_id) dbStore.approveBillGroup(pay.bill_group_id, currentUser.name, currentUser.role);
+      else dbStore.approvePayment(pay.id, currentUser.name, currentUser.role);
+    } catch (err: unknown) {
+      setApproveError(err instanceof Error ? err.message : 'Could not approve the bill.');
+      return;
+    }
+    const approved = dbStore.getPayments('all').find((p) => p.id === pay.id);
+    if (approved && paymentReleaseAllowed(approved) && outstandingAmountOf(approved) > 0) handleOpenChecklistOrPay(approved);
   };
 
   const handleChecklistPassed = () => {
@@ -499,7 +529,7 @@ export function PaymentTaskQueue({
       return;
     }
     if (!utrNumber.trim()) {
-      setErrorMsg('Bank UTR or Cheque/Ref number is mandatory.');
+      setErrorMsg(referenceMissing(payMode, 'payment'));
       return;
     }
 
@@ -587,6 +617,15 @@ export function PaymentTaskQueue({
     } catch (err) {
       console.error('Payments party PDF error:', err);
     }
+  };
+
+  /** The bills that differ from their PO, as a list of their own (Karan, 26 Dec evening). */
+  const [noDifference, setNoDifference] = useState(false);
+  const handleExportRateDifference = () => {
+    const none = billsOffThePO(filteredRows).length === 0;
+    setNoDifference(none);
+    if (none) return;
+    rateDifferencePdf(filteredRows, { ownerOf: ownerOfRow, filters: activeFilterLabels(), owner: selectedOwner !== 'all' ? selectedOwner : undefined }).save(exportFileName('Rate_Difference', 'pdf'));
   };
 
   // The bank file holds only bills the Director approved, for parties with a bank account and IFSC (QA 1812)
@@ -816,6 +855,16 @@ export function PaymentTaskQueue({
             </button>
             <button
               type="button"
+              onClick={handleExportRateDifference}
+              data-testid="rate-difference-pdf"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
+              title="The bills that are more or less than their PO, with the difference (PDF)"
+            >
+              <FileText className="w-3.5 h-3.5 text-rose-500" />
+              <span>PDF: rate difference</span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportBankNEFT}
               className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition-all"
               title="Export H2H Bulk NEFT/RTGS Bank Batch CSV"
@@ -935,6 +984,7 @@ export function PaymentTaskQueue({
                           { label: 'PDF: with bills', icon: FileText, run: () => handleExportPartyPDF(true) },
                         ]
                       : [{ label: 'Ledger (PDF)', icon: FileText, run: handleExportLedgerPDF }]),
+                    { label: 'PDF: rate difference', icon: FileText, run: handleExportRateDifference },
                     { label: 'Bank NEFT file', icon: Banknote, run: handleExportBankNEFT },
                     { label: 'Tally vouchers (XML)', icon: FileSpreadsheet, run: handleExportTallyXML },
                   ].map(({ label, icon: Icon, run }) => (
@@ -956,6 +1006,15 @@ export function PaymentTaskQueue({
             )}
           </div>
         </div>
+
+        {noDifference && (
+          <p role="status" data-testid="rate-difference-none" className="p-3 rounded-xl border border-line bg-surface-muted text-xs text-fg flex items-start justify-between gap-2">
+            <span>No PDF made: no bill in this list is more or less than its PO. Part bills are not counted.</span>
+            <button type="button" onClick={() => setNoDifference(false)} className="font-bold underline shrink-0">
+              Dismiss
+            </button>
+          </p>
+        )}
 
         {bankFileNote && (
           <div
@@ -1072,9 +1131,11 @@ export function PaymentTaskQueue({
 
       {filteredRows.length > 0 && <SortMenu sort={sort} className="md:hidden" />}
 
-      {/* One invoice for several POs (client 15 Dec, item 2): approve and pay the bill whole */}
-      <BillGroupPanel payments={billsOf(ledgerRows)} />
-
+      {approveError && (
+        <p role="alert" className="text-sm font-semibold text-rose-600 dark:text-rose-400" data-testid="approve-error">
+          {approveError}
+        </p>
+      )}
       {/* Ledger Table: Date | Party Name | Invoice / PO | Bill | Advance | Credit note | Paid | Balance O/S | Status */}
       <div className="bg-surface border border-line rounded-2xl shadow-sm overflow-hidden">
         {filteredRows.length === 0 ? (
@@ -1303,7 +1364,7 @@ export function PaymentTaskQueue({
                             // Money goes out only once the Director has approved the bill
                             currentUser.role === 'director' ? (
                               <button
-                                onClick={() => dbStore.approvePayment(p.id, currentUser.name, currentUser.role)}
+                                onClick={() => handleApprove(p)}
                                 data-testid="approve-payment"
                                 className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1 mx-auto transition-all active:scale-95"
                               >
@@ -1376,7 +1437,7 @@ export function PaymentTaskQueue({
                                       <span key={i} className="block">
                                         <span className="font-semibold">{part.date ? formatDate(part.date) : '—'}</span>: {formatINR(part.amount)}
                                         {part.mode ? `, ${part.mode}` : ''}
-                                        {part.utr ? <span className="font-mono text-teal-600 dark:text-teal-400">, UTR {part.utr}</span> : ''}
+                                        {part.utr ? <span className="font-mono text-teal-600 dark:text-teal-400">, {referenceWord(part.mode)} {part.utr}</span> : ''}
                                         {part.paid_by ? <span className="text-slate-500">, by {part.paid_by}</span> : ''}
                                       </span>
                                     ))}
@@ -1396,7 +1457,7 @@ export function PaymentTaskQueue({
                                     </div>
 
                                     <div>
-                                      <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
+                                      <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">{referenceLabel(p.payment_mode)}</span>
                                       <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">
                                         {p.utr_number || '—'}
                                       </span>
@@ -1534,6 +1595,17 @@ export function PaymentTaskQueue({
         </div>
       )}
 
+      {payingBill && (
+        <BillGroupPayDialog
+          payment={payingBill}
+          onClose={() => setPayingBill(null)}
+          onOnlyThisPO={() => {
+            setPayingBill(null);
+            openChecklist(payingBill);
+          }}
+        />
+      )}
+
       {/* 5-Item Final Checklist Gate Modal */}
       {checklistPOId && (
         <FinalChecklistModal
@@ -1666,13 +1738,13 @@ export function PaymentTaskQueue({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Bank UTR / Transaction Reference Number *
+                  {referenceLabel(payMode)} *
                 </label>
                 <input
                   type="text"
                   value={utrNumber}
                   onChange={(e) => setUtrNumber(e.target.value)}
-                  placeholder="e.g. HDFCR52026112488119"
+                  placeholder={referenceExample(payMode)}
                   className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
                   required
                 />
@@ -2005,7 +2077,7 @@ function AdvanceLedgerRow({
                 )}
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">Bank reference (UTR)</span>
+                <span className="text-slate-500 dark:text-slate-400 block text-xs font-semibold">{referenceLabel(a.payment_mode)}</span>
                 <span className="font-mono font-bold text-teal-600 dark:text-teal-400 block">{a.utr_reference || '—'}</span>
                 {a.paid_by && <span className="text-slate-500 block">Paid by: {a.paid_by}</span>}
               </div>

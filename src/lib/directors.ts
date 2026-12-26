@@ -12,10 +12,10 @@ export interface DirectorChoice {
 }
 
 /**
- * The Directors without a login that Karan listed (24 Dec). They stand until a Director changes the list in Settings,
+ * The Directors without a login that Karan listed (24 Dec; Aditya Sir and Yash Sir 26 Dec). They stand until a Director changes the list in Settings,
  * which then holds the whole list, so a name taken off there stays off.
  */
-export const DEFAULT_DIRECTOR_NAMES: readonly string[] = ['C.B Sir', 'Narendra Sir', 'Surendra Sir', 'Sushil Sir', 'Raghav Sir', 'Mondal Sir', 'Deven Sir'];
+export const DEFAULT_DIRECTOR_NAMES: readonly string[] = ['C.B Sir', 'Narendra Sir', 'Surendra Sir', 'Sushil Sir', 'Raghav Sir', 'Aditya Sir', 'Yash Sir', 'Mondal Sir', 'Deven Sir'];
 
 /** The names on the Settings list: the Director's own once saved, else Karan's. */
 export function listedDirectorNames(settings: Pick<AppSettings, 'director_names'>): readonly string[] {
