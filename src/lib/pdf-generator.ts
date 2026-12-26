@@ -154,6 +154,8 @@ export interface ListPDFColumn {
   header: string;
   width: number;
   align?: 'left' | 'right';
+  /** Lines a cell may take before the rest is cut; 3 when not given. */
+  maxLines?: number;
 }
 
 /** A row of a printed list: plain cells, a group heading across the table, or a group's subtotal. */
@@ -224,7 +226,7 @@ export function generateListPDF({
     doc.rect(left, y, tableWidth, height, 'F');
   };
 
-  const cellLines = (text: string, i: number): string[] => (doc.splitTextToSize(text || '', widths[i] - 3) as string[]).slice(0, 3);
+  const cellLines = (text: string, i: number): string[] => (doc.splitTextToSize(text || '', widths[i] - 3) as string[]).slice(0, columns[i].maxLines ?? 3);
   const drawCells = (cells: string[], y: number) => {
     cells.forEach((text, i) => {
       const lines = cellLines(text, i);

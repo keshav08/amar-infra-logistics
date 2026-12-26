@@ -14,6 +14,7 @@ import {
   filterRows,
   footCells,
   footLabel,
+  laidOut,
   ownerPicked,
   summaryText,
   whenText,
@@ -43,6 +44,7 @@ export interface OpenList {
 export function FigureList({ data, open, range, dates, today, backLabel, onBack }: { data: DashboardData; open: OpenList; range: DayRange; dates: string; today: string; backLabel: string; onBack: () => void }) {
   const [id, setId] = useState<FigureListId>(open.id);
   const [picks, setPicks] = useState<ListPicks>(open.picks ?? {});
+  const [byParty, setByParty] = useState(false);
   const [page, setPage] = useState(0);
   // Over a site's day (6), so Back closes the list first
   useModalDismiss({ isOpen: true, onDismiss: onBack, modalId: 'dashboard-figure-list', priority: 7 });
@@ -52,10 +54,13 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
   const oneDayList = range.from === range.to;
   const all = figureRows(data, id, range, today, open.rate);
   const shown = filterRows(all, def, picks);
-  const pages = Math.max(1, Math.ceil(shown.length / PAGE));
+  // Purchase orders can be added up by party: one line each, with its POs (Karan, 26 Dec)
+  const partyWise = byParty && id === 'orders';
+  const { def: layout, rows: lines } = laidOut(def, shown, partyWise);
+  const pages = Math.max(1, Math.ceil(lines.length / PAGE));
   const at = Math.min(page, pages - 1);
-  const rows = shown.slice(at * PAGE, (at + 1) * PAGE);
-  const foot = footCells(def, shown);
+  const rows = lines.slice(at * PAGE, (at + 1) * PAGE);
+  const foot = footCells(layout, lines);
   const filtered = Boolean(picks.search?.trim()) || def.filters.some((f) => picks[f.key]);
 
   const pick = (change: ListPicks) => {
@@ -73,8 +78,8 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
   };
   const heading = (c: ListColumn) => (c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : c.label);
   const owner = ownerPicked(picks);
-  const fileName = `AmarInfra_${fileSafe(title)}${owner ? `_${fileSafe(owner)}` : ''}_${oneDayList ? range.from : `${range.from}_to_${range.to}`}`;
-  const downloadPdf = () => figureListPdf({ def, title, dates, rows: shown, all, picks, oneDayList }).save(`${fileName}.pdf`);
+  const fileName = `AmarInfra_${fileSafe(title)}${partyWise ? '_by_party' : ''}${owner ? `_${fileSafe(owner)}` : ''}_${oneDayList ? range.from : `${range.from}_to_${range.to}`}`;
+  const downloadPdf = () => figureListPdf({ def, title: partyWise ? layout.title : title, dates, rows: shown, all, picks, oneDayList, byParty: partyWise }).save(`${fileName}.pdf`);
 
   return (
     <div className="space-y-4" data-testid="figure-list" data-list={id}>
@@ -85,7 +90,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
           <p className="text-sm text-fg-muted mt-0.5">{dates}</p>
         </div>
         <div className="grid grid-cols-2 sm:flex gap-2 max-sm:w-full">
-          <button type="button" onClick={() => downloadXlsx(`${fileName}.xlsx`, [figureListSheet({ def, rows: shown, oneDayList })])} disabled={shown.length === 0} className={plainButton} data-testid="figure-list-xlsx">
+          <button type="button" onClick={() => downloadXlsx(`${fileName}.xlsx`, [figureListSheet({ def, rows: shown, oneDayList, byParty: partyWise })])} disabled={shown.length === 0} className={plainButton} data-testid="figure-list-xlsx">
             <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> <span><span className="sr-only">Download list as </span>Excel</span>
           </button>
           <button type="button" onClick={downloadPdf} disabled={shown.length === 0} className={mainButton} data-testid="figure-list-pdf">
@@ -148,6 +153,22 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
           <p className="text-sm text-fg-muted tabular-nums" role="status" data-testid="figure-list-summary">
             {summaryText(def, shown, all.length)}
           </p>
+          {id === 'orders' && (
+            <div role="group" aria-label="Show the list" className="flex gap-2">
+              {[false, true].map((party) => (
+                <button
+                  key={String(party)}
+                  type="button"
+                  aria-pressed={byParty === party}
+                  onClick={() => { setByParty(party); setPage(0); }}
+                  data-testid={party ? 'figure-list-by-party' : 'figure-list-by-po'}
+                  className={`min-h-11 px-3 rounded-xl border text-sm font-bold ${byParty === party ? 'bg-road-laid border-transparent text-white' : 'bg-surface border-line text-fg hover:border-teal-500'}`}
+                >
+                  {party ? 'Party wise' : 'Each PO'}
+                </button>
+              ))}
+            </div>
+          )}
           {filtered && <ClearFilters onClick={() => { setPicks({}); setPage(0); }} testId="figure-list" />}
         </div>
 
@@ -162,7 +183,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
               <table className="w-full min-w-[720px] text-sm table-fixed">
                 <thead>
                   <tr className="border-b border-line text-xs text-fg-muted">
-                    {def.columns.map((c) => (
+                    {layout.columns.map((c) => (
                       <th key={c.key} scope="col" style={{ width: `${c.width}%` }} className={`py-2.5 px-2 font-bold ${amountColumns.includes(c.key) ? 'text-right' : 'text-left'}`}>
                         {heading(c)}
                       </th>
@@ -172,7 +193,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                 <tbody>
                   {rows.map((row) => (
                     <tr key={row.id} className="border-b border-line-subtle align-top">
-                      {def.columns.map((c) => {
+                      {layout.columns.map((c) => {
                         const text = cellText(row, c.key, oneDayList);
                         if (c.key === 'entry')
                           return (
@@ -183,7 +204,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                         return (
                           <td
                             key={c.key}
-                            className={`py-2.5 px-2 break-words ${amountColumns.includes(c.key) ? 'text-right tabular-nums' : ''} ${c.key === 'status' ? toneClass[row.tone] : c.key === 'when' ? 'text-fg-muted tabular-nums' : 'text-fg'}`}
+                            className={`py-2.5 px-2 break-words ${amountColumns.includes(c.key) ? 'text-right tabular-nums' : ''} ${c.key === 'status' ? toneClass[row.tone] : c.key === 'balance' && row.balance ? toneClass.wait : c.key === 'when' ? 'text-fg-muted tabular-nums' : 'text-fg'}`}
                           >
                             {text}
                           </td>
@@ -195,9 +216,9 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                 {foot && (
                   <tfoot>
                     <tr className="font-extrabold text-fg">
-                      {def.columns.map((c, i) => (
+                      {layout.columns.map((c, i) => (
                         <td key={c.key} className={`py-3 px-2 ${amountColumns.includes(c.key) ? 'text-right tabular-nums' : ''}`}>
-                          {i === 0 ? footLabel(def, shown.length) : foot[c.key]}
+                          {i === 0 ? footLabel(layout, lines.length) : foot[c.key]}
                         </td>
                       ))}
                     </tr>
@@ -208,20 +229,20 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
 
             <ul className="md:hidden mt-1">
               {rows.map((row) => {
-                const has = (key: ListColumn['key']) => def.columns.some((c) => c.key === key);
+                const has = (key: ListColumn['key']) => layout.columns.some((c) => c.key === key);
                 const main = has('amount') && id !== 'diesel' ? 'amount' : has('rate') ? 'rate' : has('qty') ? 'qty' : undefined;
-                const second = [has('when') && whenText(row, oneDayList), has('party') && row.party, has('person') && row.person, has('group') && row.group].filter(Boolean).join(', ');
+                const second = [has('when') && whenText(row, oneDayList), partyWise ? row.entry : has('party') && row.party, has('person') && row.person, has('group') && row.group].filter(Boolean).join(', ');
                 return (
                   <li key={row.id} className="py-3 border-t border-line-subtle">
                     <div className="flex justify-between gap-3 text-sm font-bold text-fg">
-                      <span className="min-w-0 break-words">{row.entry}</span>
+                      <span className="min-w-0 break-words">{partyWise ? row.party : row.entry}</span>
                       {main && <span className="tabular-nums whitespace-nowrap">{cellText(row, main, oneDayList)}</span>}
                     </div>
                     {has('site') && <div className={noteClass}>{row.site}</div>}
                     <div className="flex justify-between gap-3 text-xs">
                       <span className="min-w-0 text-fg-muted">{second}</span>
-                      <span className={`text-right ${has('status') ? toneClass[row.tone] : 'text-fg-muted'}`}>
-                        {id === 'diesel' ? cellText(row, 'amount', oneDayList) : id === 'rate' ? cellText(row, 'qty', oneDayList) : has('status') ? row.status : ''}
+                      <span className={`text-right ${has('status') ? toneClass[row.tone] : has('balance') && row.balance ? toneClass.wait : 'text-fg-muted'}`}>
+                        {id === 'diesel' ? cellText(row, 'amount', oneDayList) : id === 'rate' ? cellText(row, 'qty', oneDayList) : has('status') ? row.status : has('balance') ? (row.balance ? `Outstanding ${cellText(row, 'balance', oneDayList)}` : 'Nothing outstanding') : ''}
                       </span>
                     </div>
                   </li>
@@ -229,8 +250,11 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
               })}
               {foot && (
                 <li className="flex justify-between gap-3 pt-3 border-t border-line text-sm font-extrabold text-fg">
-                  <span>{footLabel(def, shown.length)}</span>
-                  <span className="tabular-nums">{id === 'diesel' ? `${foot.qty}, ${foot.amount}` : (foot.rate ?? foot.amount)}</span>
+                  <span>{footLabel(layout, lines.length)}</span>
+                  <span className="text-right tabular-nums">
+                    {id === 'diesel' ? `${foot.qty}, ${foot.amount}` : (foot.rate ?? foot.amount)}
+                    {foot.balance && <span className="block">Outstanding {foot.balance}</span>}
+                  </span>
                 </li>
               )}
             </ul>
@@ -238,7 +262,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
             {pages > 1 && (
               <nav aria-label="Pages" className="flex flex-wrap items-center justify-between gap-2 mt-3">
                 <span className="text-sm text-fg-muted tabular-nums">
-                  {at * PAGE + 1} to {Math.min(shown.length, (at + 1) * PAGE)} of {shown.length}
+                  {at * PAGE + 1} to {Math.min(shown.length, (at + 1) * PAGE)} of {lines.length}
                 </span>
                 <span className="flex gap-2">
                   <button type="button" onClick={() => setPage(at - 1)} disabled={at === 0} className={plainButton}>

@@ -17,7 +17,7 @@ import { formatQty, lineAmount, lineTax, subtractMoney, sumMoney, sumQty } from 
 import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
 import { creditorsForOwner } from './creditors-view';
 import { isDieselLine } from './diesel-po';
-import { computeGrnValue, isCommittedPO, labelSite, paidAmountOf, receivedBeforeOnLine } from './finance';
+import { computeGrnValue, isCommittedPO, labelSite, paidAmountOf, poBalancePayable, receivedBeforeOnLine } from './finance';
 import type { HeadOfficeItem } from './head-office-stock';
 import { indexBy } from './index-by';
 import { rateItemKey } from './monthly-report';
@@ -84,6 +84,9 @@ export interface FigureRow {
   qty?: number;
   unit?: string;
   rate?: number;
+  /** On a PO: the money given so far, advance and bills, and what is still to be paid on it. */
+  paid?: number;
+  balance?: number;
   status: string;
   tone: Tone;
   /** Material, store, kind of return: what the list's third filter looks at. */
@@ -152,6 +155,17 @@ export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
       id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
       party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
     }];
+  });
+}
+
+/** The POs with what has been paid on each and what is still outstanding, as things stand now (Karan, 26 Dec). */
+export function orderRowsWithBalance(data: DashboardData, range: DayRange): FigureRow[] {
+  const paymentsOf = indexBy(data.payments, (p) => p.po_id);
+  const pos = new Map(data.pos.map((po) => [po.id, po]));
+  return orderRows(data, range).map((row) => {
+    const po = pos.get(row.id)!;
+    const payments = paymentsOf.get(po.id) ?? [];
+    return { ...row, paid: sumMoney([po.advance_amount_paid, ...payments.map(paidAmountOf)]), balance: poBalancePayable(po, payments) };
   });
 }
 
