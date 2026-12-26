@@ -8,6 +8,7 @@ import { formatQty } from '@/lib/amounts';
 import { chainDeletedRef } from '@/lib/finance';
 import { partProofFileName, paymentPartsOf } from '@/lib/payment-parts';
 import { useLightbox } from '@/context/LightboxContext';
+import { referenceLabel } from '@/lib/payment-reference';
 
 /**
  * View and Download for a challan and a payment (Changes.pdf point 10 with 6.4), like PO, GRN and Invoice already
@@ -184,7 +185,7 @@ export function PaymentViewButtons({ payment }: { payment: PaymentRecord }) {
                 : ([
                     ['Date', paid ? day(payment.payment_date) : ''],
                     ['Mode', paid ? payment.payment_mode : ''],
-                    ['UTR', paid ? payment.utr_number : ''],
+                    [referenceLabel(paid ? payment.payment_mode : undefined), paid ? payment.utr_number : ''],
                     ['Paid by', paid ? payment.paid_by : ''],
                   ] as [string, React.ReactNode][])),
               ['Approved by', payment.approved_by ? `${payment.approved_by}${payment.approved_at ? `, ${day(payment.approved_at)}` : ''}` : 'Not yet approved'],
@@ -203,7 +204,7 @@ export function PaymentViewButtons({ payment }: { payment: PaymentRecord }) {
                 <tr>
                   <th className="text-left font-semibold py-1 pr-2">Date</th>
                   <th className="text-right font-semibold py-1 pr-2">Amount</th>
-                  <th className="text-left font-semibold py-1 pr-2">Mode, UTR</th>
+                  <th className="text-left font-semibold py-1 pr-2">Mode, UTR or voucher</th>
                   <th className="text-left font-semibold py-1 pr-2">Paid by</th>
                   <th className="text-left font-semibold py-1">Proof</th>
                 </tr>

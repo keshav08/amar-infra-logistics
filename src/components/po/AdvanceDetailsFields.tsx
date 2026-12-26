@@ -10,6 +10,7 @@ import { DateField } from '@/components/common/DateField';
 import { DirectorSelect } from '@/components/requirement/DirectorSelect';
 import { uploadProblem } from '@/lib/upload-helper';
 import { uploadAdvanceSlip } from './advance-slip';
+import { referenceExample, referenceLabel } from '@/lib/payment-reference';
 
 const TONES = {
   /** The PO form's dark panel. */
@@ -136,14 +137,14 @@ export function AdvanceDetailsFields({
           </div>
           <div>
             <label htmlFor={`${id}-utr`} className={t.label}>
-              Bank UTR / reference *
+              {referenceLabel(value.mode)} *
             </label>
             <input
               id={`${id}-utr`}
               type="text"
               value={value.utr}
               onChange={(e) => onChange({ utr: e.target.value })}
-              placeholder={value.mode === 'Cash' ? 'e.g. cash voucher number' : 'e.g. UTR number'}
+              placeholder={referenceExample(value.mode)}
               required
               className={`${t.box} font-mono`}
             />

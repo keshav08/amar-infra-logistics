@@ -9,6 +9,7 @@ import { ADVANCE_PAYMENT_MODES, paidOnProblem } from '@/lib/advance-record';
 import { DateField } from '@/components/common/DateField';
 import { uploadProblem } from '@/lib/upload-helper';
 import { uploadAdvanceSlip } from './advance-slip';
+import { referenceLabel } from '@/lib/payment-reference';
 
 const inputClass =
   'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100';
@@ -83,8 +84,8 @@ export function AdvancePayForm({
         type="text"
         value={utr}
         onChange={(e) => setUtr(e.target.value)}
-        placeholder="Bank UTR / reference"
-        aria-label="Bank UTR or reference"
+        placeholder={referenceLabel(paymentMode)}
+        aria-label={paymentMode === 'Cash' ? 'Voucher number' : 'Bank UTR or reference'}
         className={`${inputClass} font-mono`}
         required
       />

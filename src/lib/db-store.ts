@@ -201,6 +201,7 @@ import { lowStockText, newlyLow } from './stock-view';
 import { seesStore, withStores, wrongStoreLine } from './stock-rights';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 import { deliveryDateProblem, mayBackDate, poDateOf, poDateProblem, stepBeforeApproval, stepBeforePayment, stepBeforePODate, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
+import { referenceMissing, referenceWord } from './payment-reference';
 
 const DEVICE_TAG_KEY = 'siteprocure_device_tag';
 /** Highest record numbers used anywhere, from the server: kept so numbers made offline still count on from them. */
@@ -305,7 +306,7 @@ type StoreListener = () => void;
 /** What goes out of Head Office stock on one challan. */
 interface StockIssueInput {
   /** forVehicleId: the fleet vehicle the line is for (client 15 Dec, item 3), optional. */
-  lines: { itemName: string; unit: string; qty: number; forVehicleId?: string; store?: StoreId }[];
+  lines: { itemName: string; unit: string; qty: number; /** What the site asked for, optional. */ requirement?: number; forVehicleId?: string; store?: StoreId }[];
   vehicleNumber: string;
   /** General items, for no vehicle: whichever truck carries them. */
   general?: boolean;
@@ -2572,7 +2573,7 @@ class DatabaseStore {
       actor_id: 'purchaser',
       actor_name: data.paid_by || 'Alok Khandelwal',
       actor_role: 'purchaser',
-      comment: `Advance payment of ₹${data.amount.toLocaleString('en-IN')} marked as ${data.status} (UTR: ${data.utr_reference})`,
+      comment: `Advance payment of ₹${data.amount.toLocaleString('en-IN')} marked as ${data.status} (${referenceWord(data.payment_mode)} ${data.utr_reference})`,
     });
 
     this.notify();
@@ -2704,7 +2705,7 @@ class DatabaseStore {
     this.notifyAdvanceTeam(advance, {
       type: 'ADVANCE_APPROVED',
       title: `Pay advance: ${advance.po_number}`,
-      message: `${actor.name} approved the advance of ₹${advance.amount.toLocaleString('en-IN')} to ${advance.vendor_name} on ${advance.po_number}. Pay it and enter the UTR.`,
+      message: `${actor.name} approved the advance of ₹${advance.amount.toLocaleString('en-IN')} to ${advance.vendor_name} on ${advance.po_number}. Pay it and enter the UTR, or the voucher number for cash.`,
     });
     this.notify();
     return advance;
@@ -2861,7 +2862,7 @@ class DatabaseStore {
   ): AdvancePaymentRecord {
     if (actor.role === 'site_engineer') throw new Error('Advances are paid by the purchase team.');
     const utr = payment.utr_reference.trim();
-    if (!utr) throw new Error('Enter the bank UTR / reference of the payment.');
+    if (!utr) throw new Error(referenceMissing(payment.payment_mode, 'payment'));
     // The day the money went: today unless an earlier day is given, never a later one (client 11 Dec, item 1, A3)
     const paidOn = payment.date_paid ?? todayDateKey();
     const dateProblem = paidOnProblem(paidOn);
@@ -2891,13 +2892,13 @@ class DatabaseStore {
       actor_id: actor.id,
       actor_name: actor.name,
       actor_role: actor.role,
-      comment: `${actor.name} paid the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${po.po_number} by ${payment.payment_mode} (UTR ${utr}).`,
+      comment: `${actor.name} paid the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${po.po_number} by ${payment.payment_mode} (${referenceWord(payment.payment_mode)} ${utr}).`,
     });
     if (this.directorIsTold('paymentMade')) {
       this.broadcastNotification({
         type: 'ADVANCE_PAID',
         title: `Advance paid: ${po.po_number}`,
-        message: `${actor.name} paid ${po.vendor_name} the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${po.po_number} (UTR ${utr}). It comes off the PO's bills.`,
+        message: `${actor.name} paid ${po.vendor_name} the advance of ₹${advance.amount.toLocaleString('en-IN')} on ${po.po_number} (${referenceWord(payment.payment_mode)} ${utr}). It comes off the PO's bills.`,
         data: advance,
         targetRoles: ['director'],
       });
@@ -3760,7 +3761,7 @@ class DatabaseStore {
       actor_id: 'purchaser',
       actor_name: paidBy,
       actor_role: 'purchaser',
-      comment: `Disbursed ${formatINR(amount)} via ${mode} (UTR: ${utr})${this.datedNote(paidOn)}. Remaining: ${formatINR(payment.balance_outstanding)}${
+      comment: `Disbursed ${formatINR(amount)} via ${mode} (${referenceWord(mode)} ${utr})${this.datedNote(paidOn)}. Remaining: ${formatINR(payment.balance_outstanding)}${
         leftOpen && !isPartial ? ' (recorded as full payment; the balance stays open)' : ''
       }`,
     });
@@ -3777,7 +3778,7 @@ class DatabaseStore {
       type: 'PAYMENT_PAID' as const,
       title: `${payment.status === 'Partially Paid' ? 'Part payment' : 'Payment'} made: ${payment.po_number}`,
       message: `${paidBy} paid ₹${amount.toLocaleString('en-IN')} to ${payment.vendor_name}${
-        payment.utr_number ? ` (UTR ${payment.utr_number})` : ''
+        payment.utr_number ? ` (${referenceWord(payment.payment_mode)} ${payment.utr_number})` : ''
       }.`,
       data: payment,
     };
@@ -3838,7 +3839,7 @@ class DatabaseStore {
       actor_id: 'purchaser',
       actor_name: details.paidBy,
       actor_role: 'purchaser',
-      comment: `Payment of ₹${details.amountPaid.toLocaleString('en-IN')} completed via ${details.mode} (UTR: ${details.utr})`,
+      comment: `Payment of ₹${details.amountPaid.toLocaleString('en-IN')} completed via ${details.mode} (${referenceWord(details.mode)} ${details.utr})`,
     });
     this.notifyPaymentPaid(payment, details.amountPaid, details.paidBy);
 
@@ -5288,7 +5289,7 @@ class DatabaseStore {
         return {
           ...group[0],
           title: `${part ? 'Part payment' : 'Payment'} made: ${rows.map((r) => r.po_number).join(', ')}`,
-          message: `${paidBy} paid ${formatINR(paid)} to ${rows[0].vendor_name} on one bill for ${rows.length} POs${utr ? ` (UTR ${utr})` : ''}.`,
+          message: `${paidBy} paid ${formatINR(paid)} to ${rows[0].vendor_name} on one bill for ${rows.length} POs${utr ? ` (${referenceWord(mode)} ${utr})` : ''}.`,
         };
       }
     );
@@ -7148,6 +7149,7 @@ class DatabaseStore {
       qty_sent_site: line.qty,
       outstanding_qty: 0,
       stock_qty: 0,
+      ...(line.requirement ? { qty_requirement: roundQty(line.requirement) } : {}),
       ...(line.store ? { stock_store: line.store } : {}),
       ...(lineVehicles[i] ? { for_vehicle_id: lineVehicles[i]!.id, for_vehicle_number: lineVehicles[i]!.number } : {}),
     }));

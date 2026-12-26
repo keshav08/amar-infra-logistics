@@ -160,8 +160,8 @@ describe('the files', () => {
 describe('Excel and PDF on the other screens', () => {
   it('a list behind a figure, a day, a site’s day and a month hold what their screens show', () => {
     const sheet = figureListSheet({ def: FIGURE_LISTS.orders, rows: figureRows(data, 'orders', DECEMBER, TODAY), oneDayList: false });
-    expect(sheet.rows[0]).toEqual(['Date', 'Purchase order', 'Site', 'Party', 'PO amount (Rs.)', 'Paid (Rs.)', 'Outstanding (Rs.)']);
-    expect(sheet.rows.at(-1)?.slice(0, 5)).toEqual(['Total of 2', '', '', '', 222220]);
+    expect(sheet.rows[0]).toEqual(['Date', 'Purchase order', 'Site', 'Party', 'Rate before GST', 'PO amount (Rs.)', 'Paid (Rs.)', 'Outstanding (Rs.)']);
+    expect(sheet.rows.at(-1)?.slice(0, 6)).toEqual(['Total of 2', '', '', '', '', 222220]);
     const day = daySheets(data, dayReport(data, '2026-12-11', TODAY), TODAY);
     expect(day.map((s) => s.name)).toEqual(['Day', 'Raised', 'Approved', 'Purchase orders', 'Deliveries', 'Invoices', 'Payments']);
     expect(day[5].rows.at(-1)).toContain(100000);

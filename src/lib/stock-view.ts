@@ -88,7 +88,9 @@ export function currentStockRows<I extends Pick<HeadOfficeItem, 'item'> & Partia
 /** Which store's items the list shows: all of Head Office, or one store's own (Sunny, 23 Dec). */
 export type StockStore = 'all' | 'td' | 'mess' | 'ho';
 
-export const STORE_LABEL: Record<StockStore, string> = { all: 'All', td: 'T.D spare parts', mess: 'Mess store', ho: 'Main store' };
+/** The lists under the names the client gave them (Karan, 26 Dec evening), in the order they are shown. */
+export const STORE_LABEL: Record<StockStore, string> = { all: 'All', td: 'Transport Department stock', ho: 'Piyush Sir stock list', mess: 'Anay Sir stock list (Mess item)' };
+export const LIST_ORDER: readonly Exclude<StockStore, 'all'>[] = ['td', 'ho', 'mess'];
 export const LIST_OF_STORE: Record<StoreId, Exclude<StockStore, 'all'>> = { 'T.D': 'td', Mess: 'mess', Main: 'ho' };
 
 export function inStore(item: Pick<HeadOfficeItem, 'store'>, store: StockStore): boolean {

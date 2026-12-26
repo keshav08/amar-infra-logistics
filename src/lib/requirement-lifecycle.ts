@@ -13,6 +13,7 @@ import { requirementSubject } from './purchase-person';
 import { requirementDateOf } from './requirement-date';
 import { approvalDateOf, challanDateOf, poDateOf, receivedDateOf } from './step-dates';
 import { formatINR, toLocalDateKey } from './utils';
+import { referenceWord } from './payment-reference';
 
 /**
  * The whole life of a requirement on one line (Sunny, 25 Dec: "one tab where we can see all the lifecycle of the
@@ -174,7 +175,7 @@ function branchOfPO(po: PurchaseOrder, of: { challans: Of<Challan>; grns: Of<Goo
       case 'sent': return sent.state === 'part' ? 'Rest of the goods still to be sent' : 'Waiting for the goods to be sent';
       case 'received': return moving ? 'On the way to the site' : received.state === 'part' ? 'Rest of the goods still to come' : 'Waiting for the goods';
       case 'billed': return billed.state === 'part' ? 'Waiting for the rest of the bill' : 'Waiting for the bill';
-      case 'paid': return paidParts.length ? 'Part paid' : 'Waiting for payment';
+      case 'paid': return paidParts.length || advances.length ? 'Part paid' : 'Bill in, not paid yet';
       default: return 'Finished';
     }
   })();
@@ -376,7 +377,7 @@ export function lifeEvents(row: Pick<LifeRow, 'requirement' | 'pos'>, data: Life
     return [
       ...(a.approved_at && a.status !== 'Rejected' ? [{ step: 'payment' as const, title: 'Advance approved', at: a.approved_at, by: a.approved_by_name, detail: formatINR(a.amount), ref }] : []),
       ...(a.status === 'Rejected' && a.rejected_at ? [{ step: 'payment' as const, title: 'Advance refused', at: a.rejected_at, by: a.rejected_by_name, detail: a.rejected_reason ?? '', ref, failed: true }] : []),
-      ...(a.status === 'Paid' ? [{ step: 'payment' as const, title: 'Advance paid', at: a.paid_on || a.paid_at || a.created_at, by: a.paid_by, detail: `${formatINR(a.amount)}${a.utr_reference ? `, UTR ${a.utr_reference}` : ''}`, ref }] : []),
+      ...(a.status === 'Paid' ? [{ step: 'payment' as const, title: 'Advance paid', at: a.paid_on || a.paid_at || a.created_at, by: a.paid_by, detail: `${formatINR(a.amount)}${a.utr_reference ? `, ${referenceWord(a.payment_mode)} ${a.utr_reference}` : ''}`, ref }] : []),
     ];
   });
   const found = Object.fromEntries(ORDER.map((s) => [s, []])) as unknown as Record<LifeStep, TrailEvent[]>;

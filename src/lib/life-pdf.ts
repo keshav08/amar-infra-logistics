@@ -91,7 +91,7 @@ export function lifePdf(row: LifeRow, data: LifeData, printedAt = new Date()): j
       const said = events[id].map((e) => `${e.title}${e.by ? `, ${e.by}` : ''} (${formatDate(e.at)})`);
       // A long history keeps its first and its latest; the app has all of it
       const told = said.length > 5 ? [said[0], `${said.length - 4} more`, ...said.slice(-3)] : said;
-      return [label, row.at === id ? 'Now here' : STATE[info.state], info.day ? formatDate(info.day) : '-', took === undefined ? '-' : `${took} ${took === 1 ? 'day' : 'days'}`, told.length ? told.join('\n') : (info.note ?? '-')];
+      return [label, row.at === id ? (id === 'paid' ? (info.state === 'part' ? 'Part paid' : 'Not paid') : 'Now here') : STATE[info.state], info.day ? formatDate(info.day) : '-', took === undefined ? '-' : `${took} ${took === 1 ? 'day' : 'days'}`, told.length ? told.join('\n') : (info.note ?? '-')];
     })
   );
 

@@ -17,6 +17,7 @@ import { buildReceiptPayment } from './receipt-payment';
 import { formatQty, subtractMoney, sumMoney } from './amounts';
 import { requirementSubject } from './purchase-person';
 import { stockChangeWithout, stockDeleteProblem, type StockChange } from './head-office-stock';
+import { referenceWord } from './payment-reference';
 
 /**
  * Deleting a wrong entry (Changes.pdf 3.1): the entry goes with everything after it in the chain, and what it did is
@@ -178,7 +179,7 @@ export function planEntryDeletion(
     const paid = sumMoney([p.amount_paid, p.tds_amount, p.retention_amount]);
     if (!(paid > 0)) throw new Error(`Nothing has been paid on ${p.id}: there is no payment to delete.`);
     return {
-      root: { kind, id: p.id, label: `Payment on ${p.id}`, detail: `${p.vendor_name}, ${p.po_number}${p.utr_number ? `, UTR ${p.utr_number}` : ''}`, amount: paid },
+      root: { kind, id: p.id, label: `Payment on ${p.id}`, detail: `${p.vendor_name}, ${p.po_number}${p.utr_number ? `, ${referenceWord(p.payment_mode)} ${p.utr_number}` : ''}`, amount: paid },
       entries: [],
       ids,
       rebuilt: [],

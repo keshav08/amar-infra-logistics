@@ -13,6 +13,7 @@ import { RECEIPT_PO_FIELDS } from './receipt-po-check';
 import { BANK_FIELDS, bankDetailsChanged, knownBankValue } from '@/lib/party-bank';
 import { INITIAL_VENDORS } from '@/lib/seed-data';
 import type { PublicUser } from './login';
+import { referenceMissing } from '../payment-reference';
 
 /** Every collection the app syncs. Anything else is refused. */
 export const C = {
@@ -590,7 +591,7 @@ export function advanceRecordProblem(record: Rec, existing: Rec | undefined, now
   if (creating && !str(record.approved_by_name)?.trim()) return DENY('Name the Director who approved the advance.');
   if (str(record.status) !== 'Paid' || str(existing?.status) === 'Paid') return null;
   if (creating && !str(record.payment_mode)) return DENY('Say how the advance was paid.');
-  if (!str(record.utr_reference)?.trim()) return DENY('Enter the bank UTR / reference of the advance.');
+  if (!str(record.utr_reference)?.trim()) return DENY(referenceMissing(str(record.payment_mode), 'advance'));
   const paidOn = str(record.paid_on);
   if (!paidOn) return creating ? DENY('Enter the date the advance was paid.') : null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return DENY('That date is not a day.');

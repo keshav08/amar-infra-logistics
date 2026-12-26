@@ -63,6 +63,13 @@ interface ChallanDeliveryViewProps {
 const emptyQuantities = <T extends { qty_received_shop: number; qty_sent_site: number }>(lines: T[]): T[] =>
   lines.map((l) => ({ ...l, qty_received_shop: 0, qty_sent_site: 0 }));
 
+/** The same PO's lines worked out again, with what was typed on each kept. */
+export const keepTyped = <T extends { po_line_id: string; qty_received_shop: number; qty_sent_site: number }>(fresh: T[], held: readonly T[]): T[] =>
+  fresh.map((l) => {
+    const typed = held.find((h) => h.po_line_id === l.po_line_id);
+    return typed ? { ...l, qty_received_shop: typed.qty_received_shop, qty_sent_site: typed.qty_sent_site } : l;
+  });
+
 export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSuccess, onCancel }: ChallanDeliveryViewProps) {
   const { currentUser } = useAuth();
   const { t } = useLanguage();
@@ -193,6 +200,8 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const [savedMembers, setSavedMembers] = useState<Challan[]>([]);
   // "Issue from store" on this challan (Karan, 24 Dec evening)
   const [storeLines, setStoreLines] = useState<StoreLine[]>([]);
+  // Nothing is typed for the PO's items, and the store's items alone would go: he says so first
+  const [askStoreOnly, setAskStoreOnly] = useState(false);
   // One challan for several POs to one site (client 15 Dec, item 1)
   const [merging, setMerging] = useState(startMerged);
 
@@ -342,6 +351,10 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
   const [mergedTyped, setMergedTyped] = useState(false);
   const askThenClose = useDiscardGuard('create-grn-subview', (merging ? mergedTyped : typedSomething) ? 'Discard this challan?' : null);
 
+  // The PO the lines on screen belong to
+  const linesOf = React.useRef<string | undefined>(undefined);
+  const poId = activePO?.id;
+  const poLinesKey = JSON.stringify(activePO?.items.map((i) => [i.id, i.item_name, i.quantity]) ?? []);
   // Recalculate lines when PO or In-House Store Requirement changes
   React.useEffect(() => {
     if (activeInHouseReq) {
@@ -363,16 +376,25 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
       }, 0);
       return () => clearTimeout(t);
     }
-    if (!activePO) return;
+    const po = dbStore.getPOs().find((p) => p.id === poId);
+    if (!po) return;
     const t = setTimeout(() => {
-      setSiteToId(activePO.site_id);
-      setSiteFrom(activePO.vendor_name || '');
-      setParticular(activePO.items?.map((it) => it.item_name).join(', ') || '');
-      setCurrentLines(emptyQuantities(defaultChallanLines(activePO, dbStore.getPODeliveryMatrix(activePO.id))));
+      const samePO = linesOf.current === po.id;
+      linesOf.current = po.id;
+      if (!samePO) {
+        setSiteToId(po.site_id);
+        setSiteFrom(po.vendor_name || '');
+        setParticular(po.items?.map((it) => it.item_name).join(', ') || '');
+      }
+      const fresh = emptyQuantities(defaultChallanLines(po, dbStore.getPODeliveryMatrix(po.id)));
+      setCurrentLines((held) => (samePO ? keepTyped(fresh, held) : fresh));
     }, 0);
     return () => clearTimeout(t);
-  // sentKey changes only when quantities already sent change, so typed quantities are not reset on re-render
-  }, [activePO, activeInHouseReq, sentKey]);
+  // By what the PO says, never by the record itself: every sync brings a new copy of it, and that emptied the boxes
+  // while a challan was being typed. The PO's items then went missing from a challan that also had store items
+  // (Karan, 26 Dec evening). What was typed stays when the PO's lines or what was sent change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [poId, poLinesKey, activeInHouseReq?.id, sentKey]);
 
   const handleLineChange = (index: number, field: 'qty_received_shop' | 'qty_sent_site', val: number) => {
     setCurrentLines((prev) => {
@@ -388,9 +410,10 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     setVehicleError(val.trim().length > 4 ? vehicleNumberProblem(val) ?? '' : '');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.SyntheticEvent, storeOnly = false) => {
     e.preventDefault();
     setErrorMsg('');
+    setAskStoreOnly(false);
 
     if (!siteFrom.trim()) {
       setErrorMsg('Please enter From (Source / Shop / Vendor).');
@@ -422,6 +445,11 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
     const nothingOfPO = currentLines.length > 0 && currentLines.every((l) => !(l.qty_sent_site > 0) && !(l.qty_received_shop > 0));
     if (nothingOfPO && storeSends.length === 0) {
       setErrorMsg('Enter the quantity sent to site on at least one line, or tap "Fill Remaining Qty".');
+      return;
+    }
+    // The PO's items are never left off without a word: he may have meant to fill them (Karan, 26 Dec evening)
+    if (nothingOfPO && !storeOnly) {
+      setAskStoreOnly(true);
       return;
     }
     // From Head Office: never more than is in hand (T.D note), checked here before the store and the server
@@ -527,7 +555,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
           nothingOfPO ? null : { ...challanPayload, lines: challanLines.filter((l) => l.qty_sent_site > 0 || l.qty_received_shop > 0) },
           activePO.id,
           {
-            lines: storeSends.map((l) => ({ itemName: l.itemName, unit: l.unit, qty: l.qty, store: l.store })),
+            lines: storeSends.map((l) => ({ itemName: l.itemName, unit: l.unit, qty: l.qty, store: l.store, ...(l.requirement ? { requirement: l.requirement } : {}) })),
             vehicleNumber,
             takenByName: takenBy,
             date: challanPayload.date,
@@ -897,7 +925,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
         </div>
 
         {/* Section 2: Lot Table (One row per lot, chronological running totals) */}
-        <div className="space-y-2">
+        <div className="space-y-2" data-testid="challan-lines">
           {existingChallansForPO.length > 0 && (
             <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs space-y-2">
               <div className="flex items-center justify-between font-bold text-teal-700 dark:text-teal-400">
@@ -1100,7 +1128,23 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
           </div>
         </div>
 
-        {storeStock.length > 0 && <StoreItemsSection stock={storeStock} lines={storeLines} onChange={(next) => { setErrorMsg(''); setStoreLines(next); }} />}
+        {storeStock.length > 0 && <StoreItemsSection stock={storeStock} lines={storeLines} onChange={(next) => { setErrorMsg(''); setAskStoreOnly(false); setStoreLines(next); }} />}
+
+        {askStoreOnly && (
+          <div role="alert" data-testid="challan-store-only" className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2">
+            <p className="font-semibold text-fg">
+              No quantity is entered for the PO&apos;s {currentLines.length === 1 ? 'item' : 'items'} ({currentLines.map((l) => l.item_name).join(', ')}), so only the store&apos;s items would go on this challan.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => { setAskStoreOnly(false); document.querySelector('[data-testid="challan-lines"]')?.scrollIntoView({ block: 'center' }); }} className="min-h-10 px-3 rounded-lg bg-teal-600 text-white font-bold" data-testid="challan-enter-po">
+                Enter the PO quantity
+              </button>
+              <button type="button" onClick={(e) => handleSubmit(e, true)} disabled={isSubmitting} className="min-h-10 px-3 rounded-lg border border-line bg-surface font-bold" data-testid="challan-store-only-yes">
+                Send only the store items
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Submit Button */}
         <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
