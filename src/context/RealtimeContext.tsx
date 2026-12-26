@@ -210,6 +210,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(looking);
       looking = setTimeout(() => dbStore.hasFinishedFirstSync() && dbStore.noteFollowedMoves(currentUser.id), 800);
     };
+    // Also at the start: a change to the login's own record restarts this, and the look then waiting was dropped
+    lookAtFollowed();
     const unsubscribe = dbStore.subscribe(() => {
       setStoreTick((v) => v + 1);
       announceNew();

@@ -1137,6 +1137,12 @@ class DatabaseStore {
   public hasFinishedFirstSync(): boolean {
     return this.firstSyncDone;
   }
+  /** Says so to the screens: what waits for the first sync looked before a slow upload was through, and never again. */
+  private finishFirstSync(): void {
+    if (this.firstSyncDone) return;
+    this.firstSyncDone = true;
+    this.notify();
+  }
 
   public async hydrateFromNeon(): Promise<boolean> {
     if (typeof window === 'undefined' || !navigator.onLine) return false;
@@ -1200,7 +1206,7 @@ class DatabaseStore {
       if (Object.keys(collections).length === 0) {
         if (isFullDownload) {
           await this.uploadUnsyncedRecords();
-          this.firstSyncDone = true;
+          this.finishFirstSync();
         }
         return true;
       }
@@ -1333,7 +1339,7 @@ class DatabaseStore {
 
       this.notify();
       if (isFullDownload && this.enableRemoteSync) await this.uploadUnsyncedRecords();
-      if (isFullDownload) this.firstSyncDone = true;
+      if (isFullDownload) this.finishFirstSync();
       return true;
     } catch {
       return false;
