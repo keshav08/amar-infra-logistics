@@ -2253,6 +2253,18 @@ try {
   const ownersOrders = await owner.ev(`document.querySelector('[data-testid="figure-list-summary"]')?.textContent ?? ''`);
   check('25 Dec: the month\'s purchase list filters by creditor owner, with its own count and total',
     ownerNames.length > 1 && / of \d+ purchase orders?, ₹/.test(ownersOrders) && ownersOrders !== allOrders, JSON.stringify({ allOrders, ownerNames, ownersOrders }));
+  // Karan, 26 Dec: paid and outstanding on each PO, and the same POs added up by party
+  const listTotals = () => owner.ev(`({ total: [...document.querySelectorAll('[data-testid="figure-list"] tfoot td')].slice(-3).map((c) => c.textContent), heads: [...document.querySelectorAll('[data-testid="figure-list"] thead th')].map((c) => c.textContent), wide: document.documentElement.scrollWidth <= innerWidth })`);
+  await owner.shot('36e-orders-phone');
+  const eachPO = await listTotals();
+  await owner.clickSel('[data-testid="figure-list-by-party"]'); await sleep(400);
+  const byParty = await listTotals();
+  await owner.shot('36f-orders-by-party-phone');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: true }); await sleep(500);
+  await owner.shot('36g-orders-by-party-tablet');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(400);
+  check('26 Dec: the purchase list shows paid and outstanding in place of the status, and party wise it adds up the same',
+    eachPO.heads.slice(-3).join() === 'PO amount,Paid,Outstanding' && byParty.heads.join() === 'Party,Purchase orders,PO amount,Paid,Outstanding' && eachPO.total.length === 3 && eachPO.total.join() === byParty.total.join() && eachPO.wide && byParty.wide, JSON.stringify({ eachPO, byParty }));
   await owner.ev('history.back()'); await sleep(600);
   // The Downloads screen (25 Dec): two lists added up by site then month make an Excel, a PDF and a zip of CSVs; a party
   // picked leaves out the list with no party. The files are caught as the page saves them

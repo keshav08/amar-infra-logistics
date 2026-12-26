@@ -1,5 +1,5 @@
 import type { jsPDF } from 'jspdf';
-import { formatQty, roundMoney } from './amounts';
+import { formatQty, roundMoney, sumMoney } from './amounts';
 import {
   approvedRows,
   billRows,
@@ -9,7 +9,7 @@ import {
   lowStockRows,
   monthBillRows,
   OWED_AGES,
-  orderRows,
+  orderRowsWithBalance,
   owedAt,
   paymentRows,
   raisedRows,
@@ -23,6 +23,7 @@ import {
   type FigureRow,
   type OwedRow,
 } from './dashboard-rows';
+import { indexBy } from './index-by';
 import { creditorOwnerLookup, NO_OWNER, NO_OWNER_LABEL } from './invoice-queue-export';
 import { generateListPDF, listPdfMoney } from './pdf-generator';
 import { formatDate, formatINR, formatRate } from './utils';
@@ -34,7 +35,7 @@ import type { XlsxCell, XlsxSheet } from './xlsx-writer';
  */
 export type FigureListId = 'raised' | 'approved' | 'orders' | 'deliveries' | 'bills' | 'billed' | 'payments' | 'owed' | 'rate' | 'diesel' | 'stock-out' | 'stock-in' | 'stock-low' | 'returns';
 
-export type ListColumnKey = 'when' | 'entry' | 'site' | 'party' | 'person' | 'group' | 'qty' | 'rate' | 'amount' | 'status';
+export type ListColumnKey = 'when' | 'entry' | 'site' | 'party' | 'person' | 'group' | 'qty' | 'rate' | 'amount' | 'paid' | 'balance' | 'status';
 export interface ListColumn {
   key: ListColumnKey;
   label: string;
@@ -75,7 +76,8 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   },
   orders: {
     id: 'orders', title: 'Purchase orders', tab: 'Purchase orders', noun: ['purchase order', 'purchase orders'], foot: 'amount',
-    columns: [col('when', 'Time', 10), col('entry', 'Purchase order', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Status', 13)],
+    // What is still to pay in place of the PO's status, which stays a filter (Karan, 26 Dec)
+    columns: [col('when', 'Time', 9), col('entry', 'Purchase order', 25), col('site', 'Site', 16), col('party', 'Party', 17), { ...money, label: 'PO amount', width: 11 }, col('paid', 'Paid', 10), col('balance', 'Outstanding', 12)],
     filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
   deliveries: {
@@ -135,6 +137,29 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   },
 };
 
+/** The purchase orders added up by party: one line each, with its PO numbers beside it (Karan, 26 Dec). */
+const ORDERS_BY_PARTY: FigureListDef = {
+  id: 'orders', title: 'Purchase orders by party', tab: 'Purchase orders by party', noun: ['party', 'parties'], foot: 'amount', filters: [],
+  columns: [col('party', 'Party', 26), col('entry', 'Purchase orders', 38), { ...money, label: 'PO amount' }, col('paid', 'Paid', 12), col('balance', 'Outstanding', 12)],
+};
+
+/** One line per party, the most outstanding first. The lines add up to the same totals as the POs they are made from. */
+export function partyLines(orders: readonly FigureRow[]): FigureRow[] {
+  return [...indexBy(orders, (row) => partyKey(row.party))]
+    .map(([key, rows]): FigureRow => {
+      const balance = sumMoney(rows.map((r) => r.balance));
+      return {
+        id: key, day: rows[0].day, entry: rows.map((r) => r.number).join(', '), siteId: '', site: '', party: rows[0].party.trim(), owner: rows[0].owner,
+        amount: totalAmount(rows), paid: sumMoney(rows.map((r) => r.paid)), balance, status: '', tone: balance > 0 ? 'wait' : 'good',
+      };
+    })
+    .sort((a, b) => b.balance! - a.balance! || b.amount! - a.amount! || a.party.localeCompare(b.party));
+}
+
+/** A list as it is laid out: its own rows, or its POs added up by party. */
+export const laidOut = (def: FigureListDef, rows: readonly FigureRow[], byParty: boolean): { def: FigureListDef; rows: readonly FigureRow[] } =>
+  byParty && def.id === 'orders' ? { def: ORDERS_BY_PARTY, rows: partyLines(rows) } : { def, rows };
+
 /** Lists shown side by side as tabs: the day's six steps, the month's four, and stock's three. */
 export const DAY_TABS: FigureListId[] = ['raised', 'approved', 'orders', 'deliveries', 'bills', 'payments'];
 export const MONTH_TABS: FigureListId[] = ['orders', 'deliveries', 'billed', 'payments'];
@@ -163,7 +188,7 @@ function rowsOf(data: DashboardData, id: FigureListId, range: DayRange, today: s
     case 'approved':
       return dated(approvedRows(data, range));
     case 'orders':
-      return dated(orderRows(data, range));
+      return dated(orderRowsWithBalance(data, range));
     case 'deliveries':
       return dated(deliveryRows(data, range));
     case 'bills':
@@ -275,7 +300,12 @@ export function whenText(row: FigureRow, oneDayList: boolean): string {
   return row.at ? clockTime(row.at) : 'No time';
 }
 
-export const amountColumns: readonly ListColumnKey[] = ['amount', 'qty', 'rate'];
+export const amountColumns: readonly ListColumnKey[] = ['amount', 'paid', 'balance', 'qty', 'rate'];
+/** Columns in rupees. */
+const moneyKeys = ['amount', 'paid', 'balance'] as const;
+const isMoney = (key: ListColumnKey): key is (typeof moneyKeys)[number] => (moneyKeys as readonly ListColumnKey[]).includes(key);
+const headingUnit = (c: ListColumn) => (isMoney(c.key) || c.key === 'rate' ? `${c.label} (Rs.)` : c.label);
+const totalOf = (rows: readonly FigureRow[], key: (typeof moneyKeys)[number]) => sumMoney(rows.map((r) => r[key]));
 
 export function cellText(row: FigureRow, key: ListColumnKey, oneDayList: boolean): string {
   switch (key) {
@@ -286,7 +316,9 @@ export function cellText(row: FigureRow, key: ListColumnKey, oneDayList: boolean
     case 'rate':
       return formatRate(row.rate);
     case 'amount':
-      return formatINR(row.amount);
+    case 'paid':
+    case 'balance':
+      return formatINR(row[key]);
     default:
       return row[key] ?? '';
   }
@@ -312,7 +344,8 @@ export function summaryText(def: FigureListDef, shown: readonly FigureRow[], all
 export function footCells(def: FigureListDef, shown: readonly FigureRow[]): Partial<Record<ListColumnKey, string>> | null {
   if (def.foot === 'none' || shown.length === 0) return null;
   if (def.foot === 'average') return { qty: `${formatQty(totalQty(shown))} ${shown[0].unit ?? ''}`.trim(), rate: formatRate(averageRate(shown)) };
-  return { amount: formatINR(totalAmount(shown)), ...(def.foot === 'qty' ? { qty: `${formatQty(totalQty(shown))} L` } : {}) };
+  const sums = Object.fromEntries(def.columns.flatMap((c) => (isMoney(c.key) ? [[c.key, formatINR(totalOf(shown, c.key))]] : [])));
+  return { ...sums, ...(def.foot === 'qty' ? { qty: `${formatQty(totalQty(shown))} L` } : {}) };
 }
 export const footLabel = (def: FigureListDef, shown: number): string => (def.foot === 'average' ? 'Average rate' : `Total of ${shown}`);
 
@@ -329,8 +362,11 @@ export function picksInWords(rows: readonly FigureRow[], def: FigureListDef, pic
   return picks.search?.trim() ? [...words, `Search: "${picks.search.trim()}"`] : words;
 }
 
+/** How the outstanding figure is made, for a reader who takes Paid off the PO amount and gets another number. */
+export const BALANCE_NOTE = 'Paid (advance and bills) and Outstanding are as of today. Outstanding also takes off TDS, retention, returns and credit notes, and counts billed goods at the bill amount.';
+
 /** The list as it is filtered on screen, every page of it. */
-export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList, printedAt = new Date(), into, more }: {
+export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList, byParty = false, printedAt = new Date(), into, more }: {
   def: FigureListDef;
   title: string;
   dates: string;
@@ -340,16 +376,19 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
   all: readonly FigureRow[];
   picks: ListPicks;
   oneDayList: boolean;
+  /** Purchase orders only: one line per party. */
+  byParty?: boolean;
   printedAt?: Date;
   /** Several lists in one PDF: the one this goes on after, and whether another follows. */
   into?: jsPDF;
   more?: boolean;
 }): jsPDF {
   const words = picksInWords(all, def, picks);
-  const heading = (c: ListColumn) => (c.key === 'when' && !oneDayList && c.label === 'Time' ? 'Date' : c.key === 'amount' || c.key === 'rate' ? `${c.label} (Rs.)` : c.label);
-  const cell = (row: FigureRow, key: ListColumnKey) => (key === 'amount' ? listPdfMoney(row.amount) : key === 'rate' ? formatRate(row.rate).replace('₹', '') : cellText(row, key, oneDayList));
-  const foot = footCells(def, rows);
-  const count = countText(rows.length, def.noun);
+  const heading = (c: ListColumn) => (c.key === 'when' && !oneDayList && c.label === 'Time' ? 'Date' : headingUnit(c));
+  const cell = (row: FigureRow, key: ListColumnKey) => (isMoney(key) ? listPdfMoney(row[key]) : key === 'rate' ? formatRate(row.rate).replace('₹', '') : cellText(row, key, oneDayList));
+  const table = laidOut(def, rows, byParty);
+  const foot = footCells(table.def, table.rows);
+  const count = `${table.def === def ? '' : `${countText(table.rows.length, table.def.noun)}, `}${countText(rows.length, def.noun)}`;
   // One owner's list says whose it is under the title, over the date (Karan, 25 Dec evening)
   const ownerWords = ownerPicked(picks);
   return generateListPDF({
@@ -357,11 +396,13 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
     subtitle: ownerWords ? `${dates}, ${count}` : dates,
     filters: words,
     plain: { heading: ownerWords ? `Creditor owner: ${ownerWords}` : count, intro: `Filters: ${words.length ? words.join('; ') : 'none, the whole list'}.` },
-    columns: def.columns.map((c) => ({ header: heading(c), width: c.width, align: amountColumns.includes(c.key) ? 'right' : 'left' })),
-    rows: rows.map((row) => def.columns.map((c) => cell(row, c.key))),
+    // A party's PO numbers are all printed, however many
+    columns: table.def.columns.map((c) => ({ header: heading(c), width: c.width, align: amountColumns.includes(c.key) ? 'right' : 'left', ...(table.def !== def && c.key === 'entry' ? { maxLines: 40 } : {}) })),
+    rows: table.rows.map((row) => table.def.columns.map((c) => cell(row, c.key))),
     ...(foot
-      ? { totals: def.columns.map((c, i) => (i === 0 ? footLabel(def, rows.length) : c.key === 'amount' ? listPdfMoney(totalAmount(rows)) : (foot[c.key] ?? '').replace('₹', ''))) }
+      ? { totals: table.def.columns.map((c, i) => (i === 0 ? footLabel(table.def, table.rows.length) : isMoney(c.key) ? listPdfMoney(totalOf(rows, c.key)) : (foot[c.key] ?? '').replace('₹', ''))) }
       : {}),
+    ...(def.columns.some((c) => c.key === 'balance') && rows.length ? { notes: [BALANCE_NOTE] } : {}),
     printedAt,
     into,
     more,
@@ -369,11 +410,12 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
 }
 
 /** The list as a sheet of an Excel file: numbers and dates as such, a quantity's unit in a column of its own. */
-export function figureListSheet({ def, name = def.tab, rows, oneDayList }: { def: FigureListDef; name?: string; rows: readonly FigureRow[]; oneDayList: boolean }): XlsxSheet {
-  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, amount: 16 };
+export function figureListSheet({ byParty = false, oneDayList, name, ...list }: { def: FigureListDef; name?: string; rows: readonly FigureRow[]; oneDayList: boolean; byParty?: boolean }): XlsxSheet {
+  const { def, rows } = laidOut(list.def, list.rows, byParty);
+  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, amount: 16, paid: 16, balance: 16 };
   const cells = (row: FigureRow, key: ListColumnKey): XlsxCell[] =>
-    key === 'when' ? [oneDayList ? whenText(row, true) : { day: row.day }] : key === 'qty' ? [row.qty, row.unit] : key === 'rate' ? [row.rate] : key === 'amount' ? [row.amount] : [row[key]];
-  const headings = def.columns.flatMap((c) => (c.key === 'qty' ? [c.label, 'Unit'] : [c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : c.key === 'amount' || c.key === 'rate' ? `${c.label} (Rs.)` : c.label]));
+    key === 'when' ? [oneDayList ? whenText(row, true) : { day: row.day }] : key === 'qty' ? [row.qty, row.unit] : key === 'rate' ? [row.rate] : [row[key]];
+  const headings = def.columns.flatMap((c) => (c.key === 'qty' ? [c.label, 'Unit'] : [c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : headingUnit(c)]));
   const total =
     def.foot === 'none' || rows.length === 0
       ? undefined
@@ -384,10 +426,11 @@ export function figureListSheet({ def, name = def.tab, rows, oneDayList }: { def
               ? [totalQty(rows), rows[0].unit]
               : c.key === 'rate'
                 ? [averageRate(rows)]
-                : [c.key === 'amount' ? totalAmount(rows) : '']
+                : [isMoney(c.key) ? totalOf(rows, c.key) : '']
         );
   return {
-    name,
+    // A sheet's name holds 31 characters
+    name: name ?? (def === list.def ? def.tab : 'POs by party'),
     rows: [headings, ...rows.map((row) => def.columns.flatMap((c) => cells(row, c.key))), ...(total ? [total] : [])],
     widths: def.columns.flatMap((c) => (c.key === 'qty' ? [12, 9] : [chars[c.key] ?? 24])),
     boldRows: [0, ...(total ? [rows.length + 1] : [])],

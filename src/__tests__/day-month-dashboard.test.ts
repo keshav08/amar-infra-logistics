@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choicesOf, FIGURE_LISTS, figureListPdf, figureRows, filterRows, footCells, OTHER_SITES, summaryText } from '@/lib/dashboard-lists';
+import { choicesOf, FIGURE_LISTS, figureListPdf, figureRows, filterRows, footCells, laidOut, OTHER_SITES, summaryText } from '@/lib/dashboard-lists';
 import { oneDay, owedAt, paymentRows, billRows, totalAmount, type DashboardData } from '@/lib/dashboard-rows';
 import { creditorsForOwner } from '@/lib/creditors-view';
 import { dayName, dayReport, dayReportPdf, siteDay } from '@/lib/day-report';
@@ -335,6 +335,30 @@ describe('the list behind a figure', () => {
     const lines = figureRows(d, 'rate', { from: '2026-12-01', to: TODAY }, TODAY, { item: 'opc 53  cement', unit: 'bags' });
     expect(lines).toHaveLength(4);
     expect(footCells(FIGURE_LISTS.rate, lines)).toEqual({ qty: '34 Bags', rate: '₹323.53' });
+  });
+
+  it('shows on each PO what is paid and what is still outstanding, and drops the status from the list (Karan, 26 Dec)', () => {
+    const advanced = data({ pos: [{ ...poA, advance_amount_paid: 500 }, poB, poC, poN, poDue] });
+    const whole = figureRows(advanced, 'orders', { from: '2026-11-01', to: TODAY }, TODAY);
+    const of = (id: string) => whole.filter((r) => r.id === id).map((r) => [r.amount, r.paid, r.balance])[0];
+    expect(of('A')).toEqual([5000, 500, 4500]);
+    expect(of('B')).toEqual([1000, 0, 1000]);
+    // 3,000 paid and 100 TDS on a bill of 3,800
+    expect(of('N')).toEqual([3800, 3000, 700]);
+    expect(def.columns.map((c) => c.label)).toEqual(['Time', 'Purchase order', 'Site', 'Party', 'PO amount', 'Paid', 'Outstanding']);
+    expect(def.filters.map((f) => f.key)).toContain('status');
+    expect(footCells(def, whole)).toEqual({ amount: '₹14,800', paid: '₹3,500', balance: '₹11,200' });
+  });
+
+  it('adds the POs up by party, with the same totals and every PO number (Karan, 26 Dec)', () => {
+    const many = Array.from({ length: 40 }, (_, i) => po(`M${i + 100}`, 1, 1, TODAY, 1, 100));
+    const orders = figureRows(data({ pos: [poA, poB, poC, poDue, ...many] }), 'orders', { from: '2026-12-01', to: TODAY }, TODAY);
+    const { def: layout, rows: lines } = laidOut(def, orders, true);
+    expect(lines.map((l) => [l.party, l.amount, l.balance])).toEqual([['Shree Cement', 13000, 13000], ['Indian Oil', 2000, 2000]]);
+    expect(footCells(layout, lines)).toEqual(footCells(def, orders));
+    const text = figureListPdf({ def, title: layout.title, dates: 'December 2026', rows: orders, all: orders, picks: {}, oneDayList: false, byParty: true }).output();
+    for (const word of ['2 parties, 44 purchase orders', 'PO amount \\(Rs.\\)', 'Outstanding \\(Rs.\\)', '15,000.00', ...many.map((m) => m.po_number)]) expect(text).toContain(word);
+    expect(text).not.toContain('Narbhangpur');
   });
 
   it('filters by creditor owner, on every list with parties, and the PDF names the owner and their total', () => {
