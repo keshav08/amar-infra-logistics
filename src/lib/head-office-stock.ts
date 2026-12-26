@@ -53,7 +53,10 @@ export interface StockMovement {
  */
 export type StoreId = 'T.D' | 'Mess' | 'Main';
 export const STORES: readonly StoreId[] = ['Main', 'T.D', 'Mess'];
-export const STORE_NAME: Record<StoreId, string> = { 'T.D': 'T.D store', Mess: 'Mess store', Main: 'Main store' };
+/** Each with whose it is, so it reads as the same store as its list on the Stock page (Karan, 26 Dec evening). */
+export const STORE_NAME: Record<StoreId, string> = { 'T.D': 'Transport Department store', Mess: 'Mess store (Anay Sir)', Main: 'Main store (Piyush Sir)' };
+/** The short names, for a table's column and for the views the Data explorer keeps. */
+export const STORE_SHORT: Record<StoreId, string> = { 'T.D': 'T.D store', Mess: 'Mess store', Main: 'Main store' };
 export const isStoreId = (v: unknown): v is StoreId => typeof v === 'string' && (STORES as readonly string[]).includes(v);
 
 /** An item's key in one store: the main store's is the item's own key, the others add the store. */

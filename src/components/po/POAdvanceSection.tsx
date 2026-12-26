@@ -10,6 +10,7 @@ import type { AdvancePaymentRecord, PurchaseOrder } from '@/types';
 import { Banknote, CheckCircle2, XCircle } from 'lucide-react';
 import { AdvancePayForm } from './AdvancePayForm';
 import { RecordAdvanceForm } from './RecordAdvanceForm';
+import { referenceWord } from '@/lib/payment-reference';
 
 const inputClass =
   'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100';
@@ -31,7 +32,7 @@ function statusLine(advance: AdvancePaymentRecord): { text: string; tone: string
     default: {
       const day = advance.paid_on || advance.paid_at;
       return {
-        text: `Paid${day ? ` ${formatDate(day)}` : ''}${advance.utr_reference ? `, UTR ${advance.utr_reference}` : ''}${
+        text: `Paid${day ? ` ${formatDate(day)}` : ''}${advance.utr_reference ? `, ${referenceWord(advance.payment_mode)} ${advance.utr_reference}` : ''}${
           advance.approved_by_name ? `, approved by ${advance.approved_by_name}` : ''
         }`,
         tone: 'text-emerald-700 dark:text-emerald-400',

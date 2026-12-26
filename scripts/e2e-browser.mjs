@@ -990,6 +990,9 @@ try {
   const approvedPay = fake.db.payload('siteprocure_payments', payId);
   check('the Director approves the bill on the Payments tab', ownerRow?.approve && !ownerRow.release && approvedPay?.status === 'Approved' && approvedPay?.approved_by === 'Karan',
     JSON.stringify({ ownerRow, status: approvedPay?.status, by: approvedPay?.approved_by }));
+  // Karan, 26 Dec evening: Approve goes straight on to Release Pay
+  const onToPay = await owner.ev(`[...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes('Final Pre-Payment Checklist'))`);
+  check('Karan 26 Dec evening: Approve opens Release Pay on the same bill', onToPay === true, String(onToPay));
   await head.go('/'); await sleep(2500);
   await head.tab('Payments'); await sleep(1200);
   await openParties(head);
@@ -1005,7 +1008,7 @@ try {
   await sleep(800);
   const payFormOpened = await head.ev(`[...document.querySelectorAll('h3')].some((h) => h.offsetParent && h.textContent.includes('Release Vendor Disbursal'))`);
   check('"Proceed to Payment Release" opens the payment form', payFormOpened);
-  await head.type('input[placeholder^="e.g. HDFC"]', 'HDFCR52026120400001');
+  await head.type('input[placeholder="e.g. UTR number"]', 'HDFCR52026120400001');
   await head.click('Confirm Disbursal');
   await sleep(3500);
   await head.shot('14-head-paid');
@@ -1399,7 +1402,7 @@ try {
   await sleep(2500);
   const approvedReq = fake.db.payload('siteprocure_requirements', 'REQ-2026-010');
   check('the Director\'s Approve asks which Director approved, with himself picked, and the requirement keeps the name',
-    approvePressed && picker?.picked === 'Karan' && ['C.B Sir', 'Narendra Sir', 'Surendra Sir', 'Sushil Sir', 'Raghav Sir', 'Mondal Sir', 'Deven Sir'].every((n) => picker.options.includes(n)) && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
+    approvePressed && picker?.picked === 'Karan' && ['C.B Sir', 'Narendra Sir', 'Surendra Sir', 'Sushil Sir', 'Raghav Sir', 'Mondal Sir', 'Deven Sir', 'Aditya Sir', 'Yash Sir'].every((n) => picker.options.includes(n)) && approvedReq?.status === 'Approved' && approvedReq?.confirmed_with_director_name === 'Karan',
     JSON.stringify({ approvePressed, picker, status: approvedReq?.status, director: approvedReq?.confirmed_with_director_name, alert: await owner.alert() }));
 
   // ---- 9b. Karan, 24 Dec: a diesel PO's vehicle number is optional, and a diesel party's owner is Arvind Sir ----
@@ -1733,6 +1736,27 @@ try {
       Boolean(trailXlsx && trailXlsx.startsWith('PK\x03\x04') && trailXlsx.includes('Brought forward')),
     JSON.stringify({ trailLook, trailXlsx: Boolean(trailXlsx) }));
 
+  // Karan, 26 Dec evening: the calendar button of a date box did nothing on the iPad; the app has its own calendar now
+  const trailFromBox = `document.querySelector('[data-testid="stock-trail-from"]')`;
+  await owner.ev(`${trailFromBox}.parentElement.querySelector('[data-testid="open-calendar"]').click(); true`); await sleep(500);
+  const calendarLook = await owner.ev(`(() => { const r = document.querySelector('[data-testid="calendar"]')?.getBoundingClientRect(); return r ? { inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, days: document.querySelectorAll('[data-testid="calendar"] [data-day]').length } : null; })()`);
+  await owner.shot('30a-calendar-phone');
+  await owner.clickSel('[data-testid="calendar-before"]'); await sleep(300);
+  const pickedDay = await owner.ev(`(() => { const d = document.querySelectorAll('[data-testid="calendar"] [data-day]')[9]; d.click(); return d.dataset.day; })()`); await sleep(500);
+  const boxAfter = await owner.ev(`({ value: ${trailFromBox}.dataset.dateValue, open: !!document.querySelector('[data-testid="calendar"]'), trail: !!document.querySelector('[data-testid="stock-trail"]') })`);
+  check('Karan 26 Dec evening: the calendar button of a date box opens a calendar on the screen, and the day tapped fills the box',
+    calendarLook?.inside && calendarLook.days >= 28 && pickedDay?.endsWith('-10') && boxAfter.value === pickedDay && !boxAfter.open && boxAfter.trail, JSON.stringify({ calendarLook, pickedDay, boxAfter }));
+  // The correction opens inside the item's own trail: the right quantity, a reason to tap, what will be in hand
+  await owner.clickSel('[data-testid="stock-trail-correct"]'); await sleep(400);
+  await owner.type('[data-testid="opening-correct-qty"]', '24'); await sleep(200);
+  const becomes = await owner.ev(`document.querySelector('[data-testid="stock-trail"] [data-testid="opening-correct-becomes"]')?.innerText`);
+  await owner.shot('30b-correct-opening-phone');
+  await owner.clickSel('[data-testid="opening-correct-save"]'); await sleep(400);
+  const askedReason = await owner.ev(`document.querySelector('[data-testid="opening-correct-form"] [role="alert"]')?.innerText`);
+  await owner.ev(`[...document.querySelectorAll('[data-testid="opening-correct-form"] button')].find((b) => b.textContent === 'Cancel').click(); true`); await sleep(300);
+  check('Karan 26 Dec evening: the opening stock is corrected inside the item\'s trail, with a reason to tap',
+    /In hand now 17\. After this: 19/.test(becomes ?? '') && askedReason === 'Tap a reason.', JSON.stringify({ becomes, askedReason }));
+
   // QA defect 27: merging asks which name to keep, shows both quantities and the total, and changes nothing until confirmed
   await owner.clickSel('[data-testid="stock-trail-back"]'); await sleep(500);
   await owner.clickSel('[data-testid="stock-manage"]'); await sleep(400);
@@ -2033,6 +2057,19 @@ try {
     /3,610/.test(groupAsked) && /PO-2026-901/.test(groupAsked) && /PO-2026-902/.test(groupAsked) && groupStatus.join() === 'Approved,Approved',
     JSON.stringify({ groupStatus, groupAsked: groupAsked.slice(0, 400) }));
 
+  // Karan, 26 Dec evening: no box above the ledger for such a bill; Release Pay on its row pays it whole, and cash asks for a voucher number
+  await owner.tab('Payments'); await sleep(1200);
+  await openParties(owner);
+  const boxAbove = await owner.ev(`/One invoice, several POs/.test(document.body.innerText)`);
+  await owner.ev(`[...(document.getElementById('payment-row-PAY-E2E-GRP-1')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes('Release Pay'))?.click(); true`);
+  await sleep(800);
+  await owner.set(`document.querySelector('[data-testid="bill-group-pay-mode"]')`, 'Cash'); await sleep(300);
+  const wholeBill = await owner.ev(`document.querySelector('[data-testid="bill-group-dialog"]')?.innerText ?? ''`);
+  await owner.shot('36a-release-pay-one-bill-two-pos');
+  check('Karan 26 Dec evening: a two-PO bill is paid whole from its own row, with no box above the ledger; cash asks for a voucher number',
+    boxAbove === false && /3,610/.test(wholeBill) && /PO-2026-901/.test(wholeBill) && /PO-2026-902/.test(wholeBill) && /Voucher number/.test(wholeBill), JSON.stringify({ boxAbove, wholeBill }));
+  await owner.ev('history.back()'); await sleep(600);
+
   // Karan's PDF of 24 Dec, point 3: a vendor's PDF bill showed as a broken picture; the viewer now draws its pages
   const { jsPDF } = await import('jspdf');
   const billPdf = new jsPDF();
@@ -2119,6 +2156,7 @@ try {
   const boltLeft = await owner.ev(`document.querySelector('[data-testid="challan-store-left"]')?.innerText`);
   await owner.type('input[placeholder^="e.g. CG07LY4441"]', 'CG04JB8833'); await sleep(200);
   const coneFits = await owner.ev('document.documentElement.scrollWidth <= window.innerWidth');
+  await owner.type('[data-testid="challan-store-requirement"]', '25'); await sleep(200);
   await owner.ev(`document.querySelector('[data-testid="challan-store-items"]').scrollIntoView({ block: 'center' }); true`); await sleep(300);
   await owner.shot('36e-po-and-store-phone');
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 2, mobile: false }); await sleep(600);
@@ -2131,7 +2169,7 @@ try {
   await owner.shot('36g-po-and-store-saved');
   const [conePart, storePart] = [coneSaved().find((c) => c.po_id), coneSaved().find((c) => c.stock_issue)];
   check('Karan 24 Dec evening: the PO\'s cones and 20 bolts from store are saved as one challan, one number',
-    boltLeft === '100' && coneFits && coneSaved().length === 2 && conePart?.lines[0].qty_sent_site === 21 && conePart.lines[0].stock_qty === 0 && storePart?.lines[0].qty_sent_site === 20 &&
+    boltLeft === '100' && coneFits && coneSaved().length === 2 && conePart?.lines[0].qty_sent_site === 21 && conePart.lines[0].stock_qty === 0 && storePart?.lines[0].qty_sent_site === 20 && storePart.lines[0].qty_requirement === 25 &&
       conePart.challan_group_id === storePart.challan_group_id && conePart.challan_number === storePart.challan_number,
     JSON.stringify({ boltLeft, coneFits, saved: coneSaved().map((c) => [c.challan_number, c.po_number, c.lines.map((l) => [l.item_name, l.qty_sent_site, l.stock_qty])]), alert: await owner.alert() }));
 
@@ -2321,6 +2359,13 @@ try {
   await explorer.clickSel('[data-testid="explore-card"]'); await sleep(600);
   await explorer.shot('38b-explore-record');
   const recordText = await exploreText('explore-record');
+  // Karan, 26 Dec evening: the PO's own PDF opens in the viewer, as a bill's file does
+  await explorer.clickSel('[data-testid="explore-record"] [data-testid="explore-paper"]');
+  const poPages = () => explorer.ev(`document.querySelectorAll('[data-testid="pdf-page"][data-drawn="true"]').length`);
+  for (let t = 0; t < 30 && (await poPages()) < 1; t++) await sleep(500);
+  await explorer.shot('38c-po-pdf-in-explorer');
+  check('Karan 26 Dec evening: a PO\'s record opens our PO PDF', (await poPages()) >= 1, `${await poPages()} pages`);
+  await explorer.clickSel('button[title^="Close Lightbox"]'); await sleep(400);
   await explorer.clickSel('[data-testid="explore-record-close"]'); await sleep(300);
   await explorer.clickSel('[data-testid="explore-open-save"]'); await sleep(300);
   await explorer.clickSel('[data-testid="explore-save-go"]'); await sleep(3500);

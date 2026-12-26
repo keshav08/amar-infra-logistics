@@ -1789,7 +1789,7 @@ export function RequirementLifecycleModal({
                               {pay.advance_adjusted > 0 ? 'Advance Adjusted' : 'Bank Settlement'}
                             </span>
                             <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold border border-emerald-500/20">
-                              UTR: {pay.utr_number || 'N/A'}
+                              {pay.payment_mode === 'Cash' ? 'Voucher' : 'UTR'}: {pay.utr_number || 'N/A'}
                             </span>
                           </div>
                           <span className="text-xs text-slate-500 block mt-0.5">

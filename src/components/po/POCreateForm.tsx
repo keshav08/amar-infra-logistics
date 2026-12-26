@@ -57,6 +57,7 @@ import { POMaterialPick, POPartyPick } from './POPartyPick';
 import { POPartyTerms } from './POPartyTerms';
 import { buysOnlyDiesel } from '@/lib/diesel-buyer';
 import { advanceDetailsInput } from '@/lib/advance-record';
+import { referenceWord } from '@/lib/payment-reference';
 
 /** With no purchase person account for a requirement: the client's material types and one Miscellaneous. */
 const FALLBACK_CHOICES = [...SHEET_HEADS, { value: 'Miscellaneous', label: 'Miscellaneous' }];
@@ -1138,7 +1139,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             <div className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-300 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-bold">
                 <Banknote className="w-4 h-4 text-purple-400" />
-                <span>Advance Disbursed: {formatINR(linkedAdvance.amount)} (UTR: {linkedAdvance.utr_reference})</span>
+                <span>Advance Disbursed: {formatINR(linkedAdvance.amount)} ({referenceWord(linkedAdvance.payment_mode)} {linkedAdvance.utr_reference})</span>
               </div>
               <span className="text-xs text-purple-300/80 bg-purple-500/20 px-2 py-0.5 rounded font-bold">
                 Auto-Deducted from PO

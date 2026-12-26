@@ -35,7 +35,7 @@ import type { XlsxCell, XlsxSheet } from './xlsx-writer';
  */
 export type FigureListId = 'raised' | 'approved' | 'orders' | 'deliveries' | 'bills' | 'billed' | 'payments' | 'owed' | 'rate' | 'diesel' | 'stock-out' | 'stock-in' | 'stock-low' | 'returns';
 
-export type ListColumnKey = 'when' | 'entry' | 'site' | 'party' | 'person' | 'group' | 'qty' | 'rate' | 'amount' | 'paid' | 'balance' | 'status';
+export type ListColumnKey = 'when' | 'entry' | 'site' | 'party' | 'person' | 'group' | 'qty' | 'rate' | 'rates' | 'amount' | 'paid' | 'balance' | 'status';
 export interface ListColumn {
   key: ListColumnKey;
   label: string;
@@ -61,6 +61,8 @@ const site = { key: 'site', label: 'Site', all: 'All sites' } as const;
 const owner = { key: 'owner', label: 'Creditor owner', all: 'All creditor owners' } as const;
 const party = { key: 'party', label: 'Party', all: 'All parties' } as const;
 const money: ListColumn = { key: 'amount', label: 'Amount', width: 12 };
+/** What each item costs, as typed on the PO (Karan, 26 Dec evening). */
+const rates: ListColumn = { key: 'rates', label: 'Rate before GST', width: 14 };
 const col = (key: ListColumnKey, label: string, width: number): ListColumn => ({ key, label, width });
 
 export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
@@ -77,12 +79,12 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   orders: {
     id: 'orders', title: 'Purchase orders', tab: 'Purchase orders', noun: ['purchase order', 'purchase orders'], foot: 'amount',
     // What is still to pay in place of the PO's status, which stays a filter (Karan, 26 Dec)
-    columns: [col('when', 'Time', 9), col('entry', 'Purchase order', 25), col('site', 'Site', 16), col('party', 'Party', 17), { ...money, label: 'PO amount', width: 11 }, col('paid', 'Paid', 10), col('balance', 'Outstanding', 12)],
+    columns: [col('when', 'Time', 8), col('entry', 'Purchase order', 20), col('site', 'Site', 13), col('party', 'Party', 14), { ...rates, width: 15 }, { ...money, label: 'PO amount', width: 10 }, col('paid', 'Paid', 9), col('balance', 'Outstanding', 11)],
     filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
   deliveries: {
     id: 'deliveries', title: 'Deliveries received', tab: 'Deliveries', noun: ['delivery', 'deliveries'], foot: 'amount',
-    columns: [col('when', 'Time', 10), col('entry', 'Delivery', 27), col('site', 'Site', 20), col('party', 'Party', 20), money, col('status', 'Receipt', 13)],
+    columns: [col('when', 'Time', 9), col('entry', 'Delivery', 24), col('site', 'Site', 15), col('party', 'Party', 16), rates, { ...money, width: 11 }, col('status', 'Receipt', 11)],
     filters: [site, owner, party, { key: 'status', label: 'Receipt', all: 'Any receipt' }],
   },
   bills: {
@@ -112,7 +114,7 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   },
   diesel: {
     id: 'diesel', title: 'Diesel by vehicle', tab: 'Diesel', noun: ['vehicle', 'vehicles'], foot: 'qty',
-    columns: [col('entry', 'Vehicle', 20), col('site', 'Site', 25), col('party', 'Party', 23), col('status', 'POs', 8), col('qty', 'Litres', 11), money],
+    columns: [col('entry', 'Vehicle', 18), col('site', 'Site', 21), col('party', 'Party', 19), col('status', 'POs', 7), col('qty', 'Litres', 10), { ...rates, width: 13 }, money],
     filters: [site, party],
   },
   'stock-out': {
@@ -385,7 +387,7 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
 }): jsPDF {
   const words = picksInWords(all, def, picks);
   const heading = (c: ListColumn) => (c.key === 'when' && !oneDayList && c.label === 'Time' ? 'Date' : headingUnit(c));
-  const cell = (row: FigureRow, key: ListColumnKey) => (isMoney(key) ? listPdfMoney(row[key]) : key === 'rate' ? formatRate(row.rate).replace('₹', '') : cellText(row, key, oneDayList));
+  const cell = (row: FigureRow, key: ListColumnKey) => (isMoney(key) ? listPdfMoney(row[key]) : key === 'rate' ? formatRate(row.rate).replace('₹', '') : cellText(row, key, oneDayList).replace(/₹/g, 'Rs. '));
   const table = laidOut(def, rows, byParty);
   const foot = footCells(table.def, table.rows);
   const count = `${table.def === def ? '' : `${countText(table.rows.length, table.def.noun)}, `}${countText(rows.length, def.noun)}`;
@@ -396,8 +398,8 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
     subtitle: ownerWords ? `${dates}, ${count}` : dates,
     filters: words,
     plain: { heading: ownerWords ? `Creditor owner: ${ownerWords}` : count, intro: `Filters: ${words.length ? words.join('; ') : 'none, the whole list'}.` },
-    // A party's PO numbers are all printed, however many
-    columns: table.def.columns.map((c) => ({ header: heading(c), width: c.width, align: amountColumns.includes(c.key) ? 'right' : 'left', ...(table.def !== def && c.key === 'entry' ? { maxLines: 40 } : {}) })),
+    // A party's PO numbers and a PO's rates are all printed, however many
+    columns: table.def.columns.map((c) => ({ header: heading(c), width: c.width, align: amountColumns.includes(c.key) ? 'right' : 'left', ...((table.def !== def && c.key === 'entry') || c.key === 'rates' ? { maxLines: 40 } : {}) })),
     rows: table.rows.map((row) => table.def.columns.map((c) => cell(row, c.key))),
     ...(foot
       ? { totals: table.def.columns.map((c, i) => (i === 0 ? footLabel(table.def, table.rows.length) : isMoney(c.key) ? listPdfMoney(totalOf(rows, c.key)) : (foot[c.key] ?? '').replace('₹', ''))) }
@@ -412,7 +414,7 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
 /** The list as a sheet of an Excel file: numbers and dates as such, a quantity's unit in a column of its own. */
 export function figureListSheet({ byParty = false, oneDayList, name, ...list }: { def: FigureListDef; name?: string; rows: readonly FigureRow[]; oneDayList: boolean; byParty?: boolean }): XlsxSheet {
   const { def, rows } = laidOut(list.def, list.rows, byParty);
-  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, amount: 16, paid: 16, balance: 16 };
+  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, rates: 32, amount: 16, paid: 16, balance: 16 };
   const cells = (row: FigureRow, key: ListColumnKey): XlsxCell[] =>
     key === 'when' ? [oneDayList ? whenText(row, true) : { day: row.day }] : key === 'qty' ? [row.qty, row.unit] : key === 'rate' ? [row.rate] : [row[key]];
   const headings = def.columns.flatMap((c) => (c.key === 'qty' ? [c.label, 'Unit'] : [c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : headingUnit(c)]));

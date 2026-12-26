@@ -18,6 +18,7 @@ import {
   FILTER_LABEL,
   STOCK_PAGE_SIZE,
   LIST_OF_STORE,
+  LIST_ORDER,
   STORE_LABEL,
   belowZeroAt,
   currentStockRows,
@@ -93,7 +94,6 @@ export function StockPage() {
   const [to, setTo] = useState(() => todayDateKey());
   const [manageOpen, setManageOpen] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [correctId, setCorrectId] = useState('');
   const [saved, setSaved] = useState('');
   const [tick, setTick] = useState(0);
   // A movement synced from another phone shows here without a reload
@@ -119,7 +119,7 @@ export function StockPage() {
   const items = useMemo(() => visibleStock(data.items, account), [data.items, own]); // eslint-disable-line react-hooks/exhaustive-deps
   const openingRows = useMemo(() => visibleRows(data.openingRows, account), [data.openingRows, own]); // eslint-disable-line react-hooks/exhaustive-deps
   const countRows = data.countRows;
-  const lists: StockStore[] = own ? [] : ['all', ...STORES.filter((st) => items.some((i) => i.store === st)).map((st) => LIST_OF_STORE[st])];
+  const lists: StockStore[] = own ? [] : ['all', ...LIST_ORDER.filter((l) => items.some((i) => LIST_OF_STORE[i.store] === l))];
   const severalStores = lists.length > 2;
   const activeStore: StockStore = own ? LIST_OF_STORE[own] : severalStores ? (store ?? 'all') : 'all';
   const storeItems = useMemo(() => items.filter((i) => inStore(i, activeStore)), [items, activeStore]);
@@ -157,21 +157,17 @@ export function StockPage() {
   ];
   const choose = (id: Panel) => {
     setPanel(panel === id ? null : id);
-    setCorrectId('');
     setManageOpen(false);
     setSaved('');
   };
   const done = (message: string) => {
     setPanel(null);
-    setCorrectId('');
     setSaved(message);
   };
-  const correctItem = (item: HeadOfficeItem) => {
-    const row = openingRowOf(openingRows, item, aliases);
-    if (!row) return;
-    setCorrectId(row.id);
-    setPanel('correct');
-    setSaved('');
+  const openItem = (key: string) => {
+    // The correction form of another item does not stay above this one's trail
+    if (panel === 'correct') setPanel(null);
+    setShownKey(key);
   };
   const showFilter = (f: StockFilter) => {
     setFilter(f);
@@ -243,7 +239,7 @@ export function StockPage() {
       </div>
 
       {severalStores && (
-        <div role="tablist" aria-label="Which list" className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-950" data-testid="stock-store">
+        <div role="tablist" aria-label="Which list" className="grid grid-cols-2 sm:inline-flex rounded-xl border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-950" data-testid="stock-store">
           {lists.map((s) => (
             <button
               key={s}
@@ -255,7 +251,7 @@ export function StockPage() {
                 setShownKey(null);
               }}
               data-testid={`stock-store-${s}`}
-              className={`h-8 px-3 rounded-lg text-xs font-bold ${
+              className={`min-h-10 px-3 rounded-lg text-xs font-bold ${
                 activeStore === s ? 'bg-white dark:bg-slate-800 shadow-sm text-teal-700 dark:text-teal-300' : 'text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -316,13 +312,14 @@ export function StockPage() {
       {panel === 'counts' && <StockCountList rows={countRows} actor={currentUser} onClose={() => setPanel(null)} />}
       {panel === 'import' && <OpeningStockImport actor={currentUser} onClose={() => setPanel(null)} onDone={done} />}
       {panel === 'correct' && (
-        <CorrectOpening key={correctId} rows={openingRows} chosenId={correctId} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
+        <CorrectOpening rows={openingRows} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />
       )}
       {panel === 'merge' && <MergeItems items={currentStockRows(items, '')} actor={currentUser} onCancel={() => setPanel(null)} onDone={done} />}
       {panel === 'merged' && <MergedNames aliases={aliases} items={items} actor={currentUser} onDone={done} />}
 
       {shown ? (
         <ItemTrail
+          key={shown.key}
           item={shown}
           from={from}
           to={to}
@@ -331,7 +328,8 @@ export function StockPage() {
           onBack={() => setShownKey(null)}
           minLevel={minLevelOf(shown, levels)}
           actor={currentUser}
-          onCorrect={isDirector && openingRowOf(openingRows, shown, aliases) ? () => correctItem(shown) : undefined}
+          openingRow={isDirector ? openingRowOf(openingRows, shown, aliases) : undefined}
+          onSaved={done}
         />
       ) : items.length === 0 ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -391,7 +389,7 @@ export function StockPage() {
                   const last = lastMovement(i)?.text ?? '';
                   const dipped = belowZeroAt(i);
                   return (
-                    <tr key={i.key} onClick={() => setShownKey(i.key)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" data-testid={`stock-row-${i.key}`}>
+                    <tr key={i.key} onClick={() => openItem(i.key)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" data-testid={`stock-row-${i.key}`}>
                       <td className="px-3 py-2.5">
                         <button type="button" className="text-left font-semibold text-teal-700 dark:text-teal-300 hover:underline" aria-label={`${i.item}: open its trail`}>
                           {i.item}
@@ -470,7 +468,8 @@ function ItemTrail({
   onBack,
   minLevel,
   actor,
-  onCorrect,
+  openingRow,
+  onSaved,
 }: {
   item: HeadOfficeItem;
   from: string;
@@ -480,8 +479,12 @@ function ItemTrail({
   onBack: () => void;
   minLevel: number;
   actor: UserProfile;
-  onCorrect?: () => void;
+  /** Its opening stock entry, for the Director to correct here. */
+  openingRow?: StockLedgerEntry;
+  onSaved: (message: string) => void;
 }) {
+  // Opens in the item's own page, so it can never be another item's form (Karan, 26 Dec evening)
+  const [correcting, setCorrecting] = useState(false);
   const today = todayDateKey();
   const trail = stockTrail(item, from, to);
   const dipped = belowZeroAt(item);
@@ -544,16 +547,28 @@ function ItemTrail({
           </span>
         </p>
       )}
-      {(isDirector || onCorrect) && (
+      {isDirector && (
         <div className="flex flex-wrap items-end gap-2">
           {isDirector && <MinLevelForm key={item.key} item={item} level={minLevel} actor={actor} />}
           {isDirector && item.inHand > 0 && <MoveStockForm key={`move-${item.key}-${item.inHand}`} item={item} actor={actor} />}
-          {onCorrect && (
-            <button type="button" onClick={onCorrect} className={button} data-testid="stock-trail-correct">
+          {openingRow && !correcting && (
+            <button type="button" onClick={() => setCorrecting(true)} className={button} data-testid="stock-trail-correct">
               Correct opening stock
             </button>
           )}
         </div>
+      )}
+      {openingRow && correcting && (
+        <OpeningStockCorrect
+          row={openingRow}
+          inHand={item.inHand}
+          actor={actor}
+          onCancel={() => setCorrecting(false)}
+          onDone={(message) => {
+            setCorrecting(false);
+            onSaved(message);
+          }}
+        />
       )}
       <div className="grid grid-cols-2 gap-2 max-w-sm">
         <label className="text-xs font-bold">
@@ -779,18 +794,16 @@ function OpeningStockForm({
 /** The Director corrects an opening stock entry: he finds the item by typing, then the existing correction form opens. */
 function CorrectOpening({
   rows,
-  chosenId,
   actor,
   onCancel,
   onDone,
 }: {
   rows: StockLedgerEntry[];
-  chosenId?: string;
   actor: UserProfile;
   onCancel: () => void;
   onDone: (message: string) => void;
 }) {
-  const [id, setId] = useState(chosenId ?? '');
+  const [id, setId] = useState('');
   const row = rows.find((r) => r.id === id);
   const options = useMemo(
     () =>
@@ -814,7 +827,7 @@ function CorrectOpening({
           Cancel
         </button>
       </div>
-      {row && <OpeningStockCorrect key={row.id} row={row} actor={actor} onDone={onDone} />}
+      {row && <OpeningStockCorrect key={row.id} row={row} actor={actor} onDone={onDone} onCancel={onCancel} />}
     </div>
   );
 }

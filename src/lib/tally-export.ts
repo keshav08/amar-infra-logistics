@@ -3,6 +3,7 @@ import { billRefOf } from './finance';
 import { paymentPartsOf } from './payment-parts';
 import { roundMoney } from './amounts';
 import { toLocalDateKey } from './utils';
+import { referenceWord } from './payment-reference';
 
 /**
  * Bills and payments as vouchers Tally imports (enhancement 8, 15 Dec), so accounts do not type them again.
@@ -150,7 +151,7 @@ export function tallyVouchers(bills: readonly Bill[], ledgers: TallyLedgers, fro
           date: day,
           number: `${ref}-P${i + 1}`,
           party: p.vendor_name,
-          narration: [`Paid against bill ${ref}, PO ${p.po_number}`, part.mode, part.utr && `UTR ${part.utr}`].filter(Boolean).join(', '),
+          narration: [`Paid against bill ${ref}, PO ${p.po_number}`, part.mode, part.utr && `${referenceWord(part.mode)} ${part.utr}`].filter(Boolean).join(', '),
           lines: [
             { ledger: p.vendor_name, debit: true, amount: part.amount, bill: { name: ref, type: 'Agst Ref' } },
             { ledger: cash ? ledgers.cash : ledgers.bank, debit: false, amount: part.amount },

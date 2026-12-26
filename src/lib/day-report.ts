@@ -81,6 +81,8 @@ export interface DayEvent {
   who: string;
   party: string;
   amount?: number;
+  /** What each item of a PO or a delivery costs, before GST. */
+  rates?: string;
   status: string;
   tone: FigureRow['tone'];
 }
@@ -157,8 +159,8 @@ export function dayEvents(data: DashboardData, day: string): DayEvent[] {
   const range = oneDay(day);
   const event = (kind: string, verb: string, rows: FigureRow[]) =>
     rows.map((r): DayEvent => ({
-      id: `${kind}-${r.id}`, at: r.at, siteId: r.siteId, kind, entry: r.entry, who: r.person ?? '', party: r.party, amount: r.amount, status: r.status, tone: r.tone,
-      text: `${kind} ${verb}: ${r.entry}${r.amount ? `, ${formatINR(r.amount)}` : ''}${r.party ? `, ${r.party}` : ''}. ${r.site}.`,
+      id: `${kind}-${r.id}`, at: r.at, siteId: r.siteId, kind, entry: r.entry, who: r.person ?? '', party: r.party, amount: r.amount, rates: r.rates || undefined, status: r.status, tone: r.tone,
+      text: `${kind} ${verb}: ${r.entry}${r.rates ? `, at ${r.rates}` : ''}${r.amount ? `, ${formatINR(r.amount)}` : ''}${r.party ? `, ${r.party}` : ''}. ${r.site}.`,
     }));
   return [
     ...event('Requirement', 'raised', raisedRows(data, range)),
@@ -376,12 +378,12 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
     title: 'END OF DAY',
     subtitle: report.isToday ? 'Today so far' : 'Whole day',
     filters: [],
-    plain: { heading: formatDate(report.day), intro: `${dayName(report.day)}. Amounts include GST.`, portrait: true },
+    plain: { heading: formatDate(report.day), intro: `${dayName(report.day)}. Amounts include GST; rates are before GST.`, portrait: true },
     columns: [
       { header: 'What', width: 28 },
       { header: 'Count', width: 11, align: 'right' },
       { header: 'Amount (Rs.)', width: 16, align: 'right' },
-      { header: 'Note', width: 45 },
+      { header: 'Note', width: 45, maxLines: 30 },
     ],
     rows,
     printedAt,
