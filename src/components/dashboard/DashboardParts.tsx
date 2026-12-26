@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import type { DashboardData, Tone } from '@/lib/dashboard-rows';
+import type { Highlight } from '@/lib/key-highlights';
 import { dbStore } from '@/lib/db-store';
 import { visibleStock } from '@/lib/stock-rights';
 import type { UserProfile } from '@/types';
@@ -100,6 +101,37 @@ export function Card({ title, note, children, className = '', testId, action }: 
       </div>
       {children}
     </section>
+  );
+}
+
+/** The few things worth knowing first, in words; one that has a list or a tab behind it opens it. */
+export function KeyHighlights({ highlights, onOpen }: { highlights: readonly Highlight[]; onOpen: (h: Highlight) => void }) {
+  if (highlights.length === 0) return null;
+  return (
+    <Card title="Key highlights" testId="key-highlights">
+      <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6">
+        {highlights.map((h) => {
+          const words = (
+            <span className="min-w-0 break-words">
+              <span className={`block text-sm ${h.tone === 'plain' ? 'font-bold text-fg' : toneClass[h.tone]}`}>{h.title}</span>
+              <span className={`block mt-0.5 ${noteClass}`}>{h.text}</span>
+            </span>
+          );
+          return (
+            <li key={h.id} className="border-t border-line-subtle" data-testid={`highlight-${h.id}`}>
+              {h.list || h.tab ? (
+                <button type="button" onClick={() => onOpen(h)} className={`${opensClass} flex w-full items-start justify-between gap-3 py-3`}>
+                  {words}
+                  <ChevronRight className="w-4 h-4 mt-0.5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden="true" />
+                </button>
+              ) : (
+                <div className="py-3">{words}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 

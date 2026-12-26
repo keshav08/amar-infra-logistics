@@ -9,13 +9,14 @@ import { formatQty } from '@/lib/amounts';
 import { clockTime, DAY_TABS, figureSheets, type FigureListId } from '@/lib/dashboard-lists';
 import { oneDay } from '@/lib/dashboard-rows';
 import { dayName, dayReport, dayReportPdf, daySheets, siteDay, siteDayPdf, type DayReport, type SiteDay, type Stage } from '@/lib/day-report';
+import type { Highlight } from '@/lib/key-highlights';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { addDaysToDateKey } from '@/lib/requirement-date';
 import { sharePdf } from '@/lib/share-file';
 import { sortAZ } from '@/lib/sort-az';
 import { formatINR, todayDateKey } from '@/lib/utils';
 import { downloadXlsx } from '@/lib/xlsx-writer';
-import { BackButton, Card, cardClass, fileSafe, headingClass, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
+import { BackButton, Card, cardClass, fileSafe, headingClass, KeyHighlights, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
 import { FigureList, type OpenList } from './FigureList';
 
 const EVENTS_SHOWN = 10;
@@ -77,13 +78,13 @@ export function DayView({ onNavigateTab }: { onNavigateTab: (tab: ActiveTab) => 
       {siteId ? (
         <SiteDayView day={siteDay(data, siteId, day, today)} dates={dates} isToday={day === today} onBack={closeSite} onOpenList={open} />
       ) : (
-        <WholeDay report={report} dates={dates} onOpenList={open} onOpenSite={openSite} onNavigateTab={onNavigateTab} />
+        <WholeDay report={report} dates={dates} onOpenList={open} onOpenHighlight={(h) => (h.list ? openList({ ...h.list, tabs: DAY_TABS }) : h.tab && onNavigateTab(h.tab))} onOpenSite={openSite} onNavigateTab={onNavigateTab} />
       )}
     </div>
   );
 }
 
-function WholeDay({ report, dates, onOpenList, onOpenSite, onNavigateTab }: { report: DayReport; dates: string; onOpenList: (id: FigureListId) => void; onOpenSite: (siteId: string) => void; onNavigateTab: (tab: ActiveTab) => void }) {
+function WholeDay({ report, dates, onOpenList, onOpenHighlight, onOpenSite, onNavigateTab }: { report: DayReport; dates: string; onOpenList: (id: FigureListId) => void; onOpenHighlight: (h: Highlight) => void; onOpenSite: (siteId: string) => void; onNavigateTab: (tab: ActiveTab) => void }) {
   const [allEvents, setAllEvents] = useState(false);
   const { paid, owed, stock, isToday } = report;
   const events = allEvents ? report.events : report.events.slice(0, EVENTS_SHOWN);
@@ -95,6 +96,8 @@ function WholeDay({ report, dates, onOpenList, onOpenSite, onNavigateTab }: { re
           {isToday ? 'Today so far' : 'The whole day'}, compared with {dayName(report.previousDay, 'short')}. Choose a figure to see its list.
         </p>
       </div>
+
+      <KeyHighlights highlights={report.highlights} onOpen={onOpenHighlight} />
 
       <section aria-labelledby="day-steps" className={cardClass} data-testid="day-stages">
         <h2 id="day-steps" className={`${headingClass} mb-3`}>

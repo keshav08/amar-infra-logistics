@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { choicesOf, FIGURE_LISTS, figureListPdf, figureRows, filterRows, footCells, laidOut, OTHER_SITES, summaryText } from '@/lib/dashboard-lists';
 import { oneDay, owedAt, paymentRows, billRows, totalAmount, type DashboardData } from '@/lib/dashboard-rows';
 import { creditorsForOwner } from '@/lib/creditors-view';
-import { dayName, dayReport, dayReportPdf, siteDay } from '@/lib/day-report';
+import { dayName, dayReport, dayReportPdf, daySheets, siteDay } from '@/lib/day-report';
+import { highlightSheets } from '@/lib/key-highlights';
 import { monthOverview, monthOverviewPdf, monthRange, rateChange } from '@/lib/month-overview';
 import { monthlyReport } from '@/lib/monthly-report';
 import { dailyPurchases, monthlyByOwner } from '@/lib/purchase-reports';
@@ -157,6 +158,62 @@ describe('end of day', () => {
     const text = dayReportPdf(report).output();
     for (const word of ['END OF DAY', '24 Dec 2026', 'Purchase orders', 'Narbhangpur', 'Still waiting', '6,000.00']) expect(text).toContain(word);
     expect(dayName(TODAY)).toBe('Thursday, 24 December 2026');
+  });
+});
+
+describe('key highlights (Sunny, 26 Dec)', () => {
+  const brief = (list: { id: string; title: string; text: string }[]) => Object.fromEntries(list.map((h) => [h.id, `${h.title} | ${h.text}`]));
+
+  it('of a day: what needs attention first, then the largest order and payment', () => {
+    const { highlights } = dayReport(data(), TODAY, TODAY);
+    expect(highlights.map((h) => h.id)).toEqual(['short', 'rate-up', 'overdue', 'approve', 'largest-order', 'largest-payment']);
+    expect(brief(highlights)).toEqual({
+      short: '1 delivery came short | 4 Bags OPC 53 Cement, PO-C, Narbhangpur.',
+      'rate-up': 'OPC 53 Cement cost 25% more than last time | ₹500 per Bags from Shree Cement, against ₹400 on 23 Dec 2026: ₹1,000 more on this order, before GST.',
+      overdue: '₹700 is overdue to parties | 1 bill past the credit days.',
+      approve: '4 waiting for approval | 2 requirements, 1 purchase order, 1 bill.',
+      'largest-order': 'Largest order: ₹5,000 | Shree Cement, for Narbhangpur. 83% of the ₹6,000 ordered.',
+      'largest-payment': 'Largest payment: ₹2,000 | Shree Cement, for Narbhangpur. 80% of the ₹2,500 paid.',
+    });
+  });
+
+  it('of an earlier day: nothing about what is open now, and none on a day with no entries', () => {
+    expect(dayReport(data(), '2026-12-23', TODAY).highlights.map((h) => h.id)).toEqual(['rate-up', 'largest-order']);
+    expect(dayReport(data(), '2026-10-01', TODAY).highlights).toEqual([]);
+  });
+
+  it('of a month: budget, late dues, orders, what is owed and the rates', () => {
+    const o = monthOverview(data(), '2026-12', TODAY);
+    expect(o.highlights.map((h) => h.id)).toEqual(['budget', 'late', 'late-party', 'ordered', 'owed', 'rate-down']);
+    expect(brief(o.highlights)).toEqual({
+      budget: 'Narbhangpur has used all of its budget | Narbhangpur 138% used so far.',
+      late: '₹700 owed to parties is late | 14% of the ₹4,900 owed.',
+      'late-party': "Shree Cement had the most late deliveries | 1 of 1 delivery on this month's orders came late.",
+      ordered: '₹11,000 was ordered | 189% more than 1 to 24 November. Narbhangpur ordered the most (91%); Shree Cement got the most (82%).',
+      owed: 'Owed to parties went up by ₹2,100 | ₹2,800 when December began, ₹4,900 now.',
+      'rate-down': 'OPC 53 Cement cost 14.9% less than last month | ₹323.53 per Bags on average, against ₹380: about ₹1,919.98 less on 34 Bags, before GST.',
+    });
+    expect(monthOverview(data(), '2026-08', TODAY).highlights.filter((h) => h.id !== 'budget')).toEqual([]);
+  });
+
+  it('each opens a list that has the rows it speaks of', () => {
+    const d = data();
+    const o = monthOverview(d, '2026-12', TODAY);
+    for (const [list, range] of [[dayReport(d, TODAY, TODAY).highlights, oneDay(TODAY)], [o.highlights, o.range]] as const) {
+      for (const h of list) {
+        if (!h.list) continue;
+        expect(filterRows(figureRows(d, h.list.id, range, TODAY, h.list.rate), FIGURE_LISTS[h.list.id], h.list.picks ?? {}).length, h.id).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('leads the PDF and the Excel file', () => {
+    const d = data();
+    const report = dayReport(d, TODAY, TODAY);
+    expect(dayReportPdf(report).output()).toContain('Key highlights');
+    expect(monthOverviewPdf(monthOverview(d, '2026-12', TODAY)).output()).toContain('Key highlights');
+    expect(daySheets(d, report, TODAY)[0]).toMatchObject({ name: 'Key highlights', boldRows: [0] });
+    expect(highlightSheets('December 2026', [])).toEqual([]);
   });
 });
 

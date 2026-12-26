@@ -5,17 +5,16 @@ import { ChevronRight, FileSpreadsheet, Share2 } from 'lucide-react';
 import { formatQty } from '@/lib/amounts';
 import { figureSheets, MONTH_LISTS, MONTH_TABS, OTHER_SITES, STOCK_TABS } from '@/lib/dashboard-lists';
 import type { OwedAge } from '@/lib/dashboard-rows';
+import { highlightSheets, NEAR_BUDGET } from '@/lib/key-highlights';
 import { monthOverview, monthOverviewPdf, nextMonthOf, rateChange, type CloseCheck, type MonthOverview } from '@/lib/month-overview';
 import { monthlyReport, monthlyReportSheets, previousMonthOf } from '@/lib/monthly-report';
 import { sharePdf } from '@/lib/share-file';
 import { formatINR, formatRate, todayDateKey } from '@/lib/utils';
 import { downloadXlsx } from '@/lib/xlsx-writer';
-import { Card, cardClass, headingClass, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
+import { Card, cardClass, headingClass, KeyHighlights, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
 import { FigureList, type OpenList } from './FigureList';
 
 const TOP = 5;
-/** The sites of the Sites tab turn amber at 85% of their budget and red at all of it. */
-const NEAR_BUDGET = 85;
 
 const AGE_COLOUR: Record<OwedAge, string> = {
   'Not yet due': 'bg-teal-300 dark:bg-teal-200',
@@ -51,7 +50,7 @@ export function MonthView() {
           <span className="px-2 text-sm font-bold text-fg">{o.label}</span>
         </Stepper>
         <div className="flex flex-col sm:flex-row gap-2 sm:ml-auto">
-          <button type="button" data-testid="month-xlsx" onClick={() => downloadXlsx(`AmarInfra_Monthly_Report_${month}.xlsx`, monthlyReportSheets(monthlyReport(data, month)))} className={plainButton}>
+          <button type="button" data-testid="month-xlsx" onClick={() => downloadXlsx(`AmarInfra_Monthly_Report_${month}.xlsx`, [...highlightSheets(o.label, o.highlights), ...monthlyReportSheets(monthlyReport(data, month))])} className={plainButton}>
             <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Excel: summary
           </button>
           <button type="button" data-testid="month-records-xlsx" onClick={() => downloadXlsx(`AmarInfra_Month_Records_${month}.xlsx`, figureSheets(data, MONTH_LISTS, o.range, today))} className={plainButton}>
@@ -69,6 +68,11 @@ export function MonthView() {
           {o.isCurrent && o.day < o.days ? `Figures run from 1 to ${o.day} ${o.name}.` : 'Figures cover the whole month.'} Compared with {o.previousLabel}. Choose a figure to see its list.
         </p>
       </div>
+
+      <KeyHighlights
+        highlights={o.highlights}
+        onOpen={({ list: l }) => l && openList({ ...l, ...(l.rate ? { title: `${l.rate.item}, rate per ${l.rate.unit}` } : l.id === 'owed' ? { title: o.isCurrent ? undefined : `Owed at the end of ${o.name}` } : { tabs: MONTH_TABS }) })}
+      />
 
       <Closing o={o} />
 

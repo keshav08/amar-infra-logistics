@@ -23,6 +23,7 @@ import {
   type PaymentRow,
 } from './dashboard-rows';
 import { ageingDays, awaitsPaymentApproval, isCommittedPO, labelSite, outstandingAmountOf, poLineOf } from './finance';
+import { dayHighlights, highlightSheets, type Highlight } from './key-highlights';
 import { posAwaitingInvoice } from './invoice-queue';
 import { dueInfo } from './payment-due';
 import { generateListPDF, listPdfMoney, type ListPDFRow } from './pdf-generator';
@@ -88,6 +89,7 @@ export interface DayReport {
   day: string;
   isToday: boolean;
   previousDay: string;
+  highlights: Highlight[];
   stages: Stage[];
   sites: SiteDayRow[];
   /** Sites with nothing entered that day (and, today, nothing to approve). */
@@ -226,15 +228,18 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
   const owed = owedAt(data, day, today);
   const diesel = dieselRows(data, range);
   const issued = stockRows(data, range, 'out');
+  const toApprove = approvalsIn(waiting);
+  const owes: DayReport['owed'] = { total: owed.total, parties: owed.parties, owedBack: owed.owedBack, ...(isToday ? { due: dueTotals(data, today) } : {}) };
 
   return {
     day,
     isToday,
     previousDay,
+    highlights: dayHighlights(data, { day, isToday, waiting, toApprove, owed: owes }, { orders, deliveries, payments }),
     stages,
     sites,
     quietSites: openSites.filter((s) => !bySite.has(s.id)).length,
-    toApprove: approvalsIn(waiting),
+    toApprove,
     waiting,
     paid: {
       amount: totalAmount(payments),
@@ -244,7 +249,7 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
       advances: totalAmount(payments.filter((p: PaymentRow) => p.advance)),
       tds: sumMoney(payments.map((p) => p.tds)),
     },
-    owed: { total: owed.total, parties: owed.parties, owedBack: owed.owedBack, ...(isToday ? { due: dueTotals(data, today) } : {}) },
+    owed: owes,
     stock: {
       litres: totalQty(diesel),
       vehicles: diesel.filter((d) => d.entry !== NO_VEHICLE).length,
@@ -349,6 +354,7 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
   const group = (label: string): ListPDFRow => ({ kind: 'group', label });
   const against = report.isToday ? 'yesterday' : 'the day before';
   const rows: ListPDFRow[] = [
+    ...(report.highlights.length ? [group('Key highlights'), ...report.highlights.map((h) => line(plain(h.title), '', undefined, plain(h.text)))] : []),
     group('The day, from requirement to payment'),
     ...report.stages.map((s) => line(s.name, s.count, s.amount, plain([s.change === 'the same' ? `The same as ${against}` : `${s.change} than ${against}`, s.note].filter(Boolean).join('; ')))),
     group('Site by site (amount ordered)'),
@@ -394,6 +400,7 @@ export function daySheets(data: DashboardData, report: DayReport, today: string)
     [],
   ];
   return [
+    ...highlightSheets(dayName(report.day), report.highlights),
     { name: 'Day', rows: [...top, headings, ...sites], widths: [32, 12, 16, 16, 16, 12], boldRows: [0, 1, top.length] },
     ...figureSheets(data, DAY_TABS, oneDay(report.day), today),
   ];

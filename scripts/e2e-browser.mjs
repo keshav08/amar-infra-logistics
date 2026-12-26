@@ -2232,8 +2232,25 @@ try {
   for (const s of stages) dayLists.push({ ...s, ...(await listOf(`[data-testid="${s.id}"]`)) });
   check('End of day: each of the six steps opens its own list with the same count, and Back returns to the day',
     stages.length === 6 && stages.some((s) => Number(s.count) > 0) && dayLists.every((l) => l.open && l.back && l.wide && l.summary.startsWith(`${l.count} `)), JSON.stringify(dayLists).slice(0, 700));
+  // Sunny, 26 Dec: key highlights lead both reports, and each opens what it speaks of
+  const highlightsOpen = async () => {
+    const ids = await owner.ev(`[...document.querySelectorAll('[data-testid^="highlight-"]')].map((e) => ({ id: e.dataset.testid, text: e.innerText }))`);
+    const rows = [];
+    for (const h of ids) if (['largest-order', 'ordered'].includes(h.id.replace('highlight-', ''))) rows.push({ ...h, ...(await listOf(`[data-testid="${h.id}"] button`)) });
+    return { ids, rows, wide: await owner.ev('document.documentElement.scrollWidth <= innerWidth') };
+  };
+  const dayHigh = await highlightsOpen();
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  await owner.shot('36a-end-of-day-computer');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(400);
   await owner.clickSel('[data-testid="home-view-month"]'); await sleep(800);
   await owner.shot('36b-end-of-month');
+  const monthHigh = await highlightsOpen();
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  await owner.shot('36b-end-of-month-computer');
+  await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(400);
+  check('26 Dec: key highlights lead End of day and End of month, and open the list behind them',
+    [dayHigh, monthHigh].every((v) => v.ids.length > 0 && v.wide && v.rows.length === 1 && v.rows.every((r) => r.open && r.back && r.wide && !r.summary.startsWith('0 '))), JSON.stringify({ dayHigh, monthHigh }).slice(0, 900));
   const heads = await owner.ev(`[...document.querySelectorAll('[data-testid^="month-head-"]')].map((b) => ({ id: b.dataset.testid, value: Number(b.dataset.value) }))`);
   const monthLists = [];
   for (const h of heads) monthLists.push({ ...h, ...(await listOf(`[data-testid="${h.id}"]`)) });

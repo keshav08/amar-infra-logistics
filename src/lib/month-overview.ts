@@ -23,6 +23,7 @@ import { budgetUsed } from './day-report';
 import { isDirectBillPO } from './diesel-po';
 import { grnVerifierIds, verifiersPending } from './grn-verify';
 import { posAwaitingInvoice } from './invoice-queue';
+import { monthHighlights, type Highlight } from './key-highlights';
 import { monthLabel, monthlyReport, previousMonthOf, type PriceRow } from './monthly-report';
 import { generateListPDF, listPdfMoney, type ListPDFRow } from './pdf-generator';
 import { addDaysToDateKey } from './requirement-date';
@@ -78,6 +79,7 @@ export interface MonthOverview {
   lastDay: string;
   /** What the month is compared with: the same days of the month before while it runs, all of it once it is over. */
   previousLabel: string;
+  highlights: Highlight[];
   checks: CloseCheck[];
   heads: MonthHead[];
   /** Every site that ordered, most first. */
@@ -204,7 +206,7 @@ export function monthOverview(data: DashboardData, month: string, today: string)
   const notes = returned.filter((r) => r.group === 'Credit note');
   const goodsBack = returned.filter((r) => r.group === 'Return');
 
-  return {
+  const o: Omit<MonthOverview, 'highlights'> = {
     month,
     label: monthLabel(month),
     name: monthName(month),
@@ -248,6 +250,7 @@ export function monthOverview(data: DashboardData, month: string, today: string)
     },
     returns: { amount: returnsTotal, returns: goodsBack.length, returnsAmount: totalAmount(goodsBack), notes: notes.length, notesAmount: totalAmount(notes) },
   };
+  return { ...o, highlights: monthHighlights(o) };
 }
 
 /** "up 6.0%", "down 4.8%", "no change", or "new this month". */
@@ -264,6 +267,7 @@ export function monthOverviewPdf(o: MonthOverview, printedAt = new Date()): jsPD
   const group = (label: string): ListPDFRow => ({ kind: 'group', label });
   const b = o.owed.bridge;
   const rows: ListPDFRow[] = [
+    ...(o.highlights.length ? [group('Key highlights'), ...o.highlights.map((h) => line(plain(h.title), undefined, h.text))] : []),
     group('The month in four figures'),
     ...o.heads.map((h) => line(h.name, h.amount, h.note)),
     group(`Closing ${o.name}`),
