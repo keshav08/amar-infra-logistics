@@ -6,7 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { playChime } from '@/lib/utils';
 import { ThemeToggleButton } from '@/components/common/ThemeToggleButton';
-import { DEMO_PIN, IS_DEMO_SITE, SHOW_DEMO_LOGIN } from '@/lib/demo-login';
+import { DEMO_PIN, demoAccountForRole, IS_DEMO_SITE, SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 import { MATERIAL_TYPES, materialTypeLabel } from '@/lib/material-types';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import { apiFetch } from '@/lib/api-client';
@@ -206,7 +206,7 @@ export function LoginModal({ variant }: LoginModalProps) {
     setName(u.name);
     setPhone(u.phone.replace(/\D/g, '').slice(-10));
     setSelectedRole(u.role);
-    setPinDigits(DEMO_PIN.split(''));
+    setPinDigits((u.pin || DEMO_PIN).split(''));
     setAssignedSiteIds(
       u.assigned_site_ids?.length
         ? u.assigned_site_ids
@@ -459,6 +459,9 @@ export function LoginModal({ variant }: LoginModalProps) {
                 onClick={() => {
                   setSelectedRole(opt.role);
                   setError('');
+                  // On the demo, picking a role also fills in its account and PIN
+                  const demo = mode === 'login' ? demoAccountForRole(demoUsers, opt.role, phone) : undefined;
+                  if (demo) handleFillDemo(demo);
                 }}
                 className={`p-2.5 rounded-2xl border text-left transition-all active:scale-[0.98] flex items-start gap-2.5 cursor-pointer ${
                   active
@@ -816,6 +819,9 @@ export function LoginModal({ variant }: LoginModalProps) {
                   <span className="text-xs text-teal-600 dark:text-teal-400 font-mono capitalize">
                     {u.role.replace('_', ' ')}
                   </span>
+                  {u.pin && u.pin !== DEMO_PIN && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">PIN: {u.pin}</span>
+                  )}
                 </div>
                 <span className="text-xs font-mono text-slate-400 shrink-0">{u.phone}</span>
               </button>

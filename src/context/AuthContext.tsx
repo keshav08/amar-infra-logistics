@@ -5,7 +5,7 @@ import { UserProfile, UserRole } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { apiFetch } from '@/lib/api-client';
 import { dbStore } from '@/lib/db-store';
-import { SHOW_DEMO_LOGIN } from '@/lib/demo-login';
+import { DEMO_EXPLORER, SHOW_DEMO_LOGIN } from '@/lib/demo-login';
 import { turnPushOffHere } from '@/lib/push-client';
 
 export type LoginResult = { ok: true } | { ok: false; code?: string; message: string };
@@ -169,7 +169,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updateProfile,
         logout,
         isLoggedIn,
-        demoUsers: SHOW_DEMO_LOGIN ? DEMO_USERS : [],
+        demoUsers: SHOW_DEMO_LOGIN ? [...DEMO_USERS, DEMO_EXPLORER] : [],
         isLoginModalOpen,
         setIsLoginModalOpen,
       }}

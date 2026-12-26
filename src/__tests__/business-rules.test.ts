@@ -426,6 +426,20 @@ describe('demo site accounts', () => {
     expect(DEMO_ACCOUNTS).toEqual(DEMO_USERS.map((u) => strip(u as unknown as Record<string, unknown>)));
   });
 
+  it('picking a role fills in its demo account, but never over a number someone typed', async () => {
+    const { DEMO_USERS } = await import('@/lib/seed-data');
+    const { DEMO_EXPLORER, demoAccountForRole } = await import('@/lib/demo-login');
+    const accounts = [...DEMO_USERS, DEMO_EXPLORER];
+    expect(demoAccountForRole(accounts, 'explorer', '9876543210')).toBe(DEMO_EXPLORER);
+    expect(demoAccountForRole(accounts, 'director', DEMO_EXPLORER.phone)?.name).toBe('Karan');
+    expect(demoAccountForRole(accounts, 'explorer', '')).toBe(DEMO_EXPLORER);
+    expect(demoAccountForRole(accounts, 'explorer', '9000000001')).toBeUndefined();
+    expect(demoAccountForRole(accounts, 'director', '9876543210')).toBeUndefined();
+    expect(demoAccountForRole(accounts, 'viewer', '9876543210')).toBeUndefined();
+    // The live site has no demo accounts to fill
+    expect(demoAccountForRole([], 'explorer', '')).toBeUndefined();
+  });
+
   it('quick-fill stays off in a production build unless it is the demo site', async () => {
     const { SHOW_DEMO_LOGIN, IS_DEMO_SITE } = await import('@/lib/demo-login');
     expect(IS_DEMO_SITE).toBe(false);
