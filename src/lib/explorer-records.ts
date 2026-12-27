@@ -1,6 +1,6 @@
 import type { AuditLog } from '@/types';
-import { startSpec, type Filter, type ViewSpec } from './explorer';
-import { plainWords, setOf, type Explorer, type ExploreRow, type SetId } from './explorer-sets';
+import { cellText, startSpec, type Filter, type ViewSpec } from './explorer';
+import { plainWords, setOf, type Explorer, type ExploreRow, type ExploreSet, type SetId } from './explorer-sets';
 import { formatDate, formatDateTime } from './utils';
 
 /** One record of the Explore screen in full: its files, its lines, what it leads to, its history and all that is saved. */
@@ -10,6 +10,12 @@ export interface RecordRef {
   id: string;
 }
 
+/** What a record is called in a list of others. */
+export function nameOfRecord(set: ExploreSet, row: ExploreRow): string {
+  const field = ['number', 'po', 'item', 'party', 'site', 'vehicle', 'person'].map((id) => set.fields.find((f) => f.id === id)).find((f) => f && f.id !== (set.id === 'sites' ? 'party' : '') && cellText(row.cells[f.id], f.kind));
+  const own = ({ orders: 'po', 'order-items': 'item', revisions: 'po', parties: 'party', sites: 'site', people: 'person', vehicles: 'vehicle', activity: 'number', 'bank-changes': 'party', advances: 'po', items: 'item', stock: 'item' } as Record<string, string>)[set.id];
+  return String((own && row.cells[own]) || (field && row.cells[field.id]) || set.noun[0]);
+}
 /** The lists whose records belong to a PO or a requirement, in the order a purchase goes. */
 const CHAIN: SetId[] = ['requirements', 'orders', 'revisions', 'challans', 'deliveries', 'returns', 'bills', 'advances', 'payments', 'credit-notes'];
 

@@ -1,3 +1,6 @@
+import { CHECKS, WHY } from '@/lib/audit-checks';
+import { MARK_WORDS, NOT_CHECKED } from '@/lib/audit-marks';
+import { ALL_ACTION_WORDS } from '@/lib/audit-words';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -283,6 +286,7 @@ describe('Hindi', () => {
     for (const g of GRAINS) [g.label, `By ${g.label}`, `{field}, by ${g.label}`].forEach((w) => words.add(w));
     for (const r of explorer().life()) words.add(r.where);
     for (const w of OWED_AGES) words.add(w);
+    for (const w of [...CHECKS.flatMap((c) => [c.label, c.note]), ...Object.values(WHY), ...ALL_ACTION_WORDS, ...Object.values(MARK_WORDS), NOT_CHECKED]) words.add(w);
     expect([...words].filter((w) => !(w in HINDI))).toEqual([]);
   });
 

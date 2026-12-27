@@ -1333,9 +1333,20 @@ export interface SavedView {
   owner_name?: string;
   /** Not a view but a requirement this login follows on Lifecycle, with the steps it has moved to since. */
   follow?: FollowedRequirement;
+  /** Not a view but an Auditor's mark on a record: checked, or a question about it (Sunny, 27 Dec). */
+  mark?: AuditMark;
   created_at: string;
   updated_at: string;
   deleted_at?: string;
+}
+
+/** What an Auditor found on looking at a record. The record itself is not changed. */
+export interface AuditMark {
+  /** The list it is in and its id there: lib/explorer-sets.ts. */
+  set: string;
+  id: string;
+  state: 'checked' | 'question';
+  note?: string;
 }
 
 export interface FollowedRequirement {

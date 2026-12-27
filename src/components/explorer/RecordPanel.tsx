@@ -5,25 +5,24 @@ import { ChevronLeft, FileText, LayoutDashboard, Route, X } from 'lucide-react';
 import { mainButton, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
 import { useLightbox } from '@/context/LightboxContext';
 import { cellSaid, cellText, type ViewSpec } from '@/lib/explorer';
-import { filesOf, historyOf, jumpsOf, linkedRecords, mastersOf, savedFields, type RecordRef, type SavedField } from '@/lib/explorer-records';
+import { filesOf, historyOf, jumpsOf, linkedRecords, mastersOf, nameOfRecord, savedFields, type RecordRef, type SavedField } from '@/lib/explorer-records';
 import { countSaid } from '@/lib/explorer-words';
-import { plainWords, ROLE_WORDS, setOf, type Explorer, type ExploreRow, type ExploreSet } from '@/lib/explorer-sets';
+import { MARK_FIELDS, MARKED_SETS, plainWords, ROLE_WORDS, setOf, type Explorer, type ExploreRow, type ExploreSet, type SetId } from '@/lib/explorer-sets';
+import { actionWords } from '@/lib/audit-words';
 import { documentKindOf } from '@/lib/document-kind';
 import { ourPapers, type OurPaper } from '@/lib/our-papers';
 import type { PlaceRef } from '@/lib/place-page';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { formatDateTime } from '@/lib/utils';
 import { iconButton } from './ExploreParts';
+import { MarkPanel } from './MarkPanel';
+import { PurchaseCompare } from './PurchaseCompare';
 import { useSay } from './use-say';
 
 const SHOWN = 8;
+/** The records held side by side with the rest of their purchase. */
+const COMPARED: ReadonlySet<SetId> = new Set<SetId>(['orders', 'deliveries', 'bills', 'payments']);
 
-/** What a record is called in a list of others. */
-export function nameOf(set: ExploreSet, row: ExploreRow): string {
-  const field = ['number', 'po', 'item', 'party', 'site', 'vehicle', 'person'].map((id) => set.fields.find((f) => f.id === id)).find((f) => f && f.id !== (set.id === 'sites' ? 'party' : '') && cellText(row.cells[f.id], f.kind));
-  const own = ({ orders: 'po', 'order-items': 'item', revisions: 'po', parties: 'party', sites: 'site', people: 'person', vehicles: 'vehicle', advances: 'po', items: 'item', stock: 'item' } as Record<string, string>)[set.id];
-  return String((own && row.cells[own]) || (field && row.cells[field.id]) || set.noun[0]);
-}
 /** The rest of it in a line: the day, the party, the amount, where it stands. */
 function glance(set: ExploreSet, row: ExploreRow): string {
   return ['date', 'party', 'item', 'items', 'type', 'amount', 'change', 'status', 'stage']
@@ -52,9 +51,10 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
     () => row && { linked: linkedRecords(explorer, at.set, row), history: historyOf(explorer.data.audit, row), jumps: jumpsOf(explorer, at.set, row), masters: mastersOf(explorer, at.set, row), files: filesOf(row.raw), papers: ourPapers(at.set, row.raw), saved: (row.raw ?? []).map(savedFields).filter((f) => f.length) },
     [explorer, at.set, row]
   );
-  const filled = row ? set.fields.filter((f) => cellText(row.cells[f.id], f.kind)) : [];
-  const empty = set.fields.filter((f) => !filled.includes(f));
-  const title = row ? nameOf(set, row) : '';
+  const fields = set.fields.filter((f) => !MARK_FIELDS.includes(f));
+  const filled = row ? fields.filter((f) => cellText(row.cells[f.id], f.kind)) : [];
+  const empty = fields.filter((f) => !filled.includes(f));
+  const title = row ? nameOfRecord(set, row) : '';
   const lifeId = row?.req || row?.po?.[0];
   return (
     <div className="fixed inset-0 z-60 bg-black/60 flex justify-end" onClick={onClose}>
@@ -79,6 +79,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
           <p className="p-5 text-sm text-fg-muted">{say('This record is no longer on this device.')}</p>
         ) : (
           <div className="p-4 sm:p-5 space-y-6">
+            {MARKED_SETS.has(at.set) && <MarkPanel key={`${at.set}-${at.id}`} set={at.set} id={at.id} name={title} changedOn={parts.history[0]?.created_at} />}
             {onPage && (at.set === 'sites' || at.set === 'parties') && (
               <button type="button" onClick={() => onPage({ kind: at.set as PlaceRef['kind'], id: at.id })} className={mainButton} data-testid="explore-page">
                 <LayoutDashboard className="w-4 h-4" aria-hidden="true" /> {say(at.set === 'sites' ? 'Open the site page' : 'Open the party page')}
@@ -101,6 +102,8 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
                 </div>
               </section>
             )}
+
+            {COMPARED.has(at.set) && row.po?.length === 1 && <PurchaseCompare explorer={explorer} poId={row.po[0]} />}
 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3" data-testid="explore-record-fields">
               {filled.map((f) => (
@@ -138,7 +141,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
                         {rows.slice(0, SHOWN).map((r) => (
                           <li key={r.id}>
                             <button type="button" onClick={() => onOpen({ set: id, id: r.id })} className="w-full text-left py-2 min-h-11 hover:bg-surface-muted rounded-lg px-2 -mx-2" data-testid={`explore-link-${id}`}>
-                              <span className="block text-sm font-bold text-teal-700 dark:text-teal-300 break-words">{nameOf(setOf(id), r)}</span>
+                              <span className="block text-sm font-bold text-teal-700 dark:text-teal-300 break-words">{nameOfRecord(setOf(id), r)}</span>
                               <span className={`${noteClass} block break-words line-clamp-2`}>{glance(setOf(id), r)}</span>
                             </button>
                           </li>
@@ -157,7 +160,7 @@ export function RecordPanel({ explorer, stack, onOpen, onBack, onClose, onView, 
                 <ol className="space-y-2">
                   {parts.history.map((a) => (
                     <li key={a.id} className="text-sm">
-                      <span className="font-bold">{say(plainWords(a.action))}</span>
+                      <span className="font-bold">{say(actionWords(a))}</span>
                       {a.to_status && a.from_status !== a.to_status ? `: ${a.from_status ? `${a.from_status} to ` : ''}${a.to_status}` : ''}
                       <span className={`${noteClass} block`}>
                         {formatDateTime(a.created_at)}, {a.actor_name} ({say(ROLE_WORDS[a.actor_role] ?? plainWords(a.actor_role))})

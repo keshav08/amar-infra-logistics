@@ -33,6 +33,7 @@ import {
 } from '@/lib/explorer';
 import { fieldOf, setOf, type ExploreRow, type Field, type FieldKind } from '@/lib/explorer-sets';
 import { countSaid, type Say } from '@/lib/explorer-words';
+import { MarkSign } from './MarkPanel';
 import { useSay } from './use-say';
 
 /** What a view finds: a list, totals or a chart. Each total and each bar opens the records behind it. */
@@ -116,6 +117,7 @@ export function ListResult({ rows, spec, change, onOpen, small }: { rows: readon
                           onOpen(row);
                         }}
                       >
+                        <MarkSign mark={row.cells.mark} />
                         {cellSaid(say, row.cells[f.id], f) || say('Open')}
                       </button>
                     ) : (
@@ -154,7 +156,7 @@ export function ListResult({ rows, spec, change, onOpen, small }: { rows: readon
           <ul className="divide-y divide-line-subtle">
             {shown.map((row) => (
               <li key={row.id}>
-                <PhoneRow row={row} cols={cols} onOpen={() => onOpen(row)} />
+                <PhoneRow row={row} cols={cols} heading={set.heading} onOpen={() => onOpen(row)} />
               </li>
             ))}
           </ul>
@@ -168,15 +170,15 @@ export function ListResult({ rows, spec, change, onOpen, small }: { rows: readon
 const moreSaid = (say: Say) => (next: number, left: number) => say('Show {n} more of {left}', { n: next, left: left.toLocaleString('en-IN') });
 
 /** On a phone a row is a card: its name and its main figure, then the other columns in small. */
-function PhoneRow({ row, cols, onOpen }: { row: ExploreRow; cols: Field[]; onOpen: () => void }) {
+function PhoneRow({ row, cols, heading, onOpen }: { row: ExploreRow; cols: Field[]; heading?: string; onOpen: () => void }) {
   const say = useSay();
-  const title = cols.find((f) => (f.kind === 'text' || f.kind === 'tags') && cellText(row.cells[f.id], f.kind)) ?? cols[0];
+  const title = cols.find((f) => f.id === heading) ?? cols.find((f) => (f.kind === 'text' || f.kind === 'tags') && cellText(row.cells[f.id], f.kind)) ?? cols[0];
   const figure = cols.find((f) => f.kind === 'money' && f !== title) ?? cols.find((f) => f.kind === 'qty' && f !== title);
   const rest = cols.filter((f) => f !== title && f !== figure && cellText(row.cells[f.id], f.kind));
   return (
     <button type="button" onClick={onOpen} className="w-full text-left p-3 min-h-14 active:bg-surface-muted" data-testid="explore-card">
       <span className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 break-words text-sm font-extrabold text-teal-700 dark:text-teal-300">{cellSaid(say, row.cells[title.id], title) || say('Open')}</span>
+        <span className="min-w-0 break-words text-sm font-extrabold text-teal-700 dark:text-teal-300"><MarkSign mark={row.cells.mark} />{cellSaid(say, row.cells[title.id], title) || say('Open')}</span>
         {figure && cellText(row.cells[figure.id], figure.kind) && (
           <span className="text-sm font-extrabold text-fg tabular-nums whitespace-nowrap">
             {cellText(row.cells[figure.id], figure.kind)}

@@ -2338,7 +2338,7 @@ try {
     saved.length === 3 && saved.every((f) => /^AmarInfra_/.test(f.name) && f.size > 500) && saved[0].start.startsWith('PK') && saved[1].start === '%PDF' && /Left out: it has no party/.test(picked.summary) && picked.wide, JSON.stringify({ saved, picked }));
   await owner.clickSel('[data-testid="home-view-overview"]');
 
-  // Sunny, 25 Dec: the Auditor login opens on Explore, cuts the lists as it likes, and can write only its own views
+  // Sunny, 25 Dec: the Auditor login has Explore, where it cuts the lists as it likes, and can write only its own views
   const { hashPin } = await import(path.join(ROOT, 'src/lib/server/pin.ts'));
   fake.db.put('siteprocure_users', { id: 'user-explorer', name: 'Data Viewer', phone: '9826100077', role: 'explorer', account_status: 'Approved', updated_at: new Date().toISOString() });
   fake.db.credentials.set('user-explorer', { user_id: 'user-explorer', pin_hash: await hashPin('4826'), pin_version: 1, failed_attempts: 0, locked_until: null });
@@ -2348,6 +2348,23 @@ try {
   await sleep(4000);
   const exploreText = (id) => explorer.ev(`document.querySelector('[data-testid="${id}"]')?.innerText ?? ''`);
   const exploreCount = async () => Number((await exploreText('explore-count')).match(/^[\d,]+/)?.[0].replace(/,/g, '') ?? 0);
+  // Sunny, 27 Dec: it opens on what to check; a mark reaches the server and the record's own data does not change
+  const checksOpen = await explorer.ev(`document.querySelectorAll('[data-testid="checks-row"]').length`);
+  await explorer.shot('37-checks');
+  const checksWide = await explorer.ev('document.documentElement.scrollWidth <= innerWidth');
+  if (checksOpen) {
+    await explorer.clickSel('[data-testid="checks-row"] button'); await sleep(600);
+    await explorer.clickSel('[data-testid="mark-ask"]'); await sleep(300);
+    await explorer.set(`document.querySelector('[data-testid="mark-note"]')`, 'Where is the receipt?'); await sleep(200);
+    await explorer.clickSel('[data-testid="mark-ask-go"]'); await sleep(3500);
+    await explorer.shot('37b-checks-question');
+    await explorer.clickSel('[data-testid="explore-record-close"]'); await sleep(300);
+  }
+  const marksKept = (await explorer.api('/api/neon/sync')).body;
+  const askedCount = await explorer.ev(`document.querySelector('[data-testid="checks-look-question"]')?.innerText ?? ''`);
+  check('Auditor: opens on To check, and a question on a record is kept on the server',
+    checksOpen > 0 && checksWide && /Where is the receipt\?/.test(marksKept) && /\(1\)/.test(askedCount), JSON.stringify({ checksOpen, checksWide, askedCount }));
+  await explorer.tab('Explore'); await sleep(1500);
   const tiles = await explorer.ev(`document.querySelectorAll('[data-testid="explore-tile"]').length`);
   await explorer.shot('38-explore-board');
   await explorer.clickSel('[data-testid="explore-topic-buying"]'); await sleep(400);
@@ -2373,11 +2390,11 @@ try {
   const keptViews = (await explorer.api('/api/neon/sync')).body;
   await explorer.api('/api/neon/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'siteprocure_sites', records: [{ id: 'site-x', name: 'X', updated_at: new Date().toISOString() }] }) });
   const wroteSite = /"site-x"/.test((await explorer.api('/api/neon/sync')).body);
-  check('Auditor: opens on its board, a total opens the records behind it, a record opens in full, its view is kept on the server, and it writes nothing else',
+  check('Auditor: Explore opens on its board, a total opens the records behind it, a record opens in full, its view is kept on the server, and it writes nothing else',
     tiles > 3 && every > 0 && behindTotal > 0 && behindTotal <= every && /Everything saved on this record/.test(recordText) && exploreWide && /siteprocure_views/.test(keptViews) && !wroteSite,
     JSON.stringify({ tiles, every, behindTotal, exploreWide, views: /siteprocure_views/.test(keptViews), wroteSite }));
 
-  // Sunny, 25 Dec: that login has Explore and Lifecycle alone; Lifecycle takes a requirement from start to finish
+  // Sunny, 25 Dec: that login has its own tabs alone; Lifecycle takes a requirement from start to finish
   const explorerTabs = await explorer.ev(`[...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].filter((b) => b.offsetParent).map((b) => b.innerText.trim()).join('|')`);
   await explorer.tab('Lifecycle'); await sleep(1500);
   await explorer.shot('39-lifecycle');
@@ -2390,8 +2407,8 @@ try {
   const lifeSteps = await explorer.ev(`document.querySelectorAll('[data-testid^="lifecycle-step-"]').length`);
   await explorer.ev('history.back()'); await sleep(700);
   const lifeBack = await explorer.ev(`document.querySelectorAll('[data-testid="lifecycle-row"]').length`);
-  check('Auditor: two tabs only; Lifecycle counts every requirement at its step, opens one with its seven steps, and Back returns to the list',
-    explorerTabs === 'Explore|Lifecycle' && lifeAll > 0 && atSteps > 0 && atSteps <= lifeAll && lifeSteps === 7 && lifeBack > 0 && lifeWide,
+  check('Auditor: three tabs only; Lifecycle counts every requirement at its step, opens one with its seven steps, and Back returns to the list',
+    explorerTabs === 'To check|Explore|Lifecycle' && lifeAll > 0 && atSteps > 0 && atSteps <= lifeAll && lifeSteps === 7 && lifeBack > 0 && lifeWide,
     JSON.stringify({ explorerTabs, lifeAll, atSteps, lifeSteps, lifeBack, lifeWide }));
 
   // Sunny, 25 Dec: the Director has Lifecycle too and sets the time limit for each step; an explorer follows a

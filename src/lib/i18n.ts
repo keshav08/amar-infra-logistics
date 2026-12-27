@@ -60,6 +60,7 @@ export const translations = {
     status_paid: 'Paid',
 
     // Navigation
+    nav_checks: 'To check',
     nav_explore: 'Explore',
     nav_lifecycle: 'Lifecycle',
     nav_dashboard: 'Dashboard',
@@ -71,6 +72,7 @@ export const translations = {
     nav_invoice: 'Upload Invoice',
     nav_payments: 'Payments',
     nav_users: 'Users',
+    nav_short_checks: 'To check',
     nav_short_explore: 'Explore',
     nav_short_lifecycle: 'Lifecycle',
     nav_short_dashboard: 'Home',
@@ -290,6 +292,7 @@ export const translations = {
     status_paid: 'भुगतान पूर्ण (Paid)',
 
     // Navigation
+    nav_checks: 'जाँच सूची',
     nav_explore: 'सारा डेटा',
     nav_lifecycle: 'पूरा सफर',
     nav_dashboard: 'डैशबोर्ड',
@@ -301,6 +304,7 @@ export const translations = {
     nav_invoice: 'बिल अपलोड',
     nav_payments: 'भुगतान (Payments)',
     nav_users: 'यूज़र्स (Users)',
+    nav_short_checks: 'जाँच',
     nav_short_explore: 'डेटा',
     nav_short_lifecycle: 'सफर',
     nav_short_dashboard: 'होम',

@@ -49,6 +49,10 @@ const LifecycleScreen = dynamic(
   SCREENS.LifecycleScreen,
   { ssr: false, loading: TabLoader }
 );
+const ChecksScreen = dynamic(
+  SCREENS.ChecksScreen,
+  { ssr: false, loading: TabLoader }
+);
 const ExploreScreen = dynamic(
   SCREENS.ExploreScreen,
   { ssr: false, loading: TabLoader }
@@ -646,7 +650,8 @@ function AppContent() {
           onTabChange={handleNavTabChange}
           badges={{ requirements: tabBadges.requirements, pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
-        {/* The Auditor's two screens (Sunny, 25 Dec); Lifecycle is the Director's too */}
+        {/* The Auditor's screens (Sunny, 25 and 27 Dec); Lifecycle is the Director's too */}
+        {activeTab === 'checks' && currentUser.role === 'explorer' && <ChecksScreen onLifecycle={openLifecycle} onExplore={() => handleNavTabChange('explore')} />}
         {activeTab === 'explore' && currentUser.role === 'explorer' && <ExploreScreen onLifecycle={openLifecycle} />}
         {activeTab === 'lifecycle' && (currentUser.role === 'explorer' || currentUser.role === 'director') && (
           <LifecycleScreen key={lifecycleOf?.visit ?? 0} openId={lifecycleOf?.id} onExplore={currentUser.role === 'explorer' ? () => handleNavTabChange('explore') : undefined} />
