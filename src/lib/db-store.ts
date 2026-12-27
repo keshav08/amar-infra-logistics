@@ -176,6 +176,7 @@ import { bankDetailsChanged, bankDetailsProblem, canEditBankDetails, hasBankDeta
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
 import { recordKey, waitingOn, waitsToSend } from './waits-for';
 import { purchasePersons, requirementSubject } from './purchase-person';
+import { isStorePurchase, itemsText, poDestination, siteOfStore, storeMaterialProblem, storeNameOf } from './store-purchase';
 import {
   TD_PERSON,
   TD_PERSON_NAME,
@@ -189,6 +190,7 @@ import {
   mayCountStock,
   mayEnterOpeningStock,
   mayIssueFromStock,
+  keepsStore,
   storeOfAccount,
   receivesAtSite,
   purchaseHeadReceivesOn,
@@ -2928,10 +2930,11 @@ class DatabaseStore {
     return this.pos.find((p) => p.id === id || p.po_number === id);
   }
 
-  private isInHousePOData(poData: Pick<PurchaseOrder, 'is_inhouse_store' | 'without_requirement' | 'requirement_id' | 'items'>): boolean {
+  private isInHousePOData(poData: Pick<PurchaseOrder, 'stock_store' | 'is_inhouse_store' | 'without_requirement' | 'requirement_id' | 'items'>): boolean {
     // Raised for a site without a requirement: it goes to that site, whatever its material
     if (poData.without_requirement) return false;
     return (
+      isStorePurchase(poData) ||
       Boolean(poData.is_inhouse_store) ||
       (!poData.requirement_id &&
         poData.items.length > 0 &&
@@ -2941,7 +2944,14 @@ class DatabaseStore {
 
   /** What stops a PO being created, or null: a site PO needs its approved requirement, a vehicle typed on a diesel PO must be a usable one. */
   private poDataProblem(poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>): string | null {
-    if (poData.without_requirement) {
+    if (poData.stock_store !== undefined) {
+      if (!isStoreId(poData.stock_store)) return 'Choose the store this is for.';
+      if (poData.requirement_id || poData.without_requirement) return 'A purchase for our own store has no requirement.';
+      if (!poData.site_incharge_name.trim()) return "Enter the store incharge's name.";
+      const maker = this.users.find((u) => u.id === poData.created_by_id);
+      const material = maker ? storeMaterialProblem(poData.items, poData.stock_store, maker) : null;
+      if (material) return material;
+    } else if (poData.without_requirement) {
       const maker = this.users.find((u) => u.id === poData.created_by_id);
       if (poData.requirement_id) return 'A PO without a requirement cannot name one.';
       if (!mayOrderWithoutRequirement(maker)) return 'Only the Director, or an account with full rights, raises a PO without a requirement.';
@@ -3083,6 +3093,13 @@ class DatabaseStore {
       ...(tdApprover && !orderData.td_approver_name ? { td_approver_name: tdApprover } : {}),
       ...(poTakesVehicleNumber(poData) && vehicleNumber?.trim() ? { vehicle_number: formatVehicleNumber(vehicleNumber), ...this.dieselVehicleIdOf(vehicleNumber) } : {}),
       is_inhouse_store: isInHousePurchase || undefined,
+      // A purchase for our own store rests on no approved requirement, so a Director approves the PO itself before it
+      // is issued (Sunny, 27 Dec); a Director's own needs nobody else's
+      ...(isStorePurchase(poData)
+        ? creatorRole === 'director'
+          ? { status: 'Issued' as const, approving_director_name: creatorName }
+          : { status: 'Pending Approval' as const }
+        : {}),
       challan_required: isInHousePurchase ? false : tdOwn && poData.challan_required === undefined ? false : poData.challan_required,
       po_date: poDate,
       created_at: new Date().toISOString(),
@@ -3147,7 +3164,16 @@ class DatabaseStore {
     });
 
     const amount = `₹${newPO.grand_total.toLocaleString('en-IN')}`;
-    if (newPO.status === 'Pending Approval') {
+    if (newPO.status === 'Pending Approval' && isStorePurchase(newPO)) {
+      // Only a Director approves it, so only the Directors are asked
+      this.broadcastNotification({
+        type: 'PO_SUBMITTED',
+        title: `Store purchase to approve: ${poNumber}`,
+        message: `${creatorName} wants to buy ${itemsText(newPO)} for the ${storeNameOf(newPO)} from ${newPO.vendor_name} (${amount}). It is issued once you approve it.`,
+        data: newPO,
+        targetRoles: ['director'],
+      });
+    } else if (newPO.status === 'Pending Approval') {
       // Ask the Director, and the Purchase Head responsible for the material, to approve it.
       const message = `${creatorName} raised ${poNumber} for ${newPO.vendor_name} (${amount}) at ${newPO.site_name}. It needs approval before it is issued.`;
       if (this.directorIsTold('poAwaitingApproval')) {
@@ -3171,7 +3197,7 @@ class DatabaseStore {
         const note = {
           type: 'PO_ISSUED' as const,
           title: `PO issued: ${poNumber}`,
-          message: `${creatorName} issued ${poNumber} to ${newPO.vendor_name} (${amount}) for ${newPO.site_name}${
+          message: `${creatorName} issued ${poNumber} to ${newPO.vendor_name} (${amount}) for ${poDestination(newPO)}${
             newPO.requirement_id ? `, against ${newPO.requirement_id}` : ''
           }.`,
           data: newPO,
@@ -3193,6 +3219,14 @@ class DatabaseStore {
   ): PurchaseOrder | undefined {
     const po = this.pos.find((p) => p.id === id || p.po_number === id);
     if (!po) return undefined;
+    if (isStorePurchase(po)) {
+      if (actorRole !== 'director') throw new Error('Only a Director approves a purchase for our own store.');
+      if (po.status !== 'Pending Approval') throw new Error(`${po.po_number} is not waiting for approval: it is ${po.status}.`);
+      // What the Director sees now is what is approved, with anything changed while it waited
+      po.approving_director_name = actorName;
+      po.approved_grand_total = po.grand_total;
+      po.requires_director_reapproval = false;
+    }
 
     const oldStatus = po.status;
     const now = new Date().toISOString();
@@ -3220,7 +3254,9 @@ class DatabaseStore {
         type: 'PO_APPROVED',
         title: `PO approved: ${po.po_number}`,
         message: `${actorName} approved ${po.po_number} for ${po.vendor_name} (₹${po.grand_total.toLocaleString('en-IN')}). ${
-          this.isDirectBill(po)
+          isStorePurchase(po)
+            ? `It is issued: send it to the party. The goods are received into the ${storeNameOf(po)}.`
+            : this.isDirectBill(po)
             ? 'It needs no challan or GRN: upload the invoice when it comes.'
             : po.challan_required === false ? 'No challan is needed for this PO.' : 'Raise the challan when the material is sent.'
         }`,
@@ -3235,6 +3271,61 @@ class DatabaseStore {
     return po;
   }
 
+  /** The Director turns down a purchase for our own store before it is issued (Sunny, 27 Dec), and says why. */
+  public rejectStorePO(id: string, reason: string, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): PurchaseOrder {
+    this.init();
+    const po = this.pos.find((p) => p.id === id);
+    if (!po) throw new Error('Purchase order not found.');
+    if (!isStorePurchase(po)) throw new Error('Only a purchase for our own store is rejected here.');
+    if (actor.role !== 'director') throw new Error('Only a Director rejects a purchase for our own store.');
+    if (po.status !== 'Pending Approval') throw new Error(`${po.po_number} is not waiting for approval: it is ${po.status}.`);
+    const why = reason.trim();
+    if (!why) throw new Error('Write why it is rejected, so whoever raised it knows.');
+    const now = new Date().toISOString();
+    const rejected: PurchaseOrder = { ...po, status: 'Cancelled', rejected_by_name: actor.name, rejected_at: now, rejection_reason: why, updated_at: now };
+    this.pos = this.pos.map((p) => (p.id === po.id ? rejected : p));
+    this.save(STORAGE_KEYS.POS, this.pos);
+    this.logAudit({
+      entity_type: 'po',
+      entity_id: po.id,
+      action: 'REJECTED',
+      from_status: 'Pending Approval',
+      to_status: 'Cancelled',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `PO ${po.po_number} rejected: ${why}`,
+    });
+    this.broadcastNotification({
+      type: 'PO_REJECTED',
+      title: `PO rejected: ${po.po_number}`,
+      message: `${actor.name} rejected ${po.po_number} for the ${storeNameOf(po)} (${po.vendor_name}, ${formatINR(po.grand_total)}): ${why}`,
+      data: rejected,
+      targetUserIds: [po.created_by_id],
+      actorId: actor.id,
+    });
+    this.notify();
+    return rejected;
+  }
+
+  /** The store's keepers receive its goods; with no such account, a Director does. */
+  private notifyStoreKeepers(po: PurchaseOrder): void {
+    const keepers = this.users.filter((u) => (u.account_status || 'Approved') === 'Approved' && !u.deleted_at && keepsStore(u, po.stock_store!));
+    const note = {
+      type: 'PO_ISSUED' as const,
+      title: `Receive into store: ${po.po_number}`,
+      message: `${itemsText(po)} ordered from ${po.vendor_name} for the ${storeNameOf(po)}. When the goods arrive, open the PO and press Receive into stock.`,
+      data: po,
+    };
+    if (keepers.length === 0) {
+      this.broadcastNotification({ ...note, targetRoles: ['director'] });
+      return;
+    }
+    // Whoever raised it was just told it is approved
+    const ids = keepers.map((u) => u.id).filter((userId) => userId !== po.created_by_id);
+    if (ids.length > 0) this.broadcastNotification({ ...note, targetRoles: ['purchase_head', 'purchaser'], targetUserIds: ids });
+  }
+
   /** A PO whose material comes with a challan the purchase team enters (not in-house, not "challan not required"). */
   private takesChallan(po: PurchaseOrder): boolean {
     return !po.is_inhouse_store && po.challan_required !== false && !this.isDirectBill(po);
@@ -3246,6 +3337,10 @@ class DatabaseStore {
    * A PO with a challan also tells the purchase team to enter the challan when the vendor dispatches.
    */
   private notifyPOIssued(po: PurchaseOrder): void {
+    if (isStorePurchase(po)) {
+      this.notifyStoreKeepers(po);
+      return;
+    }
     if (po.is_inhouse_store) return;
     const items = po.items.map((it) => it.item_name).join(', ');
     // Diesel takes no challan or GRN: the site has nothing to receive in the app, and the invoice comes next
@@ -3519,6 +3614,7 @@ class DatabaseStore {
   private receiptStore(grn: Omit<GoodsReceiptNote, 'id' | 'created_at'>): StoreId | undefined {
     const po = this.pos.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
     if (!headOfficeSiteIds(this.sites).has(grn.site_id) && !po?.is_inhouse_store) return undefined;
+    if (po && isStoreId(po.stock_store)) return po.stock_store;
     if (po && this.isTDPO(po)) return 'T.D';
     // Goods kept from a challan are T.D's only on a T.D PO (above); extra goods of any other PO go by the item
     const byItem = storeOfReceipt({ ...grn, kept_from_challan_id: undefined }, po, this.sites);
@@ -5924,8 +6020,10 @@ class DatabaseStore {
     const approvedBaseline = oldPO.approved_grand_total ?? oldPO.grand_total;
     const percentageIncrease =
       approvedBaseline > 0 ? ((newTotal - approvedBaseline) / approvedBaseline) * 100 : 0;
+    // A store purchase still waiting for the Director is approved as it then is, so a change to it asks nothing more
     const requiresReapproval =
-      Boolean(oldPO.requires_director_reapproval) || percentageIncrease > reapprovalThresholdPct;
+      !(isStorePurchase(oldPO) && oldPO.status === 'Pending Approval') &&
+      (Boolean(oldPO.requires_director_reapproval) || percentageIncrease > reapprovalThresholdPct);
 
     const revision: PORevision = {
       id: `rev-${Date.now()}`,
@@ -6069,8 +6167,8 @@ class DatabaseStore {
     const invoices = this.invoices.filter((i) => i.po_id === poId || i.po_ids?.includes(poId));
     const override = this.checklistOverrides[poId];
 
-    // A PO the Director let through without a requirement has none to wait for
-    const hasRequirement = Boolean(req || po?.requirement_id || po?.without_requirement);
+    // A PO the Director let through without a requirement, or bought for our own store, has none to wait for
+    const hasRequirement = Boolean(req || po?.requirement_id || po?.without_requirement || (po && isStorePurchase(po)));
     const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
     const hasChallan = po?.challan_required === false || challans.length > 0 || Boolean(po && this.isDirectBill(po));
@@ -6511,8 +6609,10 @@ class DatabaseStore {
   }
 
   /** A PO for T.D: for a requirement T.D serves, or sent to the Transport Department. */
-  public isTDPO(po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'>): boolean {
+  public isTDPO(po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'> & Partial<Pick<PurchaseOrder, 'stock_store'>>): boolean {
     this.init();
+    // Bought for our own store: the store picked says whose it is, not who raised it
+    if (isStorePurchase(po)) return po.stock_store === 'T.D';
     if (po.purchase_person_id === TD_PERSON.id) return true;
     const req = this.requirements.find((r) => r.id === po.requirement_id);
     return Boolean(req && this.isForTD(req));
@@ -6630,7 +6730,9 @@ class DatabaseStore {
     const account = this.users.find((u) => u.id === actor.id) ?? actor;
     if (!this.mayReceiveIntoStock(po, account)) {
       throw new Error(
-        this.isTDPO(po)
+        isStorePurchase(po)
+          ? `Only the Director, or whoever keeps the ${storeNameOf(po)}, receives this PO.`
+          : this.isTDPO(po)
           ? 'The Transport Department, or the Director, receives into Head Office stock.'
           : 'Only the Director, or an account that issues from stock, receives this PO into Head Office stock.'
       );
@@ -6643,7 +6745,8 @@ class DatabaseStore {
     const wanted = input.lines.filter((l) => l.qty_received > 0);
     if (wanted.length === 0) throw new Error('Enter the quantity that came into stock.');
     const hoIds = headOfficeSiteIds(this.sites);
-    const store = this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
+    const into = isStorePurchase(po) ? `the ${storeNameOf(po)}` : 'Head Office stock';
+    const store = (isStorePurchase(po) ? siteOfStore(po.stock_store!, this.sites) : undefined) ?? this.sites.find((s) => hoIds.has(s.id) && !isTDOwnRequirement({ site_id: s.id }, this.sites)) ?? this.sites.find((s) => hoIds.has(s.id));
     const grns: GoodsReceiptNote[] = [];
     for (const want of wanted) {
       const line = lines.find((l) => l.lineId === want.line_id);
@@ -6670,11 +6773,11 @@ class DatabaseStore {
             cumulative_received_so_far: sumQty([line.received, want.qty_received]),
             balance_remaining: subtractQty(line.ordered, sumQty([line.received, want.qty_received])),
             discrepancy_flag: 'exact',
-            discrepancy_notes: `Received into Head Office stock against ${po.po_number}.`,
+            discrepancy_notes: `Received into ${into} against ${po.po_number}.`,
             attachments: {},
             attachment_timestamps: {},
             receipt_proof: 'none',
-            no_photo_reason: `Received into Head Office stock by ${this.isTDPO(po) ? 'the Transport Department' : actor.name}`,
+            no_photo_reason: `Received into ${into} by ${this.isTDPO(po) ? 'the Transport Department' : actor.name}`,
             remarks: input.remarks,
             received_by_name: actor.name,
             received_by_id: actor.id,
@@ -6694,9 +6797,9 @@ class DatabaseStore {
       actor_id: actor.id,
       actor_name: actor.name,
       actor_role: actor.role,
-      comment: `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} of ${po.po_number} received into Head Office stock.`,
+      comment: `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} of ${po.po_number} received into ${into}.`,
     });
-    this.notifyInvoiceDue(po, `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into Head Office stock by ${actor.name}.`, this.purchaseHeadForPO(po));
+    this.notifyInvoiceDue(po, `${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into ${into} by ${actor.name}.`, this.purchaseHeadForPO(po));
     this.notify();
     return grns;
   }
@@ -6710,6 +6813,8 @@ class DatabaseStore {
     account: Pick<UserProfile, 'id' | 'role'> & Partial<UserProfile>
   ): boolean {
     if (account.role === 'director') return true;
+    const forStore = (po as Partial<PurchaseOrder>).stock_store;
+    if (forStore) return keepsStore(account as UserProfile, forStore);
     if (this.isTDPO(po)) return isTransportAccount(account as UserProfile);
     // Only a PO delivering to a Head Office site (the in-house stores), so a site's own PO is not taken into stock
     if (!mayIssueFromStock(account as UserProfile) || !headOfficeSiteIds(this.sites).has(po.site_id)) return false;

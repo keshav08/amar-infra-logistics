@@ -6,6 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { formatQty } from '@/lib/amounts';
+import { isStorePurchase, storeNameOf } from '@/lib/store-purchase';
 import { NumberField } from '@/components/common/NumberField';
 import type { PurchaseOrder } from '@/types';
 
@@ -24,13 +25,15 @@ export function ReceiveIntoStockButton({ po }: { po: PurchaseOrder }) {
   if (dbStore.isDirectBill(po) || !dbStore.mayReceiveIntoStock(po, account) || (po.status !== 'Issued' && po.status !== 'Partially Received')) return null;
   const lines = dbStore.getDirectReceiptLines(po.id).filter((l) => l.toReceive > 0);
   if (lines.length === 0) return null;
+  // A purchase for our own store goes into the store it names (Karan, 27 Dec)
+  const into = isStorePurchase(po) ? storeNameOf(po) : 'Head Office stock';
 
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     try {
       const grns = dbStore.receiveIntoStock(po.id, { lines: lines.map((l) => ({ line_id: l.lineId, qty_received: qty[l.lineId] ?? 0 })) }, currentUser);
-      showToast(`${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into Head Office stock`, 'success');
+      showToast(`${grns.map((g) => `${formatQty(g.qty_received)} ${g.unit} ${g.item_name}`).join(', ')} received into ${into}`, 'success');
       setOpen(false);
       setQty({});
     } catch (err) {
@@ -54,18 +57,18 @@ export function ReceiveIntoStockButton({ po }: { po: PurchaseOrder }) {
           <form
             role="dialog"
             aria-modal="true"
-            aria-label={`Receive ${po.po_number} into Head Office stock`}
+            aria-label={`Receive ${po.po_number} into ${into}`}
             onSubmit={save}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-4 space-y-3 text-xs text-slate-900 dark:text-slate-100"
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold">Receive {po.po_number} into Head Office stock</h2>
+              <h2 className="text-sm font-bold">Receive {po.po_number} into {into}</h2>
               <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-slate-600 dark:text-slate-300">What came to Head Office from {po.vendor_name}, not to the site. The vendor is paid for it as for any receipt.</p>
+            <p className="text-slate-600 dark:text-slate-300">{isStorePurchase(po) ? `What came to the ${into} from ${po.vendor_name}.` : `What came to Head Office from ${po.vendor_name}, not to the site.`} The vendor is paid for it as for any receipt.</p>
             <ul className="space-y-2">
               {lines.map((l) => (
                 <li key={l.lineId} className="grid grid-cols-[1fr_7rem] gap-2 items-end">

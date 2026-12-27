@@ -151,7 +151,7 @@ describe("4. Arvind Sir's diesel parties (Karan, voice notes 11:21 and 11:26)", 
 
 describe('5. GSTIN optional when adding a party (Karan, voice note 11:26)', () => {
   it('the party form no longer requires it', () => {
-    const form = src('src/components/po/POCreateForm.tsx');
+    const form = src('src/components/po/AddPartyModal.tsx');
     expect(form).toContain('GSTIN Number (optional)');
     expect(form).not.toContain('if (!name || !newVendorGstin.trim()) return;');
   });

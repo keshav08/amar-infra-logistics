@@ -4,7 +4,7 @@ import { changesLockedChallanFields } from '@/lib/challan-edit';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { paymentNeedsDirectorForDifference } from '@/lib/invoice-difference';
-import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, storeOfRow, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
+import { OPENING_STOCK_CATEGORY, STOCK_COUNT_CATEGORY, headOfficeSiteIds, isStoreId, storeOfRow, takesFromHeadOfficeStock } from '@/lib/head-office-stock';
 import { seesStore } from '@/lib/stock-rights';
 import { hasFullRights, isTransportAccount, mayOrderWithoutRequirement, mayCountStock, mayEnterOpeningStock, mayIssueFromStock } from '@/lib/transport-dept';
 import { isViewOnly } from '@/lib/view-only';
@@ -649,6 +649,22 @@ export function stepDateWrite(
 }
 
 /**
+ * A purchase for our own store is issued by a Director's approval alone (Sunny, 27 Dec): anyone else saves it waiting,
+ * and cannot approve, reject or reopen it, nor turn a PO into or out of one. Null when there is nothing to refuse.
+ */
+export function storePurchaseWrite(user: Pick<PublicUser, 'role'>, record: Rec, existing: Rec | undefined): WriteDecision | null {
+  if (user.role === 'director' || (!record.stock_store && !existing?.stock_store)) return null;
+  if (record.stock_store && !isStoreId(record.stock_store)) return DENY('Choose the store this is for.');
+  if (!existing) return record.status === 'Pending Approval' ? null : DENY('A Director approves a purchase for our own store before it is issued.');
+  if ((existing.stock_store ?? '') !== (record.stock_store ?? '')) return DENY('The store of a PO does not change once it is raised.');
+  const decided = (r: Rec) => r.status === 'Pending Approval' || r.status === 'Cancelled';
+  if (record.status !== existing.status && (decided(existing) || decided(record))) return DENY('Only a Director approves or rejects a purchase for our own store.');
+  const approval = ['approved_by_name', 'approved_at', 'approving_director_name', 'rejected_by_name', 'rejected_at', 'rejection_reason'];
+  if (approval.some((f) => (existing[f] ?? '') !== (record[f] ?? ''))) return DENY('Only a Director approves or rejects a purchase for our own store.');
+  return null;
+}
+
+/**
  * Whether one record may be saved by this user.
  * @param existing The stored copy, if any: a record's current site and fields are checked, not only the new ones.
  */
@@ -663,6 +679,10 @@ export function authorizeWrite(user: PublicUser, item: WriteItem, existing: Rec 
   // A PO without a requirement is the Director's, or a full-rights account's, to raise (Karan, 7 Dec)
   if (item.collection === C.POS && item.record.without_requirement && !existing?.without_requirement && !mayOrderWithoutRequirement(user)) {
     return DENY('Only the Director, or an account with full rights, raises a PO without a requirement.');
+  }
+  if (item.collection === C.POS) {
+    const store = storePurchaseWrite(user, item.record, existing);
+    if (store) return store;
   }
   if (user.role === 'director') {
     if (item.collection === C.AUDIT) return insertOnly(existing);

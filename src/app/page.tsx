@@ -77,8 +77,8 @@ const RequirementList = dynamic(
   SCREENS.RequirementList,
   { ssr: false, loading: TabLoader }
 );
-const POCreateForm = dynamic(
-  SCREENS.POCreateForm,
+const NewPurchaseOrder = dynamic(
+  SCREENS.NewPurchaseOrder,
   { ssr: false, loading: TabLoader }
 );
 const POList = dynamic(
@@ -814,7 +814,7 @@ function AppContent() {
             )}
 
             {isCreatingPO ? (
-              <POCreateForm
+              <NewPurchaseOrder
                 sourceRequirement={sourceRequirementForPO}
                 vehicleRest={vehicleRestForPO}
                 onSuccess={(created) => {
@@ -822,6 +822,7 @@ function AppContent() {
                   showToast(poRaisedToast(created), 'success');
                 }}
                 onCancel={() => setIsCreatingPO(false)}
+                onOpenPO={handleNavigateToPO}
               />
             ) : poSubView === 'outstanding' && !dieselBuyer ? (
               <POOutstandingView

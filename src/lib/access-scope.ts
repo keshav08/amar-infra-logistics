@@ -9,7 +9,7 @@ import {
 } from '@/types';
 import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
 import { isForPurchasePerson } from './purchase-person';
-import { isTDOwnRequirement } from './transport-dept';
+import { isTDOwnRequirement, keepsStore } from './transport-dept';
 import { isViewOnly, isViewOnlyRole } from './view-only';
 
 export const CORE_MATERIAL_CATEGORIES = [
@@ -163,6 +163,8 @@ export function isPOVisibleToUser(
   allUsers: UserProfile[]
 ): boolean {
   if (user.role === 'director' || isViewOnly(user)) return true;
+  // A purchase for our own store is its maker's and its store keeper's, whatever its materials (Karan, 27 Dec)
+  if (po.stock_store && (po.created_by_id === user.id || keepsStore(user, po.stock_store))) return true;
   if (!isSiteVisibleToUser(po.site_id, user)) return false;
   const forPerson = isForPurchasePerson(po, user);
   if (forPerson !== undefined) return forPerson;

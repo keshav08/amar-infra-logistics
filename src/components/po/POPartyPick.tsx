@@ -65,6 +65,7 @@ export function POPartyPick({
   toggleLabel,
   onToggle,
   selected,
+  heading,
 }: {
   vendorId: string;
   onPick: (vendorId: string) => void;
@@ -80,13 +81,15 @@ export function POPartyPick({
   toggleLabel?: string;
   onToggle?: () => void;
   selected?: VendorMaster;
+  /** Another heading than the site PO form's own, in the plain style of the form that gives it. */
+  heading?: string;
 }) {
   // The party picked stays in the list while a search hides it, so the box always shows it
   const listed = sortAZ(selected && !shown.some((v) => v.id === selected.id) ? [selected, ...shown] : shown, (v) => v.name);
   return (
     <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-bold text-amber-400 text-xs">3. Supplier / Vendor Party *</span>
+        <span className={`font-bold ${heading ? 'text-slate-100 text-sm' : 'text-amber-400 text-xs'}`}>{heading ?? '3. Supplier / Vendor Party *'}</span>
         {toggleLabel && onToggle && (
           <button
             type="button"

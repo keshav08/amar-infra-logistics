@@ -22,7 +22,7 @@ export const SCREENS = {
   UserApprovalsView: () => import('@/components/users/UserApprovalsView').then((m) => m.UserApprovalsView),
   RequirementForm: () => import('@/components/requirement/RequirementForm').then((m) => m.RequirementForm),
   RequirementList: () => import('@/components/requirement/RequirementList').then((m) => m.RequirementList),
-  POCreateForm: () => import('@/components/po/POCreateForm').then((m) => m.POCreateForm),
+  NewPurchaseOrder: () => import('@/components/po/NewPurchaseOrder').then((m) => m.NewPurchaseOrder),
   POList: () => import('@/components/po/POList').then((m) => m.POList),
   GRNList: () => import('@/components/grn/GRNList').then((m) => m.GRNList),
   ChallanList: () => import('@/components/challan/ChallanList').then((m) => m.ChallanList),
@@ -64,7 +64,7 @@ const BY_TAB: Record<ActiveTab, Load[]> = {
     SCREENS.AdminSettingsModal,
   ],
   requirements: [SCREENS.RequirementList, SCREENS.RequirementForm],
-  pos: [SCREENS.POList, SCREENS.POCreateForm],
+  pos: [SCREENS.POList, SCREENS.NewPurchaseOrder],
   challan: [SCREENS.ChallanList, SCREENS.ChallanDeliveryView, SCREENS.POOutstandingView],
   grn: [SCREENS.GRNList, SCREENS.ChallanReceiveView, SCREENS.PurchaseReturnModal],
   // Part of the first page load

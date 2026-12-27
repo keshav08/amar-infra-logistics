@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import type { PaymentRecord } from '@/types';
+import { isStorePurchase } from '@/lib/store-purchase';
 import { billRefOf } from '@/lib/finance';
 import { grnVerifierIds } from '@/lib/grn-verify';
 import { paymentDifferenceText } from '@/lib/invoice-difference';
@@ -62,22 +63,24 @@ export function FinalChecklistModal({
   const verifyHold = payment ? dbStore.paymentVerifyHold(payment) : null;
   const mayPay = status.is_all_passed && !verifyHold;
 
+  // A purchase for our own store rests on the Director's approval of the PO, not on a requirement (Sunny, 27 Dec)
+  const forStore = Boolean(po && isStorePurchase(po));
   const directBill = Boolean(po && dbStore.isDirectBill(po));
   // A diesel PO has no challan or GRN step; the steps are numbered as shown (Karan, 25 Dec)
   const checklistItems = [
     {
       id: 'req',
       title: 'Site Requirement Raised',
-      description: po?.without_requirement ? 'This PO was raised without a requirement' : 'Requisition submitted by site incharge with material specifications',
+      description: forStore ? 'Bought for our own store: no site asked for it' : po?.without_requirement ? 'This PO was raised without a requirement' : 'Requisition submitted by site incharge with material specifications',
       passed: status.has_requirement,
-      refId: po?.requirement_id || (po?.without_requirement ? 'Not needed' : 'REQ'),
+      refId: po?.requirement_id || (po?.without_requirement || forStore ? 'Not needed' : 'REQ'),
     },
     {
       id: 'approval',
-      title: 'Requirement Approved',
-      description: 'Approved by the Purchase Head, or by a Director',
+      title: forStore ? 'Approved by the Director' : 'Requirement Approved',
+      description: forStore ? 'A Director approves a purchase for our own store before it is issued' : 'Approved by the Purchase Head, or by a Director',
       passed: status.has_approval,
-      refId: po?.without_requirement ? 'Not needed' : requirement?.reviewed_by ? `Approved by ${requirement.reviewed_by}` : status.has_approval ? 'Approved' : 'Not approved',
+      refId: forStore ? `Approved by ${po?.approving_director_name}` : po?.without_requirement ? 'Not needed' : requirement?.reviewed_by ? `Approved by ${requirement.reviewed_by}` : status.has_approval ? 'Approved' : 'Not approved',
     },
     {
       id: 'po',

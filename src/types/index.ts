@@ -244,6 +244,15 @@ export interface PurchaseOrder {
   status: POStatus;
   challan_required?: boolean;
   is_inhouse_store?: boolean;
+  /**
+   * "Purchase for Store" (Karan, 27 Dec): the store of ours the goods are for, with nothing asked for by a site. Its
+   * incharge and address are kept in the site_incharge_ and site_address fields. Issued once a Director approves it.
+   */
+  stock_store?: 'T.D' | 'Mess' | 'Main';
+  /** A store purchase the Director rejected: its status is Cancelled. */
+  rejected_by_name?: string;
+  rejected_at?: string;
+  rejection_reason?: string;
   /** Raised with no requirement behind it, for an old entry (Karan, 7 Dec): the Director, or an account with full rights. */
   without_requirement?: boolean;
   approved_by_name?: string;
@@ -1229,6 +1238,8 @@ export type NotificationType =
   | 'REQUIREMENT_REJECTED'
   | 'PO_SUBMITTED'
   | 'PO_APPROVED'
+  /** The Director rejected a purchase for our own store (Sunny, 27 Dec): whoever raised it is told, with the reason. */
+  | 'PO_REJECTED'
   | 'PO_ISSUED'
   /** A PO with no challan was issued: the site receives the material straight against the PO. */
   | 'RECEIVE_AT_SITE'

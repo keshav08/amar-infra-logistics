@@ -9,19 +9,19 @@ import { dbStore } from '@/lib/db-store';
 import { confirmDiscard } from '@/lib/modal-stack';
 import { DateField } from '@/components/common/DateField';
 import { mayBackDate, poDateWindow, stepBeforePODate } from '@/lib/step-dates';
-import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
-import { canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
+import { sortAZ } from '@/lib/sort-az';
+import { canAddParty, creditorOwnerFor, creditorOwners } from '@/lib/party-add';
+import { AddPartyModal } from './AddPartyModal';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import type { SiteRequirement, POLineItem, PurchaseOrder, UserProfile } from '@/types';
+import type { SiteRequirement, POLineItem, PurchaseOrder, UserProfile, VendorMaster } from '@/types';
 import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
-import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
-import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
+import { canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
 import { poTakesVehicleNumber } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
 import { useLightbox } from '@/context/LightboxContext';
-import { FileSpreadsheet, Minus, Plus, X, AlertCircle, Loader2, ClipboardList, Banknote, ImageOff, Maximize2, Mic, Columns2 } from 'lucide-react';
+import { ArrowLeft, FileSpreadsheet, Minus, Plus, X, AlertCircle, Loader2, ClipboardList, Banknote, ImageOff, Maximize2, Mic, Columns2 } from 'lucide-react';
 import { ZoomPanImage } from '@/components/ui/ZoomPanImage';
 import confetti from 'canvas-confetti';
 import { requirementDateOf } from '@/lib/requirement-date';
@@ -32,7 +32,7 @@ import { POChargesEditor, POTotalsRows } from './POChargesEditor';
 import { isForPurchasePerson, requirementSubject } from '@/lib/purchase-person';
 import { SHEET_HEADS, isPartyOf, itemHeadsOf, materialChoicesFor, miscellaneousOf, partiesOf } from '@/lib/item-heads';
 import { isCategoryInMaterials } from '@/lib/material-types';
-import { isTDOwnRequirement, mayOrderWithoutRequirement } from '@/lib/transport-dept';
+import { isTDOwnRequirement } from '@/lib/transport-dept';
 import { stockItemKey } from '@/lib/head-office-stock';
 import {
   MAX_PARTIES,
@@ -62,16 +62,23 @@ import { referenceWord } from '@/lib/payment-reference';
 /** With no purchase person account for a requirement: the client's material types and one Miscellaneous. */
 const FALLBACK_CHOICES = [...SHEET_HEADS, { value: 'Miscellaneous', label: 'Miscellaneous' }];
 
-/** Against a requirement, for our own store, or (old entries) for a site with no requirement behind it. */
-type POFlowMode = 'requirement' | 'inhouse' | 'direct';
+/**
+ * Against a requirement, or (old entries) for a site with no requirement behind it. What is bought for our own store has
+ * its own form (StorePurchaseForm).
+ */
+export type POFlowMode = 'requirement' | 'direct';
 
 interface POCreateFormProps {
+  /** Which of the two, as picked on the screen before (NewPurchaseOrder). */
+  flow?: POFlowMode;
   sourceRequirement?: SiteRequirement | null;
   /** "Raise PO for the rest" of one vehicle (Karan, 17 Dec): the PO starts with that vehicle's lines only. */
   vehicleRest?: { requirementId: string; lines: VehicleRestLine[] } | null;
   /** The POs just raised: issued, or waiting for approval, as the store decided. */
   onSuccess?: (created: PurchaseOrder[]) => void;
   onCancel?: () => void;
+  /** Back to "What is this purchase for?", when the form was opened from there. */
+  onBack?: () => void;
 }
 
 /**
@@ -82,7 +89,6 @@ interface POCreateFormProps {
 interface KeptPOForm {
   key: string;
   poFlowMode: POFlowMode;
-  inhouseCategory: string;
   selectedReqId: string;
   drafts: PODraft[];
   active: number;
@@ -92,6 +98,8 @@ let keptPOForm: KeptPOForm | null = null;
 const keepPOForm = (form: KeptPOForm | null) => {
   keptPOForm = form;
 };
+/** The kind of the unfinished PO kept from "New PO", so opening it again goes straight back to it. */
+export const keptPOFlow = (): POFlowMode | null => (keptPOForm && !keptPOForm.key.startsWith('req:') ? keptPOForm.poFlowMode : null);
 const keptPOFormFor = (key: string) => (keptPOForm && keptPOForm.key === key ? keptPOForm : null);
 
 /** Whether a draft has anything typed beyond what the form starts with. */
@@ -99,7 +107,7 @@ const draftTyped = (d: PODraft) =>
   Boolean(d.vendorId || d.deliveryDate || d.remarks.trim() || (d.quotes ?? []).length || d.lineItems.some((l) => (l.rate || 0) > 0));
 
 /** A part of the PO that is missing after a refused submit: red, with what is wrong beside it (client 15 Dec, item 8). */
-function MissingRing({ issue, children }: { issue?: DraftIssue; children: React.ReactNode }) {
+export function MissingRing({ issue, children }: { issue?: DraftIssue; children: React.ReactNode }) {
   if (!issue) return <>{children}</>;
   return (
     <div data-po-invalid className="rounded-2xl ring-2 ring-rose-500 space-y-1">
@@ -111,21 +119,23 @@ function MissingRing({ issue, children }: { issue?: DraftIssue; children: React.
   );
 }
 
-export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleRest, onSuccess, onCancel: cancel }: POCreateFormProps) {
+export function POCreateForm({ flow: poFlowMode = 'requirement', sourceRequirement: requestedRequirement, vehicleRest, onSuccess, onCancel: cancel, onBack: back }: POCreateFormProps) {
   // A vehicle's rest is its own form: a PO kept for the whole requirement does not come back over it
-  const formKey = `${requestedRequirement?.id ?? 'any'}${vehicleRest?.lines[0] ? `:${vehicleRest.lines[0].for_vehicle_id ?? 'general'}` : ''}`;
+  const formKey = `${requestedRequirement ? `req:${requestedRequirement.id}` : poFlowMode}${vehicleRest?.lines[0] ? `:${vehicleRest.lines[0].for_vehicle_id ?? 'general'}` : ''}`;
   const [kept] = useState(() => keptPOFormFor(formKey));
   const [restored, setRestored] = useState(Boolean(kept));
   // Cancel forgets what was typed, so it asks first (client 15 Dec, item 5); Escape and Back keep it (see keptPOForm)
-  const onCancel = cancel
-    ? () => {
-        const typed = keptPOFormFor(formKey)?.drafts.filter(draftTyped).length ?? 0;
-        confirmDiscard(typed > 0 ? (typed === 1 ? 'Discard this PO?' : `Discard ${typed} POs?`) : null, () => {
-          keepPOForm(null);
-          cancel();
-        });
-      }
-    : undefined;
+  const askThen = (leave: (() => void) | undefined) =>
+    leave &&
+    (() => {
+      const typed = keptPOFormFor(formKey)?.drafts.filter(draftTyped).length ?? 0;
+      confirmDiscard(typed > 0 ? (typed === 1 ? 'Discard this PO?' : `Discard ${typed} POs?`) : null, () => {
+        keepPOForm(null);
+        leave();
+      });
+    });
+  const onCancel = askThen(cancel);
+  const onBack = askThen(back);
   const { currentUser } = useAuth();
   // The person who buys only diesel is never asked about a challan (Karan, 25 Dec)
   const noChallan = buysOnlyDiesel(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
@@ -144,21 +154,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   );
   const sourceRequirement =
     requestedRequirement && canCreatePOForRequirement(requestedRequirement, currentUser) ? requestedRequirement : null;
-  const inhouseCategories: string[] = INHOUSE_STORE_CATEGORIES.filter((c) => canCreatePOForCategory(c, currentUser));
-  // Old entries have no requirement: the Director, or an account with full rights, orders any material without one
-  const mayOrderDirect = mayOrderWithoutRequirement(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
-  const nothingToOrder = approvedRequirements.length === 0 && !sourceRequirement && inhouseCategories.length === 0 && !mayOrderDirect;
+  const nothingToOrder = poFlowMode === 'requirement' && approvedRequirements.length === 0 && !sourceRequirement;
   const advancePayments = dbStore.getAdvancePayments();
   const isDirector = currentUser.role === 'director';
   // Who approved an advance on the PO: a Director recording one is named for themselves; anyone else picks (item 1)
   const directorList = dbStore.getDirectorChoices();
   const ownDirectorKey = isDirector ? (directorList.find((d) => d.userId === currentUser.id)?.key ?? '') : '';
 
-  // PO Mode: Site Requirement vs In-House Store Purchase (Spare Parts, Crusher/Plant Parts, Site Maintenance, Shuttering Plates)
-  const [poFlowMode, setPoFlowMode] = useState<POFlowMode>(
-    kept?.poFlowMode ?? (sourceRequirement ? 'requirement' : approvedRequirements.length > 0 ? 'requirement' : inhouseCategories.length > 0 ? 'inhouse' : 'direct')
-  );
-  const [inhouseCategory, setInhouseCategory] = useState<string>(kept?.inhouseCategory ?? inhouseCategories[0] ?? '');
   // The requirement photo beside the form (on a phone, pinned above it), to type the PO while reading the slip
   const [photoBeside, setPhotoBeside] = useState(false);
 
@@ -224,7 +226,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const appSettings = dbStore.getAppSettings();
   const draftCheck = {
     vendorExists: (id: string) => vendors.some((v) => v.id === id),
-    needsMaterial: poFlowMode !== 'inhouse',
+    needsMaterial: true,
     poDate: issueDate,
     quoteSettings: appSettings,
     vendorName: (id: string) => vendors.find((v) => v.id === id)?.name ?? '',
@@ -290,24 +292,23 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   // The POs being typed: one for a Single PO, one per party for Multiple (Changes.pdf 2.1)
   // T.D's own purchase (client's note, case 4) is received at Transport Dept with no challan, unless changed
   const tdOwnDefaults = activeRequirement && isTDOwnRequirement(activeRequirement, dbStore.getSites()) ? { challanRequired: false } : {};
-  const firstDraft = (req: SiteRequirement | undefined, mode: POFlowMode, category: string): PODraft => {
-    if (mode === 'inhouse') return newDraft('po-1', { material: category, challanRequired: false });
+  const firstDraft = (req: SiteRequirement | undefined, mode: POFlowMode): PODraft => {
     if (mode === 'direct') return newDraft('po-1');
     const forPerson = personFor(req);
     const material = materialOf(req, forPerson ? materialChoicesFor(forPerson) : FALLBACK_CHOICES);
     return newDraft('po-1', { material, lineItems: req ? buildLineItemsForReq(req, material) : undefined, ...tdOwnDefaults });
   };
-  const [drafts, setDrafts] = useState<PODraft[]>(() => kept?.drafts ?? [firstDraft(activeRequirement, poFlowMode, inhouseCategories[0] ?? '')]);
+  const [drafts, setDrafts] = useState<PODraft[]>(() => kept?.drafts ?? [firstDraft(activeRequirement, poFlowMode)]);
   const [active, setActive] = useState(kept?.active ?? 0);
   const [partyMode, setPartyMode] = useState<'single' | 'multiple'>(kept?.partyMode ?? 'single');
   // Keep what is typed for the next opening (see keptPOForm); nothing typed keeps nothing
   useEffect(() => {
-    keepPOForm(drafts.some(draftTyped) ? { key: formKey, poFlowMode, inhouseCategory, selectedReqId, drafts, active, partyMode } : null);
-  }, [formKey, poFlowMode, inhouseCategory, selectedReqId, drafts, active, partyMode]);
+    keepPOForm(drafts.some(draftTyped) ? { key: formKey, poFlowMode, selectedReqId, drafts, active, partyMode } : null);
+  }, [formKey, poFlowMode, selectedReqId, drafts, active, partyMode]);
   const startAgain = () => {
     keepPOForm(null);
     setRestored(false);
-    setDrafts([firstDraft(activeRequirement, poFlowMode, inhouseCategory)]);
+    setDrafts([firstDraft(activeRequirement, poFlowMode)]);
     setActive(0);
     setPartyMode('single');
   };
@@ -399,30 +400,15 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
       : undefined;
 
   const [showAddVendorModal, setShowAddVendorModal] = useState(false);
-  const [newVendorName, setNewVendorName] = useState('');
-  const [newVendorGstin, setNewVendorGstin] = useState('');
-  const [newVendorContact, setNewVendorContact] = useState('');
-  const [newVendorPhone, setNewVendorPhone] = useState('');
-  const [newVendorAddress, setNewVendorAddress] = useState('');
-  const [newVendorCreditDays, setNewVendorCreditDays] = useState('');
-  const [newVendorOwner, setNewVendorOwner] = useState('');
-  const [newVendorError, setNewVendorError] = useState('');
   // "+ Add" opens the party form: for the purchase team and the Director (Changes.pdf point 6)
   const mayAddParty = canAddParty(currentUser);
   const ownerChoices = creditorOwners(vendors);
 
-  const resetForRequirement = (req: SiteRequirement | undefined, mode: POFlowMode, category: string) => {
-    setDrafts([firstDraft(req, mode, category)]);
+  const resetForRequirement = (req: SiteRequirement | undefined, mode: POFlowMode) => {
+    setDrafts([firstDraft(req, mode)]);
     setActive(0);
     setPartyMode('single');
     setRepeatAsk(null);
-  };
-
-  const handleSwitchFlowMode = (mode: POFlowMode) => {
-    setPoFlowMode(mode);
-    setErrorMsg('');
-    if (mode !== 'requirement') resetForRequirement(undefined, mode, inhouseCategory);
-    else if (approvedRequirements[0]) handleSelectRequirement(approvedRequirements[0].id);
   };
 
   // Handle switching requirement: its site, and a fresh PO with its lines
@@ -437,7 +423,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
       setInchargeName(matchedSite.incharge_name);
       setInchargeMobile(matchedSite.incharge_phone);
     }
-    resetForRequirement(req, 'requirement', inhouseCategory);
+    resetForRequirement(req, 'requirement');
   };
 
   // Handle manual site change
@@ -501,64 +487,12 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   // Add a party: the form opens empty, with the creditor owner filled in: the purchase person the PO is for, else
   // whoever is adding it (the Director picks one)
-  const openAddVendor = () => {
-    setNewVendorName('');
-    setNewVendorGstin('');
-    setNewVendorContact('');
-    setNewVendorPhone('');
-    setNewVendorAddress('');
-    setNewVendorCreditDays('');
-    setNewVendorOwner(
-      person
-        ? creditorOwnerFor({ ...person, role: 'purchase_head' }, dbStore.getUsers(), ownerChoices)
-        : creditorOwnerFor(currentUser, dbStore.getUsers(), ownerChoices)
-    );
-    setNewVendorError('');
-    setShowAddVendorModal(true);
-  };
-
-  // Saves only what was typed: no made-up phone, email, address or bank details
-  const handleCreateVendor = (e: React.FormEvent) => {
-    e.preventDefault();
-    setNewVendorError('');
-    const name = tidyPartyName(newVendorName);
-    const owner = newVendorOwner.replace(/\s+/g, ' ').trim();
-    // GSTIN is optional (Karan, 21 Dec): many small parties have none
-    if (!name) return;
-    const same = findSameParty(vendors, name);
-    if (same) {
-      setNewVendorError(`"${same.name}" is already in the party list. Pick it from the list.`);
-      return;
-    }
-    if (!owner) {
-      setNewVendorError('Pick the creditor owner of this party.');
-      return;
-    }
-    const creditDays = newVendorCreditDays.trim() === '' ? undefined : Number(newVendorCreditDays);
-    try {
-      const vendor = dbStore.addVendor(
-        {
-          name,
-          gstin: newVendorGstin.trim(),
-          contact_person: newVendorContact.trim(),
-          phone: newVendorPhone.trim(),
-          email: '',
-          address: newVendorAddress.trim(),
-          ...(creditDays === undefined ? {} : { credit_days: creditDays }),
-          bank_name: '',
-          account_number: '',
-          ifsc: '',
-          assigned_owner: owner,
-        },
-        currentUser
-      );
-      // A party outside the list on screen (another owner, or no material yet): show every party, so it is picked
-      const inList = personParties ? isPartyOf(vendor, person!.name, partyMatch) : categoryMatchedVendors.some((v) => v.id === vendor.id);
-      updateActive({ vendorId: vendor.id, vendorSearch: '', ...(inList ? {} : { showAllVendors: true }) });
-      setShowAddVendorModal(false);
-    } catch (err) {
-      setNewVendorError(err instanceof Error ? err.message : 'The party could not be added.');
-    }
+  const openAddVendor = () => setShowAddVendorModal(true);
+  const handlePartyAdded = (vendor: VendorMaster) => {
+    // A party outside the list on screen (another owner, or no material yet): show every party, so it is picked
+    const inList = personParties ? isPartyOf(vendor, person!.name, partyMatch) : categoryMatchedVendors.some((v) => v.id === vendor.id);
+    updateActive({ vendorId: vendor.id, vendorSearch: '', ...(inList ? {} : { showAllVendors: true }) });
+    setShowAddVendorModal(false);
   };
 
   const vendorName = (id: string) => vendors.find((v) => v.id === id)?.name ?? id;
@@ -571,10 +505,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const issue = (repeatConfirmed: boolean) => {
     setErrorMsg('');
 
-    if (poFlowMode === 'inhouse' && !canCreatePOForCategory(inhouseCategory, currentUser)) {
-      setErrorMsg('You can raise a Purchase Order only for the materials you look after.');
-      return;
-    }
     if (poFlowMode === 'requirement' && (!activeRequirement || !selectedReqId || activeRequirement.status !== 'Approved')) {
       setErrorMsg('Purchase Order cannot be created: Requirement must be approved by the Purchase Head first.');
       return;
@@ -646,8 +576,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         terms_and_conditions: draftTerms({ terms: d.terms, lineItems: items }),
         remarks: d.remarks,
         status: 'Issued' as const,
-        is_inhouse_store: poFlowMode === 'inhouse',
-        challan_required: poFlowMode === 'inhouse' || noChallan ? false : d.challanRequired,
+        challan_required: noChallan ? false : d.challanRequired,
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
         ...(poDateFor() ? { po_date: poDateFor() } : {}),
@@ -688,9 +617,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   const selectedVendor = vendors.find((v) => v.id === draft.vendorId);
   const issueLabel =
-    poFlowMode === 'inhouse'
-      ? `Issue Purchase Order (In-House Store • ${inhouseCategory})`
-      : poFlowMode === 'direct'
+    poFlowMode === 'direct'
         ? 'Issue Purchase Order (No requirement)'
       : drafts.length > 1
         ? `Issue ${drafts.length} POs (Linked to ${activeRequirement?.id || ''})`
@@ -714,144 +641,26 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl space-y-5 text-slate-100">
-      {/* Add Vendor Modal */}
       {showAddVendorModal && (
-        <div className="fixed inset-0 z-60 bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h4 className="font-bold text-sm text-amber-400">{t('add_new_vendor')}</h4>
-              <button
-                onClick={() => setShowAddVendorModal(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateVendor} className="space-y-3 text-xs" data-testid="add-party-form">
-              <div>
-                <label htmlFor="new-vendor-name" className="block text-slate-400 mb-1">Company / Vendor Name *</label>
-                <input
-                  id="new-vendor-name"
-                  type="text"
-                  required
-                  value={newVendorName}
-                  onChange={(e) => {
-                    setNewVendorName(e.target.value);
-                    setNewVendorError('');
-                  }}
-                  placeholder="e.g. Tata Steel / Ambuja Cement"
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
-                />
-              </div>
-              <div>
-                <label htmlFor="new-vendor-owner" className="block text-slate-400 mb-1">Creditor owner *</label>
-                <input
-                  id="new-vendor-owner"
-                  type="text"
-                  required
-                  list="new-vendor-owner-choices"
-                  value={newVendorOwner}
-                  onChange={(e) => setNewVendorOwner(e.target.value)}
-                  readOnly={currentUser.role !== 'director'}
-                  placeholder="Pick or type the owner"
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 read-only:text-slate-300 read-only:bg-slate-900"
-                />
-                <datalist id="new-vendor-owner-choices">
-                  {ownerChoices.map((owner) => (
-                    <option key={owner} value={owner} />
-                  ))}
-                </datalist>
-                <p className="mt-1 text-slate-500">
-                  {currentUser.role === 'director'
-                    ? 'The person whose party this is, as on the creditors list.'
-                    : 'Only the Director changes the owner.'}
-                </p>
-              </div>
-              <div>
-                <label htmlFor="new-vendor-gstin" className="block text-slate-400 mb-1">GSTIN Number (optional)</label>
-                <input
-                  id="new-vendor-gstin"
-                  type="text"
-                  value={newVendorGstin}
-                  onChange={(e) => setNewVendorGstin(e.target.value.toUpperCase())}
-                  placeholder="22AAAAA0000A1Z5"
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100 font-mono"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-slate-400 mb-1">Contact Person</label>
-                  <input
-                    type="text"
-                    value={newVendorContact}
-                    onChange={(e) => setNewVendorContact(e.target.value)}
-                    placeholder="Manager"
-                    className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Phone</label>
-                  <input
-                    type="text"
-                    value={newVendorPhone}
-                    onChange={(e) => setNewVendorPhone(e.target.value)}
-                    placeholder="+91..."
-                    className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-slate-400 mb-1">Office / Works Address</label>
-                <input
-                  type="text"
-                  value={newVendorAddress}
-                  onChange={(e) => setNewVendorAddress(e.target.value)}
-                  placeholder="City, State"
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-400 mb-1">Credit days (optional)</label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={365}
-                  step={1}
-                  value={newVendorCreditDays}
-                  onChange={(e) => setNewVendorCreditDays(e.target.value)}
-                  placeholder="e.g. 30: days to pay after the bill"
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 px-3 text-slate-100"
-                />
-              </div>
-              {newVendorError && (
-                <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 font-semibold text-red-300">
-                  {newVendorError}
-                </p>
-              )}
-              <div className="pt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddVendorModal(false)}
-                  className="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2 rounded-xl bg-amber-500 font-bold text-slate-950 shadow"
-                >
-                  Add Vendor
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AddPartyModal
+          owner={
+            person
+              ? creditorOwnerFor({ ...person, role: 'purchase_head' }, dbStore.getUsers(), ownerChoices)
+              : creditorOwnerFor(currentUser, dbStore.getUsers(), ownerChoices)
+          }
+          onAdded={handlePartyAdded}
+          onClose={() => setShowAddVendorModal(false)}
+        />
       )}
 
       {/* Form Header */}
       <div className="flex items-center justify-between pb-4 border-b border-slate-800">
         <div className="flex items-center gap-2.5">
+          {onBack && (
+            <button type="button" onClick={onBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-xl border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white">
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
           <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-500">
             <FileSpreadsheet className="w-5 h-5" />
           </div>
@@ -963,51 +772,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
           <RequirementPhotoPanel requirement={activeRequirement} onEnlarge={enlarge} onShowBeside={() => setPhotoBeside(true)} />
         )}
 
-        {/* STEP 1: PO FLOW MODE & SOURCE REQUIREMENT / IN-HOUSE STORE */}
+        {/* STEP 1: THE REQUIREMENT ORDERED AGAINST, OR NONE FOR AN OLD ENTRY */}
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-extrabold text-amber-400 text-xs flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-amber-400" />
-              <span>1. Procurement Flow *</span>
+              <span>{poFlowMode === 'direct' ? '1. Old entry, no requirement' : '1. Requirement *'}</span>
             </span>
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
-              <button
-                type="button"
-                onClick={() => handleSwitchFlowMode('requirement')}
-                disabled={approvedRequirements.length === 0}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                  poFlowMode === 'requirement'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-400 hover:text-white disabled:opacity-40'
-                }`}
-              >
-                Site Requirement ({approvedRequirements.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchFlowMode('inhouse')}
-                disabled={inhouseCategories.length === 0}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                  poFlowMode === 'inhouse'
-                    ? 'bg-teal-600 text-white'
-                    : 'text-slate-400 hover:text-white disabled:opacity-40'
-                }`}
-              >
-                In-House Store (No Req)
-              </button>
-              {mayOrderDirect && (
-                <button
-                  type="button"
-                  onClick={() => handleSwitchFlowMode('direct')}
-                  data-testid="po-flow-direct"
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                    poFlowMode === 'direct' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  No Requirement
-                </button>
-              )}
-            </div>
           </div>
 
           {poFlowMode === 'direct' ? (
@@ -1015,32 +786,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
               For an old entry that never had a requirement, any material. Pick the site and the PO date below; the challan, GRN,
               invoice and payment follow as usual.
             </p>
-          ) : poFlowMode === 'inhouse' ? (
-            <div className="space-y-2">
-              <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs text-teal-300">
-                <strong>In-House Store Purchase Lifecycle:</strong> PO → GRN → Invoice → Payment (No Site Requirement or Challan required).
-              </div>
-              <div>
-                <label className="block text-slate-300 mb-1 text-xs font-semibold">
-                  In-House Store Category (Spare Parts / Crusher &amp; Plant Parts / Site Maintenance / Shuttering Plates / Mess) *
-                </label>
-                <select
-                  value={inhouseCategory}
-                  onChange={(e) => {
-                    const cat = e.target.value;
-                    setInhouseCategory(cat);
-                    resetForRequirement(undefined, 'inhouse', cat);
-                  }}
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-teal-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-teal-400 cursor-pointer"
-                >
-                  {sortNamesAZ(inhouseCategories).map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
           ) : (
             <>
               <div className="flex items-center justify-between">
@@ -1279,7 +1024,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             </div>
           )}
 
-          {poFlowMode !== 'inhouse' && (
             <MissingRing issue={issueOf('material')}>
               <POMaterialPick
                 value={draft.material}
@@ -1288,7 +1032,6 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
                 hint={poFlowMode === 'direct' ? (person ? `Goes to ${person.name}` : 'Every material') : person ? `${person.name}'s item heads, then ${miscellaneousOf(person.name)}` : 'No purchase person account: every material'}
               />
             </MissingRing>
-          )}
 
           {asksBillingCompany(appSettings) && (
             <label className="block text-xs font-bold text-slate-400">
@@ -1405,7 +1148,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             draft={draft}
             update={updateActive}
             grandTotal={grandTotal}
-            inhouse={poFlowMode === 'inhouse'}
+            inhouse={false}
             labels={{ deliveryDate: t('delivery_date'), terms: t('terms_conditions') }}
             poDate={issueDate}
             directors={directorList}
