@@ -15,6 +15,7 @@ import { offlineSyncManager } from '@/lib/offline-sync';
 import { PriorityLevel, InputMode, SteelQuantities } from '@/types';
 import { DEMO_USERS } from '@/lib/seed-data';
 import { MATERIAL_TYPES, materialTypeFor } from '@/lib/material-types';
+import { itemNameSuggestions, itemSuggestionsFor, startingUnit, withItemUnit } from '@/lib/po-units';
 import { sortAZ } from '@/lib/sort-az';
 import { WorkflowStepper } from '@/components/workflow/WorkflowStepper';
 
@@ -98,6 +99,9 @@ export interface FormLineItem {
   for_vehicle_id?: string;
   for_vehicle_number?: string;
   vehicleText?: string;
+  /** The unit was typed, or came from the item master (see withItemUnit). */
+  unitTyped?: boolean;
+  unitFromItem?: boolean;
 }
 
 export const STANDARD_STEEL_SIZES = ['10mm', '12mm', '16mm', '20mm'];
@@ -206,6 +210,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
           item_name: prefill.itemName,
           quantity: prefill.quantity,
           unit: prefill.unit,
+          unitTyped: true,
           specs_or_description: prefill.note,
         }
       : {
@@ -301,7 +306,6 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
   // Helper functions to manage multiple line items across categories
   const handleAddLineItem = (category: string = 'Cement') => {
     const isSteel = category === 'Steel';
-    const defaultUnit = materialTypeFor(category)?.unit ?? itemsMaster.find((i) => i.category === category)?.default_unit;
     const newId = createTempLineId();
     const newItem: FormLineItem = {
       id: newId,
@@ -318,7 +322,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
         ? 'River Sand Zone II'
         : `${category} Material`,
       quantity: 0,
-      unit: isSteel ? 'MT' : defaultUnit || 'Nos',
+      unit: isSteel ? 'MT' : startingUnit(category, itemsMaster),
       specs_or_description: '',
     };
     setLineItems((prev) => {
@@ -354,21 +358,23 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
         if (item.id !== id) return item;
         const updated = { ...item, ...updates };
         if (updates.category && updates.category !== item.category) {
+          updated.unitTyped = false;
+          updated.unitFromItem = false;
           if (updates.category === 'Steel') {
             updated.unit = 'MT';
             updated.item_name = 'TMT 16mm';
             // Retain existing quantity or 0, do not force dummy values
             updated.quantity = updated.quantity || 0;
           } else {
-            updated.unit =
-              materialTypeFor(updates.category)?.unit ??
-              (itemsMaster.find((i) => i.category === updates.category)?.default_unit || 'Nos');
+            updated.unit = startingUnit(updates.category, itemsMaster);
             if (updates.category === 'Cement') updated.item_name = 'OPC 53 Grade UltraTech';
             else if (updates.category === 'Diesel') updated.item_name = 'High Speed Diesel (HSD)';
             else if (updates.category === 'Gitti') updated.item_name = 'Crushed Aggregate 20mm';
             else if (updates.category === 'Sand') updated.item_name = 'River Sand Zone II';
             else updated.item_name = `${updates.category} Material`;
           }
+        } else if (updates.item_name !== undefined && item.category !== 'Steel') {
+          return withItemUnit(updated, itemsMaster);
         }
         return updated;
       })
@@ -1310,7 +1316,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                             )}
                             {MATERIAL_TYPES_AZ.map((type) => (
                               <option key={type.category} value={type.category} className="text-slate-900 dark:text-slate-100 font-medium">
-                                {type.label} ({type.unit})
+                                {type.unitVaries ? type.label : `${type.label} (${type.unit})`}
                               </option>
                             ))}
                           </select>
@@ -1354,15 +1360,24 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                               </div>
                             </div>
                           ) : (
-                            <input
-                              type="text"
-                              value={item.item_name}
-                              onChange={(e) => handleUpdateLineItem(item.id, { item_name: e.target.value })}
-                              placeholder="e.g. OPC 53 Grade, Aggregate 20mm"
-                              {...invalidProps(`name-${item.id}`)}
-                              className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500 placeholder-slate-400 dark:placeholder-slate-500 transition-colors"
-                              required
-                            />
+                            <>
+                              <input
+                                type="text"
+                                value={item.item_name}
+                                onChange={(e) => handleUpdateLineItem(item.id, { item_name: e.target.value })}
+                                list={`item-names-${item.id}`}
+                                placeholder="e.g. OPC 53 Grade, Aggregate 20mm"
+                                {...invalidProps(`name-${item.id}`)}
+                                className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs text-slate-900 dark:text-slate-100 font-semibold focus:outline-none focus:border-teal-500 placeholder-slate-400 dark:placeholder-slate-500 transition-colors"
+                                required
+                              />
+                              {/* The item list's names, so a line joins that item's stock and starts with its unit */}
+                              <datalist id={`item-names-${item.id}`}>
+                                {itemSuggestionsFor(item.item_name, itemNameSuggestions(item.category, itemsMaster, [])).map((name) => (
+                                  <option key={name} value={name} />
+                                ))}
+                              </datalist>
+                            </>
                           )}
                         </td>
 
@@ -1385,7 +1400,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                           <input
                             type="text"
                             value={item.unit}
-                            onChange={(e) => handleUpdateLineItem(item.id, { unit: e.target.value })}
+                            onChange={(e) => handleUpdateLineItem(item.id, { unit: e.target.value, unitTyped: e.target.value.trim() !== '', unitFromItem: false })}
                             placeholder="Unit"
                             className="w-full h-8 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2 text-xs font-medium text-slate-900 dark:text-slate-100 text-center focus:outline-none focus:border-teal-500 transition-colors"
                             required

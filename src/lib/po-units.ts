@@ -1,5 +1,5 @@
 import type { ItemMaster, POLineItem } from '@/types';
-import { isCategoryInMaterials } from './material-types';
+import { isCategoryInMaterials, materialTypeFor } from './material-types';
 import { isMiscellaneousHead } from './item-heads';
 import { sortNamesAZ } from './sort-az';
 
@@ -57,4 +57,43 @@ export function itemSuggestionsFor(typed: string, names: readonly string[]): str
   const hits = q ? names.filter((n) => n.toLowerCase().includes(q)) : [...names];
   const starts = hits.filter((n) => n.toLowerCase().startsWith(q));
   return [...starts, ...hits.filter((n) => !starts.includes(n))].slice(0, MAX_SUGGESTIONS);
+}
+
+type MasterItem = Pick<ItemMaster, 'name' | 'category' | 'default_unit' | 'is_active'>;
+const nameKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The unit the item master gives an item of a material, or undefined when the name is not one of its items. "Unit" is
+ * what the imported master holds where nobody entered a unit, so it says nothing.
+ */
+export function itemOwnUnit(material: string, itemName: string, items: readonly MasterItem[]): string | undefined {
+  const key = nameKey(itemName);
+  const item = key ? items.find((i) => i.is_active !== false && nameKey(i.name) === key && isCategoryInMaterials(i.category, [material])) : undefined;
+  const unit = item?.default_unit?.trim();
+  return unit && unit.toLowerCase() !== 'unit' ? unit : undefined;
+}
+
+/** The unit a requirement line starts with before its item is known; empty where the material's items differ. */
+export function startingUnit(material: string, items: readonly MasterItem[]): string {
+  const type = materialTypeFor(material);
+  if (type?.unitVaries) return '';
+  return type?.unit || items.find((i) => i.category === material)?.default_unit || 'Nos';
+}
+
+interface UnitLine {
+  category: string;
+  item_name: string;
+  unit: string;
+  /** Typed by the person: never changed for them. */
+  unitTyped?: boolean;
+  /** Filled in from the item master, so it goes when the name no longer matches. */
+  unitFromItem?: boolean;
+}
+
+/** A requirement line after its item name changed: with that item's own unit, unless a unit was typed. */
+export function withItemUnit<T extends UnitLine>(line: T, items: readonly MasterItem[]): T {
+  if (line.unitTyped) return line;
+  const own = itemOwnUnit(line.category, line.item_name, items);
+  if (own) return { ...line, unit: own, unitFromItem: true };
+  return line.unitFromItem ? { ...line, unit: startingUnit(line.category, items), unitFromItem: false } : line;
 }
