@@ -19,7 +19,8 @@ export function PurchaseCompare({ explorer, poId }: { explorer: Explorer; poId: 
   const say = useSay();
   const compared = useMemo(() => comparePurchase(explorer, poId), [explorer, poId]);
   if (!compared) return null;
-  const { steps, items, advance } = compared;
+  const { steps, items, advance, sentBack, closedShort } = compared;
+  const hasExtra = items.some((l) => l.off > 0);
   const title: Record<ComparedStep['id'], string> = { ordered: say('PO'), received: say('Delivery'), billed: say('Bill'), paid: say('Payment') };
   const none: Record<ComparedStep['id'], string> = { ordered: '', received: say('Nothing received'), billed: say('No bill yet'), paid: say('Nothing paid') };
   const offSaid = ({ id, off }: ComparedStep) => {
@@ -38,6 +39,8 @@ export function PurchaseCompare({ explorer, poId }: { explorer: Explorer; poId: 
             <p className="text-xs font-bold text-fg-muted">{title[step.id]}</p>
             <p className={`text-sm font-extrabold tabular-nums break-words ${step.off ? red : 'text-fg'}`}>{step.rows.length ? formatINR(step.amount) : '–'}</p>
             {step.off && <p className={`text-xs font-bold ${red}`}>{offSaid(step)}</p>}
+            {step.id === 'received' && sentBack > 0 && <p className="text-xs text-fg">{say('{amount} of goods sent back is taken off', { amount: formatINR(sentBack) })}</p>}
+            {step.id === 'received' && closedShort > 0 && <p className="text-xs text-fg">{say('{amount} that will not come is taken off', { amount: formatINR(closedShort) })}</p>}
             {step.id === 'paid' && advance > 0 && <p className="text-xs text-fg">{say('and {amount} in advance', { amount: formatINR(advance) })}</p>}
             {step.rows.length === 0 && <p className={noteClass}>{none[step.id]}</p>}
             {step.rows.slice(0, SHOWN).map((row) => (
@@ -71,6 +74,7 @@ export function PurchaseCompare({ explorer, poId }: { explorer: Explorer; poId: 
           })}
         </tbody>
       </table>
+      {hasExtra && <p className={`${noteClass} mt-2`}>{say('More came than was ordered. The delivery’s amount stops at the PO’s, so the extra goods are not in it.')}</p>}
     </section>
   );
 }
