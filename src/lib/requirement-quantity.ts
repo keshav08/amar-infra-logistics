@@ -10,8 +10,11 @@ type QuantitySource = Pick<SiteRequirement, 'items' | 'steel_details' | 'item_de
 export function requirementQuantityText(req: QuantitySource): string {
   const items = req.items ?? [];
   if (items.length > 1) {
-    const categories = [...new Set(items.map((i) => i.category).filter(Boolean))];
-    return `${items.length} materials (${categories.slice(0, 3).join(', ')}${categories.length > 3 ? '...' : ''})`;
+    const unique = (names: (string | undefined)[]) => [...new Set(names.map((n) => n?.trim()).filter(Boolean))];
+    const categories = unique(items.map((i) => i.category));
+    // Lines sent to a person can have no material: their items are named instead of an empty "()"
+    const names = categories.length > 0 ? categories : unique(items.map((i) => i.item_name));
+    return `${items.length} materials${names.length > 0 ? ` (${names.slice(0, 3).join(', ')}${names.length > 3 ? '...' : ''})` : ''}`;
   }
   if (req.steel_details && req.steel_details.total_ton > 0) return `${req.steel_details.total_ton} Tons`;
   const line = req.item_details ?? items[0];

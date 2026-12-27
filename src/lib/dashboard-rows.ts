@@ -24,6 +24,7 @@ import { rateItemKey } from './monthly-report';
 import { advanceLedgerDate } from './payment-ledger';
 import { dueDateOf } from './payment-due';
 import { paymentPartsOf } from './payment-parts';
+import { requirementSubject } from './purchase-person';
 import { requirementDateOf } from './requirement-date';
 import { requirementQuantityText } from './requirement-quantity';
 import { approvalDateOf, poDateOf, receivedDateOf } from './step-dates';
@@ -123,7 +124,8 @@ function requirementEntry(req: SiteRequirement): string {
   const items = req.items ?? [];
   const quantity = requirementQuantityText(req);
   if (items.length > 1) return quantity;
-  return `${req.item_details?.item_name || items[0]?.item_name || req.item_category}, ${quantity}`;
+  // A slip photo sent to a person has no item and no material: "For Yogesh Sir, Quantity on the slip photo"
+  return `${req.item_details?.item_name?.trim() || items[0]?.item_name?.trim() || requirementSubject(req)}, ${quantity}`;
 }
 const materialOfRequirement = (req: SiteRequirement) => ((req.categories?.length ?? 0) > 1 ? 'Several materials' : req.categories?.[0] || req.item_category);
 
