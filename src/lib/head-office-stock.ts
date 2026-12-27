@@ -67,7 +67,7 @@ export const storeOfRow = (row: Pick<StockLedgerEntry, 'stock_group'>): StoreId 
 
 const isMessCategory = (category?: string | null) => /\bmess\b/i.test(category ?? '');
 
-type StorePO = Pick<PurchaseOrder, 'id' | 'is_inhouse_store' | 'vendor_name'> & Partial<Pick<PurchaseOrder, 'items' | 'purchase_person_id' | 'material'>>;
+type StorePO = Pick<PurchaseOrder, 'id' | 'is_inhouse_store' | 'vendor_name'> & Partial<Pick<PurchaseOrder, 'items' | 'purchase_person_id' | 'material' | 'stock_store'>>;
 
 /**
  * The store a receipt went into. New receipts say so; an older one is read from what it was: received at Transport
@@ -75,6 +75,7 @@ type StorePO = Pick<PurchaseOrder, 'id' | 'is_inhouse_store' | 'vendor_name'> & 
  */
 export function storeOfReceipt(grn: Pick<GoodsReceiptNote, 'site_id' | 'item_name' | 'po_line_id' | 'kept_from_challan_id' | 'stock_store'>, po: StorePO | undefined, sites: Pick<SiteMaster, 'id' | 'code' | 'name'>[]): StoreId {
   if (grn.stock_store) return grn.stock_store;
+  if (po?.stock_store) return po.stock_store;
   if (isTransportSite(grn.site_id, sites) || grn.kept_from_challan_id || po?.purchase_person_id === TD_PERSON_ID) return 'T.D';
   const line = po?.items?.find((l) => (grn.po_line_id ? l.id === grn.po_line_id : l.item_name === grn.item_name));
   return isMessCategory(line?.category ?? po?.material) ? 'Mess' : 'Main';

@@ -44,6 +44,8 @@ import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type 
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { requirementSubject } from '@/lib/purchase-person';
 import { ReceiveIntoStockButton } from './ReceiveIntoStockButton';
+import { StoreApprovals } from './StoreApprovals';
+import { inchargeText, isStorePurchase, poDestination, storeNameOf } from '@/lib/store-purchase';
 import { poDateOf } from '@/lib/step-dates';
 import { formatQty } from '@/lib/amounts';
 import { lineLotTracking } from '@/lib/lot-tracking';
@@ -99,7 +101,9 @@ export function POList({
   React.useEffect(() => {
     if (!highlightedPOId) return;
     // A PO waiting for approval is listed under "Approve PO", every other PO under the POs list
-    const waitingApproval = dbStore.getPOs().find((po) => po.id === highlightedPOId)?.status === 'Pending Approval';
+    // (a store purchase waiting for the Director has its own card above the list)
+    const opened = dbStore.getPOs().find((po) => po.id === highlightedPOId);
+    const waitingApproval = opened?.status === 'Pending Approval' && !isStorePurchase(opened);
     const sectionTimer = setTimeout(() => {
       setPoSection(waitingApproval ? 'approve' : 'pos');
       clearFilters.current();
@@ -147,8 +151,10 @@ export function POList({
   const sort = useListSort(poSortColumns, 'date');
   const awaitingSort = useListSort(AWAITING_PO_SORT_COLUMNS, 'date');
 
+  // Purchases for our own store wait whatever the period, so none is out of the Director's sight
+  const storeApprovals = allPOs.filter((po) => po.status === 'Pending Approval' && isStorePurchase(po));
   const pendingApprovalPOs = allPOs.filter(
-    (po) => po.status === 'Pending Approval' && isDateInRange(poDateOf(po))
+    (po) => po.status === 'Pending Approval' && !isStorePurchase(po) && isDateInRange(poDateOf(po))
   );
   // Requirements the Purchase Head approved that still need a PO: they wait here for the Purchase Associate
   // (A requirement for T.D waits until it is served, from stock, on POs or both: T.D note, cases 1–3)
@@ -171,7 +177,7 @@ export function POList({
     site: po.site_name,
     materials: poMaterials(po),
     status: stageOf(po),
-    text: [po.po_number, po.vendor_name, po.site_name, ...po.items.map((i) => i.item_name)],
+    text: [po.po_number, po.vendor_name, po.site_name, storeNameOf(po), ...po.items.map((i) => i.item_name)],
   }));
   React.useEffect(() => {
     clearFilters.current = filter.clear;
@@ -181,7 +187,7 @@ export function POList({
 
   // POs in this section across all periods, so the empty state can offer to widen the period
   const sectionTotal = allPOs.filter((po) =>
-    poSection === 'approve' ? po.status === 'Pending Approval' : po.status !== 'Pending Approval'
+    poSection === 'approve' ? po.status === 'Pending Approval' && !isStorePurchase(po) : po.status !== 'Pending Approval'
   ).length;
 
   const handleApprovePO = (po: PurchaseOrder) => {
@@ -207,12 +213,12 @@ export function POList({
   const handleShareWhatsApp = (po: PurchaseOrder) => {
     const text = encodeURIComponent(
       `*AMAR INFRA - PURCHASE ORDER ${po.po_number}*\n` +
-      `Site: ${po.site_name}\n` +
+      `${isStorePurchase(po) ? 'Store' : 'Site'}: ${poDestination(po)}\n` +
       `Vendor: ${po.vendor_name}\n` +
       `Material: ${po.items.map((i) => `${i.item_name} (${i.quantity} ${i.unit})`).join(', ')}\n` +
       `Grand Total: ${formatINR(po.grand_total)}\n` +
       `Expected Delivery: ${formatDate(po.delivery_date)}\n` +
-      `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})\n` +
+      `Incharge: ${inchargeText(po)}\n` +
       (po.vehicle_number ? `Vehicle: ${po.vehicle_number}\n` : '') +
       `Official computer-generated order by Amar Infrastructure & Logistics.`
     );
@@ -225,6 +231,19 @@ export function POList({
       <div className="mb-2">
         <WorkflowStepper currentStep="po" />
       </div>
+
+      <StoreApprovals
+        pos={storeApprovals}
+        highlightedPOId={highlightedPOId}
+        onEdit={setActiveEditPO}
+        onApproved={(po) => {
+          setNewlyApprovedId(po.id);
+          setPoSection('pos');
+          filter.clear();
+          setFocusedPOId(po.id);
+          setExpandedPOIds((prev) => new Set(prev).add(po.id));
+        }}
+      />
 
       {/* POs vs Approve PO Queue Switcher (only shown if legacy Pending Approval POs exist) */}
       {pendingApprovalPOs.length > 0 && (
@@ -393,10 +412,10 @@ export function POList({
                             {isGstinValid ? 'GST ✓' : 'GST?'}
                           </span>
                         </td>
-                        <td className="p-3 max-md:hidden text-slate-600 dark:text-slate-400 max-w-[130px] truncate">{po.site_name}</td>
+                        <td className="p-3 max-md:hidden text-slate-600 dark:text-slate-400 max-w-[130px] truncate">{poDestination(po)}</td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:items] max-md:min-w-0 text-slate-700 dark:text-slate-300 max-w-[160px] max-md:max-w-none max-md:text-slate-500 max-md:dark:text-slate-400">
                           <span className="truncate block">
-                            <span className="md:hidden">{po.site_name}{' • '}</span>
+                            <span className="md:hidden">{poDestination(po)}{' • '}</span>
                             {po.items.map(i => i.item_name).join(', ')}
                             {po.vehicle_number && <span className="font-mono">{' • '}{po.vehicle_number}</span>}
                           </span>
@@ -431,10 +450,20 @@ export function POList({
                               }
                               return director ? (
                                 <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2" data-testid="po-approving-director">
-                                  Requirement approved by Director {director}
+                                  {isStorePurchase(po) ? 'Approved by' : 'Requirement approved by'} Director {director}
                                 </p>
                               ) : null;
                             })()}
+                            {isStorePurchase(po) && (
+                              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2" data-testid="po-store">
+                                For our own {storeNameOf(po)}. Store incharge: {inchargeText(po)}
+                              </p>
+                            )}
+                            {po.rejected_at && (
+                              <p className="mb-3 p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs font-semibold text-rose-700 dark:text-rose-300" data-testid="po-rejected">
+                                Rejected by {po.rejected_by_name}, {formatDate(po.rejected_at)}: {po.rejection_reason}
+                              </p>
+                            )}
                             {/* Deliveries the site refused on a PO with no challan (client 11 Dec, item 8) */}
                             {(po.delivery_rejections?.length ?? 0) > 0 && (
                               <div className="mb-3 p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs space-y-1" data-testid={`po-delivery-rejections-${po.id}`}>
@@ -467,8 +496,8 @@ export function POList({
                                           Ordered <strong>{formatQty(it.quantity)} {it.unit}</strong>. Diesel: upload the invoice next.
                                         </p>
                                       ) : (
-                                      <div className="grid grid-cols-4 gap-1 text-xs text-center">
-                                        {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], [lot.movedLabel, lot.moved, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ['Stock', lot.stock, 'text-teal-500']].map(([label, val, cls]) => (
+                                      <div className={`grid ${isStorePurchase(po) ? 'grid-cols-3' : 'grid-cols-4'} gap-1 text-xs text-center`}>
+                                        {[['Ordered', lot.ordered, 'text-slate-600 dark:text-slate-300'], [lot.movedLabel, lot.moved, 'text-blue-500'], ['Outstanding', lot.outstanding, lot.outstanding > 0 ? 'text-amber-500' : 'text-emerald-500'], ...(isStorePurchase(po) ? [] : [['Stock', lot.stock, 'text-teal-500'] as const])].map(([label, val, cls]) => (
                                           <div key={String(label)} className="bg-white dark:bg-slate-950 rounded p-1 border border-slate-200 dark:border-slate-800">
                                             <span className="text-slate-400 block">{label}</span>
                                             <span className={`font-bold ${cls}`}>{formatQty(Number(val))} {it.unit}</span>
@@ -567,7 +596,7 @@ export function POList({
                                           </button>
                                         )}
                                       </>
-                                    ) : (
+                                    ) : po.rejected_at ? null : (
                                       <>
                                         <button onClick={() => handleShareWhatsApp(po)} className="p-1.5 rounded-xl bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 active:scale-95" title="Share WhatsApp"><Share2 className="w-3.5 h-3.5" /></button>
                                         <button onClick={() => handleDownloadPDF(po)} className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 active:scale-95">

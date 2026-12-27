@@ -24,7 +24,7 @@ export const STORE_CHANGES = [
   'setAllowPastRequirementDates', 'setGrnPhotosRequired', 'setDirectorNames', 'setAllowDeletingEntries', 'setAllowStockCount',
   'setAllowPurchaseHeadGRN', 'setGRNVerifiers', 'setQuotesRequiredAbove', 'setStepDays', 'setSignUpOpen', 'setBillingCompanies', 'verifyGRN',
   'createRequirement', 'replyToRequirementQuery', 'updateRequirementStatus', 'createAdvancePayment', 'requestPOAdvance',
-  'approvePOAdvance', 'rejectPOAdvance', 'recordPOAdvance', 'payPOAdvance', 'createPOSet', 'createPO', 'approvePO', 'updatePOStatus',
+  'approvePOAdvance', 'rejectPOAdvance', 'recordPOAdvance', 'payPOAdvance', 'createPOSet', 'createPO', 'approvePO', 'rejectStorePO', 'updatePOStatus',
   'recordDispatchReminder', 'validateGRNReceipt', 'createGRN', 'approvePayment', 'markPaymentPaid', 'recordPaymentDone', 'addDieselLog',
   'addChallan', 'addChallanGroup', 'addChallanWithStock', 'receiveChallanGroup', 'rejectChallanGroup', 'requestChallanEdit', 'decideChallanEdit',
   'withdrawChallanEdit', 'rejectDirectDelivery', 'rejectChallan', 'receiveChallan', 'receivePODirect', 'addInvoice', 'addInvoiceGroup',

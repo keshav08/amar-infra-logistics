@@ -423,6 +423,9 @@ export function purchaseTimeline(row: Pick<PurchaseRow, 'requirement' | 'pos'>, 
     if (po.approved_at && po.approved_by_name) {
       events.push({ step: 'po', title: 'PO approved', at: po.approved_at, by: po.approved_by_name, detail: po.po_number, ref: po.po_number });
     }
+    if (po.rejected_at) {
+      events.push({ step: 'po', title: 'PO rejected', at: po.rejected_at, by: po.rejected_by_name ?? '', detail: po.rejection_reason ?? '', ref: po.po_number });
+    }
     // Each revision of the PO, with why and what changed (client 11 Dec, item 12b)
     for (const rev of po.revisions ?? []) {
       const changes = rev.changes_json.filter((change) => change.field !== 'Grand Total').map(changeText);

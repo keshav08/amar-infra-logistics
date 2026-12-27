@@ -137,7 +137,7 @@ export function getTabBadges(
           (po) =>
             po.status === 'Pending Approval' &&
             isPOVisibleToUser(po, user, data.users) &&
-            (user.role === 'director' || po.items.some((item) => canCreatePOForCategory(item.category || item.item_name, user)))
+            (user.role === 'director' || (!po.stock_store && po.items.some((item) => canCreatePOForCategory(item.category || item.item_name, user))))
         ).length
       : 0;
 

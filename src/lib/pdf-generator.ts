@@ -19,6 +19,7 @@ import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME } from './head-office-stock';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 import { requirementSubject } from './purchase-person';
 import { poDateOf } from './step-dates';
+import { inchargeText, isStorePurchase, poDestination } from './store-purchase';
 import { DEFAULT_TERMS } from './po-drafts';
 import { referenceLabel } from './payment-reference';
 
@@ -403,10 +404,10 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
       lines: [{ text: `GSTIN: ${po.vendor_gstin ?? ''}` }, { text: `Phone: ${po.vendor_phone ?? ''}` }, { text: po.vendor_address ?? '' }],
     },
     {
-      heading: 'DELIVERY SITE & INCHARGE:',
-      title: po.site_name,
+      heading: isStorePurchase(po) ? 'DELIVER TO STORE & INCHARGE:' : 'DELIVERY SITE & INCHARGE:',
+      title: poDestination(po),
       lines: [
-        { text: `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})` },
+        { text: `Incharge: ${inchargeText(po)}` },
         { text: `Expected Delivery: ${po.delivery_date ? formatDate(po.delivery_date) : 'Not set'}` },
         // A diesel PO fuels one vehicle: its number sits with the delivery details, where the pump reads it
         ...(po.vehicle_number ? [{ text: `Vehicle No.: ${po.vehicle_number}`, bold: true }] : []),

@@ -369,8 +369,11 @@ try {
   await head.signIn('9826110001', 'Purchase Head', fake.PINS['user-yogesh']);
   await sleep(2500);
   await head.tab('POs');
-  const formOpened = await head.click('New PO'); // the phone's add button
+  await head.click('New PO'); // the phone's add button
   await sleep(1500);
+  const poKinds = await head.ev(`[...document.querySelectorAll('[data-testid^="po-kind-"]')].map((b) => b.dataset.testid)`);
+  check('27 Dec: a new PO first asks what it is for; the old entry is not offered to a Purchase Head', poKinds.join() === 'po-kind-requirement,po-kind-store', JSON.stringify(poKinds));
+  const formOpened = await head.clickSel('[data-testid="po-kind-requirement"]'); await sleep(500);
   // The Steel requirement raised before the purchase person came in: it goes to Yogesh Sir by its material
   await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-003'); await sleep(800);
   await head.shot('8-head-create-po');
@@ -400,8 +403,6 @@ try {
   check('the Purchase Head can open Create PO', formOpened && reqOptions.length > 0, reqOptions.join(' / '));
   check('the Purchase Head\'s PO form lists only their materials (Steel, not Diesel)',
     reqOptions.some((o) => o.includes('REQ-2026-003')) && !reqOptions.some((o) => o.includes('REQ-2026-004')), reqOptions.join(' / '));
-  const inHouseOff = await head.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('In-House Store'))?.disabled === true`);
-  check('in-house store categories outside their materials are not offered', inHouseOff);
   // Changes.pdf point 6: the party dropdown starts with "+ Add", then the parties A to Z. A party added there keeps only
   // what was typed and links to its creditor owner, the Purchase Head adding it; a repeat of a name is refused.
   const vendorSel = `document.querySelector('[data-testid="po-vendor-select"]')`;
@@ -514,6 +515,7 @@ try {
   await head.go('/'); await sleep(2000);
   await head.tab('POs');
   await head.click('New PO'); await sleep(1500);
+  await head.clickSel('[data-testid="po-kind-requirement"]'); await sleep(500);
   await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-005'); await sleep(800);
   await head.click('Multiple POs'); await sleep(400);
   const partyCount = await head.ev(`document.querySelector('[data-testid="po-party-count"]')?.textContent.trim()`);
@@ -1166,6 +1168,7 @@ try {
   await head.go('/'); await sleep(2000);
   await head.tab('POs');
   await head.click('New PO'); await sleep(1500);
+  await head.clickSel('[data-testid="po-kind-requirement"]'); await sleep(500);
   const reqPicked = await head.set(`[...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'REQ-2026-009'))`, 'REQ-2026-009'); await sleep(1200);
   const challanLine = await head.ev(`(() => { const v = (l) => document.querySelector('[aria-label="Line 1 ' + l + '"]')?.value; return { qty: v('quantity'), unit: v('unit'), rate: v('rate') }; })()`);
   // The party and the delivery date start empty (Changes.pdf 2.4): picked and typed as the head would
@@ -1410,6 +1413,7 @@ try {
   await owner.go('/'); await sleep(2500);
   await owner.tab('POs'); await sleep(1200);
   await owner.click('New PO'); await sleep(1500);
+  await owner.clickSel('[data-testid="po-kind-requirement"]'); await sleep(500);
   await owner.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-004'); await sleep(800);
   await owner.set(`document.querySelector('[data-testid="po-vendor-select"]')`, 'vendor-diesel'); await sleep(400);
   await owner.type('[aria-label="Line 1 rate"]', '90'); await sleep(200);
@@ -2213,7 +2217,7 @@ try {
 
   await rest.go('/'); await sleep(2000);
   await rest.tab('POs'); await rest.click('New PO'); await sleep(1500);
-  await rest.clickSel('[data-testid="po-flow-direct"]'); await sleep(500);
+  await rest.clickSel('[data-testid="po-kind-direct"]'); await sleep(500);
   await rest.shot('39-po-without-requirement');
   await rest.set(`document.querySelector('[data-testid="po-material-select"]')`, 'Steel'); await sleep(300);
   await rest.set(vendorSel, 'vendor-1'); await sleep(300);
@@ -2235,6 +2239,48 @@ try {
   check('24 Dec: the Director raises a Steel PO with no requirement, saved on the server for its site and its purchase head; an empty item box opens no list',
     !listWhenEmpty && directPO?.status === 'Issued' && !directPO.requirement_id && !directPO.is_inhouse_store && directPO.material === 'Steel' && directPO.purchase_person_id === 'user-yogesh',
     JSON.stringify({ listWhenEmpty, po: directPO && { n: directPO.po_number, s: directPO.status, m: directPO.material, p: directPO.purchase_person_name, inhouse: directPO.is_inhouse_store }, alert: await rest.alert() }));
+
+  // Karan and Sunny, 27 Dec: "Purchase for Store" has its own form, waits for the Director, and its goods go into the
+  // store picked. The Purchase Head raises it, the Director approves and receives it
+  await head.go('/'); await sleep(2500);
+  await head.tab('POs'); await head.click('New PO'); await sleep(1500);
+  await head.shot('41-new-po-choice');
+  await head.clickSel('[data-testid="po-kind-store"]'); await sleep(600);
+  await head.clickSel('[data-testid="store-pick-Main"]'); await sleep(300);
+  await head.click('Send for approval', 'button[type="submit"]'); await sleep(600);
+  const storeMissing = await head.ev(`document.querySelector('[data-testid="store-missing-summary"]')?.innerText ?? ''`);
+  if (await head.ev(`Boolean(document.getElementById('store-incharge'))`)) await head.type('#store-incharge', 'Piyush Sir');
+  await head.type('input[aria-label="Line 1 item name"]', 'Store Broom');
+  await head.type('input[aria-label="Line 1 quantity"]', '12');
+  await head.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'Nos'); await sleep(200);
+  await head.type('input[aria-label="Line 1 rate"]', '100');
+  await head.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  await head.set(vendorSel, 'vendor-1'); await sleep(300);
+  await head.shot('41b-store-purchase-form');
+  const storeWide = await head.ev(`document.documentElement.scrollWidth <= window.innerWidth`);
+  await head.click('Send for approval', 'button[type="submit"]'); await sleep(3000);
+  const storeSent = await head.ev(`document.querySelector('[data-testid="store-purchase-sent"]')?.innerText ?? ''`);
+  await head.shot('41c-store-purchase-sent');
+  const storePO = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.stock_store)?.payload;
+  const storeWaiting = storePO();
+  check('27 Dec: Purchase for Store says what is missing, then waits for the Director with no requirement and no challan',
+    /missing/i.test(storeMissing) && /Sent to the Director/.test(storeSent) && storeWide && storeWaiting?.status === 'Pending Approval' && storeWaiting.stock_store === 'Main' && !storeWaiting.requirement_id && storeWaiting.challan_required === false,
+    JSON.stringify({ storeMissing, storeSent: storeSent.slice(0, 120), storeWide, po: storeWaiting && { s: storeWaiting.status, store: storeWaiting.stock_store }, alert: await head.alert() }));
+  await head.click('See this PO'); await sleep(1200);
+  const headMayApprove = await head.ev(`Boolean(document.querySelector('[data-testid="store-approvals"]')) && [...document.querySelectorAll('[data-testid="store-approvals"] button')].some((b) => /Approve|Reject/.test(b.textContent))`);
+  const headSeesIt = await head.ev(`/Waiting for the Director/.test(document.querySelector('[data-testid="store-approvals"]')?.innerText ?? '')`);
+  await rest.go('/'); await sleep(4000);
+  await rest.tab('POs'); await sleep(800);
+  await rest.shot('41d-store-purchase-approval');
+  await rest.click('Approve and issue PO'); await sleep(3500);
+  check('27 Dec: only the Director can approve a store purchase, and it is then issued', headSeesIt && !headMayApprove && storePO()?.status === 'Issued' && storePO()?.approving_director_name === 'Karan',
+    JSON.stringify({ headSeesIt, headMayApprove, s: storePO()?.status, by: storePO()?.approving_director_name }));
+  await rest.clickSel('[data-testid="receive-into-stock"]'); await sleep(600);
+  await rest.type('[aria-label="Store Broom into stock"]', '12'); await sleep(200);
+  await rest.shot('41e-store-purchase-receive');
+  await rest.click('Receive into stock', '[role="dialog"] button[type="submit"]'); await sleep(3500);
+  const storeGRN = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === storeWaiting?.id)?.payload;
+  check('27 Dec: the goods of a store purchase are received into the store it names', storeGRN?.stock_store === 'Main' && storePO()?.status === 'Received', JSON.stringify({ grn: storeGRN && { store: storeGRN.stock_store }, s: storePO()?.status }));
 
   await rest.go('/'); await sleep(2500);
   await rest.click('Material', '[role="tab"]'); await sleep(1000);

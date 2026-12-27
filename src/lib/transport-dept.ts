@@ -73,6 +73,12 @@ export function storeOfAccount(u: Account | undefined | null): 'T.D' | 'Mess' | 
   return takesTDSettings(u) && u.mess_store ? 'Mess' : 'Main';
 }
 
+/** Whether this account keeps the store: it issues that store's stock, or belongs to T.D for T.D's. */
+export function keepsStore(u: Account | undefined | null, store: 'T.D' | 'Mess' | 'Main'): boolean {
+  if (!u || u.role === 'director' || storeOfAccount(u) !== store) return false;
+  return isTransportAccount(u) || mayIssueFromStock(u);
+}
+
 /** Who sees Head Office stock (decision F): everyone but Site Engineers. */
 export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): boolean {
   return Boolean(u && u.role !== 'site_engineer');

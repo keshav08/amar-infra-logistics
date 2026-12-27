@@ -16,6 +16,7 @@ export function notificationTab(
       return 'requirements';
     case 'PO_SUBMITTED':
     case 'PO_APPROVED':
+    case 'PO_REJECTED':
     case 'PO_ISSUED':
       // A site login has no POs tab (Karan, 30 Nov): it follows the PO on GRN, where it is received
       return role === 'site_engineer' ? 'grn' : 'pos';
