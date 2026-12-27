@@ -154,6 +154,27 @@ describe('end of day', () => {
     expect(siteDay(data(), 's2', '2026-12-23', TODAY).expected).toBeUndefined();
   });
 
+  it('names a requirement sent as a slip photo by the person it went to, and never leaves the item blank', () => {
+    const slip = (id: string, extra: Partial<SiteRequirement> = {}) => requirement(id, 1, TODAY, { item_category: '', categories: [], items: [], input_mode: 'photo', purchase_person_name: 'Yogesh Sir', ...extra });
+    const line = (id: string, item_name: string) => ({ id, category: '', item_name, quantity: 2, unit: 'Nos' });
+    const d = data({
+      requirements: [
+        slip('P1', { status: 'Approved', approval_date: TODAY, reviewed_at: at(TODAY, '06:00'), reviewed_by: 'Karan' }),
+        slip('P2', { purchase_person_name: undefined }),
+        slip('P3', { input_mode: 'typed', items: [line('1', 'Binding wire'), line('2', 'Cover block'), line('3', 'Nails')] }),
+      ],
+    });
+    const slips = dayReport(d, TODAY, TODAY);
+    const texts = slips.events.filter((e) => e.kind === 'Requirement' || e.kind === 'Approval').map((e) => e.text);
+    expect(texts.sort()).toEqual([
+      'Requirement approved: For Yogesh Sir, Quantity on the slip photo. Narbhangpur.',
+      'Requirement raised: 3 materials (Binding wire, Cover block, Nails). Narbhangpur.',
+      'Requirement raised: For Yogesh Sir, Quantity on the slip photo. Narbhangpur.',
+      'Requirement raised: Material, Quantity on the slip photo. Narbhangpur.',
+    ]);
+    expect(dayReportPdf(slips).output()).not.toContain('raised: ,');
+  });
+
   it('prints', () => {
     const text = dayReportPdf(report).output();
     for (const word of ['END OF DAY', '24 Dec 2026', 'Purchase orders', 'Narbhangpur', 'Still waiting', '6,000.00']) expect(text).toContain(word);
