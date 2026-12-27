@@ -38,7 +38,7 @@ const SHOWS: { id: Show; label: string; icon: typeof List }[] = [
 ];
 
 /**
- * The Data explorer's screen (Sunny, 25 Dec: the client wants to see all the details, in tabs, and to change what is
+ * The Auditor's screen (Sunny, 25 Dec: the client wants to see all the details, in tabs, and to change what is
  * shown on the go). Every record of the app in one place: as a list, added up or drawn, with any filter and column.
  * It only reads; the views it saves are the login's own.
  */

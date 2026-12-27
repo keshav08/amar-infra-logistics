@@ -43,7 +43,7 @@ export const translations = {
     role_purchase_head: 'Purchase Head',
     role_purchaser: 'Purchase Associate',
     role_viewer: 'View only',
-    role_explorer: 'Data explorer',
+    role_explorer: 'Auditor',
 
     // Statuses
     status_draft: 'Draft',
@@ -273,7 +273,7 @@ export const translations = {
     role_purchase_head: 'परचेज हेड (PO अनुमोदन)',
     role_purchaser: 'परचेज एसोसिएट',
     role_viewer: 'केवल देखें',
-    role_explorer: 'डेटा एक्सप्लोरर',
+    role_explorer: 'ऑडिटर',
 
     // Statuses
     status_draft: 'ड्राफ्ट',

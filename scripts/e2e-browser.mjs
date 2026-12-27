@@ -2338,13 +2338,13 @@ try {
     saved.length === 3 && saved.every((f) => /^AmarInfra_/.test(f.name) && f.size > 500) && saved[0].start.startsWith('PK') && saved[1].start === '%PDF' && /Left out: it has no party/.test(picked.summary) && picked.wide, JSON.stringify({ saved, picked }));
   await owner.clickSel('[data-testid="home-view-overview"]');
 
-  // Sunny, 25 Dec: the Data explorer login opens on Explore, cuts the lists as it likes, and can write only its own views
+  // Sunny, 25 Dec: the Auditor login opens on Explore, cuts the lists as it likes, and can write only its own views
   const { hashPin } = await import(path.join(ROOT, 'src/lib/server/pin.ts'));
   fake.db.put('siteprocure_users', { id: 'user-explorer', name: 'Data Viewer', phone: '9826100077', role: 'explorer', account_status: 'Approved', updated_at: new Date().toISOString() });
   fake.db.credentials.set('user-explorer', { user_id: 'user-explorer', pin_hash: await hashPin('4826'), pin_version: 1, failed_attempts: 0, locked_until: null });
   const explorer = await phone('explorer');
   await explorer.go('/login');
-  await explorer.signIn('9826100077', 'Data explorer', '4826');
+  await explorer.signIn('9826100077', 'Auditor', '4826');
   await sleep(4000);
   const exploreText = (id) => explorer.ev(`document.querySelector('[data-testid="${id}"]')?.innerText ?? ''`);
   const exploreCount = async () => Number((await exploreText('explore-count')).match(/^[\d,]+/)?.[0].replace(/,/g, '') ?? 0);
@@ -2373,7 +2373,7 @@ try {
   const keptViews = (await explorer.api('/api/neon/sync')).body;
   await explorer.api('/api/neon/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'siteprocure_sites', records: [{ id: 'site-x', name: 'X', updated_at: new Date().toISOString() }] }) });
   const wroteSite = /"site-x"/.test((await explorer.api('/api/neon/sync')).body);
-  check('Data explorer: opens on its board, a total opens the records behind it, a record opens in full, its view is kept on the server, and it writes nothing else',
+  check('Auditor: opens on its board, a total opens the records behind it, a record opens in full, its view is kept on the server, and it writes nothing else',
     tiles > 3 && every > 0 && behindTotal > 0 && behindTotal <= every && /Everything saved on this record/.test(recordText) && exploreWide && /siteprocure_views/.test(keptViews) && !wroteSite,
     JSON.stringify({ tiles, every, behindTotal, exploreWide, views: /siteprocure_views/.test(keptViews), wroteSite }));
 
@@ -2390,7 +2390,7 @@ try {
   const lifeSteps = await explorer.ev(`document.querySelectorAll('[data-testid^="lifecycle-step-"]').length`);
   await explorer.ev('history.back()'); await sleep(700);
   const lifeBack = await explorer.ev(`document.querySelectorAll('[data-testid="lifecycle-row"]').length`);
-  check('Data explorer: two tabs only; Lifecycle counts every requirement at its step, opens one with its seven steps, and Back returns to the list',
+  check('Auditor: two tabs only; Lifecycle counts every requirement at its step, opens one with its seven steps, and Back returns to the list',
     explorerTabs === 'Explore|Lifecycle' && lifeAll > 0 && atSteps > 0 && atSteps <= lifeAll && lifeSteps === 7 && lifeBack > 0 && lifeWide,
     JSON.stringify({ explorerTabs, lifeAll, atSteps, lifeSteps, lifeBack, lifeWide }));
 
@@ -2418,7 +2418,7 @@ try {
   await explorer.clickSel('button[aria-label*="otification"]'); await sleep(800);
   await explorer.shot('40b-followed-moved');
   const noticed = /REQ-2025-777: /.test(await explorer.text());
-  check('Data explorer: the Director sets a step limit on Lifecycle, a followed requirement that moves gives a notice, and hidden bank details are not sent',
+  check('Auditor: the Director sets a step limit on Lifecycle, a followed requirement that moves gives a notice, and hidden bank details are not sent',
     /"sent":9/.test(limits) && noticed && bankSeen && !bankAfter, JSON.stringify({ limits, noticed, bankSeen, bankAfter }));
 
   // Demo test, 23 Dec: a tab not opened before opens with no signal. The network throttle does not reach the service

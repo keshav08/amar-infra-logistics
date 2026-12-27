@@ -41,7 +41,7 @@ export interface UserProfile {
    * any site, and date each step in the past while the Director's past-date switch is on. Off by default.
    */
   full_rights?: boolean;
-  /** A Data explorer login that is not sent bank details, or phone numbers (Sunny, 25 Dec). The Director's choice. */
+  /** An Auditor login that is not sent bank details, or phone numbers (Sunny, 25 Dec). The Director's choice. */
   hide_bank?: boolean;
   hide_phones?: boolean;
   updated_at?: string;
@@ -1318,7 +1318,7 @@ export interface Vehicle {
   deleted_at?: string;
 }
 
-/** A view a Data explorer login saved: its own on every device it signs in on, and nobody else's (Sunny, 25 Dec). */
+/** A view an Auditor login saved: its own on every device it signs in on, and nobody else's (Sunny, 25 Dec). */
 export interface SavedView {
   id: string;
   user_id: string;
@@ -1327,7 +1327,7 @@ export interface SavedView {
   spec: Record<string, unknown>;
   /** Its place on the login's board; not on the board when unset. */
   board?: number;
-  /** The other Data explorer logins that may open it, and those it was taken back from. Only its owner changes it. */
+  /** The other Auditor logins that may open it, and those it was taken back from. Only its owner changes it. */
   shared_with?: string[];
   shared_before?: string[];
   owner_name?: string;

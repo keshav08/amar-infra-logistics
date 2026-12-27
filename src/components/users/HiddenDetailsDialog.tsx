@@ -5,7 +5,7 @@ import { EyeOff, X } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import type { UserProfile } from '@/types';
 
-/** The Director hides bank details or phone numbers from a Data explorer login (Sunny, 25 Dec). The server leaves them out of what it sends that login. */
+/** The Director hides bank details or phone numbers from an Auditor login (Sunny, 25 Dec). The server leaves them out of what it sends that login. */
 export function HiddenDetailsDialog({ person, actor, onClose, onDone }: { person: UserProfile; actor: Pick<UserProfile, 'id' | 'name' | 'role'>; onClose: () => void; onDone: (message: string) => void }) {
   const [bank, setBank] = useState(Boolean(person.hide_bank));
   const [phones, setPhones] = useState(Boolean(person.hide_phones));

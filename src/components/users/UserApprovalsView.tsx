@@ -49,7 +49,7 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'purchaser', label: 'Purchase Associate' },
   { value: 'director', label: 'Admin / Director' },
   { value: 'viewer', label: 'View only' },
-  { value: 'explorer', label: 'Data explorer' },
+  { value: 'explorer', label: 'Auditor' },
 ];
 
 const ROLE_META: Record<
@@ -61,7 +61,7 @@ const ROLE_META: Record<
   purchaser: { label: 'Purchase Associate', icon: ShoppingCart },
   director: { label: 'Admin / Director', icon: Crown },
   viewer: { label: 'View only', icon: Eye },
-  explorer: { label: 'Data explorer', icon: Telescope },
+  explorer: { label: 'Auditor', icon: Telescope },
 };
 
 const STATUS_TEXT: Record<'Pending' | 'Approved' | 'Rejected', string> = {

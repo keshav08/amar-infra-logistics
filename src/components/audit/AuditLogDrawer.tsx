@@ -8,6 +8,7 @@ import { History, X, ArrowLeft, User, ArrowRight } from 'lucide-react';
 import type { AuditLog } from '@/types';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
+import { roleName } from '@/lib/role-name';
 
 interface AuditLogDrawerProps {
   isOpen: boolean;
@@ -107,7 +108,7 @@ export function AuditLogDrawer({ isOpen, onClose, entityType, entityId }: AuditL
                 <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                   <User className="w-3 h-3 text-slate-400" />
                   <span>
-                    {log.actor_name} <span className="text-xs text-slate-500">({log.actor_role})</span>
+                    {log.actor_name} <span className="text-xs text-slate-500">({roleName(log.actor_role)})</span>
                   </span>
                 </div>
 

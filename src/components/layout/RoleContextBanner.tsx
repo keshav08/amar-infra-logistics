@@ -98,7 +98,7 @@ export function RoleContextBanner({
         return {
           icon: <Telescope className="w-4 h-4 text-slate-500" />,
           badgeColor: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30',
-          roleTitle: 'Data explorer',
+          roleTitle: 'Auditor',
           subtext: 'Every record, to filter, add up and follow. Changes nothing.',
           actionLabel: 'Explore',
           actionTab: 'explore' as ActiveTab,

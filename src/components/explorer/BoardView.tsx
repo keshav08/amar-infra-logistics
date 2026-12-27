@@ -119,7 +119,7 @@ function PagePicker({ kind, explorer, onPage }: { kind: PlaceRef['kind']; explor
   );
 }
 
-/** Views other Data explorer logins have sent: to open, or to keep a copy of. */
+/** Views other Auditor logins have sent: to open, or to keep a copy of. */
 function SharedWithYou({ shared, views, userId, onView }: { shared: readonly SavedView[]; views: readonly SavedView[]; userId: string; onView: (spec: ViewSpec, view?: SavedView) => void }) {
   const say = useSay();
   return (

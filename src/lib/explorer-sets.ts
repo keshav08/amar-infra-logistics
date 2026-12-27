@@ -296,7 +296,7 @@ export const plainWords = (code: string | undefined) => tidy((code ?? '').replac
 const yesNo = (v: unknown) => (v ? 'Yes' : 'No');
 const optional = (n: number | undefined | null) => (n ? n : undefined);
 
-export const ROLE_WORDS: Record<UserProfile['role'], string> = { director: 'Director', site_engineer: 'Site Engineer', purchase_head: 'Purchase Head', purchaser: 'Purchase Associate', viewer: 'View only', explorer: 'Data explorer' };
+export const ROLE_WORDS: Record<UserProfile['role'], string> = { director: 'Director', site_engineer: 'Site Engineer', purchase_head: 'Purchase Head', purchaser: 'Purchase Associate', viewer: 'View only', explorer: 'Auditor' };
 
 /** The rows of every set, each worked out once and only when asked for. */
 export class Explorer {

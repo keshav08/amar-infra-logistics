@@ -6,7 +6,7 @@ import { dbStore } from '@/lib/db-store';
 import type { SavedView, UserProfile } from '@/types';
 import { useSay } from './use-say';
 
-/** The other Data explorer logins a view can be sent to. */
+/** The other Auditor logins a view can be sent to. */
 export const othersToShare = (userId: string): UserProfile[] => dbStore.getUsers().filter((u) => u.role === 'explorer' && u.id !== userId && (u.account_status ?? 'Approved') === 'Approved');
 
 /** Who else may open a saved view: a tick sends it, taking the tick off takes it back. */
@@ -18,7 +18,7 @@ export function ShareWith({ view, user }: { view: SavedView; user: Pick<UserProf
     <fieldset className="w-full rounded-xl bg-surface-muted p-3" data-testid="explore-share">
       <legend className="sr-only">{say('Send {what} to', { what: view.name })}</legend>
       {others.length === 0 ? (
-        <p className={noteClass}>{say('There is no other Data explorer login. The Director makes one in Users.')}</p>
+        <p className={noteClass}>{say('There is no other Auditor login. The Director makes one in Users.')}</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-x-6">
