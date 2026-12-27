@@ -1,4 +1,5 @@
-import type { NotificationRecord, UserProfile } from '@/types';
+import type { AuditMark, NotificationRecord, UserProfile } from '@/types';
+import { MARK_NOTE_MAX } from '@/lib/audit-marks';
 import { changesLockedChallanFields } from '@/lib/challan-edit';
 import { getEffectiveSiteScope } from '@/lib/access-scope';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
@@ -129,6 +130,8 @@ export function filterForRead(
 
     if (collection === C.VIEWS) {
       if (payload.user_id === user.id) add(collection, payload);
+      // What one Auditor marked, the other Auditors and the Directors see (Sunny, 27 Dec)
+      else if (payload.mark && (user.role === 'explorer' || user.role === 'director')) add(collection, payload);
       else if (user.role !== 'explorer' || payload.follow) continue;
       else if (idList(payload.shared_with).includes(user.id)) add(collection, payload);
       // Taken back: it leaves the device that has it
@@ -232,15 +235,21 @@ const MAX_VIEW_BYTES = 60_000;
 const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 
 /**
- * An Auditor login saves, changes and deletes its own views only (Sunny, 25 Dec); one shared with it is its
+ * An Auditor login saves, changes and deletes its own views and marks only (Sunny, 25 and 27 Dec); one shared with it is its
  * owner's to change. A Director keeps none, but follows requirements, which are held the same way.
  */
 function viewWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
   if (user.role !== 'explorer' && !(user.role === 'director' && record.follow)) return DENY('Only an Auditor login keeps views.');
   if (record.user_id !== user.id || (existing && existing.user_id !== user.id)) return DENY('That view is not yours.');
   if (typeof record.name !== 'string' || !record.name.trim()) return DENY('A view needs a name.');
+  if (record.mark !== undefined && !isMark(record.mark)) return DENY('That mark cannot be read.');
   if (JSON.stringify(record).length > MAX_VIEW_BYTES) return DENY('That view is too big to save.');
   return ALLOW;
+}
+
+function isMark(value: unknown): boolean {
+  const mark = (value ?? {}) as Partial<AuditMark>;
+  return typeof mark.set === 'string' && typeof mark.id === 'string' && (mark.state === 'checked' || mark.state === 'question') && (mark.note === undefined || (typeof mark.note === 'string' && mark.note.length <= MARK_NOTE_MAX));
 }
 
 function insertOnly(existing: Rec | undefined): WriteDecision {

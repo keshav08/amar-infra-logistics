@@ -1,3 +1,5 @@
+import { actionWords } from './audit-words';
+import { markKey, MARK_WORDS, NOT_CHECKED, type HeldMark } from './audit-marks';
 import type { AuditLog, PORevision, PurchaseOrder, SiteRequirement, UserProfile, Vehicle } from '@/types';
 import { formatQty, lineAmount, lineTax, roundMoney, subtractMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
@@ -71,7 +73,7 @@ export type SetId =
   | 'bills' | 'payments' | 'advances' | 'owed' | 'credit-notes'
   | 'stock' | 'stock-moves' | 'vehicles' | 'diesel'
   | 'sites' | 'parties' | 'items'
-  | 'people' | 'activity';
+  | 'people' | 'activity' | 'deleted' | 'bank-changes';
 
 export interface ExploreSet {
   id: SetId;
@@ -89,6 +91,8 @@ export interface ExploreSet {
   measure?: string;
   /** What it is added up by to start with. */
   by: string;
+  /** The column that names a record on a phone, where that is not the first of its words. */
+  heading?: string;
   /** The filter it opens with, shown as a chip that can be taken off. */
   start?: { f: string; values: string[]; label: string };
   /** What a figure is, where that is not plain. */
@@ -189,7 +193,7 @@ export const SETS: ExploreSet[] = [
   {
     id: 'payments', topic: 'money', title: 'Payments made', noun: ['payment', 'payments'], day: 'date', by: 'party', measure: 'amount',
     note: 'Part payments one by one, and advances paid.',
-    fields: [day('date', 'Paid on'), text('type', 'Type'), text('number', 'Bill no.'), PO, SITE, PARTY, OWNER, MATERIALS, money('amount', 'Amount'), money('tds', 'TDS'), text('mode', 'Mode'), text('utr', 'UTR'), text('paidBy', 'Paid by')],
+    fields: [day('date', 'Paid on'), text('type', 'Type'), text('number', 'Bill no.'), PO, SITE, PARTY, OWNER, MATERIALS, money('amount', 'Amount'), money('tds', 'TDS'), text('mode', 'Mode'), text('utr', 'UTR'), text('approvedBy', 'Approved by'), text('paidBy', 'Paid by'), ENTERED],
     cols: ['date', 'type', 'number', 'po', 'site', 'party', 'mode', 'utr', 'amount'],
   },
   {
@@ -253,12 +257,31 @@ export const SETS: ExploreSet[] = [
     cols: ['person', 'role', 'account', 'steps', 'requirements', 'orders', 'ordered', 'receipts', 'last'],
   },
   {
-    id: 'activity', topic: 'people', title: 'Everything done', noun: ['step', 'steps'], day: 'date', by: 'person',
+    id: 'activity', topic: 'people', title: 'Everything done', noun: ['step', 'steps'], day: 'date', by: 'person', heading: 'action',
     note: 'The history the app keeps of each step: who, when and what.',
-    fields: [day('date', 'Date'), text('time', 'Time'), text('person', 'Person'), text('role', 'Role'), text('action', 'What was done'), text('on', 'On'), text('number', 'Record'), text('from', 'Status before'), text('to', 'Status after'), text('comment', 'Note', true)],
-    cols: ['date', 'time', 'person', 'action', 'number', 'comment'],
+    fields: [day('date', 'Date'), text('time', 'Time'), text('person', 'Person'), text('role', 'Role'), text('action', 'What was done'), text('on', 'On'), text('number', 'Record'), SITE, PARTY, text('from', 'Status before'), text('to', 'Status after'), text('comment', 'Note', true)],
+    cols: ['date', 'time', 'person', 'action', 'number', 'party', 'comment'],
+  },
+  {
+    id: 'deleted', topic: 'people', title: 'Deleted entries', noun: ['deleted entry', 'deleted entries'], day: 'date', by: 'person', heading: 'number',
+    note: 'Each delete made in the app, with its reason and what went with it. The entries themselves are no longer in the other lists.',
+    fields: [day('date', 'Deleted on'), text('time', 'Time'), text('number', 'What was deleted'), text('on', 'Kind'), text('person', 'Deleted by'), text('comment', 'Reason', true), num('more', 'Entries that went with it'), text('with', 'What went with it', true), money('amount', 'Amount'), money('paid', 'Paid before it was deleted')],
+    cols: ['date', 'number', 'on', 'person', 'comment', 'more', 'paid'],
+  },
+  {
+    id: 'bank-changes', topic: 'people', title: 'Bank detail changes', noun: ['change', 'changes'], day: 'date', by: 'person', heading: 'party',
+    note: 'Each time a party’s account number or IFSC was added, changed or removed.',
+    fields: [day('date', 'Changed on'), text('time', 'Time'), PARTY, OWNER, text('action', 'What was done'), text('person', 'Changed by'), text('comment', 'Note', true)],
+    cols: ['date', 'party', 'action', 'person', 'comment'],
   },
 ];
+
+/** The records an Auditor marks as checked or asks about (Sunny, 27 Dec): each has the mark as columns of its own. */
+export const MARKED_SETS: ReadonlySet<SetId> = new Set<SetId>(['requirements', 'orders', 'challans', 'deliveries', 'returns', 'bills', 'payments', 'advances', 'credit-notes', 'deleted', 'bank-changes']);
+/** Those columns: the record's panel shows them in a place of their own. */
+export const MARK_FIELDS: readonly Field[] = [text('mark', 'Audit'), text('markNote', 'Audit note', true), text('markBy', 'Audited by')];
+for (const set of SETS) if (MARKED_SETS.has(set.id)) set.fields.push(...MARK_FIELDS);
+
 let hidden: Hidden = { bank: false, phones: false };
 let hiddenSets = new Map<SetId, ExploreSet>();
 /** One login is signed in at a time: its lists are without the columns the Director hides from it. */
@@ -278,6 +301,8 @@ export interface ExploreData extends DashboardData {
   audit: AuditLog[];
   /** Days each step may take, as the Director set them. */
   stepDays?: LifeData['stepDays'];
+  /** What the Auditors marked, by lib/audit-marks.ts's key. */
+  marks?: ReadonlyMap<string, HeldMark>;
   /** What the Director hides from this login. */
   hide?: Hidden;
   /** The rate a stock item is worth, before GST. */
@@ -318,6 +343,12 @@ export class Explorer {
     const known = this.held.get(id);
     if (known) return known;
     const rows = this.build(id);
+    if (MARKED_SETS.has(id)) {
+      for (const row of rows) {
+        const mark = this.data.marks?.get(markKey(id, row.id));
+        Object.assign(row.cells, { mark: mark ? MARK_WORDS[mark.state] : NOT_CHECKED, markNote: mark?.note, markBy: mark?.by });
+      }
+    }
     this.held.set(id, rows);
     return rows;
   }
@@ -530,7 +561,7 @@ export class Explorer {
           const raw = r.advance ? [advances.get(r.id)!] : one ? [one] : (inGroup.get(r.id.split('|').slice(0, 2).join('|')) ?? []);
           return {
             id: r.id, po: r.poIds, ids: raw.map((x) => x.id), raw,
-            cells: { date: r.day || undefined, type: r.advance ? 'Advance' : 'Bill payment', number: r.number, po: this.poNumbers(r.poIds ?? []), site: r.site, ...this.party(r.vendorId, r.party), material: this.materialsOf(r.poIds ?? []), amount: r.amount, tds: optional(r.tds), mode: r.status, utr: tidy(r.utr), paidBy: tidy(r.person) },
+            cells: { date: r.day || undefined, type: r.advance ? 'Advance' : 'Bill payment', number: r.number, po: this.poNumbers(r.poIds ?? []), site: r.site, ...this.party(r.vendorId, r.party), material: this.materialsOf(r.poIds ?? []), amount: r.amount, tds: optional(r.tds), mode: r.status, utr: tidy(r.utr), approvedBy: names(raw.map((x) => ('approved_by_name' in x ? x.approved_by_name : 'approved_by' in x ? x.approved_by : undefined))).join(', '), paidBy: tidy(r.person), entered: r.advance ? dayOf(advances.get(r.id)!.paid_at) : dayOf(one?.payment_parts?.[Number(r.id.split('#')[1])]?.at) },
           };
         });
       }
@@ -642,15 +673,69 @@ export class Explorer {
           };
         });
       }
-      case 'activity':
+      case 'activity': {
+        const about = this.subjects();
         return data.audit.map((a) => {
-          const po = a.entity_type === 'po' ? this.poById.get(a.entity_id) : undefined;
+          const on = about(a);
           return {
-            id: a.id, ids: [a.id], po: po ? [po.id] : undefined, req: a.entity_type === 'requirement' ? a.entity_id : undefined, raw: [a],
-            cells: { date: dayOf(a.created_at), time: timeOf(a.created_at), person: tidy(a.actor_name), role: ROLE_WORDS[a.actor_role] ?? plainWords(a.actor_role), action: plainWords(a.action), on: plainWords(a.entity_type), number: po?.po_number ?? a.entity_id, from: tidy(a.from_status), to: tidy(a.to_status), comment: tidy(a.comment) },
+            id: a.id, ids: [a.id], po: on.po, req: on.req, raw: [a],
+            cells: { date: dayOf(a.created_at), time: timeOf(a.created_at), person: tidy(a.actor_name), role: ROLE_WORDS[a.actor_role] ?? plainWords(a.actor_role), action: actionWords(a), on: plainWords(a.entity_type), number: on.name, site: on.site, party: on.party, from: tidy(a.from_status), to: tidy(a.to_status), comment: tidy(a.comment) },
           };
         });
+      }
+      case 'deleted':
+        return data.audit.filter((a) => a.action === 'ENTRY_DELETED').map((a) => {
+          const kept = deletedOf(a);
+          return {
+            id: a.id, ids: [a.entity_id], raw: [a],
+            cells: { date: dayOf(a.created_at), time: timeOf(a.created_at), number: kept.label, on: plainWords(kept.kind ?? a.entity_type), person: tidy(a.actor_name), comment: tidy(kept.remark ?? a.comment), more: optional(kept.entries.length), with: kept.entries.map((e) => tidy(`${e.label}${e.detail ? `, ${e.detail}` : ''}`)).join('; '), amount: optional(kept.amount), paid: optional(kept.paid) },
+          };
+        });
+      case 'bank-changes': {
+        const vendors = new Map(data.vendors.map((v) => [v.id, v]));
+        return data.audit.filter((a) => a.entity_type === 'vendor' && /^bank details/i.test(a.action)).map((a) => ({
+          id: a.id, ids: [a.entity_id], raw: [a],
+          cells: { date: dayOf(a.created_at), time: timeOf(a.created_at), ...this.party(a.entity_id, vendors.get(a.entity_id)?.name ?? a.comment?.split(':')[0]), action: actionWords(a), person: tidy(a.actor_name), comment: tidy(a.comment) },
+        }));
+      }
     }
+  }
+
+  /** What a line of the history is about, by the name people know it by, with its site and party. */
+  private subjects(): (a: AuditLog) => { name: string; site?: string; party?: string; po?: string[]; req?: string } {
+    const { data } = this;
+    const byId = <T extends { id: string }>(list: readonly T[]) => new Map(list.map((x) => [x.id, x]));
+    const [reqs, grns, challans, payments, invoices, advances] = [byId(data.requirements), byId(data.grns), byId(data.challans), byId(data.payments), byId(data.invoices), byId(data.advances)];
+    const returns = byId(data.returns);
+    const [vendors, sites, users, vehicles] = [byId(data.vendors), byId(data.sites), byId(data.users), byId(data.vehicles)];
+    const ofPO = (id: string | undefined) => {
+      const po = id ? this.poById.get(id) : undefined;
+      return po ? { site: this.site(po.site_id, po.site_name), party: tidy(po.vendor_name), po: [po.id], req: po.requirement_id || undefined } : {};
+    };
+    return (a) => {
+      const id = a.entity_id;
+      if (a.action === 'ENTRY_DELETED') return { name: deletedOf(a).label };
+      const po = this.poById.get(id);
+      if (po) return { name: po.po_number, ...ofPO(id) };
+      const req = reqs.get(id);
+      if (req) return { name: req.id, site: this.site(req.site_id, req.site_name), req: req.id };
+      const challan = challans.get(id);
+      if (challan) return { name: challan.challan_number, ...ofPO(challan.po_id), site: this.site(challan.site_to_id, challan.site_to_name) };
+      const grn = grns.get(id);
+      if (grn) return { name: grn.id, ...ofPO(grn.po_id) };
+      const bill = payments.get(id) ?? invoices.get(id);
+      if (bill) {
+        const number = bill.invoice_number || ('bill_number' in bill ? bill.bill_number : '');
+        return { name: number ? `Bill ${number}` : bill.po_number, ...ofPO(bill.po_id), site: this.site(bill.site_id, bill.site_name), party: tidy(bill.vendor_name) };
+      }
+      const advance = advances.get(id);
+      if (advance) return { name: advance.po_number ? `Advance on ${advance.po_number}` : id, ...ofPO(advance.po_id), site: this.site(advance.site_id, advance.site_name), party: tidy(advance.vendor_name) };
+      const sentBack = returns.get(id);
+      if (sentBack) return { name: sentBack.return_number, ...ofPO(sentBack.po_id) };
+      const vendor = vendors.get(id);
+      if (vendor) return { name: tidy(vendor.name), party: tidy(vendor.name) };
+      return sites.has(id) ? { name: this.site(id), site: this.site(id) } : { name: tidy(users.get(id)?.name ?? vehicles.get(id)?.number) || id };
+    };
   }
 
   private challan(c: ExploreData['challans'][number]): Record<string, Cell> {
@@ -679,6 +764,12 @@ function requirementText(r: SiteRequirement): string {
   const lines = r.items ?? [];
   if (lines.length) return lines.map((l) => tidy(`${l.item_name} ${formatQty(l.quantity)} ${l.unit}`)).join('; ');
   return tidy(`${r.item_details?.item_name || r.item_category} ${requirementQuantityText(r)}`);
+}
+
+/** What a delete's history line kept of it (db-store.ts, deleteEntry). */
+function deletedOf(a: AuditLog) {
+  const meta = (a.metadata ?? {}) as { kind?: string; root?: { label?: string; amount?: number }; entries?: { label: string; detail?: string }[]; remark?: string; paid?: number };
+  return { label: tidy(meta.root?.label) || a.entity_id, amount: meta.root?.amount, kind: meta.kind, entries: meta.entries ?? [], remark: meta.remark, paid: meta.paid };
 }
 
 const poIdsOf = (c: { po_id: string; po_ids?: string[] }) => [...new Set([c.po_id, ...(c.po_ids ?? [])].filter(Boolean))];

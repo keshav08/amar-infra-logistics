@@ -36,7 +36,7 @@ export function useExplorer(): Explorer {
   const today = todayDateKey();
   return useMemo(() => {
     return new Explorer(
-      { ...readDashboardData(currentUser), users: dbStore.getUsers(), vehicles: dbStore.getVehicles(), vehicleTotals: dbStore.getVehicleTotals(), revisions: dbStore.getPORevisions(), audit: dbStore.getAuditLogs(), stockRate: dbStore.stockRates(), stepDays: stepDaysOf(dbStore.getAppSettings()), hide: hiddenFrom(dbStore.getUsers().find((u) => u.id === currentUser?.id) ?? currentUser) },
+      { ...readDashboardData(currentUser), users: dbStore.getUsers(), vehicles: dbStore.getVehicles(), vehicleTotals: dbStore.getVehicleTotals(), revisions: dbStore.getPORevisions(), audit: dbStore.getAuditLogs(), marks: dbStore.getAuditMarks(), stockRate: dbStore.stockRates(), stepDays: stepDaysOf(dbStore.getAppSettings()), hide: hiddenFrom(dbStore.getUsers().find((u) => u.id === currentUser?.id) ?? currentUser) },
       range,
       today
     );

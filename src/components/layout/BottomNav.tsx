@@ -21,10 +21,11 @@ import {
   Warehouse,
   Telescope,
   Route,
+  ListChecks,
 } from 'lucide-react';
 import { badgeText } from '@/lib/badges';
 
-export type ActiveTab = 'explore' | 'lifecycle' | 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'stock' | 'invoice' | 'payments' | 'users';
+export type ActiveTab = 'checks' | 'explore' | 'lifecycle' | 'dashboard' | 'requirements' | 'pos' | 'challan' | 'grn' | 'stock' | 'invoice' | 'payments' | 'users';
 
 // Visible options for each role, strictly adhering to the Master Owner Sequence:
 // 1. Dashboard -> 2. Requirements -> 3. POs -> 4. Add Challan -> 5. GRN -> 6. Upload Invoice -> 7. Payments -> 8. Users (Approvers only)
@@ -38,8 +39,8 @@ export const ROLE_VISIBLE_TABS: Record<UserRole, ActiveTab[]> = {
   purchaser: ['requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
   // Sees everything, payments included, and changes nothing (Sunny, 23 Dec); accounts stay the Director's
   viewer: ['dashboard', 'requirements', 'pos', 'challan', 'grn', 'stock', 'invoice', 'payments'],
-  // Two tabs of its own and no other (Sunny, 25 Dec): every record, and each requirement from start to finish
-  explorer: ['explore', 'lifecycle'],
+  // Its own tabs and no other (Sunny, 25 and 27 Dec): what to check, every record, and each requirement from start to finish
+  explorer: ['checks', 'explore', 'lifecycle'],
 };
 
 /** All that the person who buys only diesel sees: no challan, GRN or stock (Karan, 25 Dec). */
@@ -147,6 +148,7 @@ export function BottomNav({
 
   // Master sequence of tabs (Owner lifecycle sequence)
   const masterNavItems = [
+    { id: 'checks' as ActiveTab, label: t('nav_checks'), shortLabel: t('nav_short_checks'), icon: ListChecks },
     { id: 'explore' as ActiveTab, label: t('nav_explore'), shortLabel: t('nav_short_explore'), icon: Telescope },
     { id: 'lifecycle' as ActiveTab, label: t('nav_lifecycle'), shortLabel: t('nav_short_lifecycle'), icon: Route },
     { id: 'dashboard' as ActiveTab, label: t('nav_dashboard'), shortLabel: t('nav_short_dashboard'), icon: LayoutDashboard },

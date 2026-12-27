@@ -9,8 +9,9 @@ import { rangeText } from '@/lib/dashboard-export';
 import { dbStore } from '@/lib/db-store';
 import { dayField, drill, exploreFile, filterText, findRows, rowsBefore, specTitle, startSpec, type Compared, type ComparedRows, type FileFormat, type Show, type ViewSpec } from '@/lib/explorer';
 import type { RecordRef } from '@/lib/explorer-records';
-import { fieldOf, type Explorer, setOf, SETS, TOPICS, type SetId, type TopicId } from '@/lib/explorer-sets';
+import { fieldOf, type Explorer, type ExploreSet, MARKED_SETS, setOf, SETS, TOPICS, type SetId, type TopicId } from '@/lib/explorer-sets';
 import { countSaid } from '@/lib/explorer-words';
+import { MARK_WORDS } from '@/lib/audit-marks';
 import type { PlaceRef } from '@/lib/place-page';
 import { saveFile } from '@/lib/share-file';
 import { formatDate } from '@/lib/utils';
@@ -29,7 +30,8 @@ import { useSay } from './use-say';
 
 const BOARD: Place = { trail: [], records: [] };
 
-type Tool = 'filters' | 'columns' | 'addup' | 'save' | 'download';
+/** 'view' is the phone's: how it is shown, the columns and the comparison, behind one button. */
+type Tool = 'view' | 'filters' | 'columns' | 'addup' | 'save' | 'download';
 const PLACES = [{ id: 'board' as const, label: 'My board' }, ...TOPICS];
 const SHOWS: { id: Show; label: string; icon: typeof List }[] = [
   { id: 'list', label: 'List', icon: List },
@@ -99,8 +101,8 @@ export function ExploreScreen({ onLifecycle }: { onLifecycle: (id: string) => vo
       <Pills label={say('What to look at')} items={PLACES.map((p) => ({ ...p, label: say(p.label) }))} value={topic} testId="explore-topic" onPick={(id) => { if (id === 'board') { setPlace(BOARD); setTool(null); } else goTo({ spec: startSpec(SETS.find((s) => s.topic === id)!.id) }, []); }} />
       {stop ? (
         <>
-          {sets.length > 1 && <Pills label={say('Lists')} items={sets.map((s) => ({ id: s.id, label: say(s.title) }))} value={stop.spec.set} testId="explore-set" onPick={(id: SetId) => goTo({ spec: { ...startSpec(id), show: stop.spec.show } }, [])} />}
-          <View key={stop.spec.set} explorer={explorer} stop={stop} views={views} userId={userId} tool={tool} setTool={setTool} change={change} onBack={place.trail.length > 1 ? back : undefined} onDrill={(path) => goTo({ spec: drill(stop.spec, path) })} onRecord={openRecord} onSaved={(viewId) => setPlace((held) => ({ ...held, trail: held.trail.map((s, i) => (i === held.trail.length - 1 ? { ...s, viewId } : s)) }))} />
+          {sets.length > 1 && <Pills label={say('Lists')} items={sets.map((s) => ({ id: s.id, label: say(s.title) }))} value={stop.spec.set} testId="explore-set" className="max-sm:hidden" onPick={(id: SetId) => goTo({ spec: { ...startSpec(id), show: stop.spec.show } }, [])} />}
+          <View key={stop.spec.set} sets={sets} onSet={(id) => goTo({ spec: { ...startSpec(id), show: stop.spec.show } }, [])} explorer={explorer} stop={stop} views={views} userId={userId} tool={tool} setTool={setTool} change={change} onBack={place.trail.length > 1 ? back : undefined} onDrill={(path) => goTo({ spec: drill(stop.spec, path) })} onRecord={openRecord} onSaved={(viewId) => setPlace((held) => ({ ...held, trail: held.trail.map((s, i) => (i === held.trail.length - 1 ? { ...s, viewId } : s)) }))} />
         </>
       ) : (
         <BoardView explorer={explorer} views={views} userId={userId} onView={(spec, view) => goTo({ spec, viewId: view?.id }, [])} onRecord={openRecord} onPage={openPage} onRequirement={onLifecycle} onStuck={() => {
@@ -125,6 +127,9 @@ export function ExploreScreen({ onLifecycle }: { onLifecycle: (id: string) => vo
 }
 
 interface ViewProps {
+  /** The lists beside this one, for the phone's menu. */
+  sets: readonly ExploreSet[];
+  onSet: (id: SetId) => void;
   explorer: Explorer;
   stop: Stop;
   views: readonly SavedView[];
@@ -138,7 +143,7 @@ interface ViewProps {
   onSaved: (viewId: string) => void;
 }
 
-function View({ explorer, stop, views, userId, tool, setTool, change, onBack, onDrill, onRecord, onSaved }: ViewProps) {
+function View({ sets, onSet, explorer, stop, views, userId, tool, setTool, change, onBack, onDrill, onRecord, onSaved }: ViewProps) {
   const say = useSay();
   const { spec } = stop;
   const { range, today } = explorer;
@@ -158,24 +163,37 @@ function View({ explorer, stop, views, userId, tool, setTool, change, onBack, on
   const datesSaid = set.dates === 'as of' ? say('As of {day}', { day: formatDate(asOf) }) : set.day && !day ? say('All dates') : dateRangeSaid(say, shownDates);
   const button = (t: Tool, label: string, Icon: typeof List, className = '', iconOnPhone = false, n = 0) => (
     <button type="button" aria-expanded={tool === t} onClick={() => toggle(t)} className={`${plainButton} ${tool === t ? '!border-teal-600 bg-teal-500/10' : ''} ${iconOnPhone ? 'max-sm:!px-3.5' : ''} ${className}`} data-testid={`explore-open-${t}`}>
-      <Icon className="w-4 h-4" aria-hidden="true" /> <span className={iconOnPhone ? 'max-sm:sr-only' : ''}>{say(label)}{n ? ` (${n})` : ''}</span>
+      <Icon className="w-4 h-4" aria-hidden="true" /> <span className={iconOnPhone ? 'max-sm:sr-only' : ''}>{say(label)}</span>{n ? <span>({n})</span> : null}
     </button>
   );
   const filterCount = spec.filters.length;
+  const checked = MARKED_SETS.has(spec.set) ? rows.filter((r) => r.cells.mark === MARK_WORDS.checked).length : undefined;
+  // On a phone these stand behind the View button, so the list starts near the top
+  const behind = tool === 'view' ? '' : 'max-sm:hidden';
   const props = { rows, spec: settled, onDrill, before: before?.rows };
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-start sm:items-center gap-x-4 gap-y-2">
         {onBack && (
           <button type="button" onClick={onBack} className={plainButton} data-testid="explore-back">
             <ChevronLeft className="w-4 h-4" aria-hidden="true" /> {say('Back')}
           </button>
         )}
         <div className="flex-1 min-w-0">
-          <h2 className="text-lg font-extrabold text-fg break-words">{saved?.name ?? say(set.title)}</h2>
+          {sets.length > 1 && (
+            <select value={spec.set} onChange={(e) => onSet(e.target.value as SetId)} aria-label={say('Lists')} className={`${filterFieldClass} h-11 !text-sm !font-extrabold sm:hidden`} data-testid="explore-set-phone">
+              {sets.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {say(s.title)}
+                </option>
+              ))}
+            </select>
+          )}
+          <h2 className={`text-lg font-extrabold text-fg break-words ${sets.length > 1 && !saved ? 'max-sm:sr-only' : ''}`}>{saved?.name ?? say(set.title)}</h2>
           <p className={noteClass} role="status" data-testid="explore-count">
             {countSaid(say, rows.length, set.noun)}. {datesSaid}
             {undated > 0 && `. ${say(undated === 1 ? '{n} more has no {field}' : '{n} more have no {field}', { n: undated.toLocaleString('en-IN'), field: say(fieldOf(set, day!)!.label).toLowerCase() })}`}
+            {checked !== undefined && rows.length > 0 && `. ${say('{n} of {all} checked', { n: checked.toLocaleString('en-IN'), all: rows.length.toLocaleString('en-IN') })}`}
           </p>
         </div>
         <div className="flex gap-2">
@@ -187,24 +205,27 @@ function View({ explorer, stop, views, userId, tool, setTool, change, onBack, on
       {tool === 'download' && <DownloadPanel spec={spec} rows={rows} before={before} dates={dates} onClose={() => setTool(null)} />}
 
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label={say('Show as')} className="grid grid-cols-3 w-full sm:w-auto rounded-xl border border-line bg-surface p-1">
+        <div role="group" aria-label={say('Show as')} className={`${behind} grid grid-cols-3 w-full sm:w-auto rounded-xl border border-line bg-surface p-1`}>
           {SHOWS.map(({ id, label, icon: Icon }) => (
             <button key={id} type="button" aria-pressed={spec.show === id} onClick={() => { change({ show: id }); if (tool === 'columns' || tool === 'addup') setTool(null); }} className={`inline-flex items-center justify-center gap-1.5 min-h-10 sm:min-h-9 px-3 rounded-lg text-sm font-bold ${spec.show === id ? 'bg-primary text-on-primary' : 'text-fg-muted hover:text-fg'}`} data-testid={`explore-show-${id}`}>
               <Icon className="w-4 h-4" aria-hidden="true" /> {say(label)}
             </button>
           ))}
         </div>
-        <label className="relative flex-1 min-w-44">
+        <label className="relative flex-1 min-w-44 max-sm:min-w-0 max-sm:-order-3">
           <span className="sr-only">{say('Search {what}', { what: say(set.title).toLowerCase() })}</span>
           <Search className="w-4 h-4 text-fg-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input type="search" value={spec.search} onChange={(e) => change({ search: e.target.value })} placeholder={say('Search anything here')} className={`${filterFieldClass} h-11 pl-9 font-medium`} data-testid="explore-search" />
         </label>
-        <div className="flex gap-2 w-full sm:w-auto">
-          {button('filters', 'Filters', SlidersHorizontal, 'flex-1 sm:flex-none', false, filterCount)}
+        {button('filters', 'Filters', SlidersHorizontal, 'max-sm:-order-2', true, filterCount)}
+        <button type="button" aria-expanded={tool === 'view'} onClick={() => toggle('view')} className={`${plainButton} sm:hidden -order-1 !px-3.5 ${tool === 'view' || spec.show !== 'list' || spec.compare ? '!border-teal-600 bg-teal-500/10' : ''}`} data-testid="explore-open-view">
+          <Columns3 className="w-4 h-4" aria-hidden="true" /> <span className="sr-only">{say('List, totals, chart, columns and comparison')}</span>
+        </button>
+        <div className={`${behind} flex gap-2 w-full sm:w-auto`}>
           {spec.show === 'list' ? button('columns', 'Columns', Columns3, 'flex-1 sm:flex-none') : button('addup', spec.show === 'chart' ? 'Set up chart' : 'Add up by', Columns3, 'flex-1 sm:flex-none')}
         </div>
         {day && (
-          <label className="relative w-full sm:w-auto">
+          <label className={`${behind} relative w-full sm:w-auto`}>
             <span className="sr-only">{say('Compare with')}</span>
             <ArrowLeftRight className="w-4 h-4 text-fg-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             <select value={spec.compare ?? ''} onChange={(e) => change({ compare: (e.target.value || undefined) as Compared | undefined })} className={`${filterFieldClass} h-11 pl-9 ${spec.compare ? '!border-teal-600 bg-teal-500/10' : ''}`} data-testid="explore-compare">

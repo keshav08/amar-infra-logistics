@@ -13,9 +13,9 @@ export const linkClass = 'min-h-8 text-xs font-bold text-teal-700 dark:text-teal
 export const iconButton = 'grid place-items-center w-11 h-11 sm:w-9 sm:h-9 shrink-0 rounded-xl text-fg-muted hover:text-fg hover:bg-surface-muted disabled:opacity-30';
 export const labelClass = 'block text-xs font-bold text-fg-muted mb-1';
 
-export function Pills<T extends string>({ label, items, value, onPick, testId }: { label: string; items: { id: T; label: string }[]; value?: T; onPick: (id: T) => void; testId: string }) {
+export function Pills<T extends string>({ label, items, value, onPick, testId, className = '' }: { label: string; items: { id: T; label: string }[]; value?: T; onPick: (id: T) => void; testId: string; className?: string }) {
   return (
-    <div role="group" aria-label={label} className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap pb-1">
+    <div role="group" aria-label={label} className={`flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap pb-1 ${className}`}>
       {items.map((i) => (
         <button key={i.id} type="button" aria-pressed={i.id === value} onClick={() => onPick(i.id)} className={i.id === value ? pillOn : pillOff} data-testid={`${testId}-${i.id}`}>
           {i.label}

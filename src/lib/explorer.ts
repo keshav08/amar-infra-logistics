@@ -6,7 +6,7 @@ import { inEnglish, type Say } from './explorer-words';
 import { fieldOf, setOf, SETS, type Cell, type ExploreRow, type ExploreSet, type Field, type FieldKind, type SetId } from './explorer-sets';
 import { generateListPDF, listPdfMoney } from './pdf-generator';
 import { formatDate, formatINR } from './utils';
-import { XLSX_TYPE, xlsxBytes, type XlsxCell } from './xlsx-writer';
+import { XLSX_TYPE, xlsxBytes, type XlsxCell, type XlsxSheet } from './xlsx-writer';
 
 /**
  * How the Explore screen cuts a list of explorer-sets.ts: which columns, filters and dates, what it is added up by and
@@ -530,7 +530,7 @@ export function shortFigure(v: number, kind: FieldKind): string {
   return `${v < 0 ? '-' : ''}${sign}${Number((size / by).toFixed(size / by >= 100 ? 0 : 1))}${unit}`;
 }
 /** Fields whose words are the app's own: a status, a step, yes or no. Any other cell is as people typed it. */
-const APP_WORDS = new Set(['status', 'next', 'stage', 'standsAt', 'counted', 'priority', 'how', 'from', 'challan', 'source', 'rest', 'proof', 'file', 'type', 'mode', 'age', 'reason', 'level', 'rateFrom', 'kind', 'active', 'listed', 'bankSaved', 'role', 'account', 'on', 'result', 'store', 'again', 'action', 'owner']);
+const APP_WORDS = new Set(['status', 'next', 'stage', 'standsAt', 'counted', 'priority', 'how', 'from', 'challan', 'source', 'rest', 'proof', 'file', 'type', 'mode', 'age', 'reason', 'level', 'rateFrom', 'kind', 'active', 'listed', 'bankSaved', 'role', 'account', 'on', 'result', 'mark', 'store', 'again', 'action', 'owner']);
 /** A cell on the screen, in its language. */
 export function cellSaid(say: Say, value: Cell, field: Pick<Field, 'id' | 'kind'>): string {
   if (!APP_WORDS.has(field.id) || value === undefined) return cellText(value, field.kind);
@@ -653,13 +653,6 @@ export function exploreFile(rows: readonly ExploreRow[], spec: ViewSpec, dates: 
   const name = `AmarInfra_${title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 70)}`;
   if (format === 'csv') return { name: `${name}.csv`, type: 'text/csv;charset=utf-8', bytes: new TextEncoder().encode(`\uFEFF${buildCsv(main.columns.map((c) => c.label), [...main.rows].map((r) => r.map(flat)))}`) };
   if (format === 'pdf') return { name: `${name}.pdf`, type: 'application/pdf', bytes: new Uint8Array(explorePdf(main, { title, dates, filters, count: countText(rows.length, set.noun), note: set.note, at }).output('arraybuffer')) };
-  const sheet = (label: string, t: Table) => ({
-    name: label,
-    rows: [t.columns.map((c) => c.label), ...t.rows.map((r) => r.map((v, i): XlsxCell => (t.columns[i].kind === 'day' && typeof v === 'string' && v ? { day: v } : flat(v)))), ...(t.total ? [t.total.map(flat)] : [])] as XlsxCell[][],
-    widths: t.columns.map((c, i) => Math.min(48, Math.max(11, c.label.length + 3, ...t.rows.slice(0, 200).map((r) => cellText(r[i], c.kind).length + 2)))),
-    boldRows: [0, ...(t.total ? [t.rows.length + 1] : [])],
-    filterRows: t.rows.length + 1,
-  });
   const about: XlsxCell[][] = [
     ['Amar Infra, data from Explore'],
     ['View', title],
@@ -669,9 +662,17 @@ export function exploreFile(rows: readonly ExploreRow[], spec: ViewSpec, dates: 
     ['Taken on', at.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })],
     ...(set.note ? [['Note', set.note]] : []),
   ];
-  const sheets = [{ name: 'About', rows: about, widths: [16, 90], boldRows: [0] }, ...(spec.show === 'list' ? [] : [sheet('Added up', main)]), sheet('Records', listTable(rows, spec))];
+  const sheets = [{ name: 'About', rows: about, widths: [16, 90], boldRows: [0] }, ...(spec.show === 'list' ? [] : [tableSheet('Added up', main)]), tableSheet('Records', listTable(rows, spec))];
   return { name: `${name}.xlsx`, type: XLSX_TYPE, bytes: xlsxBytes(sheets, at) };
 }
+/** A table as a sheet: its heads and total in bold, days as dates. */
+export const tableSheet = (name: string, t: Table): XlsxSheet => ({
+  name,
+  rows: [t.columns.map((c) => c.label), ...t.rows.map((r) => r.map((v, i): XlsxCell => (t.columns[i].kind === 'day' && typeof v === 'string' && v ? { day: v } : flat(v)))), ...(t.total ? [t.total.map(flat)] : [])] as XlsxCell[][],
+  widths: t.columns.map((c, i) => Math.min(48, Math.max(11, c.label.length + 3, ...t.rows.slice(0, 200).map((r) => cellText(r[i], c.kind).length + 2)))),
+  boldRows: [0, ...(t.total ? [t.rows.length + 1] : [])],
+  filterRows: t.rows.length + 1,
+});
 const flat = (v: Cell): string | number | undefined => (Array.isArray(v) ? v.join(', ') : v);
 
 /** As many columns as a page across holds and can be read. */

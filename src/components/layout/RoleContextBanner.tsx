@@ -99,9 +99,9 @@ export function RoleContextBanner({
           icon: <Telescope className="w-4 h-4 text-slate-500" />,
           badgeColor: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30',
           roleTitle: 'Auditor',
-          subtext: 'Every record, to filter, add up and follow. Changes nothing.',
-          actionLabel: 'Explore',
-          actionTab: 'explore' as ActiveTab,
+          subtext: 'What needs a look, and every record to filter, add up and follow. Changes no record.',
+          actionLabel: 'To check',
+          actionTab: 'checks' as ActiveTab,
           actionIcon: <ArrowRight className="w-3.5 h-3.5" />,
           isPrimaryCta: false,
         };

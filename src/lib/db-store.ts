@@ -29,6 +29,7 @@ import {
   PurchaseReturn,
   VendorCreditNote,
   Vehicle,
+  AuditMark,
   SavedView,
   FollowedRequirement,
   PORevision,
@@ -63,6 +64,7 @@ import {
   paymentNeedsDirectorForDifference,
 } from './invoice-difference';
 import { posAwaitingInvoice } from './invoice-queue';
+import { MARK_NOTE_MAX, markKey, type HeldMark } from './audit-marks';
 import { duplicateInvoiceMessage, findDuplicateInvoice, loggedBills } from './invoice-numbers';
 import { shouldDeliverNotification } from './notification-routing';
 import { poTakesVehicleNumber, poVehicleNumberProblem, isDieselLine, isDirectBillPO } from './diesel-po';
@@ -6909,7 +6911,7 @@ class DatabaseStore {
   /** The signed-in Auditor login's saved views, A to Z (Sunny, 25 Dec). */
   public getViews(userId: string): SavedView[] {
     this.init();
-    return this.views.filter((v) => v.user_id === userId && !v.follow && !v.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
+    return this.views.filter((v) => v.user_id === userId && !v.follow && !v.mark && !v.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Saves a view, or changes one; a name already used is that view, saved again. */
@@ -6939,7 +6941,7 @@ class DatabaseStore {
   /** Views other logins share with this one: to open and copy, not to change. */
   public getSharedViews(userId: string): SavedView[] {
     this.init();
-    return this.views.filter((v) => v.user_id !== userId && !v.follow && !v.deleted_at && v.shared_with?.includes(userId)).sort((a, b) => a.name.localeCompare(b.name));
+    return this.views.filter((v) => v.user_id !== userId && !v.follow && !v.mark && !v.deleted_at && v.shared_with?.includes(userId)).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Who else may open one of the login's own views. Whoever is left out loses it at their next sync. */
@@ -6952,6 +6954,39 @@ class DatabaseStore {
       const shared_before = [...new Set([...(v.shared_before ?? []), ...(v.shared_with ?? [])])].filter((u) => !shared_with.includes(u));
       return { ...v, shared_with, shared_before, owner_name: owner.name, updated_at: now };
     });
+    this.save(STORAGE_KEYS.VIEWS, this.views);
+    this.notify();
+  }
+
+  /** What the Auditors marked, by `${list}|${record id}`: the latest mark on each record, whoever made it (Sunny, 27 Dec). */
+  public getAuditMarks(): Map<string, HeldMark> {
+    this.init();
+    const held = new Map<string, HeldMark>();
+    for (const v of this.views) {
+      if (!v.mark || v.deleted_at) continue;
+      const key = markKey(v.mark.set, v.mark.id);
+      if ((held.get(key)?.at ?? '') < v.updated_at) held.set(key, { ...v.mark, by: v.owner_name ?? '', userId: v.user_id, at: v.updated_at });
+    }
+    return held;
+  }
+
+  /** Marks a record as checked or asks a question about it. No state takes the login's own mark off. */
+  public setAuditMark(user: Pick<UserProfile, 'id' | 'name' | 'role'>, on: { set: string; id: string; name: string }, state?: AuditMark['state'], note = ''): void {
+    this.init();
+    if (user.role !== 'explorer') throw new Error('Only an Auditor marks records.');
+    const said = note.trim();
+    if (state === 'question' && !said) throw new Error('Write the question.');
+    if (said.length > MARK_NOTE_MAX) throw new Error('That note is too long.');
+    const now = new Date().toISOString();
+    const id = `MARK-${user.id}-${on.set}-${on.id}`;
+    const held = this.views.find((v) => v.id === id);
+    if (!state && !held) return;
+    const record: SavedView = {
+      id, user_id: user.id, owner_name: user.name, name: `Mark on ${on.name || on.id}`, spec: {}, created_at: held?.created_at ?? now, updated_at: now,
+      mark: { set: on.set, id: on.id, state: state ?? held!.mark!.state, ...(said ? { note: said } : {}) },
+      ...(state ? {} : { deleted_at: now }),
+    };
+    this.views = [...this.views.filter((v) => v.id !== id), record];
     this.save(STORAGE_KEYS.VIEWS, this.views);
     this.notify();
   }

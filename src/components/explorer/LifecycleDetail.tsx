@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, FileText, Star } from 'lucide-react';
 import { mainButton, Card, noteClass, plainButton } from '@/components/dashboard/DashboardParts';
 import type { ViewSpec } from '@/lib/explorer';
-import { filesOf, linkedRecords, type RecordRef } from '@/lib/explorer-records';
+import { filesOf, linkedRecords, nameOfRecord, type RecordRef } from '@/lib/explorer-records';
 import { setOf, type Explorer, type SetId } from '@/lib/explorer-sets';
 import { daysSaid } from '@/lib/explorer-words';
 import { lifePdf, lifePdfName } from '@/lib/life-pdf';
@@ -17,7 +17,7 @@ import { formatDate, formatDateTime, formatINR } from '@/lib/utils';
 import { Pills } from './ExploreParts';
 import { isRed, StepDot, stepWords } from './LifecycleParts';
 import { RateLines } from './RateLines';
-import { Files, nameOf, RecordPanel } from './RecordPanel';
+import { Files, RecordPanel } from './RecordPanel';
 import { useSay } from './use-say';
 
 /** The step each kind of record belongs to. */
@@ -174,8 +174,8 @@ export function LifecycleDetail({ row, explorer, followed, onFollow, onBack, onP
                     {ofStep.length > 0 && (
                       <div className="flex flex-wrap gap-2 mt-2">
                         {ofStep.slice(0, RECORDS_SHOWN).map(({ set, row: r }) => (
-                          <button key={`${set}-${r.id}`} type="button" onClick={() => setRecords([{ set, id: r.id }])} aria-label={say('Open {what}', { what: `${say(setOf(set).noun[0])} ${nameOf(setOf(set), r)}` })} className="min-h-9 max-w-full px-3 rounded-lg border border-line text-xs font-bold text-teal-700 dark:text-teal-300 hover:border-teal-500 truncate" data-testid={`lifecycle-open-${set}`}>
-                            {say(setOf(set).noun[0]).replace(/^./, (c) => c.toUpperCase())} {nameOf(setOf(set), r)}
+                          <button key={`${set}-${r.id}`} type="button" onClick={() => setRecords([{ set, id: r.id }])} aria-label={say('Open {what}', { what: `${say(setOf(set).noun[0])} ${nameOfRecord(setOf(set), r)}` })} className="min-h-9 max-w-full px-3 rounded-lg border border-line text-xs font-bold text-teal-700 dark:text-teal-300 hover:border-teal-500 truncate" data-testid={`lifecycle-open-${set}`}>
+                            {say(setOf(set).noun[0]).replace(/^./, (c) => c.toUpperCase())} {nameOfRecord(setOf(set), r)}
                           </button>
                         ))}
                         {ofStep.length > RECORDS_SHOWN && <span className={`${noteClass} self-center`}>{say('and {n} more', { n: ofStep.length - RECORDS_SHOWN })}</span>}

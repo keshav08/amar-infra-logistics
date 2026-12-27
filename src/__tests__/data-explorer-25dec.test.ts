@@ -61,6 +61,8 @@ const data = {
   audit: [
     { id: 'a1', entity_type: 'po', entity_id: '1', action: 'PO_CREATED', actor_id: 'u1', actor_name: 'Raju', actor_role: 'purchaser', created_at: at('2026-12-10') },
     { id: 'a2', entity_type: 'po', entity_id: '1', action: 'PO_REVISED', actor_id: 'u1', actor_name: 'Raju', actor_role: 'purchaser', created_at: at('2026-12-11') },
+    { id: 'a3', entity_type: 'po', entity_id: 'gone', action: 'ENTRY_DELETED', actor_id: 'd1', actor_name: 'Karan', actor_role: 'director', comment: 'Made twice', metadata: { kind: 'po', root: { label: 'PO-8', amount: 700 }, entries: [], remark: 'Made twice' }, created_at: at('2026-12-15') },
+    { id: 'a4', entity_type: 'vendor', entity_id: 'v1', action: 'Bank details changed', actor_id: 'd1', actor_name: 'Karan', actor_role: 'director', comment: 'Shree Cement: account ends 0123', created_at: at('2026-12-16') },
   ],
   stockRate: (item: string) => (item === 'Tyre' ? { rate: 1000, from: 'PO-7' } : undefined),
 } as unknown as ExploreData;
@@ -257,17 +259,17 @@ describe('the login', () => {
     dbStore.resetToDefaults();
   });
 
-  it('opens on Explore, and has that and Lifecycle alone', () => {
-    expect(resolveTabForRole(undefined as never, 'explorer')).toBe('explore');
+  it('opens on To check, and has that, Explore and Lifecycle alone', () => {
+    expect(resolveTabForRole(undefined as never, 'explorer')).toBe('checks');
     expect(resolveTabForRole('lifecycle', 'explorer')).toBe('lifecycle');
-    expect(resolveTabForRole('payments', 'explorer')).toBe('explore');
-    expect(resolveTabForRole('users', 'explorer')).toBe('explore');
+    expect(resolveTabForRole('payments', 'explorer')).toBe('checks');
+    expect(resolveTabForRole('users', 'explorer')).toBe('checks');
     for (const role of ['viewer', 'purchaser'] as const) for (const tab of ['explore', 'lifecycle'] as const) expect(ROLE_VISIBLE_TABS[role]).not.toContain(tab);
     // The Director has Lifecycle beside the requirements, and Home in place of Explore
     expect(ROLE_VISIBLE_TABS.director).toContain('lifecycle');
     expect(ROLE_VISIBLE_TABS.director).not.toContain('explore');
-    expect(tabsForAccount('explorer')).toEqual(['explore', 'lifecycle']);
-    expect(phoneNavEntries(tabsForAccount('explorer')).entries.map((e) => e.key)).toEqual(['explore', 'lifecycle']);
+    expect(tabsForAccount('explorer')).toEqual(['checks', 'explore', 'lifecycle']);
+    expect(phoneNavEntries(tabsForAccount('explorer')).entries.map((e) => e.key)).toEqual(['checks', 'explore', 'lifecycle']);
   });
 
   it('changes nothing on its device but its own views', () => {
