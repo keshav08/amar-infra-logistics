@@ -403,7 +403,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
       lines: [{ text: `GSTIN: ${po.vendor_gstin ?? ''}` }, { text: `Phone: ${po.vendor_phone ?? ''}` }, { text: po.vendor_address ?? '' }],
     },
     {
-      heading: 'DELIVERY SITE & INCHARGE:',
+      heading: po.stock_store ? 'DELIVERY STORE & INCHARGE:' : 'DELIVERY SITE & INCHARGE:',
       title: po.site_name,
       lines: [
         { text: `Incharge: ${po.site_incharge_name} (${po.site_incharge_mobile})` },

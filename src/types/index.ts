@@ -244,6 +244,8 @@ export interface PurchaseOrder {
   status: POStatus;
   challan_required?: boolean;
   is_inhouse_store?: boolean;
+  /** The store the goods are bought for ("Purchase for Store", Karan 27 Dec). Unset on store POs from before it. */
+  stock_store?: 'T.D' | 'Mess' | 'Main';
   /** Raised with no requirement behind it, for an old entry (Karan, 7 Dec): the Director, or an account with full rights. */
   without_requirement?: boolean;
   approved_by_name?: string;

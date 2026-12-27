@@ -17,6 +17,12 @@ export function seesStore(store: StoreId, u: Account | undefined | null): boolea
   return own === undefined || own === store;
 }
 
+/** Keeps this store: receives its goods and issues them. T.D's is any T.D account; the others, one that issues from stock. */
+export function keepsStore(store: StoreId, u: Account | undefined | null): boolean {
+  if (!u) return false;
+  return storeOfAccount(u) === store && (store === 'T.D' || mayIssueFromStock(u));
+}
+
 /** Sees the T.D spare parts. */
 export const seesTDStock = (u: Account | undefined | null): boolean => seesStore('T.D', u);
 

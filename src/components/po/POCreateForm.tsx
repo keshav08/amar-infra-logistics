@@ -9,13 +9,14 @@ import { dbStore } from '@/lib/db-store';
 import { confirmDiscard } from '@/lib/modal-stack';
 import { DateField } from '@/components/common/DateField';
 import { mayBackDate, poDateWindow, stepBeforePODate } from '@/lib/step-dates';
-import { sortAZ, sortNamesAZ } from '@/lib/sort-az';
+import { sortAZ } from '@/lib/sort-az';
 import { canAddParty, creditorOwnerFor, creditorOwners, findSameParty, tidyPartyName } from '@/lib/party-add';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import type { SiteRequirement, POLineItem, PurchaseOrder, UserProfile } from '@/types';
 import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
-import { INHOUSE_STORE_CATEGORIES } from '@/lib/inhouse-store';
+import { storeIncharge, storeKeepers, storeMaterialChoices, storePlaceName, storePurchaseSite, storeStartMaterial } from '@/lib/store-purchase';
+import { keepsStore } from '@/lib/stock-rights';
 import { canCreatePOForCategory, canCreatePOForRequirement } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
 import { poTakesVehicleNumber } from '@/lib/diesel-po';
@@ -33,7 +34,7 @@ import { isForPurchasePerson, requirementSubject } from '@/lib/purchase-person';
 import { SHEET_HEADS, isPartyOf, itemHeadsOf, materialChoicesFor, miscellaneousOf, partiesOf } from '@/lib/item-heads';
 import { isCategoryInMaterials } from '@/lib/material-types';
 import { isTDOwnRequirement, mayOrderWithoutRequirement } from '@/lib/transport-dept';
-import { stockItemKey } from '@/lib/head-office-stock';
+import { STORES, STORE_NAME, STORE_SHORT, stockItemKey, type StoreId } from '@/lib/head-office-stock';
 import {
   MAX_PARTIES,
   MIN_PARTIES,
@@ -82,7 +83,7 @@ interface POCreateFormProps {
 interface KeptPOForm {
   key: string;
   poFlowMode: POFlowMode;
-  inhouseCategory: string;
+  storeId: StoreId | '';
   selectedReqId: string;
   drafts: PODraft[];
   active: number;
@@ -144,21 +145,26 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   );
   const sourceRequirement =
     requestedRequirement && canCreatePOForRequirement(requestedRequirement, currentUser) ? requestedRequirement : null;
-  const inhouseCategories: string[] = INHOUSE_STORE_CATEGORIES.filter((c) => canCreatePOForCategory(c, currentUser));
+  // "Purchase for Store" (Karan, 27 Dec): any material, a Purchase Head's own ones where they are set
+  const storeMaterials = storeMaterialChoices(currentUser);
   // Old entries have no requirement: the Director, or an account with full rights, orders any material without one
   const mayOrderDirect = mayOrderWithoutRequirement(dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser);
-  const nothingToOrder = approvedRequirements.length === 0 && !sourceRequirement && inhouseCategories.length === 0 && !mayOrderDirect;
+  const nothingToOrder = approvedRequirements.length === 0 && !sourceRequirement && storeMaterials.length === 0 && !mayOrderDirect;
   const advancePayments = dbStore.getAdvancePayments();
   const isDirector = currentUser.role === 'director';
   // Who approved an advance on the PO: a Director recording one is named for themselves; anyone else picks (item 1)
   const directorList = dbStore.getDirectorChoices();
   const ownDirectorKey = isDirector ? (directorList.find((d) => d.userId === currentUser.id)?.key ?? '') : '';
 
-  // PO Mode: Site Requirement vs In-House Store Purchase (Spare Parts, Crusher/Plant Parts, Site Maintenance, Shuttering Plates)
+  // PO Mode: against a site's requirement, or for our own store with none
   const [poFlowMode, setPoFlowMode] = useState<POFlowMode>(
-    kept?.poFlowMode ?? (sourceRequirement ? 'requirement' : approvedRequirements.length > 0 ? 'requirement' : inhouseCategories.length > 0 ? 'inhouse' : 'direct')
+    kept?.poFlowMode ?? (sourceRequirement ? 'requirement' : approvedRequirements.length > 0 ? 'requirement' : storeMaterials.length > 0 ? 'inhouse' : 'direct')
   );
-  const [inhouseCategory, setInhouseCategory] = useState<string>(kept?.inhouseCategory ?? inhouseCategories[0] ?? '');
+  // The store being bought for: whoever keeps one starts with theirs, anyone else picks
+  const account = dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser;
+  const [storeId, setStoreId] = useState<StoreId | ''>(kept?.storeId ?? STORES.find((s) => keepsStore(s, account)) ?? '');
+  const forStore = poFlowMode === 'inhouse';
+  const inchargeOfStore = (store: StoreId | '') => (store ? storeIncharge(store, dbStore.getUsers(), allPOs) : { name: '', mobile: '' });
   // The requirement photo beside the form (on a phone, pinned above it), to type the PO while reading the slip
   const [photoBeside, setPhotoBeside] = useState(false);
 
@@ -208,9 +214,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   // Selected Site (defaults to the requirement's site)
   const initialSite = activeRequirement ? sites.find((s) => s.id === activeRequirement.site_id) || sites[0] : sites[0];
   const [siteId, setSiteId] = useState<string>(initialSite?.id || '');
-  const [siteAddress, setSiteAddress] = useState<string>(initialSite?.address || '');
-  const [inchargeName, setInchargeName] = useState<string>(initialSite?.incharge_name || '');
-  const [inchargeMobile, setInchargeMobile] = useState<string>(initialSite?.incharge_phone || '');
+  const [siteAddress, setSiteAddress] = useState<string>((forStore ? storePurchaseSite(sites).address : initialSite?.address) || '');
+  const [inchargeName, setInchargeName] = useState<string>((forStore ? inchargeOfStore(storeId).name : initialSite?.incharge_name) || '');
+  const [inchargeMobile, setInchargeMobile] = useState<string>((forStore ? inchargeOfStore(storeId).mobile : initialSite?.incharge_phone) || '');
   const [triedSubmit, setTriedSubmit] = useState(false);
   // The company the vendor bills (Sunny, 23 Dec): asked once the Director lists two or more in Settings
   const [billingCompanyId, setBillingCompanyId] = useState('');
@@ -224,7 +230,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const appSettings = dbStore.getAppSettings();
   const draftCheck = {
     vendorExists: (id: string) => vendors.some((v) => v.id === id),
-    needsMaterial: poFlowMode !== 'inhouse',
+    needsMaterial: true,
     poDate: issueDate,
     quoteSettings: appSettings,
     vendorName: (id: string) => vendors.find((v) => v.id === id)?.name ?? '',
@@ -290,24 +296,24 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   // The POs being typed: one for a Single PO, one per party for Multiple (Changes.pdf 2.1)
   // T.D's own purchase (client's note, case 4) is received at Transport Dept with no challan, unless changed
   const tdOwnDefaults = activeRequirement && isTDOwnRequirement(activeRequirement, dbStore.getSites()) ? { challanRequired: false } : {};
-  const firstDraft = (req: SiteRequirement | undefined, mode: POFlowMode, category: string): PODraft => {
-    if (mode === 'inhouse') return newDraft('po-1', { material: category, challanRequired: false });
+  const firstDraft = (req: SiteRequirement | undefined, mode: POFlowMode): PODraft => {
+    if (mode === 'inhouse') return newDraft('po-1', { material: storeStartMaterial(storeId, storeMaterials), challanRequired: false });
     if (mode === 'direct') return newDraft('po-1');
     const forPerson = personFor(req);
     const material = materialOf(req, forPerson ? materialChoicesFor(forPerson) : FALLBACK_CHOICES);
     return newDraft('po-1', { material, lineItems: req ? buildLineItemsForReq(req, material) : undefined, ...tdOwnDefaults });
   };
-  const [drafts, setDrafts] = useState<PODraft[]>(() => kept?.drafts ?? [firstDraft(activeRequirement, poFlowMode, inhouseCategories[0] ?? '')]);
+  const [drafts, setDrafts] = useState<PODraft[]>(() => kept?.drafts ?? [firstDraft(activeRequirement, poFlowMode)]);
   const [active, setActive] = useState(kept?.active ?? 0);
   const [partyMode, setPartyMode] = useState<'single' | 'multiple'>(kept?.partyMode ?? 'single');
   // Keep what is typed for the next opening (see keptPOForm); nothing typed keeps nothing
   useEffect(() => {
-    keepPOForm(drafts.some(draftTyped) ? { key: formKey, poFlowMode, inhouseCategory, selectedReqId, drafts, active, partyMode } : null);
-  }, [formKey, poFlowMode, inhouseCategory, selectedReqId, drafts, active, partyMode]);
+    keepPOForm(drafts.some(draftTyped) ? { key: formKey, poFlowMode, storeId, selectedReqId, drafts, active, partyMode } : null);
+  }, [formKey, poFlowMode, storeId, selectedReqId, drafts, active, partyMode]);
   const startAgain = () => {
     keepPOForm(null);
     setRestored(false);
-    setDrafts([firstDraft(activeRequirement, poFlowMode, inhouseCategory)]);
+    setDrafts([firstDraft(activeRequirement, poFlowMode)]);
     setActive(0);
     setPartyMode('single');
   };
@@ -328,11 +334,13 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const person = personOf(draft);
   // After a refused submit, everything missing on every PO of the set, red where it is (client 15 Dec, item 8)
   const issuesByDraft = triedSubmit ? drafts.map((d) => draftIssues(d, draftCheck)) : [];
-  // The site in-charge is shared by every PO of the set
+  // The site (or store) in-charge is shared by every PO of the set
+  const place = forStore ? 'Store' : 'Site';
   const sharedIssues = triedSubmit
     ? [
-        ...(!(inchargeName ?? '').trim() ? [{ key: 'inchargeName', text: 'Site in-charge name missing' }] : []),
-        ...(!(inchargeMobile ?? '').trim() ? [{ key: 'inchargeMobile', text: 'Site in-charge mobile missing' }] : []),
+        ...(forStore && !storeId ? [{ key: 'store', text: 'Store missing' }] : []),
+        ...(!(inchargeName ?? '').trim() ? [{ key: 'inchargeName', text: `${place} in-charge name missing` }] : []),
+        ...(!(inchargeMobile ?? '').trim() ? [{ key: 'inchargeMobile', text: `${place} in-charge mobile missing` }] : []),
       ]
     : [];
   const summary = [...sharedIssues.map((i) => ({ index: -1, text: i.text })), ...issuesSummary(issuesByDraft)];
@@ -411,8 +419,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const mayAddParty = canAddParty(currentUser);
   const ownerChoices = creditorOwners(vendors);
 
-  const resetForRequirement = (req: SiteRequirement | undefined, mode: POFlowMode, category: string) => {
-    setDrafts([firstDraft(req, mode, category)]);
+  const resetForRequirement = (req: SiteRequirement | undefined, mode: POFlowMode) => {
+    setDrafts([firstDraft(req, mode)]);
     setActive(0);
     setPartyMode('single');
     setRepeatAsk(null);
@@ -421,8 +429,35 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const handleSwitchFlowMode = (mode: POFlowMode) => {
     setPoFlowMode(mode);
     setErrorMsg('');
-    if (mode !== 'requirement') resetForRequirement(undefined, mode, inhouseCategory);
+    setTriedSubmit(false);
+    // The store and the site each have their own address and in-charge: the form shows the ones of the way picked
+    if (mode === 'inhouse') {
+      setSiteAddress(storePurchaseSite(sites).address);
+      showStoreIncharge(storeId);
+    } else if (forStore) handleSiteChange(siteId);
+    if (mode !== 'requirement') resetForRequirement(undefined, mode);
     else if (approvedRequirements[0]) handleSelectRequirement(approvedRequirements[0].id);
+  };
+
+  const showStoreIncharge = (store: StoreId | '') => {
+    const incharge = inchargeOfStore(store);
+    setInchargeName(incharge.name);
+    setInchargeMobile(incharge.mobile);
+  };
+  const handlePickStore = (store: StoreId) => {
+    if (store === storeId) return;
+    setStoreId(store);
+    setErrorMsg('');
+    showStoreIncharge(store);
+    // The mess buys mess items: picked for it, unless a material already is
+    const start = storeStartMaterial(store, storeMaterials);
+    if (!draft.material && start) changeMaterial(start);
+  };
+  // A keeper's name picked from the list brings their mobile
+  const handleStoreInchargeName = (name: string) => {
+    setInchargeName(name);
+    const keeper = storeId ? storeKeepers(storeId, dbStore.getUsers()).find((u) => u.name === name) : undefined;
+    if (keeper?.phone) setInchargeMobile(keeper.phone);
   };
 
   // Handle switching requirement: its site, and a fresh PO with its lines
@@ -437,7 +472,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
       setInchargeName(matchedSite.incharge_name);
       setInchargeMobile(matchedSite.incharge_phone);
     }
-    resetForRequirement(req, 'requirement', inhouseCategory);
+    resetForRequirement(req, 'requirement');
   };
 
   // Handle manual site change
@@ -571,7 +606,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
   const issue = (repeatConfirmed: boolean) => {
     setErrorMsg('');
 
-    if (poFlowMode === 'inhouse' && !canCreatePOForCategory(inhouseCategory, currentUser)) {
+    if (forStore && drafts.some((d) => d.material && !canCreatePOForCategory(d.material, currentUser))) {
       setErrorMsg('You can raise a Purchase Order only for the materials you look after.');
       return;
     }
@@ -579,7 +614,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
       setErrorMsg('Purchase Order cannot be created: Requirement must be approved by the Purchase Head first.');
       return;
     }
-    const selectedSite = sites.find((s) => s.id === siteId);
+    const selectedSite = forStore ? storePurchaseSite(sites) : sites.find((s) => s.id === siteId);
     if (!selectedSite) {
       setErrorMsg('Please select a valid site.');
       return;
@@ -587,11 +622,11 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
     // Every PO of the set must be complete; the first one that is not is opened and named
     const problem = firstDraftProblem(drafts, draftCheck);
-    if (!(inchargeName ?? '').trim() || !(inchargeMobile ?? '').trim()) {
+    if ((forStore && !storeId) || !(inchargeName ?? '').trim() || !(inchargeMobile ?? '').trim()) {
       setTriedSubmit(true);
       // Opens the first PO with something missing too; the view goes to the first red box, the in-charge here
       goToIssue(problem ? problem.index : -1);
-      setErrorMsg(problem ? '' : `Enter the site in-charge's ${!(inchargeName ?? '').trim() ? 'name' : 'mobile'}.`);
+      setErrorMsg(problem || (forStore && !storeId) ? '' : `Enter the ${place.toLowerCase()} in-charge's ${!(inchargeName ?? '').trim() ? 'name' : 'mobile'}.`);
       return;
     }
     if (problem) {
@@ -624,7 +659,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         ...(buyer ? { purchase_person_id: buyer.id, purchase_person_name: buyer.name } : {}),
         ...(d.material ? { material: d.material } : {}),
         site_id: selectedSite.id,
-        site_name: selectedSite.name,
+        site_name: forStore && storeId ? storePlaceName(storeId, selectedSite.name) : selectedSite.name,
         site_address: siteAddress,
         site_incharge_name: inchargeName,
         site_incharge_mobile: inchargeMobile,
@@ -646,8 +681,9 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
         terms_and_conditions: draftTerms({ terms: d.terms, lineItems: items }),
         remarks: d.remarks,
         status: 'Issued' as const,
-        is_inhouse_store: poFlowMode === 'inhouse',
-        challan_required: poFlowMode === 'inhouse' || noChallan ? false : d.challanRequired,
+        is_inhouse_store: forStore,
+        ...(forStore && storeId ? { stock_store: storeId } : {}),
+        challan_required: forStore || noChallan ? false : d.challanRequired,
         created_by_id: currentUser.id,
         created_by_name: currentUser.name,
         ...(poDateFor() ? { po_date: poDateFor() } : {}),
@@ -688,8 +724,8 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
   const selectedVendor = vendors.find((v) => v.id === draft.vendorId);
   const issueLabel =
-    poFlowMode === 'inhouse'
-      ? `Issue Purchase Order (In-House Store • ${inhouseCategory})`
+    forStore
+      ? `Issue Purchase Order (${storeId ? STORE_SHORT[storeId] : 'For store'})`
       : poFlowMode === 'direct'
         ? 'Issue Purchase Order (No requirement)'
       : drafts.length > 1
@@ -986,14 +1022,15 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
               <button
                 type="button"
                 onClick={() => handleSwitchFlowMode('inhouse')}
-                disabled={inhouseCategories.length === 0}
+                disabled={storeMaterials.length === 0}
+                data-testid="po-flow-store"
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   poFlowMode === 'inhouse'
                     ? 'bg-teal-600 text-white'
                     : 'text-slate-400 hover:text-white disabled:opacity-40'
                 }`}
               >
-                In-House Store (No Req)
+                Purchase for Store
               </button>
               {mayOrderDirect && (
                 <button
@@ -1016,31 +1053,10 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
               invoice and payment follow as usual.
             </p>
           ) : poFlowMode === 'inhouse' ? (
-            <div className="space-y-2">
-              <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs text-teal-300">
-                <strong>In-House Store Purchase Lifecycle:</strong> PO → GRN → Invoice → Payment (No Site Requirement or Challan required).
-              </div>
-              <div>
-                <label className="block text-slate-300 mb-1 text-xs font-semibold">
-                  In-House Store Category (Spare Parts / Crusher &amp; Plant Parts / Site Maintenance / Shuttering Plates / Mess) *
-                </label>
-                <select
-                  value={inhouseCategory}
-                  onChange={(e) => {
-                    const cat = e.target.value;
-                    setInhouseCategory(cat);
-                    resetForRequirement(undefined, 'inhouse', cat);
-                  }}
-                  className="w-full h-10 rounded-xl bg-slate-950 border border-teal-500/40 px-3 text-slate-100 font-bold text-xs focus:outline-none focus:border-teal-400 cursor-pointer"
-                >
-                  {sortNamesAZ(inhouseCategories).map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <p className="p-2.5 rounded-xl bg-slate-950 border border-teal-500/30 text-xs text-slate-300" data-testid="po-store-note">
+              For goods we keep in our own store. No site, requirement or challan is needed: when they arrive, they are
+              received into the store you pick, then the invoice and payment follow as usual.
+            </p>
           ) : (
             <>
               <div className="flex items-center justify-between">
@@ -1150,61 +1166,127 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
 
         {/* STEP 2: SITE DELIVERY DESTINATION & INCHARGE */}
         <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
-          <span className="font-bold text-amber-400 block text-xs">
-            Site Delivery Destination & Incharge (all POs)
-          </span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-slate-400 mb-1">Site Project *</label>
-              <select
-                value={siteId}
-                onChange={(e) => handleSiteChange(e.target.value)}
-                className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold"
+          {forStore ? (
+            <>
+              <div
+                data-po-invalid={sharedIssues.some((i) => i.key === 'store') || undefined}
+                className={`space-y-2 rounded-xl ${sharedIssues.some((i) => i.key === 'store') ? 'ring-2 ring-rose-500 p-2' : ''}`}
               >
-                {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} - {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Site Address (Auto-filled)</label>
-              <input
-                type="text"
-                value={siteAddress}
-                onChange={(e) => setSiteAddress(e.target.value)}
-                className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100"
-              />
-            </div>
-          </div>
+                <span id="po-store-label" className="font-bold text-amber-400 block text-xs">
+                  Which store is it for? *
+                </span>
+                <div role="radiogroup" aria-labelledby="po-store-label" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {STORES.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      role="radio"
+                      aria-checked={storeId === s}
+                      onClick={() => handlePickStore(s)}
+                      data-testid={`po-store-${s}`}
+                      className={`min-h-11 px-3 py-2 rounded-xl border text-left text-xs font-bold ${
+                        storeId === s ? 'bg-teal-600 text-white border-teal-500' : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      {STORE_NAME[s]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="po-store-incharge" className="block text-slate-400 mb-1">Store Incharge Name *</label>
+                  <input
+                    id="po-store-incharge"
+                    type="text"
+                    list="po-store-keepers"
+                    value={inchargeName}
+                    onChange={(e) => handleStoreInchargeName(e.target.value)}
+                    data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
+                    aria-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
+                    className={`${sharedIssues.some((i) => i.key === 'inchargeName') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold`}
+                    required
+                  />
+                  <datalist id="po-store-keepers">
+                    {(storeId ? storeKeepers(storeId, dbStore.getUsers()) : []).map((u) => (
+                      <option key={u.id} value={u.name} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label htmlFor="po-store-mobile" className="block text-slate-400 mb-1">Store Incharge Mobile *</label>
+                  <input
+                    id="po-store-mobile"
+                    type="tel"
+                    value={inchargeMobile}
+                    onChange={(e) => setInchargeMobile(e.target.value)}
+                    data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
+                    aria-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
+                    className={`${sharedIssues.some((i) => i.key === 'inchargeMobile') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-mono`}
+                    required
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="font-bold text-amber-400 block text-xs">
+                Site Delivery Destination & Incharge (all POs)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1">Site Project *</label>
+                  <select
+                    value={siteId}
+                    onChange={(e) => handleSiteChange(e.target.value)}
+                    className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold"
+                  >
+                    {sortAZ(sites, (s) => `${s.code} - ${s.name}`).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.code} - {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">Site Address (Auto-filled)</label>
+                  <input
+                    type="text"
+                    value={siteAddress}
+                    onChange={(e) => setSiteAddress(e.target.value)}
+                    className="w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100"
+                  />
+                </div>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-slate-400 mb-1">Site Incharge Name *</label>
-              <input
-                type="text"
-                value={inchargeName}
-                onChange={(e) => setInchargeName(e.target.value)}
-                data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
-                aria-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
-                className={`${sharedIssues.some((i) => i.key === 'inchargeName') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold`}
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Site Incharge Mobile *</label>
-              <input
-                type="text"
-                value={inchargeMobile}
-                onChange={(e) => setInchargeMobile(e.target.value)}
-                data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
-                aria-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
-                className={`${sharedIssues.some((i) => i.key === 'inchargeMobile') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-mono`}
-                required
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1">Site Incharge Name *</label>
+                  <input
+                    type="text"
+                    value={inchargeName}
+                    onChange={(e) => setInchargeName(e.target.value)}
+                    data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
+                    aria-invalid={sharedIssues.some((i) => i.key === 'inchargeName') || undefined}
+                    className={`${sharedIssues.some((i) => i.key === 'inchargeName') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-semibold`}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">Site Incharge Mobile *</label>
+                  <input
+                    type="text"
+                    value={inchargeMobile}
+                    onChange={(e) => setInchargeMobile(e.target.value)}
+                    data-po-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
+                    aria-invalid={sharedIssues.some((i) => i.key === 'inchargeMobile') || undefined}
+                    className={`${sharedIssues.some((i) => i.key === 'inchargeMobile') ? '!border-rose-500 ring-2 ring-rose-500/60 ' : ''}w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 text-slate-100 font-mono`}
+                    required
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
           {(() => {
             const range = poDateWindow(poDateBackDating, poFlowMode === 'requirement' ? stepBeforePODate(activeRequirement) : undefined);
@@ -1279,16 +1361,14 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             </div>
           )}
 
-          {poFlowMode !== 'inhouse' && (
-            <MissingRing issue={issueOf('material')}>
-              <POMaterialPick
-                value={draft.material}
-                choices={materialChoices}
-                onChange={changeMaterial}
-                hint={poFlowMode === 'direct' ? (person ? `Goes to ${person.name}` : 'Every material') : person ? `${person.name}'s item heads, then ${miscellaneousOf(person.name)}` : 'No purchase person account: every material'}
-              />
-            </MissingRing>
-          )}
+          <MissingRing issue={issueOf('material')}>
+            <POMaterialPick
+              value={draft.material}
+              choices={forStore ? storeMaterials : materialChoices}
+              onChange={changeMaterial}
+              hint={forStore ? 'Whatever the store needs' : poFlowMode === 'direct' ? (person ? `Goes to ${person.name}` : 'Every material') : person ? `${person.name}'s item heads, then ${miscellaneousOf(person.name)}` : 'No purchase person account: every material'}
+            />
+          </MissingRing>
 
           {asksBillingCompany(appSettings) && (
             <label className="block text-xs font-bold text-slate-400">
@@ -1405,7 +1485,7 @@ export function POCreateForm({ sourceRequirement: requestedRequirement, vehicleR
             draft={draft}
             update={updateActive}
             grandTotal={grandTotal}
-            inhouse={poFlowMode === 'inhouse'}
+            inhouse={forStore}
             labels={{ deliveryDate: t('delivery_date'), terms: t('terms_conditions') }}
             poDate={issueDate}
             directors={directorList}

@@ -10,6 +10,7 @@ import {
 import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
 import { isForPurchasePerson } from './purchase-person';
 import { isTDOwnRequirement } from './transport-dept';
+import { keepsStore } from './stock-rights';
 import { isViewOnly, isViewOnlyRole } from './view-only';
 
 export const CORE_MATERIAL_CATEGORIES = [
@@ -164,6 +165,8 @@ export function isPOVisibleToUser(
 ): boolean {
   if (user.role === 'director' || isViewOnly(user)) return true;
   if (!isSiteVisibleToUser(po.site_id, user)) return false;
+  // Whoever keeps the store receives what is bought for it, whatever the material (Karan, 27 Dec)
+  if (po.stock_store && keepsStore(po.stock_store, user)) return true;
   const forPerson = isForPurchasePerson(po, user);
   if (forPerson !== undefined) return forPerson;
 

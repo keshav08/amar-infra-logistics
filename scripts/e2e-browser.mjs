@@ -400,8 +400,16 @@ try {
   check('the Purchase Head can open Create PO', formOpened && reqOptions.length > 0, reqOptions.join(' / '));
   check('the Purchase Head\'s PO form lists only their materials (Steel, not Diesel)',
     reqOptions.some((o) => o.includes('REQ-2026-003')) && !reqOptions.some((o) => o.includes('REQ-2026-004')), reqOptions.join(' / '));
-  const inHouseOff = await head.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('In-House Store'))?.disabled === true`);
-  check('in-house store categories outside their materials are not offered', inHouseOff);
+  // Purchase for Store (Karan, 27 Dec): no site is asked, the store and its in-charge are, and any material of theirs
+  const flowTo = async (label) => { await head.ev(`[...document.querySelectorAll('[data-testid="po-create-form"] button')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)}))?.click(); true`); await sleep(500); };
+  await flowTo('Purchase for Store');
+  await head.ev(`document.querySelector('[data-testid="po-store-Main"]')?.click(); true`); await sleep(300);
+  const forStore = await head.ev(`(() => { const f = document.querySelector('[data-testid="po-create-form"]'); return { site: f.textContent.includes('Site Project'), incharge: f.textContent.includes('Store Incharge Name'), picked: f.querySelector('[data-testid="po-store-Main"]')?.getAttribute('aria-checked'), materials: [...(f.querySelector('#po-material')?.options ?? [])].filter((o) => !o.disabled).map((o) => o.value) }; })()`);
+  await head.shot('8d-head-purchase-for-store');
+  check('27 Dec: Purchase for Store asks for the store and its in-charge, not a site, and offers only the head\'s materials',
+    !forStore.site && forStore.incharge && forStore.picked === 'true' && forStore.materials.includes('Steel') && !forStore.materials.includes('Diesel'), JSON.stringify(forStore));
+  await flowTo('Site Requirement');
+  await head.set(`document.querySelector('[data-testid="po-requirement-select"]')`, 'REQ-2026-003'); await sleep(800);
   // Changes.pdf point 6: the party dropdown starts with "+ Add", then the parties A to Z. A party added there keeps only
   // what was typed and links to its creditor owner, the Purchase Head adding it; a repeat of a name is refused.
   const vendorSel = `document.querySelector('[data-testid="po-vendor-select"]')`;
@@ -2235,6 +2243,51 @@ try {
   check('24 Dec: the Director raises a Steel PO with no requirement, saved on the server for its site and its purchase head; an empty item box opens no list',
     !listWhenEmpty && directPO?.status === 'Issued' && !directPO.requirement_id && !directPO.is_inhouse_store && directPO.material === 'Steel' && directPO.purchase_person_id === 'user-yogesh',
     JSON.stringify({ listWhenEmpty, po: directPO && { n: directPO.po_number, s: directPO.status, m: directPO.material, p: directPO.purchase_person_name, inhouse: directPO.is_inhouse_store }, alert: await rest.alert() }));
+
+  // ---- 27 Dec: Purchase for Store (Karan's voice note): no site, the store and its in-charge, any material ----
+  const shopper = await phone('store');
+  await shopper.go('/login');
+  await shopper.signIn('9876543210', 'Admin / Director', fake.PINS['user-karan']); await sleep(2500);
+  await shopper.tab('POs'); await shopper.click('New PO'); await sleep(1500);
+  await shopper.clickSel('[data-testid="po-flow-store"]'); await sleep(500);
+  await shopper.ev(`document.querySelector('[data-testid="po-flow-store"]').scrollIntoView({ block: 'start' }); true`); await sleep(300);
+  await shopper.shot('40-purchase-for-store');
+  const storeVendor = `document.querySelector('[data-testid="po-vendor-select"]')`;
+  await shopper.click('Issue Purchase Order', 'button[type="submit"]'); await sleep(900);
+  const storeMissing = await shopper.ev(`document.querySelector('[data-testid="po-missing-summary"]')?.textContent ?? ''`);
+  await shopper.shot('40a-purchase-for-store-missing');
+  await shopper.clickSel('[data-testid="po-store-Mess"]'); await sleep(400);
+  const messMaterial = await shopper.ev(`document.querySelector('#po-material')?.value`);
+  await shopper.clickSel('[data-testid="po-store-Main"]'); await sleep(300);
+  await shopper.type('#po-store-incharge', 'Piyush Sir'); await shopper.type('#po-store-mobile', '9000000001');
+  await shopper.set(`document.querySelector('#po-material')`, 'Cement'); await sleep(400);
+  await shopper.click('Show all', 'button'); await sleep(300);
+  await shopper.set(storeVendor, 'vendor-1'); await sleep(300);
+  await shopper.type('input[aria-label="Line 1 item name"]', 'Store Cement 2712');
+  await shopper.type('input[aria-label="Line 1 quantity"]', '10');
+  await shopper.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'Bags'); await sleep(200);
+  await shopper.type('input[aria-label="Line 1 rate"]', '300');
+  await shopper.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  await shopper.ev(`document.querySelector('[data-testid="po-flow-store"]').scrollIntoView({ block: 'start' }); true`); await sleep(300);
+  await shopper.shot('40b-purchase-for-store-filled');
+  const wideEnough = await shopper.ev(`document.documentElement.scrollWidth <= window.innerWidth`);
+  await shopper.click('Issue Purchase Order (Main store)', 'button[type="submit"]'); await sleep(3000);
+  const storePO = () => [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.stock_store)?.payload;
+  const storeBought = storePO();
+  check('27 Dec: a cement PO is raised for the Main store with no site, requirement or challan; what is missing is named, and the mess starts with mess items',
+    /Store missing/.test(storeMissing) && /Store in-charge name missing/.test(storeMissing) && messMaterial === 'Mess Item' && wideEnough &&
+      storeBought?.stock_store === 'Main' && storeBought.site_id === 'site-head-office' && storeBought.site_name === 'Head Office (Main store)' && storeBought.site_incharge_name === 'Piyush Sir' && !storeBought.requirement_id && storeBought.challan_required === false && storeBought.status === 'Issued',
+    JSON.stringify({ storeMissing, messMaterial, wideEnough, po: storeBought && [storeBought.po_number, storeBought.stock_store, storeBought.site_name, storeBought.site_incharge_name, storeBought.status], alert: await shopper.alert() }));
+  await shopper.shot('40c-po-list');
+  // The PO's own buttons are inside its row
+  await shopper.ev(`[...document.querySelectorAll('tr')].find((r) => r.textContent.includes(${JSON.stringify(storeBought?.po_number ?? '-')}))?.click(); true`); await sleep(800);
+  await shopper.clickSel('[data-testid="receive-into-stock"]'); await sleep(600);
+  await shopper.type('input[aria-label="Store Cement 2712 into stock"]', '10'); await sleep(200);
+  await shopper.shot('40d-receive-into-store');
+  await shopper.click('Receive into stock', '[role="dialog"] button[type="submit"]'); await sleep(3000);
+  const storeGrn = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_grns' && r.payload.item_name === 'Store Cement 2712')?.payload;
+  check('27 Dec: what arrives on it goes into the store picked, and the PO is Received',
+    storeGrn?.stock_store === 'Main' && storeGrn.qty_received === 10 && storePO()?.status === 'Received', JSON.stringify({ grn: storeGrn && [storeGrn.id, storeGrn.stock_store, storeGrn.qty_received], status: storePO()?.status, alert: await shopper.alert() }));
 
   await rest.go('/'); await sleep(2500);
   await rest.click('Material', '[role="tab"]'); await sleep(1000);

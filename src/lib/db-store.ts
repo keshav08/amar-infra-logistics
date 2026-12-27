@@ -201,7 +201,7 @@ import {
 import { headsToSave, itemHeadsOf, withOwnerPersons } from './item-heads';
 import { itemNameSuggestions, tidyUnit, unitsFrom } from './po-units';
 import { lowStockText, newlyLow } from './stock-view';
-import { seesStore, withStores, wrongStoreLine } from './stock-rights';
+import { keepsStore, seesStore, withStores, wrongStoreLine } from './stock-rights';
 import { APP_SETTINGS_ID, DEFAULT_APP_SETTINGS, requiredByProblem, requirementDateProblem } from './requirement-date';
 import { deliveryDateProblem, mayBackDate, poDateOf, poDateProblem, stepBeforeApproval, stepBeforePayment, stepBeforePODate, stepBeforeReceipt, stepDateProblem, type StepBefore } from './step-dates';
 import { referenceMissing, referenceWord } from './payment-reference';
@@ -2941,6 +2941,9 @@ class DatabaseStore {
 
   /** What stops a PO being created, or null: a site PO needs its approved requirement, a vehicle typed on a diesel PO must be a usable one. */
   private poDataProblem(poData: Omit<PurchaseOrder, 'id' | 'po_number' | 'created_at' | 'updated_at'>): string | null {
+    if (poData.stock_store && (poData.requirement_id || poData.without_requirement || !poData.is_inhouse_store || !headOfficeSiteIds(this.sites).has(poData.site_id))) {
+      return 'A purchase for the store is delivered to Head Office and has no requirement.';
+    }
     if (poData.without_requirement) {
       const maker = this.users.find((u) => u.id === poData.created_by_id);
       if (poData.requirement_id) return 'A PO without a requirement cannot name one.';
@@ -3519,6 +3522,8 @@ class DatabaseStore {
   private receiptStore(grn: Omit<GoodsReceiptNote, 'id' | 'created_at'>): StoreId | undefined {
     const po = this.pos.find((p) => p.id === grn.po_id || p.po_number === grn.po_number);
     if (!headOfficeSiteIds(this.sites).has(grn.site_id) && !po?.is_inhouse_store) return undefined;
+    // Bought for a store the buyer picked: it goes there, whatever the material or whoever receives it
+    if (po?.stock_store) return po.stock_store;
     if (po && this.isTDPO(po)) return 'T.D';
     // Goods kept from a challan are T.D's only on a T.D PO (above); extra goods of any other PO go by the item
     const byItem = storeOfReceipt({ ...grn, kept_from_challan_id: undefined }, po, this.sites);
@@ -6069,8 +6074,8 @@ class DatabaseStore {
     const invoices = this.invoices.filter((i) => i.po_id === poId || i.po_ids?.includes(poId));
     const override = this.checklistOverrides[poId];
 
-    // A PO the Director let through without a requirement has none to wait for
-    const hasRequirement = Boolean(req || po?.requirement_id || po?.without_requirement);
+    // A PO the Director let through without a requirement, or one bought for our own store, has none to wait for
+    const hasRequirement = Boolean(req || po?.requirement_id || po?.without_requirement || po?.stock_store);
     const hasApproval = Boolean(req ? req.status !== 'Rejected' : true);
     const hasPO = Boolean(po && (po.status === 'Issued' || po.status === 'Partially Received' || po.status === 'Received'));
     const hasChallan = po?.challan_required === false || challans.length > 0 || Boolean(po && this.isDirectBill(po));
@@ -6511,8 +6516,9 @@ class DatabaseStore {
   }
 
   /** A PO for T.D: for a requirement T.D serves, or sent to the Transport Department. */
-  public isTDPO(po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'>): boolean {
+  public isTDPO(po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'> & Partial<Pick<PurchaseOrder, 'stock_store'>>): boolean {
     this.init();
+    if (po.stock_store) return po.stock_store === 'T.D';
     if (po.purchase_person_id === TD_PERSON.id) return true;
     const req = this.requirements.find((r) => r.id === po.requirement_id);
     return Boolean(req && this.isForTD(req));
@@ -6706,10 +6712,11 @@ class DatabaseStore {
    * account that issues from stock, such as Piyush's in-house store, when the PO delivers to Head Office (Karan, 17 Dec).
    */
   public mayReceiveIntoStock(
-    po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'>,
+    po: Pick<PurchaseOrder, 'requirement_id' | 'purchase_person_id' | 'site_id'> & Partial<Pick<PurchaseOrder, 'stock_store'>>,
     account: Pick<UserProfile, 'id' | 'role'> & Partial<UserProfile>
   ): boolean {
     if (account.role === 'director') return true;
+    if (po.stock_store) return keepsStore(po.stock_store, account);
     if (this.isTDPO(po)) return isTransportAccount(account as UserProfile);
     // Only a PO delivering to a Head Office site (the in-house stores), so a site's own PO is not taken into stock
     if (!mayIssueFromStock(account as UserProfile) || !headOfficeSiteIds(this.sites).has(po.site_id)) return false;
