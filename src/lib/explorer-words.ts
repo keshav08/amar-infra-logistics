@@ -11,8 +11,9 @@ export type Say = (english: string, fill?: Record<string, string | number>) => s
 const filled = (words: string, fill: Record<string, string | number> | undefined) => (fill ? words.replace(/\{(\w+)\}/g, (whole, name: string) => String(fill[name] ?? whole)) : words);
 
 export const inEnglish: Say = (english, fill) => filled(english, fill);
-const inHindi: Say = (english, fill) => filled(HINDI[english] ?? english, fill);
-export const sayIn = (language: Language): Say => (language === 'hi' ? inHindi : inEnglish);
+/** The words of one list of Hindi; other screens keep a list of their own (store-purchase-hindi.ts). */
+export const sayFrom = (hindi: Record<string, string>, language: Language): Say => (language === 'hi' ? (english, fill) => filled(hindi[english] ?? english, fill) : inEnglish);
+export const sayIn = (language: Language): Say => sayFrom(HINDI, language);
 
 /** "3 days", "1 day". */
 export const daysSaid = (say: Say, n: number) => say(n === 1 ? '{n} day' : '{n} days', { n: n.toLocaleString('en-IN') });

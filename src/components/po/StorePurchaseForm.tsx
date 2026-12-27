@@ -5,6 +5,7 @@ import { AlertCircle, ArrowLeft, CheckCircle2, ChevronDown, Clock, FileSpreadshe
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { sayStore } from '@/lib/store-purchase-hindi';
 import { confirmDiscard } from '@/lib/modal-stack';
 import { asksBillingCompany, billingCompanies } from '@/lib/billing-company';
 import { getPOMaterialScope } from '@/lib/access-scope';
@@ -20,7 +21,7 @@ import { unitsFrom } from '@/lib/po-units';
 import { mayBackDate, poDateWindow } from '@/lib/step-dates';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, formatINR, playChime, todayDateKey } from '@/lib/utils';
-import { draftAdvanceAsk, draftIssues, draftTerms, draftTotals, issuesSummary, newDraft, type DraftIssue, type PODraft } from '@/lib/po-drafts';
+import { draftAdvanceAsk, draftIssues, draftTerms, draftTotals, issuesSummary, newDraft, STORE_TERMS, type DraftIssue, type PODraft } from '@/lib/po-drafts';
 import {
   PURCHASE_STORES,
   siteOfStore,
@@ -72,7 +73,8 @@ const BOX = 'w-full h-10 rounded-xl bg-slate-900 border border-slate-800 px-3 te
  */
 export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: { onCancel: () => void; onBack: () => void; onOpenPO: (poId: string) => void }) {
   const { currentUser } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const say = sayStore(language);
   const users = dbStore.getUsers();
   const account = users.find((u) => u.id === currentUser.id) ?? currentUser;
   const isDirector = currentUser.role === 'director';
@@ -89,7 +91,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
     return own && keepsStore(account, own) ? own : 'Main';
   });
   const [delivery, setDelivery] = useState<StoreDelivery>(() => kept?.delivery ?? deliveryFor(store));
-  const [draft, setDraft] = useState<PODraft>(() => kept?.draft ?? newDraft('store', { challanRequired: false }));
+  const [draft, setDraft] = useState<PODraft>(() => kept?.draft ?? newDraft('store', { challanRequired: false, terms: STORE_TERMS }));
   // The incharge shows as filled in, to be changed only when it is not right; with nobody known, the boxes are open
   const [changingDelivery, setChangingDelivery] = useState(false);
   const deliveryOpen = changingDelivery || !delivery.incharge.trim();
@@ -106,7 +108,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
   }, [store, delivery, draft, done]);
 
   const leave = (go: () => void) => () =>
-    confirmDiscard(!done && typedIn(draft) ? 'Discard this store purchase?' : null, () => {
+    confirmDiscard(!done && typedIn(draft) ? say('Discard this store purchase?') : null, () => {
       keep(null);
       go();
     });
@@ -166,8 +168,8 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
   const inchargeMissing = tried && !delivery.incharge.trim();
   const companyMissing = tried && asksBillingCompany(settings) && !billingCompanyId;
   const summary = [
-    ...(inchargeMissing ? ['Store incharge name missing'] : []),
-    ...(companyMissing ? ['Company billed missing'] : []),
+    ...(inchargeMissing ? [say('Store incharge name missing')] : []),
+    ...(companyMissing ? [say('Company billed missing')] : []),
     ...issuesSummary([issues]).map((s) => s.text),
   ];
   const showDetails = detailsOpen || issues.some((i) => DETAIL_FIELDS.includes(i.field)) || quotesNeeded(totals.grandTotal, settings);
@@ -263,7 +265,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
 
   const startAgain = () => {
     keep(null);
-    setDraft(newDraft('store', { challanRequired: false }));
+    setDraft(newDraft('store', { challanRequired: false, terms: STORE_TERMS }));
     setTried(false);
     setDetailsOpen(false);
     setPoDate(todayDateKey());
@@ -289,14 +291,14 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
       )}
 
       <div className="flex items-center gap-3 pb-4 border-b border-slate-800">
-        <button type="button" onClick={leave(back)} aria-label="Back" className="w-10 h-10 shrink-0 rounded-xl border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white">
+        <button type="button" onClick={leave(back)} aria-label={say('Back')} className="w-10 h-10 shrink-0 rounded-xl border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="flex-1 min-w-0">
-          <h2 className="text-lg font-bold text-slate-100">Purchase for Store</h2>
-          <p className="text-xs text-slate-400">No requirement, no site</p>
+          <h2 className="text-lg font-bold text-slate-100">{say('Purchase for Store')}</h2>
+          <p className="text-xs text-slate-400">{say('No requirement, no site')}</p>
         </div>
-        <button type="button" onClick={leave(cancel)} aria-label="Close" className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-slate-800 text-slate-400 hover:text-white">
+        <button type="button" onClick={leave(cancel)} aria-label={say('Close')} className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-slate-800 text-slate-400 hover:text-white">
           <X className="w-5 h-5" />
         </button>
       </div>
@@ -306,7 +308,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
           <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 space-y-1.5" data-testid="store-missing-summary">
             <p className="font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              {summary.length === 1 ? 'One thing is missing' : `${summary.length} things are missing`}: fix the boxes in red.
+              {summary.length === 1 ? say('One thing is missing: fix the box in red.') : say('{n} things are missing: fix the boxes in red.', { n: summary.length })}
             </p>
             <ul className="space-y-0.5 pl-6 list-disc">
               {summary.map((text) => (
@@ -318,7 +320,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
 
         <section className={CARD}>
           <h3 className={HEADING} id="store-pick">
-            1. Which store? *
+            {say('1. Which store? *')}
           </h3>
           <div role="radiogroup" aria-labelledby="store-pick" className="grid gap-2 sm:grid-cols-3">
             {PURCHASE_STORES.map((id) => (
@@ -334,7 +336,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
                 }`}
               >
                 <span className={`w-5 h-5 rounded-full shrink-0 ${store === id ? 'border-[6px] border-teal-500' : 'border-2 border-slate-500'}`} aria-hidden="true" />
-                {STORE_SHORT[id]}
+                {say(STORE_SHORT[id])}
               </button>
             ))}
           </div>
@@ -342,7 +344,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
             <div className="grid sm:grid-cols-2 gap-3" data-testid="store-delivery-boxes">
               <div>
                 <label htmlFor="store-incharge" className="block text-slate-400 mb-1">
-                  Store incharge *
+                  {say('Store incharge')} *
                 </label>
                 <input
                   id="store-incharge"
@@ -358,17 +360,17 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
               </div>
               <div>
                 <label htmlFor="store-mobile" className="block text-slate-400 mb-1">
-                  Mobile (optional)
+                  {say('Mobile (optional)')}
                 </label>
                 <input id="store-mobile" type="tel" inputMode="tel" value={delivery.mobile} onChange={(e) => setDelivery({ ...delivery, mobile: e.target.value })} className={BOX} />
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="store-address" className="block text-slate-400 mb-1">
-                  Deliver to (address)
+                  {say('Deliver to (address)')}
                 </label>
                 <input id="store-address" value={delivery.address} onChange={(e) => setDelivery({ ...delivery, address: e.target.value })} className={BOX} />
               </div>
-              <p className="sm:col-span-2 text-slate-400">The next purchase for this store starts with what you enter here.</p>
+              <p className="sm:col-span-2 text-slate-400">{say('The next purchase for this store starts with what you enter here.')}</p>
             </div>
           ) : (
             <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-3" data-testid="store-delivery">
@@ -376,22 +378,22 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
                 <User className="w-5 h-5" aria-hidden="true" />
               </span>
               <div className="flex-1 min-w-0">
-                <span className="block text-slate-400">Store incharge</span>
+                <span className="block text-slate-400">{say('Store incharge')}</span>
                 <strong className="block text-sm text-slate-100">
                   {delivery.incharge}
                   {delivery.mobile ? `, ${delivery.mobile}` : ''}
                 </strong>
-                <span className="block text-slate-400">Deliver to: {delivery.address || 'no address yet'}</span>
+                <span className="block text-slate-400">{say('Deliver to: {address}', { address: delivery.address || say('no address yet') })}</span>
               </div>
               <button type="button" onClick={() => setChangingDelivery(true)} className="min-h-[40px] px-2 text-sm font-bold text-teal-700 dark:text-teal-300 hover:underline">
-                Change
+                {say('Change')}
               </button>
             </div>
           )}
         </section>
 
         <section className={CARD}>
-          <h3 className={HEADING}>2. What to buy *</h3>
+          <h3 className={HEADING}>{say('2. What to buy *')}</h3>
           <POLinesEditor
             lines={lines}
             onChange={changeLine}
@@ -403,7 +405,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
             allPOs={allPOs}
             itemsMaster={items}
             gstPicked={gstPicked}
-            addLineLabel="Add item"
+            addLineLabel={say('Add item')}
             onAdd={() => update({ lineItems: [...lines, emptyPOLine(`item-${Date.now()}`)] })}
             rateLabel={t('base_rate')}
             gstLabel={t('gst_percent')}
@@ -423,7 +425,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
 
         <MissingRing issue={issueOf('vendor')}>
           <POPartyPick
-            heading="3. From whom *"
+            heading={say('3. From whom *')}
             vendorId={draft.vendorId}
             onPick={(id) => update({ vendorId: id })}
             onAdd={() => setAddingParty(true)}
@@ -434,7 +436,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
             ownList={ownList}
             search={draft.vendorSearch}
             onSearch={(q) => update({ vendorSearch: q })}
-            toggleLabel={own.length > 0 ? (ownList ? `Your ${own.length} parties • Show all ${vendors.length}` : `All ${vendors.length} parties • Only yours (${own.length})`) : undefined}
+            toggleLabel={own.length > 0 ? (ownList ? say('Your {n} parties • Show all {all}', { n: own.length, all: vendors.length }) : say('All {all} parties • Only yours ({n})', { n: own.length, all: vendors.length })) : undefined}
             onToggle={() => update({ showAllVendors: !draft.showAllVendors })}
             selected={vendor}
           />
@@ -443,15 +445,15 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
         <div className="grid sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="store-po-date" className="block text-slate-400 mb-1">
-              PO date
+              {say('PO date')}
             </label>
             <DateField id="store-po-date" value={poDate} min={dates.min} max={dates.max} onChange={(v) => setPoDate(v || todayDateKey())} className={BOX} />
-            <p className="mt-1 text-slate-400">{dates.min ? `${formatDate(dates.min)} to today` : 'Any day up to today'}</p>
+            <p className="mt-1 text-slate-400">{dates.min ? say('{date} to today', { date: formatDate(dates.min) }) : say('Any day up to today')}</p>
           </div>
           {asksBillingCompany(settings) && (
             <div>
               <label htmlFor="store-company" className="block text-slate-400 mb-1">
-                Bill to (company) *
+                {say('Bill to (company) *')}
               </label>
               <select
                 id="store-company"
@@ -461,7 +463,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
                 aria-invalid={companyMissing || undefined}
                 className={`${BOX} ${companyMissing ? '!border-rose-500 ring-2 ring-rose-500/60' : ''}`}
               >
-                <option value="">Choose the company the vendor bills</option>
+                <option value="">{say('Choose the company the vendor bills')}</option>
                 {billingCompanies(settings).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -481,8 +483,8 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
             className="w-full min-h-[48px] px-3.5 flex items-center justify-between gap-2 text-left"
           >
             <span>
-              <span className="block text-sm font-bold text-slate-100">More details (optional)</span>
-              <span className="block text-slate-400">Delivery date, freight, quotes, advance, terms</span>
+              <span className="block text-sm font-bold text-slate-100">{say('More details (optional)')}</span>
+              <span className="block text-slate-400">{say('Delivery date, freight, quotes, advance, terms')}</span>
             </span>
             <ChevronDown className={`w-5 h-5 text-teal-400 shrink-0 transition-transform ${showDetails ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
@@ -540,7 +542,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
           className="w-full min-h-[52px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-base shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 active:scale-95 transition-all"
         >
           <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
-          {isDirector ? 'Issue purchase order' : 'Send for approval'}
+          {isDirector ? say('Issue purchase order') : say('Send for approval')}
         </button>
       </form>
     </div>
@@ -549,13 +551,14 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
 
 /** What was sent, and what happens to it next. */
 function StorePurchaseSent({ po, onOpenPO, onAgain }: { po: PurchaseOrder; onOpenPO: () => void; onAgain: () => void }) {
+  const say = sayStore(useLanguage().language);
   const waiting = po.status === 'Pending Approval';
-  const store = storeNameOf(po);
+  const store = say(storeNameOf(po));
   const steps = [
-    ...(waiting ? [{ icon: CheckCircle2, title: 'Director approves', text: 'The PO is then issued.' }] : []),
-    { icon: Truck, title: `${po.site_incharge_name} receives the goods`, text: 'With "Receive into stock" on the PO. No challan.' },
-    { icon: Store, title: `Stock goes up in ${store}`, text: 'By the quantity received.' },
-    { icon: Receipt, title: 'Bill, then payment', text: 'Same as every other PO.' },
+    ...(waiting ? [{ icon: CheckCircle2, title: say('Director approves'), text: say('The PO is then issued.') }] : []),
+    { icon: Truck, title: say('{name} receives the goods', { name: po.site_incharge_name }), text: say('With "Receive into stock" on the PO. No challan.') },
+    { icon: Store, title: say('Stock goes up in {store}', { store }), text: say('By the quantity received.') },
+    { icon: Receipt, title: say('Bill, then payment'), text: say('Same as every other PO.') },
   ];
   const Head = waiting ? Clock : CheckCircle2;
   return (
@@ -564,14 +567,20 @@ function StorePurchaseSent({ po, onOpenPO, onAgain }: { po: PurchaseOrder; onOpe
         <span className={`w-12 h-12 rounded-full flex items-center justify-center ${waiting ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'}`}>
           <Head className="w-6 h-6" aria-hidden="true" />
         </span>
-        <h2 className="text-xl font-black">{waiting ? 'Sent to the Director' : 'PO issued'}</h2>
+        <h2 className="text-xl font-black">{waiting ? say('Sent to the Director') : say('PO issued')}</h2>
         <p className="text-slate-600 dark:text-slate-300">
-          {po.po_number} for {store}: {po.items.length === 1 ? '1 item' : `${po.items.length} items`} from {po.vendor_name}, {formatINR(po.grand_total)}.
-          {waiting ? ' Send it to the party only after approval.' : ''}
+          {say(po.items.length === 1 ? '{po} for {store}: 1 item from {party}, {total}.' : '{po} for {store}: {n} items from {party}, {total}.', {
+            po: po.po_number,
+            store,
+            n: po.items.length,
+            party: po.vendor_name,
+            total: formatINR(po.grand_total),
+          })}
+          {waiting ? ` ${say('Send it to the party only after approval.')}` : ''}
         </p>
       </div>
       <section className="space-y-2">
-        <h3 className="font-bold">Items in this PO</h3>
+        <h3 className="font-bold">{say('Items in this PO')}</h3>
         <ul className="rounded-xl border border-line divide-y divide-line">
           {po.items.map((l) => (
             <li key={l.id} className="px-3 py-2.5 flex justify-between gap-3">
@@ -584,7 +593,7 @@ function StorePurchaseSent({ po, onOpenPO, onAgain }: { po: PurchaseOrder; onOpe
         </ul>
       </section>
       <section className="space-y-3">
-        <h3 className="font-bold">What happens next</h3>
+        <h3 className="font-bold">{say('What happens next')}</h3>
         <ol className="space-y-3">
           {steps.map(({ icon: Icon, title, text }) => (
             <li key={title} className="flex gap-3">
@@ -601,10 +610,10 @@ function StorePurchaseSent({ po, onOpenPO, onAgain }: { po: PurchaseOrder; onOpe
       </section>
       <div className="grid sm:grid-cols-2 gap-2.5">
         <button type="button" onClick={onOpenPO} className="min-h-[48px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black">
-          See this PO
+          {say('See this PO')}
         </button>
         <button type="button" onClick={onAgain} className="min-h-[48px] rounded-xl border border-line font-bold">
-          New store purchase
+          {say('New store purchase')}
         </button>
       </div>
     </div>

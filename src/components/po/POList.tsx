@@ -425,8 +425,14 @@ export function POList({
                           {formatINR(po.grand_total)}
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:balance] text-right font-mono font-bold text-amber-500 whitespace-nowrap max-md:text-sm">
-                          {formatINR(balanceOf(po))}
-                          <span className="md:hidden text-xs font-sans font-semibold text-slate-500 dark:text-slate-400"> to pay</span>
+                          {po.status === 'Cancelled' ? (
+                            <span className="text-xs font-sans font-semibold text-slate-500 dark:text-slate-400">Nothing to pay</span>
+                          ) : (
+                            <>
+                              {formatINR(balanceOf(po))}
+                              <span className="md:hidden text-xs font-sans font-semibold text-slate-500 dark:text-slate-400"> to pay</span>
+                            </>
+                          )}
                         </td>
                         <td className="p-3 max-md:p-0 max-md:[grid-area:stage] max-md:justify-self-end text-center" onClick={(e) => e.stopPropagation()}>
                           <StageBadge stage={stageOf(po)} />

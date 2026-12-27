@@ -59,6 +59,12 @@ export const DIESEL_TERMS =
   '2. Please send your bill along with our Purchase Order.\n' +
   '3. Payment will be released 30 days after receipt of the bill.';
 
+/** The standard terms of a purchase for our own store, which has no challan and no site to receive it (27 Dec). */
+export const STORE_TERMS =
+  '1. Material must conform to IS specifications.\n' +
+  '2. Please send your bill along with our Purchase Order, Weighbridge Slip and Mill Test Certificate (MTC).\n' +
+  '3. Payment will be released 30 days after our store has received the material.';
+
 /** The standard terms for a PO of these lines. */
 export const standardTerms = (items: PODraft['lineItems']): string => (isDieselOnlyPO({ items }) ? DIESEL_TERMS : DEFAULT_TERMS);
 

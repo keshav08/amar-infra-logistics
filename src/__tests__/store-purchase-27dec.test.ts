@@ -20,6 +20,7 @@ const { memoryStorage } = vi.hoisted(() => {
   return { memoryStorage: store };
 });
 
+import { readFileSync } from 'node:fs';
 import { dbStore } from '@/lib/db-store';
 import { getTabBadges } from '@/lib/badges';
 import { isPOVisibleToUser } from '@/lib/access-scope';
@@ -27,6 +28,9 @@ import { isCommittedPO } from '@/lib/finance';
 import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { authorizeWrite } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
+import { STORE_SHORT } from '@/lib/head-office-stock';
+import { draftTerms, STORE_TERMS } from '@/lib/po-drafts';
+import { STORE_HINDI } from '@/lib/store-purchase-hindi';
 import { siteOfStore, storeBuyer, storeDelivery, storeItemMaterial, storeItemUnit, storeMaterialProblem, withStoreMaterials } from '@/lib/store-purchase';
 import type { StoreId } from '@/lib/head-office-stock';
 import { TD_PERSON } from '@/lib/transport-dept';
@@ -256,5 +260,24 @@ describe('what the form fills in', () => {
     expect(storeBuyer({ ...buyer, reports_to_head_id: 'h1' }, [head])?.id).toBe('h1');
     expect(storeBuyer(td, [])?.name).toBe('Transport Department');
     expect(storeBuyer(userOf('user-karan'), [])).toBeUndefined();
+  });
+});
+
+describe('found in the demo test, 27 Dec', () => {
+  it('the terms of a store purchase name no challan and no site', () => {
+    expect(STORE_TERMS).not.toMatch(/challan|site|GRN/i);
+    expect(draftTerms({ terms: STORE_TERMS, lineItems: [ITEM] })).toBe(STORE_TERMS);
+  });
+
+  it('every word of its screens has its Hindi, with the same blanks, and none is left over', () => {
+    const used = new Set<string>(Object.values(STORE_SHORT));
+    for (const file of ['NewPurchaseOrder', 'StorePurchaseForm', 'StoreApprovals']) {
+      const code = readFileSync(`src/components/po/${file}.tsx`, 'utf8');
+      for (const call of code.matchAll(/say\((?:[^'()]*\? )?'([^']+)'(?: : '([^']+)')?/g)) for (const word of [call[1], call[2]]) if (word) used.add(word);
+    }
+    expect([...used].filter((w) => !(w in STORE_HINDI))).toEqual([]);
+    expect(Object.keys(STORE_HINDI).filter((w) => !used.has(w))).toEqual([]);
+    const blanks = (text: string) => [...text.matchAll(/\{\w+\}/g)].map((m) => m[0]).sort().join();
+    for (const [english, hindi] of Object.entries(STORE_HINDI)) expect([english, blanks(hindi)]).toEqual([english, blanks(english)]);
   });
 });
