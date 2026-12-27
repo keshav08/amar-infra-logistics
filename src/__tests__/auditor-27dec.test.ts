@@ -86,6 +86,10 @@ describe('what to check', () => {
     expect(allFindings(e).filter((f) => f.check === 'bank-changed').map((f) => [f.id, f.why])).toEqual([['a1', 'was A/c XX11 SBIN0000001, now A/c XX22 HDFC0000001']]);
     expect(of(e, 'deleted')).toEqual(['a3']);
   });
+  it('one person on two steps comes after everything else', () => {
+    const same = allFindings(e).map((f) => f.check === 'same-person');
+    expect(same.indexOf(true)).toBe(same.filter((x) => !x).length);
+  });
   it('keeps to the dates, the site and the party', () => {
     expect(findingsFor(explorer({}, { from: '2026-12-15', to: '2026-12-16' })).map((f) => f.id)).toEqual(['a3', 'a1']);
     expect(new Set(findingsFor(e, { site: 'Hatma' }).map((f) => f.id))).toEqual(new Set(['b5', 'r2']));
@@ -101,6 +105,13 @@ describe('a purchase side by side', () => {
     const c = comparePurchase(explorer(), '1')!;
     expect(c.steps.map((s) => [s.id, s.amount, s.off?.way, s.off?.by])).toEqual([['ordered', 1000, undefined, undefined], ['received', 1000, undefined, undefined], ['billed', 1100, 'above', 100], ['paid', 1100, undefined, undefined]]);
     expect(c.items).toEqual([{ item: 'OPC 53', unit: 'Bags', ordered: 10, received: 12, off: 2 }]);
+  });
+  it('says what was taken off the delivery', () => {
+    const closed = { ...good, short_closures: [{ item_name: 'OPC 53', po_line_id: 'a', qty: 1, unit: 'Bags', value: 50 }] };
+    const e = explorer({ pos: [closed, ...data.pos.slice(1)] as never, returns: [{ id: 'ret', return_number: 'RET-1', po_id: '1', vendor_id: 'v1', site_id: 's1', status: 'Raised', debit_note_amount: 100, lines: [], created_at: at('2026-12-14') }] as never });
+    const c = comparePurchase(e, '1')!;
+    expect([c.sentBack, c.closedShort]).toEqual([100, 50]);
+    expect(c.steps[1]).toMatchObject({ amount: 850, off: { by: 150, way: 'below' } });
   });
   it('a step not done yet is not a difference, a bill with no delivery is', () => {
     const c = comparePurchase(explorer(), '2')!;

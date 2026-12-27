@@ -14,9 +14,9 @@ export const CHECKS: { id: CheckId; label: string; note: string }[] = [
   { id: 'above-po', label: 'Bill above the PO', note: 'The bill is a rupee or more above what was received at the PO’s prices.' },
   { id: 'same-amount', label: 'Same amount billed twice', note: 'The same party billed the same amount under another number within 30 days.' },
   { id: 'back-dated', label: 'Back-dated entry', note: 'It was entered more than 3 days after the date written on it.' },
-  { id: 'same-person', label: 'One person, two steps', note: 'The same person raised and approved it, made the PO and received the goods, or approved and paid the bill.' },
   { id: 'bank-changed', label: 'Bank details changed', note: 'A party’s account number or IFSC was changed or removed.' },
   { id: 'deleted', label: 'Deleted entry', note: 'An entry was deleted in the app.' },
+  { id: 'same-person', label: 'One person, two steps', note: 'The same person raised and approved it, made the PO and received the goods, or approved and paid the bill.' },
 ];
 export const SAME_AMOUNT_DAYS = 30;
 export const BACK_DATED_DAYS = 3;
@@ -51,7 +51,7 @@ const key = (v: unknown) => text(v).replace(/\s+/g, ' ').trim().toLowerCase();
 const daysFrom = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 const found = new WeakMap<Explorer, Finding[]>();
 
-/** Everything to check, whatever its date, the latest first. */
+/** Everything to check, whatever its date, the latest first. One person on two steps comes last: on a small team it is the most common, and hides the rest. */
 export function allFindings(explorer: Explorer): Finding[] {
   const known = found.get(explorer);
   if (known) return known;
@@ -104,7 +104,8 @@ export function allFindings(explorer: Explorer): Finding[] {
   for (const row of explorer.rows('bank-changes')) if (!/added/i.test(text(row.cells.action))) add('bank-changed', 'bank-changes', row, text(row.cells.comment).replace(/^.*?: bank details \w+(, )?/i, ''));
   for (const row of explorer.rows('deleted')) add('deleted', 'deleted', row, text(row.cells.comment));
 
-  out.sort((a, b) => b.day.localeCompare(a.day) || (b.amount ?? 0) - (a.amount ?? 0));
+  const last = (f: Finding) => Number(f.check === 'same-person');
+  out.sort((a, b) => last(a) - last(b) || b.day.localeCompare(a.day) || (b.amount ?? 0) - (a.amount ?? 0));
   found.set(explorer, out);
   return out;
 }

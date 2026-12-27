@@ -1,6 +1,6 @@
 import { subtractMoney, subtractQty, sumMoney } from './amounts';
 import type { Explorer, ExploreRow, SetId } from './explorer-sets';
-import { poDeliveryMatrix } from './finance';
+import { poDeliveryMatrix, shortClosedValue } from './finance';
 
 /** One PO held against its deliveries, bills and payments (Sunny, 27 Dec), with what does not agree. */
 export interface ComparedStep {
@@ -23,6 +23,9 @@ export interface ComparedPurchase {
   steps: ComparedStep[];
   /** Paid before the bill, on the PO. */
   advance: number;
+  /** Taken off the delivery's money: goods sent back, and shortfalls closed because they will not come. */
+  sentBack: number;
+  closedShort: number;
   items: ComparedItem[];
 }
 
@@ -50,6 +53,9 @@ export function comparePurchase(explorer: Explorer, poId: string): ComparedPurch
       { id: 'paid', amount: paid, rows: payments, off: off(paid, billed, 'above') },
     ],
     advance,
+    sentBack: sumMoney(explorer.data.returns.filter((r) => r.po_id === poId).map((r) => r.debit_note_amount)),
+    // Only a PO received in full counts the whole PO less these (deliveredValueOfPO)
+    closedShort: po.status === 'Received' ? shortClosedValue(po) : 0,
     items: poDeliveryMatrix(po, explorer.data.challans, explorer.data.grns).map((l) => ({ item: l.itemName, unit: l.unit, ordered: l.ordered, received: l.received, off: subtractQty(l.received, l.ordered) })),
   };
 }

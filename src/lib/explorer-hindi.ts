@@ -923,4 +923,7 @@ export const HINDI: Record<string, string> = {
   'Requirement marked complete': 'मांग पूरी मानी गई',
   'Changed PO approved again': 'बदला हुआ PO फिर मंज़ूर',
   'Received without a photo': 'बिना फोटो के मिला',
+  '{amount} of goods sent back is taken off': '{amount} का लौटाया माल घटाया गया है',
+  '{amount} that will not come is taken off': '{amount} का माल जो नहीं आएगा, घटाया गया है',
+  'More came than was ordered. The delivery’s amount stops at the PO’s, so the extra goods are not in it.': 'मंगाए से ज़्यादा माल आया। डिलीवरी की रकम PO की रकम पर रुकती है, इसलिए ज़्यादा माल उसमें नहीं है।',
 };
