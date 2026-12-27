@@ -28,7 +28,7 @@ import { C, authorizeWrite, filterForRead } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
 import { stepTimes, stepTimesBy } from '@/lib/step-times';
 
-/** The thirteen additions to the Data explorer (Sunny, 25 Dec). "Today" is 24 Dec 2026. */
+/** The thirteen additions to the Auditor's screens (Sunny, 25 Dec). "Today" is 24 Dec 2026. */
 const TODAY = '2026-12-24';
 const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
 const at = (day: string) => `${day}T05:00:00.000Z`;
@@ -243,12 +243,12 @@ describe('sharing, following and hiding', () => {
       expect([dbStore.getFollowed('a'), dbStore.getFollowNotices('a')]).toEqual([[], []]);
     });
 
-    it('only a Director hides details, and only from a Data explorer', () => {
+    it('only a Director hides details, and only from an Auditor', () => {
       const who = dbStore.registerUser({ name: 'Owner', phone: '9826100055', role: 'explorer', pin: '4821' });
       const boss = { id: 'd', name: 'Karan', role: 'director' as const };
       expect(dbStore.setHiddenDetails(who.id, { bank: true, phones: false }, boss)).toMatchObject({ hide_bank: true, hide_phones: false });
       expect(() => dbStore.setHiddenDetails(who.id, { bank: true, phones: true }, { ...boss, role: 'purchase_head' })).toThrow(/Only the Director/);
-      expect(() => dbStore.setHiddenDetails(dbStore.getUsers().find((u) => u.role === 'purchaser')!.id, { bank: true, phones: true }, boss)).toThrow(/Data explorer/);
+      expect(() => dbStore.setHiddenDetails(dbStore.getUsers().find((u) => u.role === 'purchaser')!.id, { bank: true, phones: true }, boss)).toThrow(/Auditor/);
     });
   });
 });

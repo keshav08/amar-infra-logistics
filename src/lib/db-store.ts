@@ -42,6 +42,7 @@ import {
   ChallanEditChanges,
   ChallanEditRecord,
 } from '@/types';
+import { roleName } from '@/lib/role-name';
 import { applyChallanEdit, challanEditProblem, changeSummary, changesProblem, editHolder, newEditRequest } from './challan-edit';
 import { extraForStore, receivedFromShopBefore, sentToSiteBefore, tdChallanFigures } from './td-challan';
 import { apiFetch } from './api-client';
@@ -1181,7 +1182,7 @@ class DatabaseStore {
       // that account will do (on a new device the account is known only once this has been asked for)
       const ownerNow = localStorage.getItem(DEVICE_OWNER_KEY);
       if (ownerNow !== owner && !(json.full && json.user === ownerNow)) return this.hydrateFromNeon();
-      // The Director changed what a Data explorer login is sent while its app was open: everything again, now and not at
+      // The Director changed what an Auditor login is sent while its app was open: everything again, now and not at
       // the next opening, so details hidden from it leave the device (Sunny, 25 Dec)
       const seesOtherwise = this.deviceRole() === 'explorer' && !json.full && Boolean(this.readScope && json.scope) && json.scope !== this.readScope;
       this.readScope = json.scope;
@@ -6331,12 +6332,12 @@ class DatabaseStore {
     return user;
   }
 
-  /** Bank details and phone numbers kept from a Data explorer login (Sunny, 25 Dec): the server stops sending them. */
+  /** Bank details and phone numbers kept from an Auditor login (Sunny, 25 Dec): the server stops sending them. */
   public setHiddenDetails(userId: string, hide: { bank: boolean; phones: boolean }, actor: Pick<UserProfile, 'id' | 'name' | 'role'>): UserProfile {
     this.init();
     if (actor.role !== 'director') throw new Error('Only the Director hides details from a login.');
     const user = this.users.find((u) => u.id === userId);
-    if (!user || user.role !== 'explorer') throw new Error('Details are hidden from a Data explorer login only.');
+    if (!user || user.role !== 'explorer') throw new Error('Details are hidden from an Auditor login only.');
     user.hide_bank = hide.bank;
     user.hide_phones = hide.phones;
     user.updated_at = new Date().toISOString();
@@ -6905,7 +6906,7 @@ class DatabaseStore {
     return { added: added.length, updated };
   }
 
-  /** The signed-in Data explorer login's saved views, A to Z (Sunny, 25 Dec). */
+  /** The signed-in Auditor login's saved views, A to Z (Sunny, 25 Dec). */
   public getViews(userId: string): SavedView[] {
     this.init();
     return this.views.filter((v) => v.user_id === userId && !v.follow && !v.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
@@ -8058,7 +8059,7 @@ class DatabaseStore {
       actor_id: actor.id,
       actor_name: actor.name,
       actor_role: actor.role,
-      comment: `${actor.name} deleted the account of ${user.name} (${user.role.replace('_', ' ')}, ${user.phone}).`,
+      comment: `${actor.name} deleted the account of ${user.name} (${roleName(user.role)}, ${user.phone}).`,
     });
     this.notify();
   }

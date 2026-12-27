@@ -16,6 +16,7 @@ import { awaitsPaymentApproval } from '@/lib/finance';
 import { requirementDateOf } from '@/lib/requirement-date';
 import { dateColumn, sortRows } from '@/lib/list-sort';
 import { requirementSubject } from '@/lib/purchase-person';
+import { roleName } from '@/lib/role-name';
 
 // Each section of the widget lists its newest item first.
 const SITE_NEWEST = dateColumn<SiteMaster>('date', 'Date', (site) => site.requested_at ?? site.approved_at);
@@ -322,7 +323,7 @@ export function PendingApprovalsWidget({
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded text-xs font-bold capitalize bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30">
-                  New User • {u.role.replace('_', ' ')}
+                  New User • {roleName(u.role)}
                 </span>
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">{u.name}</span>
               </div>

@@ -1,7 +1,7 @@
 import type { UserProfile } from '@/types';
 
 /**
- * What the Director keeps from a Data explorer login: bank details, phone numbers, or both (Sunny, 25 Dec). The server
+ * What the Director keeps from an Auditor login: bank details, phone numbers, or both (Sunny, 25 Dec). The server
  * takes them out of every record before it is sent, so they are not on that person's device at all; the screens leave
  * out the columns. Scanned bills are sent as they are.
  */

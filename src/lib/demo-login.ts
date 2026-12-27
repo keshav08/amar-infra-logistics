@@ -17,12 +17,12 @@ export const SHOW_DEMO_LOGIN =
 export const DEMO_PIN = '1234';
 
 /**
- * The demo's Data explorer login. It was made with Create login on the demo's Users screen (26 Dec), not by
+ * The demo's Auditor login. It was made with Create login on the demo's Users screen (26 Dec), not by
  * scripts/set-demo-pins.mjs, so it has a PIN of its own and stays out of DEMO_USERS.
  */
 export const DEMO_EXPLORER: UserProfile = {
   id: 'demo-explorer',
-  name: 'Data Explorer (Demo)',
+  name: 'Auditor (Demo)',
   phone: '9000012626',
   role: 'explorer',
   pin: '7685',

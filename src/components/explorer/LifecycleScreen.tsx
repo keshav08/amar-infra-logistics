@@ -87,7 +87,7 @@ function matches(r: LifeRow, c: Choice, followed: ReadonlySet<string>): boolean 
 }
 
 /**
- * The Data explorer's second tab, and the Director's (Sunny, 25 Dec): every requirement with the seven steps it goes
+ * The Auditor's second tab, and the Director's (Sunny, 25 Dec): every requirement with the seven steps it goes
  * through, how many stand at each step, what waits too long, where the time goes, and one tap to all that happened on
  * it. It changes no record; the Director can set the time limits here.
  */

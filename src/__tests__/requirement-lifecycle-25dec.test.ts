@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lifeEvents, lifeInDates, lifeItems, lifeRows, LIFE_STEPS, type LifeData } from '@/lib/requirement-lifecycle';
 
-/** The Data explorer's Lifecycle tab (Sunny, 25 Dec): each requirement with its seven steps. "Today" is 24 Dec 2026. */
+/** The Auditor's Lifecycle tab (Sunny, 25 Dec): each requirement with its seven steps. "Today" is 24 Dec 2026. */
 const TODAY = '2026-12-24';
 const at = (day: string) => `${day}T05:00:00.000Z`;
 type Any = Record<string, unknown>;

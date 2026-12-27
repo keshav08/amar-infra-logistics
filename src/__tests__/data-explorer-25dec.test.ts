@@ -22,7 +22,7 @@ import { C, authorizeWrite, filterForRead } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
 import { resolveTabForRole } from '@/lib/tab-navigation';
 
-/** The Data explorer role and its Explore screen (Sunny, 25 Dec). "Today" is 24 Dec 2026. */
+/** The Auditor role and its Explore screen (Sunny, 25 Dec). "Today" is 24 Dec 2026. */
 const TODAY = '2026-12-24';
 const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
 const ALWAYS = { from: '1900-01-01', to: '2999-12-31' };
@@ -233,7 +233,7 @@ describe('saved views', () => {
     expect(readSpec({ set: 'orders', cols: ['nope', 'po'], by: ['remarks'], measures: [{ f: 'nope', how: 'sum' }], filters: [{ f: 'nope' }, { f: 'site', has: 'x' }], sort: { f: 'nope' }, show: 'pie' })).toMatchObject({ show: 'list', cols: ['po'], by: ['site'], filters: [{ f: 'site', has: 'x' }], sort: { f: 'date' } });
   });
 
-  it('the server lets a Data explorer keep its own views and write nothing else', () => {
+  it('the server lets an Auditor keep its own views and write nothing else', () => {
     const user = (id: string, role: string) => ({ id, name: id, phone: '9826100055', role, account_status: 'Approved' }) as unknown as PublicUser;
     const me = user('me', 'explorer');
     const view = { id: 'v', user_id: 'me', name: 'Mine', spec: {} };

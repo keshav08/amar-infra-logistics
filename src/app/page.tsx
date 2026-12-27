@@ -443,7 +443,7 @@ function AppContent() {
     navigateToTab('challan');
   };
 
-  // The Data explorer sees a requirement or a PO on its Lifecycle tab
+  // The Auditor sees a requirement or a PO on its Lifecycle tab
   const [lifecycleOf, setLifecycleOf] = useState<{ id: string; visit: number }>();
   const openLifecycle = useCallback(
     (id: string) => {
@@ -646,7 +646,7 @@ function AppContent() {
           onTabChange={handleNavTabChange}
           badges={{ requirements: tabBadges.requirements, pos: tabBadges.pos, challan: pendingChallansCount, grn: pendingReceiptsCount, invoice: tabBadges.invoice, payments: pendingPaysCount }}
         />
-        {/* The Data explorer's two screens (Sunny, 25 Dec); Lifecycle is the Director's too */}
+        {/* The Auditor's two screens (Sunny, 25 Dec); Lifecycle is the Director's too */}
         {activeTab === 'explore' && currentUser.role === 'explorer' && <ExploreScreen onLifecycle={openLifecycle} />}
         {activeTab === 'lifecycle' && (currentUser.role === 'explorer' || currentUser.role === 'director') && (
           <LifecycleScreen key={lifecycleOf?.visit ?? 0} openId={lifecycleOf?.id} onExplore={currentUser.role === 'explorer' ? () => handleNavTabChange('explore') : undefined} />

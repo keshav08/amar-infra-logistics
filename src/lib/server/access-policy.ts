@@ -41,7 +41,7 @@ export const C = {
   SETTINGS: 'siteprocure_settings',
   /** The fleet list (client 15 Dec, item 3): the Director's; T.D may add a vehicle from an issue. */
   VEHICLES: 'siteprocure_vehicles',
-  /** A Data explorer login's saved views (Sunny, 25 Dec): read and written by that login alone. */
+  /** An Auditor login's saved views (Sunny, 25 Dec): read and written by that login alone. */
   VIEWS: 'siteprocure_views',
 } as const;
 
@@ -115,7 +115,7 @@ export function filterForRead(
 ): Record<string, Rec[]> {
   const out: Record<string, Rec[]> = {};
   const hide = hiddenFrom(user);
-  // A Data explorer login is not sent the details the Director hides from it; its own phone number stays
+  // An Auditor login is not sent the details the Director hides from it; its own phone number stays
   const add = (collection: string, record: Rec) => (out[collection] ??= []).push(hidesAny(hide) && !(collection === C.USERS && record.id === user.id) ? withoutPrivate(record, hide) : record);
   const sites = user.role === 'site_engineer' ? engineerSites(user) : null;
 
@@ -232,11 +232,11 @@ const MAX_VIEW_BYTES = 60_000;
 const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 
 /**
- * A Data explorer login saves, changes and deletes its own views only (Sunny, 25 Dec); one shared with it is its
+ * An Auditor login saves, changes and deletes its own views only (Sunny, 25 Dec); one shared with it is its
  * owner's to change. A Director keeps none, but follows requirements, which are held the same way.
  */
 function viewWrite(user: PublicUser, record: Rec, existing: Rec | undefined): WriteDecision {
-  if (user.role !== 'explorer' && !(user.role === 'director' && record.follow)) return DENY('Only a Data explorer login keeps views.');
+  if (user.role !== 'explorer' && !(user.role === 'director' && record.follow)) return DENY('Only an Auditor login keeps views.');
   if (record.user_id !== user.id || (existing && existing.user_id !== user.id)) return DENY('That view is not yours.');
   if (typeof record.name !== 'string' || !record.name.trim()) return DENY('A view needs a name.');
   if (JSON.stringify(record).length > MAX_VIEW_BYTES) return DENY('That view is too big to save.');

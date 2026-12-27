@@ -11,6 +11,7 @@ import { MATERIAL_TYPES, materialTypeLabel } from '@/lib/material-types';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import { apiFetch } from '@/lib/api-client';
 import { sortAZ } from '@/lib/sort-az';
+import { roleName } from '@/lib/role-name';
 import {
   User,
   Phone,
@@ -79,7 +80,7 @@ const ROLE_OPTIONS: {
   },
   {
     role: 'explorer',
-    label: 'Data explorer',
+    label: 'Auditor',
     subtitle: 'Every record, any way',
     approvalRule: '',
     icon: Telescope,
@@ -817,7 +818,7 @@ export function LoginModal({ variant }: LoginModalProps) {
                     {u.name}
                   </span>
                   <span className="text-xs text-teal-600 dark:text-teal-400 font-mono capitalize">
-                    {u.role.replace('_', ' ')}
+                    {roleName(u.role)}
                   </span>
                   {u.pin && u.pin !== DEMO_PIN && (
                     <span className="text-xs text-slate-500 dark:text-slate-400 block">PIN: {u.pin}</span>
