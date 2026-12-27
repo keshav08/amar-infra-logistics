@@ -12,11 +12,13 @@ export interface MaterialType {
   label: string;
   head: string;
   unit: string;
+  /** Its items come in different units (rice in Kg, oil in tins): a line starts with the item's own, never with `unit`. */
+  unitVaries?: boolean;
   aliases: readonly string[];
 }
 
 export const MATERIAL_TYPES: readonly MaterialType[] = [
-  { category: 'Mess Item', label: 'Mess Items', head: 'ANAY SIR', unit: 'Month', aliases: ['Mess Items'] },
+  { category: 'Mess Item', label: 'Mess Items', head: 'ANAY SIR', unit: 'Month', unitVaries: true, aliases: ['Mess Items'] },
   { category: 'Diesel', label: 'Bio Diesel, Diesel & Petrol', head: 'ARVIND SIR', unit: 'Litres', aliases: ['Biodiesel', 'Bio Diesel', 'Diesel & Petrol', 'Petrol'] },
   { category: 'Spare Parts', label: 'Spare Parts (T.D.)', head: 'PRAVEEN SHRIVASTAV SIR / SANDEEP CHOUDHARY SIR', unit: 'Lot', aliases: ['Spares Parts', 'Spare Parts (T.D.)'] },
   { category: 'Bitumen', label: 'Bitumen', head: 'VIJAY SAHU SIR', unit: 'MT', aliases: ['Bitumin'] },
