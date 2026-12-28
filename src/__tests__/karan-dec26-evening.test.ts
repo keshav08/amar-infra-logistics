@@ -29,7 +29,7 @@ const { memoryStorage } = vi.hoisted(() => {
 import { keepTyped } from '@/components/challan/ChallanDeliveryView';
 import { isRed, payWord } from '@/components/explorer/LifecycleParts';
 import { cellText, FIGURE_LISTS } from '@/lib/dashboard-lists';
-import { ratesText } from '@/lib/dashboard-rows';
+import { qtyRatesText, ratesText } from '@/lib/dashboard-rows';
 import { calendarWeeks, shiftMonth } from '@/lib/date-entry';
 import { dbStore } from '@/lib/db-store';
 import { ourPapers } from '@/lib/our-papers';
@@ -72,10 +72,20 @@ it('End of day lists say the rate of each item, before GST', () => {
   expect(ratesText([cement, { item_name: 'Sand', unit: 'Cft', rate: 45.5 }])).toBe('Cement ₹360 per Bag; Sand ₹45.50 per Cft');
   expect(ratesText([{ ...cement, rate: 0 }])).toBe('');
   for (const id of ['orders', 'deliveries', 'diesel'] as const) {
-    expect(FIGURE_LISTS[id].columns.map((c) => c.label)).toContain('Rate before GST');
+    expect(FIGURE_LISTS[id].columns.map((c) => c.label)).toContain(id === 'orders' ? 'Quantity, rate before GST' : 'Rate before GST');
     expect(FIGURE_LISTS[id].columns.reduce((n, c) => n + c.width, 0)).toBe(100);
   }
   expect(cellText({ rates: ratesText([cement]) } as never, 'rates', true)).toBe('₹360 per Bag');
+});
+
+it('the Purchase orders list says the quantity of each item beside its rate (Sunny, 28 Dec)', () => {
+  const belcha = { item_name: 'BELCHA', unit: 'Nos', quantity: 4, rate: 254.23 };
+  expect(qtyRatesText([belcha])).toBe('4 Nos at ₹254.23');
+  expect(qtyRatesText([belcha, { item_name: 'LINE DORI', unit: 'Kg', quantity: 1250.5, rate: 190 }])).toBe('BELCHA 4 Nos at ₹254.23; LINE DORI 1,250.5 Kg at ₹190');
+  // The same item at one rate is one quantity; at another rate, or in another unit, it is its own
+  expect(qtyRatesText([belcha, { ...belcha, item_name: 'Belcha ', quantity: 6 }, { ...belcha, rate: 260 }])).toBe('10 Nos at ₹254.23; 4 Nos at ₹260');
+  expect(qtyRatesText([{ ...belcha, rate: 0 }])).toBe('4 Nos');
+  expect(qtyRatesText([])).toBe('');
 });
 
 it('a bill still to be paid never reads "Paid" in Lifecycle, and is red', () => {

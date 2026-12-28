@@ -85,7 +85,7 @@ export interface FigureRow {
   qty?: number;
   unit?: string;
   rate?: number;
-  /** The rate of each item, before GST, in words: "₹360 per Bag", with the item's name where there are several. */
+  /** The rate of each item, before GST, in words: "₹360 per Bag", or on a PO "150 Bags at ₹360"; with the item's name where there are several. */
   rates?: string;
   /** On a PO: the money given so far, advance and bills, and what is still to be paid on it. */
   paid?: number;
@@ -116,6 +116,21 @@ export function ratesText(lines: readonly { item_name: string; unit: string; rat
   const priced = lines.filter((l) => l.rate > 0);
   const oneItem = new Set(lines.map((l) => l.item_name.trim().toLowerCase())).size === 1;
   return [...new Set(priced.map((l) => `${oneItem ? '' : `${l.item_name.trim()} `}${formatRate(l.rate)} per ${l.unit}`))].join('; ');
+}
+
+/**
+ * A PO's quantities, each beside its own rate (Sunny, 28 Dec: "Qty bhi lana hai"): "150 Bags at ₹360", with the item's
+ * name where there are several. Lines of one item at one rate are added up; an item with no rate still has its quantity.
+ */
+export function qtyRatesText(lines: readonly { item_name: string; unit: string; quantity: number; rate: number }[]): string {
+  const nameOf = (l: { item_name: string }) => l.item_name.trim().toLowerCase();
+  const oneItem = new Set(lines.map(nameOf)).size === 1;
+  return [...indexBy(lines.filter((l) => l.quantity > 0), (l) => JSON.stringify([nameOf(l), l.unit, l.rate]))]
+    .map(([, [first, ...rest]]) => {
+      const quantity = `${formatQty(sumQty([first, ...rest].map((l) => l.quantity)))} ${first.unit}`.trim();
+      return `${oneItem ? '' : `${first.item_name.trim()} `}${quantity}${first.rate > 0 ? ` at ${formatRate(first.rate)}` : ''}`;
+    })
+    .join('; ');
 }
 
 const siteLabel = (data: Pick<DashboardData, 'sites'>, id: string, saved?: string) => labelSite(id, data.sites, saved).siteName;
@@ -167,7 +182,7 @@ export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
     if (!isCommittedPO(po) || !within(day, range)) return [];
     return [{
       id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
-      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: ratesText(po.items), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
+      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: qtyRatesText(po.items), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
     }];
   });
 }
