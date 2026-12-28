@@ -1044,7 +1044,7 @@ function AppContent() {
               onOpenAudit={handleOpenAudit}
               selectedSiteId={selectedSiteId}
               onCreatePO={handleOpenCreatePO}
-              onOpenInvoiceUpload={handleOpenInvoiceModal}
+              onOpenInvoiceUpload={isViewOnly(currentUser) ? undefined : handleOpenInvoiceModal}
               focusPaymentId={focusPaymentId}
               onFocusHandled={clearFocusPayment}
             />

@@ -954,7 +954,7 @@ export function PaymentTaskQueue({
               onClick={() => setShowMoreMenu((v) => !v)}
               aria-expanded={showMoreMenu}
               aria-haspopup="menu"
-              aria-label="More: exports and invoice upload"
+              aria-label={onOpenInvoiceUpload ? 'More: exports and invoice upload' : 'More: exports'}
               className="h-10 w-10 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center"
             >
               <MoreHorizontal className="w-5 h-5" aria-hidden="true" />

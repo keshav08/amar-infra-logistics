@@ -642,7 +642,7 @@ export function InvoiceUploadPanel({
 
         <InvoiceQueueTable rows={queue} selectedPOId={selectedPOId} onSelect={handleSelectPO} ownerOf={ownerOfQueueRow} companyOf={(row) => companyOfPO(row.po, companies)} />
 
-        {!severalPOs && (
+        {!severalPOs && !isViewOnly(currentUser) && (
           <div className="flex justify-end">
             <button
               type="button"
