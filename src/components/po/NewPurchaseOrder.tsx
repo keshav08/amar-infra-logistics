@@ -4,6 +4,8 @@ import React, { useState } from 'react';
 import { ChevronRight, ClipboardList, Clock, Store } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { sayStore } from '@/lib/store-purchase-hindi';
 import { canCreatePOForRequirement } from '@/lib/access-scope';
 import { mayOrderWithoutRequirement } from '@/lib/transport-dept';
 import type { VehicleRestLine } from '@/lib/stock-issue';
@@ -28,6 +30,7 @@ interface NewPurchaseOrderProps {
  */
 export function NewPurchaseOrder({ sourceRequirement, vehicleRest, onSuccess, onCancel, onOpenPO }: NewPurchaseOrderProps) {
   const { currentUser } = useAuth();
+  const say = sayStore(useLanguage().language);
   // An unfinished PO closed by Escape or the phone's Back opens again where it was
   const [kind, setKind] = useState<Kind | null>(() => (sourceRequirement ? 'requirement' : (keptPOFlow() ?? (keptStorePurchase() ? 'store' : null))));
 
@@ -52,22 +55,22 @@ export function NewPurchaseOrder({ sourceRequirement, vehicleRest, onSuccess, on
     {
       kind: 'requirement',
       icon: ClipboardList,
-      title: 'For a site',
-      text: 'Order against a requirement the site has raised.',
-      note: approved > 0 ? `${approved} approved` : 'No approved requirement for your materials yet',
+      title: say('For a site'),
+      text: say('Order against a requirement the site has raised.'),
+      note: approved > 0 ? say('{n} approved', { n: approved }) : say('No approved requirement for your materials yet'),
       disabled: approved === 0,
     },
-    { kind: 'store', icon: Store, title: 'Purchase for Store', text: 'Stock for our own store. No requirement and no site needed.' },
-    ...(mayOrderDirect ? [{ kind: 'direct' as const, icon: Clock, title: 'Old entry, no requirement', text: 'To enter an earlier purchase for a site.' }] : []),
+    { kind: 'store', icon: Store, title: say('Purchase for Store'), text: say('Stock for our own store. No requirement and no site needed.') },
+    ...(mayOrderDirect ? [{ kind: 'direct' as const, icon: Clock, title: say('Old entry, no requirement'), text: say('To enter an earlier purchase for a site.') }] : []),
   ];
 
   return (
     <section aria-labelledby="new-po-title" className="space-y-4" data-testid="po-kind">
       <div>
         <h2 id="new-po-title" className="text-xl font-black text-slate-900 dark:text-slate-100">
-          New purchase order
+          {say('New purchase order')}
         </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300">What is this purchase for?</p>
+        <p className="text-sm text-slate-600 dark:text-slate-300">{say('What is this purchase for?')}</p>
       </div>
       <div className="grid gap-3">
         {choices.map(({ kind: k, icon: Icon, title, text, note, disabled }) => (
