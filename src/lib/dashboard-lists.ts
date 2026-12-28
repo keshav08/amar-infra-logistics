@@ -79,7 +79,7 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
   orders: {
     id: 'orders', title: 'Purchase orders', tab: 'Purchase orders', noun: ['purchase order', 'purchase orders'], foot: 'amount',
     // What is still to pay in place of the PO's status, which stays a filter (Karan, 26 Dec)
-    columns: [col('when', 'Time', 8), col('entry', 'Purchase order', 20), col('site', 'Site', 13), col('party', 'Party', 14), { ...rates, width: 15 }, { ...money, label: 'PO amount', width: 10 }, col('paid', 'Paid', 9), col('balance', 'Outstanding', 11)],
+    columns: [col('when', 'Time', 8), col('entry', 'Purchase order', 18), col('site', 'Site', 13), col('party', 'Party', 13), { ...rates, label: 'Quantity, rate before GST', width: 18 }, { ...money, label: 'PO amount', width: 10 }, col('paid', 'Paid', 9), col('balance', 'Outstanding', 11)],
     filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
   },
   deliveries: {
@@ -414,7 +414,7 @@ export function figureListPdf({ def, title, dates, rows, all, picks, oneDayList,
 /** The list as a sheet of an Excel file: numbers and dates as such, a quantity's unit in a column of its own. */
 export function figureListSheet({ byParty = false, oneDayList, name, ...list }: { def: FigureListDef; name?: string; rows: readonly FigureRow[]; oneDayList: boolean; byParty?: boolean }): XlsxSheet {
   const { def, rows } = laidOut(list.def, list.rows, byParty);
-  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, rates: 32, amount: 16, paid: 16, balance: 16 };
+  const chars: Partial<Record<ListColumnKey, number>> = { when: 13, entry: 44, qty: 12, rate: 14, rates: 40, amount: 16, paid: 16, balance: 16 };
   const cells = (row: FigureRow, key: ListColumnKey): XlsxCell[] =>
     key === 'when' ? [oneDayList ? whenText(row, true) : { day: row.day }] : key === 'qty' ? [row.qty, row.unit] : key === 'rate' ? [row.rate] : [row[key]];
   const headings = def.columns.flatMap((c) => (c.key === 'qty' ? [c.label, 'Unit'] : [c.key === 'when' && c.label === 'Time' && !oneDayList ? 'Date' : headingUnit(c)]));
