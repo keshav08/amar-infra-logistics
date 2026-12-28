@@ -25,6 +25,10 @@ describe('phone bottom bar', () => {
     expect(associate).not.toContain('stock');
     expect(keys(associate)).toEqual(['requirements', 'orders', 'grn', 'bills']);
     expect(tabsForAccount('purchaser', { id: 'transport-department', role: 'purchaser', transport_department: true })).toContain('stock');
+    // or lets it issue from stock: it keeps the main store
+    const keeper = tabsForAccount('purchaser', { id: 'user-purchaser', role: 'purchaser', may_issue_from_stock: true });
+    expect(keeper).toContain('stock');
+    expect(keys(keeper)).toEqual(['requirements', 'orders', 'store', 'bills']);
   });
 
   it('moves the Director’s Users tab to the account menu, keeping every other tab reachable', () => {

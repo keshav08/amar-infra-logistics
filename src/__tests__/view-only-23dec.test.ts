@@ -68,6 +68,11 @@ describe('a view-only login', () => {
     expect(JSON.stringify(dbStore.getPOs())).toBe(before);
   });
 
+  it('is offered no bill to upload, on Payments or on the Invoice tab (demo test, 28 Dec)', () => {
+    expect(readFileSync('src/app/page.tsx', 'utf8')).toContain('onOpenInvoiceUpload={isViewOnly(currentUser) ? undefined : handleOpenInvoiceModal}');
+    expect(readFileSync('src/components/invoice/InvoiceUploadPanel.tsx', 'utf8')).toContain('{!severalPOs && !isViewOnly(currentUser) && (');
+  });
+
   it('every method of the store that saves is refused to it, or left open on purpose', () => {
     const lines = readFileSync('src/lib/db-store.ts', 'utf8').split('\n');
     const calls = new Map<string, { open: boolean; uses: Set<string> }>();

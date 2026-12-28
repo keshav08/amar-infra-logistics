@@ -58,6 +58,10 @@ describe('Head Office stock card (T.D note 2)', () => {
     expect(seesStockCard({ id: 'u', role: 'purchase_head' })).toBe(true);
     expect(seesStockCard({ id: 'u', role: 'purchaser', transport_department: true })).toBe(true);
     expect(seesStockCard({ id: 'u', role: 'purchaser' })).toBe(false);
+    // Whoever issues from the main store or the mess keeps it, and sees it (demo test, 28 Dec)
+    expect(seesStockCard({ id: 'u', role: 'purchaser', may_issue_from_stock: true })).toBe(true);
+    expect(seesStockCard({ id: 'u', role: 'purchaser', mess_store: true })).toBe(true);
+    expect(seesStockCard({ id: 'u', role: 'site_engineer', may_issue_from_stock: true })).toBe(false);
     expect(seesStockCard({ id: 'u', role: 'site_engineer' })).toBe(false);
   });
 });
