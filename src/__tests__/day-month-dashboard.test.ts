@@ -131,6 +131,10 @@ describe('end of day', () => {
   it('lists what happened in order, with a time only where it was entered that day', () => {
     const times = report.events.map((e) => e.at ?? '~');
     expect([...times].sort()).toEqual(times);
+    const orders = report.events.filter((e) => e.kind === 'Purchase order').map((e) => e.text);
+    expect(orders.length).toBeGreaterThan(0);
+    for (const text of orders) expect(text).toMatch(/, [\d,.]+ \S+ at ₹/); // quantity then rate, with one "at"
+    for (const text of orders) expect(text).not.toContain(', at ');
     expect(report.events.find((e) => e.kind === 'Payment')?.text).toContain('₹2,000, Shree Cement');
   });
 

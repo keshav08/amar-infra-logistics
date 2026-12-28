@@ -157,15 +157,16 @@ const approvalsIn = (lines: readonly WaitingLine[]) => lines.filter((l) => ['req
 /** Everything entered for a day, in the order it happened. */
 export function dayEvents(data: DashboardData, day: string): DayEvent[] {
   const range = oneDay(day);
-  const event = (kind: string, verb: string, rows: FigureRow[]) =>
+  const event = (kind: string, verb: string, rows: FigureRow[], ratesLead = 'at ') =>
     rows.map((r): DayEvent => ({
       id: `${kind}-${r.id}`, at: r.at, siteId: r.siteId, kind, entry: r.entry, who: r.person ?? '', party: r.party, amount: r.amount, rates: r.rates || undefined, status: r.status, tone: r.tone,
-      text: `${kind} ${verb}: ${r.entry}${r.rates ? `, at ${r.rates}` : ''}${r.amount ? `, ${formatINR(r.amount)}` : ''}${r.party ? `, ${r.party}` : ''}. ${r.site}.`,
+      text: `${kind} ${verb}: ${r.entry}${r.rates ? `, ${ratesLead}${r.rates}` : ''}${r.amount ? `, ${formatINR(r.amount)}` : ''}${r.party ? `, ${r.party}` : ''}. ${r.site}.`,
     }));
   return [
     ...event('Requirement', 'raised', raisedRows(data, range)),
     ...event('Requirement', 'approved', approvedRows(data, range)).map((e) => ({ ...e, id: `approved-${e.id}`, kind: 'Approval' })),
-    ...event('Purchase order', 'made', orderRows(data, range)),
+    // An order's rates already read "4 Nos at ₹10", quantity first
+    ...event('Purchase order', 'made', orderRows(data, range), ''),
     ...event('Delivery', 'received', deliveryRows(data, range)),
     ...event('Invoice', 'logged', billRows(data, range)),
     ...event('Payment', 'made', paymentRows(data, range)),
