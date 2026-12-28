@@ -65,8 +65,8 @@ export const STORE_TERMS =
   '2. Please send your bill along with our Purchase Order, Weighbridge Slip and Mill Test Certificate (MTC).\n' +
   '3. Payment will be released 30 days after our store has received the material.';
 
-/** The standard terms for a PO of these lines. */
-export const standardTerms = (items: PODraft['lineItems']): string => (isDieselOnlyPO({ items }) ? DIESEL_TERMS : DEFAULT_TERMS);
+/** The standard terms for a PO of these lines; a purchase for our own store has its own, whatever it buys. */
+export const standardTerms = (items: PODraft['lineItems'], forStore = false): string => (forStore ? STORE_TERMS : isDieselOnlyPO({ items }) ? DIESEL_TERMS : DEFAULT_TERMS);
 
 /** A draft's terms: the standard ones follow its material until somebody types their own. */
 export function draftTerms(draft: Pick<PODraft, 'terms' | 'lineItems'>): string {
