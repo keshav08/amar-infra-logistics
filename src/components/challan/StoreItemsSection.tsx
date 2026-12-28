@@ -4,12 +4,12 @@ import React, { useState } from 'react';
 import { Plus, Trash2, Warehouse } from 'lucide-react';
 import { SuggestBox } from '@/components/common/SuggestBox';
 import { NumberField } from '@/components/common/NumberField';
-import { formatQty, subtractQty } from '@/lib/amounts';
+import { formatQty, roundMoney, subtractQty, sumMoney } from '@/lib/amounts';
 import { STORE_NAME, type HeadOfficeItem, type StoreId } from '@/lib/head-office-stock';
 import { stockPickList } from '@/lib/stock-issue';
 import { dbStore } from '@/lib/db-store';
-import { todayDateKey } from '@/lib/utils';
-import { StockRateNote } from '@/components/stock/StockRateNote';
+import { formatINR, todayDateKey } from '@/lib/utils';
+import { StockAmountCell, StockRateCell } from '@/components/stock/StockRateCells';
 
 /** One item our own store sends on the challan. */
 export interface StoreLine {
@@ -41,6 +41,8 @@ export function StoreItemsSection({
   // The box to find an item in, and what is typed in it; undefined while it is closed
   const [query, setQuery] = useState<string | undefined>(undefined);
   const [rates] = useState(() => dbStore.stockRates());
+  const rateOf = (l: StoreLine) => rates(l.itemName, l.unit, todayDateKey(), l.store);
+  const worth = sumMoney(lines.map((l) => roundMoney(l.qty * (rateOf(l)?.rate ?? 0))));
   const severalStores = new Set(stock.map((i) => i.store)).size > 1;
   const inHand = (key: string) => stock.find((i) => i.key === key)?.inHand ?? 0;
   const options = stockPickList(stock, lines.map((l) => l.key), query ?? '')
@@ -64,21 +66,22 @@ export function StoreItemsSection({
       </div>
       {lines.length > 0 && (
         <ul className="space-y-2">
-          {lines.map((l) => {
+          {lines.map((l, n) => {
+            // A table on a wider screen: the headings stand over the first line only
+            const heading = n > 0 ? 'sm:sr-only' : '';
             const held = inHand(l.key);
             const left = subtractQty(held, l.qty);
             return (
-              <li key={l.key} data-testid="challan-store-line" className="grid grid-cols-3 sm:grid-cols-[1fr_6rem_6.5rem_6.5rem_6rem_2.25rem] gap-2 items-end p-2 rounded-lg border border-line bg-surface">
-                <span className="col-span-3 sm:col-span-1 sm:self-center font-semibold text-slate-900 dark:text-slate-100">
+              <li key={l.key} data-testid="challan-store-line" className="grid grid-cols-3 sm:grid-cols-[minmax(0,1fr)_5rem_5.5rem_5.5rem_6.5rem_6rem_4.5rem_2.25rem] gap-2 items-end p-2 rounded-lg border border-line bg-surface">
+                <span className="col-span-3 sm:col-span-1 sm:self-end sm:min-h-9 sm:flex sm:items-center font-semibold break-words text-slate-900 dark:text-slate-100">
                   {l.itemName}
-                  <StockRateNote rate={rates(l.itemName, l.unit, todayDateKey(), l.store)} qty={l.qty} unit={l.unit} />
                 </span>
                 <span>
-                  <span className="block font-bold text-slate-500 dark:text-slate-400 mb-1">In hand</span>
+                  <span className={`block font-bold text-slate-500 dark:text-slate-400 mb-1 ${heading}`}>In hand</span>
                   <span className="block h-9 leading-9 font-mono">{formatQty(held)} {l.unit}</span>
                 </span>
                 <label className="font-bold text-slate-500 dark:text-slate-400">
-                  <span className="block mb-1">Requirement</span>
+                  <span className={`block mb-1 ${heading}`}>Requirement</span>
                   <NumberField
                     value={l.requirement ?? null}
                     decimals={3}
@@ -90,7 +93,7 @@ export function StoreItemsSection({
                   />
                 </label>
                 <label className="font-bold text-slate-500 dark:text-slate-400">
-                  <span className="block mb-1">Sent to Site</span>
+                  <span className={`block mb-1 ${heading}`}>Sent to Site</span>
                   <NumberField
                     value={l.qty}
                     decimals={3}
@@ -102,8 +105,16 @@ export function StoreItemsSection({
                     className={`${INPUT} font-bold text-blue-600 dark:text-blue-400`}
                   />
                 </label>
+                <span className="sm:text-right">
+                  <span className={`block font-bold text-slate-500 dark:text-slate-400 mb-1 ${heading}`}>Rate before GST</span>
+                  <span className="min-h-9 flex flex-col justify-center"><StockRateCell rate={rateOf(l)} unit={l.unit} /></span>
+                </span>
+                <span className="sm:text-right">
+                  <span className={`block font-bold text-slate-500 dark:text-slate-400 mb-1 ${heading}`}>Amount</span>
+                  <span className="block h-9 leading-9"><StockAmountCell rate={rateOf(l)} qty={l.qty} /></span>
+                </span>
                 <span>
-                  <span className="block font-bold text-slate-500 dark:text-slate-400 mb-1">Left in store</span>
+                  <span className={`block font-bold text-slate-500 dark:text-slate-400 mb-1 ${heading}`}>Left in store</span>
                   <span className="block h-9 leading-9 font-mono" data-testid="challan-store-left">{formatQty(left)}</span>
                 </span>
                 <button
@@ -118,6 +129,11 @@ export function StoreItemsSection({
             );
           })}
         </ul>
+      )}
+      {worth > 0 && (
+        <p className="text-right font-bold text-slate-700 dark:text-slate-300" data-testid="challan-store-worth">
+          Store items in all: {formatINR(worth)} before GST
+        </p>
       )}
       {query !== undefined && (
         <div className="flex items-start gap-2">

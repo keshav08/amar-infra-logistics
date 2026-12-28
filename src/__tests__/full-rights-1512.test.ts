@@ -138,7 +138,10 @@ describe('who has full rights', () => {
     expect(mayBackDate(acct, { allow_past_requirement_dates: false })).toBe(false);
     expect(mayBackDate({ ...acct, full_rights: false }, { allow_past_requirement_dates: true })).toBe(false);
     expect(receivesAtSite(acct, 'site-odi')).toBe(true);
-    expect(receivesAtSite({ ...acct, full_rights: false }, 'site-odi')).toBe(false);
+    // An associate without the tick receives at sites too (Sunny, 28 Dec), but not at Transport Dept, which full rights do
+    expect(receivesAtSite({ ...acct, full_rights: false }, 'site-odi')).toBe(true);
+    expect(receivesAtSite(acct, 'site-transport')).toBe(true);
+    expect(receivesAtSite({ ...acct, full_rights: false }, 'site-transport')).toBe(false);
   });
 
   it('is set by the Director and logged, and an old account without it has none', () => {
@@ -202,7 +205,7 @@ describe('a Purchase Associate with full rights does A to Z with real past dates
     );
   });
 
-  it('without the tick, an associate still cannot approve, receive or back-date', () => {
+  it('without the tick, an associate still cannot approve or back-date, but receives at the site', () => {
     const req = oldRequirement(daysAgo(15));
     expect(() =>
       dbStore.updateRequirementStatus(req.id, 'Approved', 'OK', 'Alok Khandelwal', 'purchaser', { id: KARAN.id, name: KARAN.name }, ALOK_ID)
@@ -211,16 +214,15 @@ describe('a Purchase Associate with full rights does A to Z with real past dates
     // Within this month anyone dates a PO (Karan, 21 Dec); earlier needs the tick
     expect(() => alokPO(dbStore.getRequirementById(req.id)!, addDaysToDateKey(`${today.slice(0, 7)}-01`, -1))).toThrow(/only in the current month/);
     const po = alokPO(dbStore.getRequirementById(req.id)!);
-    expect(() =>
-      dbStore.receivePODirect(po.id, {
-        vehicleNumber: 'CG07LY4441',
-        lines: [{ line_id: 'cement', qty_received: 10 }],
-        attachments: REQUIRED_PHOTOS,
-        receivedById: ALOK_ID,
-        receivedByName: 'Alok Khandelwal',
-        actorRole: 'purchaser',
-      })
-    ).toThrow(/Only the Site Engineer/);
+    const [grn] = dbStore.receivePODirect(po.id, {
+      vehicleNumber: 'CG07LY4441',
+      lines: [{ line_id: 'cement', qty_received: 10 }],
+      attachments: REQUIRED_PHOTOS,
+      receivedById: ALOK_ID,
+      receivedByName: 'Alok Khandelwal',
+      actorRole: 'purchaser',
+    });
+    expect(grn.qty_received).toBe(10);
   });
 });
 

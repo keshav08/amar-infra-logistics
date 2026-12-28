@@ -1191,7 +1191,7 @@ export interface AppSettings {
    */
   allow_stock_count?: boolean;
   /**
-   * Whether a Purchase Head verifies and receives at sites (GRN), Transport Dept aside (Sunny, 21 Dec). Unset is on:
+   * Whether a Purchase Head or Purchase Associate verifies and receives at sites (GRN), Transport Dept aside (Sunny, 21 and 28 Dec). Unset is on:
    * the Director turns it off in Settings.
    */
   allow_purchase_head_grn?: boolean;

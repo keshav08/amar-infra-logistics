@@ -72,7 +72,7 @@ it('End of day lists say the rate of each item, before GST', () => {
   expect(ratesText([cement, { item_name: 'Sand', unit: 'Cft', rate: 45.5 }])).toBe('Cement ₹360 per Bag; Sand ₹45.50 per Cft');
   expect(ratesText([{ ...cement, rate: 0 }])).toBe('');
   for (const id of ['orders', 'deliveries', 'diesel'] as const) {
-    expect(FIGURE_LISTS[id].columns.map((c) => c.label)).toContain(id === 'orders' ? 'Quantity, rate before GST' : 'Rate before GST');
+    expect(FIGURE_LISTS[id].columns.map((c) => c.label)).toContain('Rate before GST');
     expect(FIGURE_LISTS[id].columns.reduce((n, c) => n + c.width, 0)).toBe(100);
   }
   expect(cellText({ rates: ratesText([cement]) } as never, 'rates', true)).toBe('₹360 per Bag');

@@ -143,8 +143,8 @@ export const EXPORT_LISTS: ExportListDef[] = [
     columns: [dated('PO date'), poCol, text('Vehicle', (r) => r.vehicle, 18, 12), siteCol, partyCol, ownerCol, text('Fuel', (r) => r.item, 18, 10), { ...qtyCol, label: 'Litres' }, amountCol, text('PO status', (r) => r.status, 18)],
   },
   {
-    id: 'stock-out', title: 'Issued from Head Office stock', noun: ['issue', 'issues'], money: false, has: ['site', 'item', 'store', ...BY_DATE],
-    columns: [dated('Issued on'), text('Item', (r) => r.item, 40, 32), { ...siteCol, label: 'Sent to' }, text('Challan', (r) => r.number, 20, 14), storeCol, qtyCol, unitCol],
+    id: 'stock-out', title: 'Issued from Head Office stock', noun: ['issue', 'issues'], money: true, has: ['site', 'item', 'store', ...BY_DATE],
+    columns: [dated('Issued on'), text('Item', (r) => r.item, 40, 26), { ...siteCol, label: 'Sent to' }, text('Challan', (r) => r.number, 20, 14), storeCol, qtyCol, unitCol, rateCol, amountCol],
   },
   {
     id: 'stock-in', title: 'Received into Head Office stock', noun: ['receipt', 'receipts'], money: false, has: ['item', 'store', 'status', ...BY_DATE],
@@ -247,7 +247,7 @@ export function exportRows(data: DashboardData, id: ExportListId, range: DayRang
       );
     case 'stock-out':
     case 'stock-in':
-      return byDay(stockRows(data, range, id === 'stock-out' ? 'out' : 'in').map((r) => ({ ...base(r), number: r.person, person: undefined, item: r.entry, qty: r.qty, unit: r.unit, store: r.group })));
+      return byDay(stockRows(data, range, id === 'stock-out' ? 'out' : 'in').map((r) => ({ ...base(r), number: r.person, person: undefined, item: r.entry, qty: r.qty, unit: r.unit, rate: r.rate, store: r.group })));
     case 'stock-low':
       return lowStockRows(data, today).map((r) => ({ ...base(r), item: r.entry, qty: r.qty, unit: r.unit, store: r.group }));
     case 'returns':

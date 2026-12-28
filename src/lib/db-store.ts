@@ -4542,7 +4542,7 @@ class DatabaseStore {
     }
   }
 
-  /** Only the Site Engineer of the destination site, a Purchase Head or the Director may receive or reject a challan. */
+  /** Only the Site Engineer of the destination site, the purchase team or the Director may receive or reject a challan. */
   private assertCanReceiveAtSite(challan: Challan, userId: string): void {
     this.assertCanReceiveAt(challan.site_to_id, challan.site_to_name, userId);
   }
@@ -4554,9 +4554,11 @@ class DatabaseStore {
     if (user.role !== 'site_engineer' && receivesAtSite(user, siteId, this.sites, purchaseHeadReceivesOn(this.getAppSettings()))) return;
     if (user.role !== 'site_engineer') {
       throw new Error(
-        user.role === 'purchase_head' && !purchaseHeadReceivesOn(this.getAppSettings())
-          ? 'The Director has turned off receiving by the Purchase Head. The site engineer receives this.'
-          : 'Only the Site Engineer of the destination site or a Purchase Head can receive material.'
+        user.role !== 'purchase_head' && user.role !== 'purchaser'
+          ? 'Only the Site Engineer of the destination site or the purchase team can receive material.'
+          : !purchaseHeadReceivesOn(this.getAppSettings())
+          ? 'The Director has turned off receiving by the purchase team. The site engineer receives this.'
+          : 'Transport Dept receives its own material: a Transport Department account or the Director does this.'
       );
     }
     if (!isSiteVisibleToUser(siteId, user)) {

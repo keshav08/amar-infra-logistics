@@ -14,7 +14,11 @@ import {
   filterRows,
   footCells,
   footLabel,
+  isLineColumn,
   laidOut,
+  linesOf,
+  lineText,
+  notesOf,
   ownerPicked,
   summaryText,
   whenText,
@@ -26,7 +30,7 @@ import {
 import type { DashboardData, DayRange } from '@/lib/dashboard-rows';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { downloadXlsx } from '@/lib/xlsx-writer';
-import { BackButton, cardClass, fileSafe, mainButton, noteClass, plainButton, toneClass } from './DashboardParts';
+import { BackButton, cardClass, fileSafe, mainButton, noteClass, OrderLinesTable, plainButton, toneClass } from './DashboardParts';
 
 const PAGE = 15;
 
@@ -61,6 +65,8 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
   const at = Math.min(page, pages - 1);
   const rows = lines.slice(at * PAGE, (at + 1) * PAGE);
   const foot = footCells(layout, lines);
+  const hasLines = layout.columns.some((c) => isLineColumn(c.key));
+  const notes = notesOf(def, shown).filter(() => id === 'stock-out');
   const filtered = Boolean(picks.search?.trim()) || def.filters.some((f) => picks[f.key]);
 
   const pick = (change: ListPicks) => {
@@ -180,7 +186,7 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
         ) : (
           <>
             <div className="hidden md:block overflow-x-auto mt-1">
-              <table className="w-full min-w-[720px] text-sm table-fixed">
+              <table className={`w-full ${hasLines ? 'min-w-[960px]' : 'min-w-[720px]'} text-sm table-fixed`}>
                 <thead>
                   <tr className="border-b border-line text-xs text-fg-muted">
                     {layout.columns.map((c) => (
@@ -191,27 +197,40 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.id} className="border-b border-line-subtle align-top">
-                      {layout.columns.map((c) => {
-                        const text = cellText(row, c.key, oneDayList);
-                        if (c.key === 'entry')
+                  {rows.map((row) => {
+                    // A PO has a line for each of its items; its own cells stand beside them all
+                    const lines = hasLines ? linesOf(row) : [undefined];
+                    return lines.map((line, n) => (
+                      <tr key={`${row.id}#${n}`} className={`align-top ${n === lines.length - 1 ? 'border-b border-line-subtle' : ''}`}>
+                        {layout.columns.map((c) => {
+                          if (isLineColumn(c.key))
+                            return (
+                              <td key={c.key} className={`${n === 0 ? 'pt-2.5' : 'pt-1'} ${n === lines.length - 1 ? 'pb-2.5' : 'pb-1'} px-2 break-words text-fg ${amountColumns.includes(c.key) ? 'text-right tabular-nums' : ''}`}>
+                                {lineText(line, c.key) || '—'}
+                              </td>
+                            );
+                          if (n > 0) return null;
+                          const text = cellText(row, c.key, oneDayList);
+                          const span = lines.length > 1 ? lines.length : undefined;
+                          if (c.key === 'entry')
+                            return (
+                              <th key={c.key} scope={span ? 'rowgroup' : 'row'} rowSpan={span} className="py-2.5 px-2 text-left font-bold text-fg break-words">
+                                {text}
+                              </th>
+                            );
                           return (
-                            <th key={c.key} scope="row" className="py-2.5 px-2 text-left font-bold text-fg break-words">
+                            <td
+                              key={c.key}
+                              rowSpan={span}
+                              className={`py-2.5 px-2 break-words ${amountColumns.includes(c.key) ? 'text-right tabular-nums' : ''} ${c.key === 'status' ? toneClass[row.tone] : c.key === 'balance' && row.balance ? toneClass.wait : c.key === 'when' ? 'text-fg-muted tabular-nums' : 'text-fg'}`}
+                            >
                               {text}
-                            </th>
+                            </td>
                           );
-                        return (
-                          <td
-                            key={c.key}
-                            className={`py-2.5 px-2 break-words ${amountColumns.includes(c.key) ? 'text-right tabular-nums' : ''} ${c.key === 'status' ? toneClass[row.tone] : c.key === 'balance' && row.balance ? toneClass.wait : c.key === 'when' ? 'text-fg-muted tabular-nums' : 'text-fg'}`}
-                          >
-                            {text}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                        })}
+                      </tr>
+                    ));
+                  })}
                 </tbody>
                 {foot && (
                   <tfoot>
@@ -235,11 +254,13 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                 return (
                   <li key={row.id} className="py-3 border-t border-line-subtle">
                     <div className="flex justify-between gap-3 text-sm font-bold text-fg">
-                      <span className="min-w-0 break-words">{partyWise ? row.party : row.entry}</span>
+                      <span className="min-w-0 break-words">{partyWise ? row.party : hasLines ? cellText(row, 'entry', oneDayList) : row.entry}</span>
                       {main && <span className="tabular-nums whitespace-nowrap">{cellText(row, main, oneDayList)}</span>}
                     </div>
                     {has('site') && <div className={noteClass}>{row.site}</div>}
                     {has('rates') && row.rates && <div className="text-xs text-fg break-words">{layout.columns.find((c) => c.key === 'rates')?.label}: {row.rates}</div>}
+                    {id === 'stock-out' && row.rate !== undefined && <div className="text-xs text-fg">{cellText(row, 'qty', oneDayList)} at {cellText(row, 'rate', oneDayList)}</div>}
+                    {hasLines && row.lines && row.lines.length > 0 && <OrderLinesTable lines={row.lines} />}
                     <div className="flex justify-between gap-3 text-xs">
                       <span className="min-w-0 text-fg-muted">{second}</span>
                       <span className={`text-right ${has('status') ? toneClass[row.tone] : has('balance') && row.balance ? toneClass.wait : 'text-fg-muted'}`}>
@@ -259,6 +280,10 @@ export function FigureList({ data, open, range, dates, today, backLabel, onBack 
                 </li>
               )}
             </ul>
+
+            {notes.map((n) => (
+              <p key={n} className={`${noteClass} mt-3`}>{n}</p>
+            ))}
 
             {pages > 1 && (
               <nav aria-label="Pages" className="flex flex-wrap items-center justify-between gap-2 mt-3">

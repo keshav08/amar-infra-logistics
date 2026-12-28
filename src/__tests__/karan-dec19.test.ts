@@ -35,12 +35,13 @@ describe('the PO terms', () => {
 });
 
 describe('receiving at site', () => {
-  it('is for the Site Engineer and, for now, a Purchase Head too, but not an associate', () => {
+  it('is for the Site Engineer and, for now, a Purchase Head and a Purchase Associate too (Sunny, 28 Dec)', () => {
     expect(receivesAtSite({ id: 'h', role: 'purchase_head' }, 'site-odi')).toBe(true);
     expect(receivesAtSite({ id: 'e', role: 'site_engineer' }, 'site-odi')).toBe(true);
-    expect(receivesAtSite({ id: 'a', role: 'purchaser' }, 'site-odi')).toBe(false);
+    expect(receivesAtSite({ id: 'a', role: 'purchaser' }, 'site-odi')).toBe(true);
     // Transport Dept stays with T.D
     expect(receivesAtSite({ id: 'h', role: 'purchase_head' }, TRANSPORT_SITE_ID)).toBe(false);
+    expect(receivesAtSite({ id: 'a', role: 'purchaser' }, TRANSPORT_SITE_ID)).toBe(false);
   });
 });
 

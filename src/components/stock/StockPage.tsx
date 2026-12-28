@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Wareh
 import { dbStore } from '@/lib/db-store';
 import { useAuth } from '@/context/AuthContext';
 import { formatQty } from '@/lib/amounts';
-import { formatDate, todayDateKey } from '@/lib/utils';
+import { formatDate, formatINR, formatRate, todayDateKey } from '@/lib/utils';
 import { STORES, STORE_NAME, mergedItemKey, storeItemKey, storeOfRow, type HeadOfficeItem, type StoreId } from '@/lib/head-office-stock';
 import { visibleRows, visibleStock } from '@/lib/stock-rights';
 import { isTransportAccount, mayCountStock, mayEnterOpeningStock, seesStockCard, storeOfAccount } from '@/lib/transport-dept';
@@ -38,6 +38,9 @@ import {
   stockTrail,
   stockTrailPdf,
   stockTrailSheet,
+  stockValue,
+  stockWorth,
+  stockWorthText,
   type StockFilter,
   type StockStore,
 } from '@/lib/stock-view';
@@ -75,7 +78,7 @@ const openingRowOf = (rows: readonly StockLedgerEntry[], item: Pick<HeadOfficeIt
  * per item with its last movement, A to Z, with a search and PDF or .xlsx exports. A tap opens the item's trail for a
  * date range, this month by default, from the balance brought forward. The Director, Purchase Heads and T.D see it;
  * merging, separating, opening stock and its corrections sit under "Manage" (opening stock also for whoever the
- * Director allows). Quantities only (item 2.1).
+ * Director allows). Each item has the rate it was last bought at, and what is in hand is worth (Karan, 28 Dec).
  *
  * Built for thousands of items (T.D's 6,844 spare parts): the stock is worked out once per change, the list shows 50
  * rows at a time, and the search matches every word typed. T.D's spare parts have their own list (they are still
@@ -108,6 +111,7 @@ export function StockPage() {
       openingRows: dbStore.getOpeningStock(),
       countRows: dbStore.getStockCounts(),
       countOn: dbStore.isStockCountOn(),
+      rates: dbStore.stockRates(),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tick]
@@ -128,6 +132,11 @@ export function StockPage() {
     () => currentStockRows(storeItems.filter((i) => passesFilter(i, filter, levels)), search),
     [storeItems, filter, levels, search]
   );
+  const rateOf = useMemo(() => {
+    const today = todayDateKey();
+    return (i: HeadOfficeItem) => data.rates(i.item, i.unit, today, i.store)?.rate;
+  }, [data]);
+  const worth = useMemo(() => stockWorth(storeItems, rateOf), [storeItems, rateOf]);
   // A new search, filter or list starts again at the top
   const view = `${activeStore}|${filter}|${search}`;
   const shownCount = paging.view === view ? paging.count : STOCK_PAGE_SIZE;
@@ -184,12 +193,12 @@ export function StockPage() {
   }_${fileDay()}`;
   const exportListPdf = () => {
     try {
-      stockListPdf(rows, { filters: filtersText, levels, store: activeStore }).save(`${fileName}.pdf`);
+      stockListPdf(rows, { filters: filtersText, levels, store: activeStore, rateOf }).save(`${fileName}.pdf`);
     } catch (err) {
       console.error('Head Office stock PDF error:', err);
     }
   };
-  const exportListXlsx = () => downloadXlsx(`${fileName}.xlsx`, [stockListSheet(rows, { levels })]);
+  const exportListXlsx = () => downloadXlsx(`${fileName}.xlsx`, [stockListSheet(rows, { levels, rateOf })]);
 
   return (
     <div className="space-y-4" data-testid="stock-page">
@@ -203,6 +212,11 @@ export function StockPage() {
             {inHandCount === 1 ? '1 item' : `${inHandCount} items`} in hand
             {storeItems.length > inHandCount ? `, ${storeItems.length - inHandCount} at nil` : ''}
           </p>
+          {worth.total > 0 && (
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-200" data-testid="stock-worth">
+              {stockWorthText(worth)}
+            </p>
+          )}
         </div>
         {choices.length > 0 && (
           <div className="relative">
@@ -381,6 +395,8 @@ export function StockPage() {
                   <th className="px-3 py-2 font-semibold">Item</th>
                   <th className="px-2 py-2 font-semibold hidden sm:table-cell">Unit</th>
                   <th className="px-3 py-2 font-semibold text-right">In hand</th>
+                  <th className="px-3 py-2 font-semibold text-right hidden sm:table-cell">Rate before GST</th>
+                  <th className="px-3 py-2 font-semibold text-right hidden sm:table-cell">Value</th>
                   <th className="px-3 py-2 font-semibold hidden sm:table-cell">Last movement</th>
                 </tr>
               </thead>
@@ -388,6 +404,8 @@ export function StockPage() {
                 {rows.slice(0, shownCount).map((i) => {
                   const last = lastMovement(i)?.text ?? '';
                   const dipped = belowZeroAt(i);
+                  const rate = rateOf(i);
+                  const value = stockValue(i, rate);
                   return (
                     <tr key={i.key} onClick={() => openItem(i.key)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" data-testid={`stock-row-${i.key}`}>
                       <td className="px-3 py-2.5">
@@ -423,12 +441,19 @@ export function StockPage() {
                         {isDirector && missingRate(i) && ' '}
                         {isDirector && missingRate(i) && <span className={`${badge} bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300`}>No rate</span>}
                         {last && <span className="block sm:hidden text-xs text-slate-500 dark:text-slate-400">{last}</span>}
+                        {rate !== undefined && (
+                          <span className="block sm:hidden text-xs text-slate-700 dark:text-slate-200 tabular-nums">
+                            {formatRate(rate)}{i.unit ? ` per ${i.unit}` : ''}{value ? `, value ${formatINR(value)}` : ''}
+                          </span>
+                        )}
                       </td>
                       <td className="px-2 py-2.5 hidden sm:table-cell">{i.unit}</td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap">
                         <span className={qtyClass(i.inHand)}>{formatQty(i.inHand)}</span>
                         <span className="sm:hidden text-xs text-slate-500 dark:text-slate-400"> {i.unit}</span>
                       </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">{rate === undefined ? '—' : formatRate(rate)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">{value === undefined ? '—' : formatINR(value)}</td>
                       <td className="px-3 py-2.5 hidden sm:table-cell text-slate-600 dark:text-slate-300">{last}</td>
                     </tr>
                   );

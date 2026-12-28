@@ -13,10 +13,11 @@ import type {
   VendorCreditNote,
   VendorMaster,
 } from '@/types';
-import { formatQty, lineAmount, lineTax, subtractMoney, sumMoney, sumQty } from './amounts';
+import { formatQty, lineAmount, lineTax, roundMoney, subtractMoney, sumMoney, sumQty } from './amounts';
 import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
 import { creditorsForOwner } from './creditors-view';
 import { isDieselLine } from './diesel-po';
+import type { purchaseRates } from './fleet';
 import { computeGrnValue, isCommittedPO, labelSite, paidAmountOf, poBalancePayable, poLineOf, receivedBeforeOnLine } from './finance';
 import { STORE_SHORT, type HeadOfficeItem } from './head-office-stock';
 import { indexBy } from './index-by';
@@ -52,6 +53,8 @@ export interface DashboardData {
   /** Head Office stock, as far as the account sees it. */
   stock: HeadOfficeItem[];
   stockLevels: Record<string, number>;
+  /** What stock is issued at, before GST: the item's last purchase, else its opening stock's rate. */
+  stockRate?: ReturnType<typeof purchaseRates>;
   stockCounts: StockLedgerEntry[];
   settings: Pick<AppSettings, 'grn_verifier_ids' | 'grn_verify_from'>;
   /** Whether an approved requirement still waits for a PO (the store's rule). */
@@ -67,6 +70,16 @@ export const oneDay = (day: string): DayRange => ({ from: day, to: day });
 const within = (day: string, { from, to }: DayRange) => Boolean(day) && day >= from && day <= to;
 
 export type Tone = 'plain' | 'good' | 'wait' | 'bad';
+
+/** One item of a purchase order, in columns of its own beside the order (Karan, 28 Dec: "thoda tabular, jaise Excel"). */
+export interface OrderLine {
+  item: string;
+  qty: number;
+  unit: string;
+  /** Before GST; none when the PO gives no rate. */
+  rate?: number;
+  amount?: number;
+}
 
 export interface FigureRow {
   id: string;
@@ -87,6 +100,8 @@ export interface FigureRow {
   rate?: number;
   /** The rate of each item, before GST, in words: "₹360 per Bag", or on a PO "150 Bags at ₹360"; with the item's name where there are several. */
   rates?: string;
+  /** On a PO: its items, one line each. */
+  lines?: OrderLine[];
   /** On a PO: the money given so far, advance and bills, and what is still to be paid on it. */
   paid?: number;
   balance?: number;
@@ -131,6 +146,18 @@ export function qtyRatesText(lines: readonly { item_name: string; unit: string; 
       return `${oneItem ? '' : `${first.item_name.trim()} `}${quantity}${first.rate > 0 ? ` at ${formatRate(first.rate)}` : ''}`;
     })
     .join('; ');
+}
+
+/** A PO's items as a table's lines. Lines of one item at one rate are added up, as in `qtyRatesText`. */
+export function orderLines(lines: readonly { item_name: string; unit: string; quantity: number; rate: number }[]): OrderLine[] {
+  return [...indexBy(lines.filter((l) => l.quantity > 0), (l) => JSON.stringify([l.item_name.trim().toLowerCase(), l.unit, l.rate]))].map(([, same]) => {
+    const [first] = same;
+    const priced = first.rate > 0;
+    return {
+      item: first.item_name.trim(), qty: sumQty(same.map((l) => l.quantity)), unit: first.unit,
+      ...(priced ? { rate: first.rate, amount: sumMoney(same.map((l) => lineAmount(l.quantity, l.rate))) } : {}),
+    };
+  });
 }
 
 const siteLabel = (data: Pick<DashboardData, 'sites'>, id: string, saved?: string) => labelSite(id, data.sites, saved).siteName;
@@ -182,7 +209,7 @@ export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
     if (!isCommittedPO(po) || !within(day, range)) return [];
     return [{
       id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
-      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: qtyRatesText(po.items), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
+      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: qtyRatesText(po.items), lines: orderLines(po.items), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
     }];
   });
 }
@@ -379,17 +406,21 @@ export function dieselRows(data: DashboardData, range: DayRange): FigureRow[] {
     .sort((a, b) => (b.qty ?? 0) - (a.qty ?? 0));
 }
 
-/** What went out of Head Office stock to sites, or came into it. Quantities only: stock moves no money. */
-export function stockRows(data: Pick<DashboardData, 'stock' | 'sites'>, range: DayRange, way: 'out' | 'in'): FigureRow[] {
+/**
+ * What went out of Head Office stock to sites, or came into it. What went out is valued at the rate the item was last
+ * bought at, before GST, so a site's use of stock can be read in rupees (Karan, 28 Dec). No site is charged for it.
+ */
+export function stockRows(data: Pick<DashboardData, 'stock' | 'sites' | 'stockRate'>, range: DayRange, way: 'out' | 'in'): FigureRow[] {
   // A movement names its site by code
   const byCode = new Map(data.sites.map((s) => [s.code, s]));
   return data.stock.flatMap((item) =>
     item.movements.flatMap((m, i): FigureRow[] => {
       const day = toLocalDateKey(m.date);
       if ((way === 'out' ? m.kind !== 'out' : m.kind !== 'in' && m.kind !== 'kept') || !within(day, range)) return [];
+      const rate = way === 'out' ? data.stockRate?.(item.item, item.unit, m.date, item.store)?.rate : undefined;
       return [{
         id: `${item.key}#${i}`, day, at: momentOn(m.date, day), entry: item.item, siteId: byCode.get(m.site ?? '')?.id ?? '', site: way === 'out' ? byCode.get(m.site ?? '')?.name ?? m.site ?? '' : 'Head Office', party: '', person: m.ref,
-        qty: m.qty, unit: item.unit, status: way === 'out' ? 'Sent to site' : m.kind === 'kept' ? 'Kept from a challan' : 'Received', tone: 'plain', group: STORE_SHORT[item.store],
+        qty: m.qty, unit: item.unit, ...(rate === undefined ? {} : { rate, amount: roundMoney(m.qty * rate) }), status: way === 'out' ? 'Sent to site' : m.kind === 'kept' ? 'Kept from a challan' : 'Received', tone: 'plain', group: STORE_SHORT[item.store],
       }];
     })
   );

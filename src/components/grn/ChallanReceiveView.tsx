@@ -37,7 +37,7 @@ function DieselVehicleNote({ poId }: { poId?: string }) {
 }
 
 /**
- * The Site Engineer, a Purchase Head (while the Director's switch is on) and the Director receive; at Transport Dept a
+ * The Site Engineer, the purchase team (while the Director's switch is on) and the Director receive; at Transport Dept a
  * T.D account too (T.D case 4).
  */
 function canReceiveAtSite(user: UserProfile, siteId: string): boolean {

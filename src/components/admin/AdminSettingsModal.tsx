@@ -136,13 +136,13 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
     }
   };
 
-  // Purchase Head verify & receive at sites (Sunny, 21 Dec): on unless the Director turns it off
+  // Purchase Head and Purchase Associate verify & receive at sites (Sunny, 21 and 28 Dec): on unless the Director turns it off
   const purchaseHeadGRNOn = purchaseHeadReceivesOn(pastDatesSetting);
   const togglePurchaseHeadGRN = () => {
     try {
       dbStore.setAllowPurchaseHeadGRN(!purchaseHeadGRNOn, currentUser);
       setErrorMsg('');
-      setSaveMsg(!purchaseHeadGRNOn ? 'Purchase Heads can verify and receive at sites.' : 'Only site engineers (and you) receive at sites now.');
+      setSaveMsg(!purchaseHeadGRNOn ? 'Purchase Heads and Purchase Associates can verify and receive at sites.' : 'Only site engineers (and you) receive at sites now.');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not change the setting.');
@@ -902,11 +902,11 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1">
                 <span id="allow-purchase-head-grn-label" className="block font-bold text-slate-900 dark:text-slate-100 text-xs">
-                  Purchase Head can verify &amp; receive (GRN)
+                  Purchase Head and Purchase Associate can verify &amp; receive (GRN)
                 </span>
                 <p id="allow-purchase-head-grn-help" className="text-xs text-slate-500 dark:text-slate-400">
-                  While this is on, a Purchase Head can verify and receive POs and challans at every site except Transport Dept, as the site
-                  engineer does. Turn it off when the sites receive their own material again.
+                  While this is on, a Purchase Head or Purchase Associate can verify and receive POs and challans at every site except Transport
+                  Dept, as the site engineer does. Turn it off when the sites receive their own material again.
                 </p>
               </div>
               <button

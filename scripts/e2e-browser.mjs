@@ -1709,8 +1709,8 @@ try {
   check('item 2.5 and B2: on a phone GRN and Stock share one button with a switch; the Stock page lists each item A to Z with what is in hand and its last movement',
     JSON.stringify(stockSwitch) === JSON.stringify(['grn', 'stock']) && /items? in hand/.test(stockList.count ?? '') && stockList.rows.length === 3 &&
       // (the Director also sees "No rate" beside items whose opening stock has no rate)
-      /^Bolt M16 (No rate )?\d{2} \w{3}, opening stock 120 PC$/.test(stockList.rows[0]) && /^QA Tube 1112 (No rate )?\d{2} \w{3}, issued to \S+ 0 Nos$/.test(stockList.rows[1]) &&
-      /^QA Tyre 1112 (No rate )?\d{2} \w{3}, issued to \S+ 17 Nos$/.test(stockList.rows[2]),
+      /^Bolt M16 (No rate )?\d{2} \w{3}, opening stock (₹.* )?120 PC$/.test(stockList.rows[0]) && /^QA Tube 1112 (No rate )?\d{2} \w{3}, issued to \S+ (₹.* )?0 Nos$/.test(stockList.rows[1]) &&
+      /^QA Tyre 1112 (No rate )?\d{2} \w{3}, issued to \S+ (₹.* )?17 Nos$/.test(stockList.rows[2]),
     JSON.stringify({ stockSwitch, stockList }));
   check('item 2.5 and B3: the current stock downloads as a real .xlsx workbook (a zip of the Excel parts) with the items in it',
     Boolean(listXlsx && listXlsx.startsWith('PK\x03\x04') && listXlsx.includes('xl/workbook.xml') && listXlsx.includes('QA Tyre 1112') && listXlsx.includes('Last movement')),
@@ -2203,15 +2203,17 @@ try {
   await rest.clickSel('[data-testid="stock-issue-save"]'); await sleep(600);
   const vehicleAsked = await rest.alert();
   await rest.clickSel('[data-testid="stock-issue-general"]'); await sleep(300);
-  const issueLook = await rest.ev(`({ rate: document.querySelector('[data-testid="stock-rate"]')?.textContent, worth: document.querySelector('[data-testid="stock-issue-worth"]')?.textContent, wide: document.documentElement.scrollWidth <= window.innerWidth })`);
+  const issueLook = await rest.ev(`({ rate: document.querySelector('[data-testid="stock-rate"]')?.textContent, amount: document.querySelector('[data-testid="stock-amount"]')?.textContent, worth: document.querySelector('[data-testid="stock-issue-worth"]')?.textContent, wide: document.documentElement.scrollWidth <= window.innerWidth })`);
   await rest.shot('38-issue-general-items');
   await rest.s('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 1, mobile: true }); await sleep(500);
   await rest.shot('38b-issue-general-items-tablet');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  await rest.shot('38c-issue-general-items-computer');
   await rest.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
   await rest.clickSel('[data-testid="stock-issue-save"]'); await sleep(3000);
   const generalChallan = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_challans' && r.payload.requirement_id === 'REQ-2026-092')?.payload;
   check('24 Dec: Issue from stock asks for a fleet vehicle or "General items", shows the rate and what it is worth, and saves general items on whichever truck carries them',
-    /General items, no vehicle/.test(vehicleAsked) && /80.*per Kg \(opening stock\)/.test(issueLook.rate ?? '') && /240/.test(issueLook.worth ?? '') && issueLook.wide &&
+    /General items, no vehicle/.test(vehicleAsked) && /80.*per Kg.*opening stock/.test(issueLook.rate ?? '') && issueLook.amount === '₹240' && /240/.test(issueLook.worth ?? '') && issueLook.wide &&
       generalChallan?.general_items === true && !generalChallan.lines[0].for_vehicle_id && generalChallan.lines[0].qty_sent_site === 3,
     JSON.stringify({ vehicleAsked, issueLook, saved: generalChallan && { g: generalChallan.general_items, v: generalChallan.vehicle_number } }));
 
@@ -2355,7 +2357,7 @@ try {
   check('25 Dec: the month\'s purchase list filters by creditor owner, with its own count and total',
     ownerNames.length > 1 && / of \d+ purchase orders?, ₹/.test(ownersOrders) && ownersOrders !== allOrders, JSON.stringify({ allOrders, ownerNames, ownersOrders }));
   // Karan, 26 Dec: paid and outstanding on each PO, and the same POs added up by party
-  const listTotals = () => owner.ev(`({ total: [...document.querySelectorAll('[data-testid="figure-list"] tfoot td')].slice(-3).map((c) => c.textContent), heads: [...document.querySelectorAll('[data-testid="figure-list"] thead th')].map((c) => c.textContent), wide: document.documentElement.scrollWidth <= innerWidth })`);
+  const listTotals = () => owner.ev(`({ total: [...document.querySelectorAll('[data-testid="figure-list"] tfoot td')].slice(-3).map((c) => c.textContent), heads: [...document.querySelectorAll('[data-testid="figure-list"] table.table-fixed > thead th')].map((c) => c.textContent), wide: document.documentElement.scrollWidth <= innerWidth })`);
   await owner.shot('36e-orders-phone');
   const eachPO = await listTotals();
   await owner.clickSel('[data-testid="figure-list-by-party"]'); await sleep(400);
@@ -2363,6 +2365,8 @@ try {
   await owner.shot('36f-orders-by-party-phone');
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: true }); await sleep(500);
   await owner.shot('36g-orders-by-party-tablet');
+  await owner.clickSel('[data-testid="figure-list-by-po"]'); await sleep(400);
+  await owner.shot('36h-orders-by-item-tablet');
   await owner.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(400);
   check('26 Dec: the purchase list shows paid and outstanding in place of the status, and party wise it adds up the same',
     eachPO.heads.slice(-3).join() === 'PO amount,Paid,Outstanding' && byParty.heads.join() === 'Party,Purchase orders,PO amount,Paid,Outstanding' && eachPO.total.length === 3 && eachPO.total.join() === byParty.total.join() && eachPO.wide && byParty.wide, JSON.stringify({ eachPO, byParty }));
@@ -2501,6 +2505,56 @@ try {
   check('demo test 23 Dec: with no signal, the GRN tab opens the first time it is tapped, and the app files are kept on the phone',
     !/couldn.t load|Loading view/.test(offlineText) && /GRN/.test(offlineText) && filesAfter === filesBefore && kept > 10,
     JSON.stringify({ filesBefore, filesAfter, kept, text: offlineText.slice(0, 200) }));
+
+  // ---- 28 Dec (Sunny): a Purchase Associate has every step, and receives at the site as well; and (Karan's recording)
+  // stock and what is issued from it show their rate and amount in a table ----
+  const assoc = await phone('associate');
+  const assocAt = new Date().toISOString();
+  fake.db.put('siteprocure_pos', {
+    ...fake.db.payload('siteprocure_pos', poId), id: 'PO-E2E-ASSOC', po_number: 'PO-2026-0991', status: 'Issued', challan_required: false, delivery_rejections: undefined,
+    items: [
+      { id: 'a1', item_name: 'Belcha 2812', unit: 'Nos', quantity: 4, rate: 254.23, gst_percent: 18, tax_amount: 183.05, total: 1199.97 },
+      { id: 'a2', item_name: 'Line Dori 2812', unit: 'Kg', quantity: 10, rate: 190, gst_percent: 18, tax_amount: 342, total: 2242 },
+    ],
+    created_at: assocAt, updated_at: assocAt,
+  });
+  await assoc.go('/login');
+  await assoc.signIn('9826144556', 'Purchase Associate', '6402'); await sleep(2500);
+  await assoc.tab('GRN'); await sleep(1500);
+  const assocListed = await assoc.ev(`document.querySelector('section[aria-label="POs to receive at site"]')?.innerText.includes('PO-2026-0991') ?? false`);
+  await assoc.ev(`(() => { const b = [...document.querySelector('#receive-item-PO-E2E-ASSOC')?.querySelectorAll('button') ?? []].find((e) => e.textContent.includes('Verify & receive')); b?.click(); return Boolean(b); })()`); await sleep(1000);
+  await assoc.type('input[aria-label="Received quantity for Belcha 2812"]', '4');
+  await assoc.type('input[aria-label="Received quantity for Line Dori 2812"]', '10');
+  await assoc.type('input[id^="direct-vehicle-"]', 'CG07LY4442');
+  await assoc.s('DOM.enable');
+  for (let i = 0; i < 3; i++) {
+    const { root } = await assoc.s('DOM.getDocument', { depth: -1 });
+    const { nodeId } = await assoc.s('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][accept="image/*"]' });
+    if (nodeId) await assoc.s('DOM.setFileInputFiles', { nodeId, files: [photo] });
+    for (let t = 0; t < 15; t++) { await sleep(400); if (!/Compressing/.test(await assoc.ev('document.body.innerText'))) break; }
+  }
+  await assoc.shot('41-associate-receives');
+  await assoc.click('Mark as received'); await sleep(3500);
+  const assocGrns = [...fake.db.entities.values()].filter((r) => r.collection === 'siteprocure_grns' && r.payload.po_id === 'PO-E2E-ASSOC').map((r) => r.payload);
+  check('28 Dec: a Purchase Associate verifies and receives goods at a site, saved to the server',
+    assocListed && assocGrns.length > 0 && fake.db.payload('siteprocure_pos', 'PO-E2E-ASSOC')?.status === 'Received', JSON.stringify({ assocListed, grns: assocGrns.map((g) => [g.id, g.qty_received]), alert: await assoc.alert() }));
+
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await rest.go('/?tab=stock'); await sleep(3000);
+  if (!(await rest.ev(`Boolean(document.querySelector('[data-testid="stock-list"]'))`))) {
+    await rest.ev(`[...document.querySelectorAll('nav button')].find((b) => b.offsetParent && /stock/i.test(b.getAttribute('aria-label') ?? b.textContent))?.click(); true`); await sleep(1500);
+  }
+  const wasteRow = await rest.ev(`[...document.querySelectorAll('[data-testid="stock-list"] tbody tr')].find((r) => /Cotton Waste 2412/.test(r.textContent))?.innerText.replace(/\\s+/g, ' ') ?? null`);
+  await rest.shot('42-stock-rates-computer');
+  check('28 Dec: the stock list shows the rate of what is left and what it is worth: 6 Kg at ₹80 is ₹480', /6 ₹80 ₹480/.test(wasteRow ?? ''), JSON.stringify({ wasteRow }));
+  await rest.ev(`[...document.querySelectorAll('nav button')].find((b) => b.offsetParent && /challan/i.test(b.getAttribute('aria-label') ?? b.textContent))?.click(); true`); await sleep(1500);
+  await rest.clickSel('[data-testid="challan-view-store"]'); await sleep(800);
+  const wasteIssued = await rest.ev(`[...document.querySelectorAll('[data-testid="store-challan-lines"]')].map((t) => t.innerText.replace(/\\s+/g, ' ')).find((t) => /Cotton Waste 2412/.test(t)) ?? null`);
+  await rest.shot('43-store-challans-computer');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+  await rest.shot('43b-store-challans-phone');
+  const challansFit = await rest.ev('document.documentElement.scrollWidth <= innerWidth');
+  check('28 Dec: a challan from the store lists each item with its rate, amount and total', /Cotton Waste 2412 3 Kg ₹80.*₹240.*Total before GST ₹240/.test(wasteIssued ?? '') && challansFit, JSON.stringify({ wasteIssued, challansFit }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });
