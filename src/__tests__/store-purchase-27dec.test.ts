@@ -29,7 +29,7 @@ import { shouldDeliverNotification } from '@/lib/notification-routing';
 import { authorizeWrite } from '@/lib/server/access-policy';
 import type { PublicUser } from '@/lib/server/login';
 import { STORE_SHORT } from '@/lib/head-office-stock';
-import { draftTerms, STORE_TERMS } from '@/lib/po-drafts';
+import { DEFAULT_TERMS, draftTerms, standardTerms, STORE_TERMS } from '@/lib/po-drafts';
 import { STORE_HINDI } from '@/lib/store-purchase-hindi';
 import { siteOfStore, storeBuyer, storeDelivery, storeItemMaterial, storeItemUnit, storeMaterialProblem, withStoreMaterials } from '@/lib/store-purchase';
 import type { StoreId } from '@/lib/head-office-stock';
@@ -267,6 +267,11 @@ describe('found in the demo test, 27 Dec', () => {
   it('the terms of a store purchase name no challan and no site', () => {
     expect(STORE_TERMS).not.toMatch(/challan|site|GRN/i);
     expect(draftTerms({ terms: STORE_TERMS, lineItems: [ITEM] })).toBe(STORE_TERMS);
+  });
+
+  it('"Use the standard terms" on Edit PO gives the store its own, and a site PO the usual ones', () => {
+    expect([standardTerms([ITEM], true), standardTerms([ITEM])]).toEqual([STORE_TERMS, DEFAULT_TERMS]);
+    expect(readFileSync('src/components/po/POEditModal.tsx', 'utf8')).toContain('setTerms(standardTerms(allItems, isStorePurchase(po)))');
   });
 
   it('every word of its screens has its Hindi, with the same blanks, and none is left over', () => {

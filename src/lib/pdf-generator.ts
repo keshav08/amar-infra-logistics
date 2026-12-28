@@ -20,7 +20,7 @@ import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
 import { requirementSubject } from './purchase-person';
 import { poDateOf } from './step-dates';
 import { inchargeText, isStorePurchase, poDestination } from './store-purchase';
-import { DEFAULT_TERMS } from './po-drafts';
+import { DEFAULT_TERMS, STORE_TERMS } from './po-drafts';
 import { referenceLabel } from './payment-reference';
 
 /** Money on a PDF: to the paisa, always two decimals (Rs. 1,51,200.00). */
@@ -532,7 +532,7 @@ export function generatePOPDF(po: PurchaseOrder, { directorName }: { directorNam
   // Terms and Conditions Box, as tall as its text
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  const splitTerms = doc.splitTextToSize(po.terms_and_conditions || DEFAULT_TERMS, pageWidth - 36) as string[];
+  const splitTerms = doc.splitTextToSize(po.terms_and_conditions || (isStorePurchase(po) ? STORE_TERMS : DEFAULT_TERMS), pageWidth - 36) as string[];
   const termsHeight = Math.max(30, 15 + splitTerms.length * 4);
   y += 10;
   // The box and the signatures under it go on one page
