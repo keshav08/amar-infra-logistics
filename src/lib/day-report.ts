@@ -20,6 +20,7 @@ import {
   totalQty,
   type DashboardData,
   type FigureRow,
+  type OrderLine,
   type PaymentRow,
 } from './dashboard-rows';
 import { ageingDays, awaitsPaymentApproval, isCommittedPO, labelSite, outstandingAmountOf, poLineOf } from './finance';
@@ -30,7 +31,7 @@ import { generateListPDF, listPdfMoney, type ListPDFRow } from './pdf-generator'
 import { addDaysToDateKey } from './requirement-date';
 import { siteSpendLines, spendBySite } from './site-spend';
 import { stuckWork } from './stuck-work';
-import { formatDate, formatINR, toLocalDateKey } from './utils';
+import { formatDate, formatINR, formatRate, toLocalDateKey } from './utils';
 import type { XlsxCell, XlsxSheet } from './xlsx-writer';
 
 /** The Director's End of day screen: one day from requirement to payment, site by site, and what is still open. */
@@ -83,6 +84,8 @@ export interface DayEvent {
   amount?: number;
   /** What each item of a PO or a delivery costs, before GST. */
   rates?: string;
+  /** The items of a PO that has more than one, listed under the entry and not in its text. */
+  lines?: OrderLine[];
   status: string;
   tone: FigureRow['tone'];
 }
@@ -158,10 +161,13 @@ const approvalsIn = (lines: readonly WaitingLine[]) => lines.filter((l) => ['req
 export function dayEvents(data: DashboardData, day: string): DayEvent[] {
   const range = oneDay(day);
   const event = (kind: string, verb: string, rows: FigureRow[], ratesLead = 'at ') =>
-    rows.map((r): DayEvent => ({
-      id: `${kind}-${r.id}`, at: r.at, siteId: r.siteId, kind, entry: r.entry, who: r.person ?? '', party: r.party, amount: r.amount, rates: r.rates || undefined, status: r.status, tone: r.tone,
-      text: `${kind} ${verb}: ${r.entry}${r.rates ? `, ${ratesLead}${r.rates}` : ''}${r.amount ? `, ${formatINR(r.amount)}` : ''}${r.party ? `, ${r.party}` : ''}. ${r.site}.`,
-    }));
+    rows.map((r): DayEvent => {
+      const lines = r.lines && r.lines.length > 1 ? r.lines : undefined;
+      return {
+      id: `${kind}-${r.id}`, at: r.at, siteId: r.siteId, kind, entry: r.entry, who: r.person ?? '', party: r.party, amount: r.amount, rates: r.rates || undefined, lines, status: r.status, tone: r.tone,
+      text: `${kind} ${verb}: ${lines && r.number ? `${r.number}, ${plural(lines.length, 'item')}` : r.entry}${r.rates && !lines ? `, ${ratesLead}${r.rates}` : ''}${r.amount ? `, ${formatINR(r.amount)}` : ''}${r.party ? `, ${r.party}` : ''}. ${r.site}.`,
+      };
+    });
   return [
     ...event('Requirement', 'raised', raisedRows(data, range)),
     ...event('Requirement', 'approved', approvedRows(data, range)).map((e) => ({ ...e, id: `approved-${e.id}`, kind: 'Approval' })),
@@ -373,7 +379,12 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
     line(report.isToday ? 'Owed to parties' : 'Owed to parties at the end of the day', report.owed.parties, report.owed.total, plural(report.owed.parties, 'party', 'parties')),
     ...(report.owed.due ? [line('  Overdue', report.owed.due.overdue.count, report.owed.due.overdue.amount, 'By credit days'), line('  Due in the next 7 days', report.owed.due.week.count, report.owed.due.week.amount, 'By credit days')] : []),
     group('What happened, in order'),
-    ...(report.events.length ? report.events.map((e) => line(e.at ? clockTime(e.at) : 'No time', '', undefined, plain(`${e.text}${e.who ? ` ${e.who}` : ''}`))) : [line('Nothing was entered for this day', '', undefined, '')]),
+    ...(report.events.length
+      ? report.events.flatMap((e) => [
+          line(e.at ? clockTime(e.at) : 'No time', '', undefined, plain(`${e.text}${e.who ? ` ${e.who}` : ''}`)),
+          ...(e.lines ?? []).map((l) => line(`  ${l.item}`, `${formatQty(l.qty)} ${l.unit}`.trim(), l.amount, l.rate === undefined ? 'No rate' : plain(`at ${formatRate(l.rate)}, amount before GST`))),
+        ])
+      : [line('Nothing was entered for this day', '', undefined, '')]),
   ];
   return generateListPDF({
     title: 'END OF DAY',

@@ -725,7 +725,8 @@ describe('receiving a PO that has no challan', () => {
     expect(() =>
       dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'steel', qty_received: 10 }], attachments: {}, receivedById: cast.engA.id, receivedByName: cast.engA.name })
     ).toThrow(/required photos/);
-    expect(() => receiveDirect(po, 10, cast.assocYogesh)).toThrow(/Only the Site Engineer/);
+    // A Purchase Associate receives it as well (Sunny, 28 Dec)
+    expect(receiveDirect(po, 10, cast.assocYogesh)[0].discrepancy_flag).toBe('exact');
   });
 
   it('puts the PO on the site engineer\'s GRN badge, and the receipt on the purchase team\'s Invoice badge until billed', () => {

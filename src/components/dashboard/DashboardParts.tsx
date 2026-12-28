@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import type { DashboardData, Tone } from '@/lib/dashboard-rows';
+import { lineText } from '@/lib/dashboard-lists';
+import type { DashboardData, OrderLine, Tone } from '@/lib/dashboard-rows';
 import type { Highlight } from '@/lib/key-highlights';
 import { dbStore } from '@/lib/db-store';
 import { visibleStock } from '@/lib/stock-rights';
@@ -41,6 +42,7 @@ export function readDashboardData(currentUser: UserProfile | null | undefined): 
     sites: dbStore.getSites(false),
     stock: visibleStock(dbStore.getHeadOfficeStock(), account),
     stockLevels: dbStore.stockMinLevels(),
+    stockRate: dbStore.stockRates(),
     stockCounts: dbStore.getStockCounts(),
     settings: dbStore.getAppSettings(),
     awaitsOrder: (req) => dbStore.awaitsOrder(req),
@@ -186,3 +188,30 @@ export function BackButton({ label, onClick }: { label: string; onClick: () => v
 }
 
 export const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
+
+/** A PO's items as a small table (Karan, 28 Dec: "tabular, jaise Excel"): item, quantity, rate, amount before GST. */
+export function OrderLinesTable({ lines }: { lines: readonly OrderLine[] }) {
+  const cell = 'py-1 pl-2 align-top text-right tabular-nums';
+  return (
+    <table className="w-full max-w-xl mt-1 text-xs text-fg" data-testid="order-lines">
+      <thead className="text-fg-muted">
+        <tr>
+          <th scope="col" className="py-1 text-left font-bold">Item</th>
+          <th scope="col" className={`${cell} font-bold`}>Quantity</th>
+          <th scope="col" className={`${cell} font-bold`}>Rate before GST</th>
+          <th scope="col" className={`${cell} font-bold`}>Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {lines.map((l, i) => (
+          <tr key={i} className="border-t border-line-subtle">
+            <th scope="row" className="py-1 text-left align-top font-normal break-words">{l.item}</th>
+            {(['lineQty', 'lineRate', 'lineAmount'] as const).map((key) => (
+              <td key={key} className={cell}>{lineText(l, key) || '—'}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

@@ -244,7 +244,7 @@ describe('T.D buys for itself (case 4)', () => {
     ).toThrow(/not assigned/);
     expect(() =>
       dbStore.receivePODirect(po.id, { vehicleNumber: 'CG07LY4441', lines: [{ line_id: 'tyre', qty_received: 6 }], attachments: PHOTOS, receivedById: yogesh.id, receivedByName: yogesh.name, actorRole: 'purchase_head' })
-    ).toThrow(/Only the Site Engineer/);
+    ).toThrow(/Transport Dept receives its own material/);
     const [grn] = dbStore.receivePODirect(po.id, {
       vehicleNumber: 'CG07LY4441',
       lines: [{ line_id: 'tyre', qty_received: 6 }],

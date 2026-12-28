@@ -89,27 +89,27 @@ export function seesStockCard(u: Account | undefined | null): boolean {
   return Boolean(u && (u.role === 'director' || isViewOnly(u) || u.role === 'purchase_head' || isTransportAccount(u) || (takesTDSettings(u) && u.mess_store)));
 }
 
-/**
- * Who receives material at a site: its Site Engineer and the Director, as before, and at Transport Dept a T.D
- * account too (case 4: T.D receives what it bought for itself). For now a Purchase Head also verifies and receives,
- * at every site but Transport Dept (Karan, 19 Dec: "filhaal ke liye"), while the Director's switch for it is on (Sunny,
- * 21 Dec; on unless turned off). `purchaseHeadReceives` is that switch.
- */
-/** The Director's switch letting a Purchase Head verify and receive (Sunny, 21 Dec): on unless turned off. */
+/** The Director's switch letting a Purchase Head or Purchase Associate verify and receive (Sunny, 21 and 28 Dec): on unless turned off. */
 export function purchaseHeadReceivesOn(settings: { allow_purchase_head_grn?: boolean } | undefined | null): boolean {
   return settings?.allow_purchase_head_grn !== false;
 }
 
+/**
+ * Who receives material at a site: its Site Engineer and the Director, as before, and at Transport Dept a T.D
+ * account too (case 4: T.D receives what it bought for itself). For now a Purchase Head (Karan, 19 Dec: "filhaal ke
+ * liye") and a Purchase Associate (Sunny, 28 Dec) also verify and receive, at every site but Transport Dept, while the
+ * Director's switch for it is on. `purchaseTeamReceives` is that switch.
+ */
 export function receivesAtSite(
   user: Account,
   siteId: string,
   sites: readonly Pick<SiteMaster, 'id' | 'code' | 'name'>[] = [],
-  purchaseHeadReceives = true
+  purchaseTeamReceives = true
 ): boolean {
   if (user.role === 'site_engineer' || user.role === 'director') return true;
   // A purchase account with full rights receives too (client 15 Dec, item 10)
   if (hasFullRights(user)) return true;
-  if (purchaseHeadReceives && user.role === 'purchase_head' && !isTransportSite(siteId, sites)) return true;
+  if (purchaseTeamReceives && (user.role === 'purchase_head' || user.role === 'purchaser') && !isTransportSite(siteId, sites)) return true;
   return isTransportAccount(user) && isTransportSite(siteId, sites);
 }
 

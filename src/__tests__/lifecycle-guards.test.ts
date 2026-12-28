@@ -123,13 +123,13 @@ describe('a Purchase Head can only act on requirements for their own materials',
   });
 });
 
-describe('only the Site Engineer of the destination site can receive a challan', () => {
+describe('who can receive a challan', () => {
   beforeEach(() => {
     memoryStorage.clear();
     dbStore.resetToDefaults();
   });
 
-  it('rejects an engineer of another site and a non-engineer, and accepts the assigned engineer', () => {
+  it('rejects an engineer of another site and accepts the assigned engineer and a Purchase Associate (Sunny, 28 Dec)', () => {
     const po = createTwoLinePO();
     const sites = dbStore.getSites();
     const assigned = addApprovedUser({ name: 'Ramesh', phone: '9000000011', role: 'site_engineer', pin: '1111', assigned_site_ids: [po.site_id] });
@@ -138,9 +138,13 @@ describe('only the Site Engineer of the destination site can receive a challan',
     const challan = dispatch(po, [{ lineId: 'steel', qty: 5 }]);
 
     expect(() => receiveAll(challan, {}, elsewhere)).toThrow(/site/i);
-    expect(() => receiveAll(challan, {}, associate)).toThrow(/site engineer/i);
     expect(dbStore.getChallans().find((c) => c.id === challan.id)?.status).toBe('Dispatched');
     expect(receiveAll(challan, {}, assigned).challan.status).toBe('Received');
+    const next = dispatch(po, [{ lineId: 'steel', qty: 2 }]);
+    dbStore.setAllowPurchaseHeadGRN(false, dbStore.getUsers().find((u) => u.role === 'director')!);
+    expect(() => receiveAll(next, {}, associate)).toThrow(/turned off receiving by the purchase team/);
+    dbStore.setAllowPurchaseHeadGRN(true, dbStore.getUsers().find((u) => u.role === 'director')!);
+    expect(receiveAll(next, {}, associate).challan.status).toBe('Received');
   });
 });
 

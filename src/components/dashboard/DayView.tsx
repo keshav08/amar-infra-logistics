@@ -16,7 +16,7 @@ import { sharePdf } from '@/lib/share-file';
 import { sortAZ } from '@/lib/sort-az';
 import { formatINR, todayDateKey } from '@/lib/utils';
 import { downloadXlsx } from '@/lib/xlsx-writer';
-import { BackButton, Card, cardClass, fileSafe, headingClass, KeyHighlights, Line, mainButton, noteClass, opensClass, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
+import { BackButton, Card, cardClass, fileSafe, headingClass, KeyHighlights, Line, mainButton, noteClass, opensClass, OrderLinesTable, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
 import { FigureList, type OpenList } from './FigureList';
 
 const EVENTS_SHOWN = 10;
@@ -190,6 +190,7 @@ function WholeDay({ report, dates, onOpenList, onOpenHighlight, onOpenSite, onNa
                 <span className="w-16 shrink-0 font-bold text-fg-muted tabular-nums">{e.at ? clockTime(e.at) : 'No time'}</span>
                 <span className="min-w-0 break-words text-fg">
                   {e.text} {e.who && <span className="text-fg-muted">{e.who}</span>}
+                  {e.lines && <OrderLinesTable lines={e.lines} />}
                 </span>
               </li>
             ))}

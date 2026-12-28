@@ -22,7 +22,8 @@ import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Truck, Warehouse 
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
-import { formatQty } from '@/lib/amounts';
+import { formatQty, roundMoney, sumMoney } from '@/lib/amounts';
+import { StockAmountCell, StockRateCell } from '@/components/stock/StockRateCells';
 import { challanSource } from '@/lib/challan-edit';
 import { headOfficeSiteIds } from '@/lib/head-office-stock';
 import { ChallanEditButton, ChallanEditHistory, PendingChallanEdit, PendingChallanEditsPanel } from './ChallanEditDialog';
@@ -93,20 +94,62 @@ function SourceChip({ challan }: { challan: Challan }) {
   );
 }
 
+/**
+ * What a challan from our own store sent, item by item with its rate and amount (Karan, 28 Dec), so a site's use of
+ * stock can be read in rupees. The rate is the last purchase's on the challan's day, before GST; the print has none.
+ */
+function StoreLinesTable({ challan, rates }: { challan: Challan; rates: ReturnType<typeof dbStore.stockRates> }) {
+  const day = challan.challan_date || challan.date || challan.created_at;
+  const lines = challan.lines.map((l) => ({ line: l, rate: rates(l.item_name, l.unit, day, l.stock_store) }));
+  const total = sumMoney(lines.map(({ line, rate }) => roundMoney(line.qty_sent_site * (rate?.rate ?? 0))));
+  const noRate = lines.filter(({ rate }) => !rate).length;
+  const cell = 'py-1 pl-2 align-top text-right tabular-nums';
+  return (
+    <table className="w-full max-w-xl mt-1 text-xs" data-testid="store-challan-lines">
+      <thead className="text-slate-500 dark:text-slate-400">
+        <tr>
+          <th scope="col" className="py-1 text-left font-semibold">Item</th>
+          <th scope="col" className={`${cell} font-semibold`}>Quantity</th>
+          <th scope="col" className={`${cell} font-semibold`}>Rate</th>
+          <th scope="col" className={`${cell} font-semibold`}>Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {lines.map(({ line, rate }, n) => (
+          <tr key={line.id ?? n} className="border-t border-line-subtle">
+            <th scope="row" className="py-1 text-left align-top font-semibold text-slate-900 dark:text-slate-100 break-words">{line.item_name}</th>
+            <td className={cell}>{`${formatQty(line.qty_sent_site)} ${line.unit ?? ''}`.trim()}</td>
+            <td className={cell}><StockRateCell rate={rate} unit={line.unit ?? ''} /></td>
+            <td className={cell}><StockAmountCell rate={rate} qty={line.qty_sent_site} /></td>
+          </tr>
+        ))}
+      </tbody>
+      {total > 0 && (
+        <tfoot>
+          <tr className="border-t border-line font-bold">
+            <td colSpan={3} className="py-1">Total before GST{noRate > 0 ? ` (${noRate} without a rate)` : ''}</td>
+            <td className={`${cell} font-mono`}>{formatINR(total)}</td>
+          </tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
 /** One challan: its number, source, what it carries, its status and what can be done with it. */
 function ChallanRow({
   challan,
   po,
   highlighted,
   onReturnGoods,
-  showPO = false,
+  rates,
 }: {
   challan: Challan;
   po?: PurchaseOrder;
   highlighted: boolean;
   onReturnGoods?: (poId: string, challanId: string) => void;
-  /** On the store list: the PO or requirement it is for. */
-  showPO?: boolean;
+  /** On the store list: shows the PO or requirement it is for, and each item at its stock rate. */
+  rates?: ReturnType<typeof dbStore.stockRates>;
 }) {
   return (
     <li
@@ -117,7 +160,7 @@ function ChallanRow({
         highlighted ? 'outline outline-2 -outline-offset-2 outline-teal-500' : ''
       }`}
     >
-      <div className="min-w-0 space-y-0.5">
+      <div className={`min-w-0 space-y-0.5 ${rates ? 'flex-1 basis-80' : ''}`}>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{challan.challan_number}</span>
           <SourceChip challan={challan} />
@@ -132,15 +175,16 @@ function ChallanRow({
             </span>
           )}
         </div>
-        {showPO && (
+        {rates && (
           <span className="text-xs text-slate-600 dark:text-slate-300 block">
             {challan.po_id ? `PO ${challan.po_number}` : challan.requirement_id ? `Requirement ${challan.requirement_id}` : ''} → {challan.site_to_name}
           </span>
         )}
         <span className="text-xs text-slate-500 dark:text-slate-400 block">
-          {formatDate(challan.challan_date || challan.date)} • {challan.vehicle_number}{challan.taken_by_name ? ` • Taken by ${challan.taken_by_name}` : ''} •{' '}
-          {challan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}${l.unit ? ` ${l.unit}` : ''}`).join(', ')}
+          {formatDate(challan.challan_date || challan.date)} • {challan.vehicle_number}{challan.taken_by_name ? ` • Taken by ${challan.taken_by_name}` : ''}
+          {!rates && ` • ${challan.lines.map((l) => `${l.item_name} ${formatQty(l.qty_sent_site)}${l.unit ? ` ${l.unit}` : ''}`).join(', ')}`}
         </span>
+        {rates && <StoreLinesTable challan={challan} rates={rates} />}
         {challan.status === 'Rejected' ? (
           <span className="text-xs text-rose-500 block">
             Rejected by {challan.received_by_name ?? 'Site'}: {challan.rejection_reason}
@@ -275,6 +319,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onRaisePO, onReturnG
   const focusedPOId = highlightedChallanId ? (dbStore.getChallanById(highlightedChallanId)?.po_id ?? highlightedChallanId) : null;
   const pagedPOs = usePagedRows(pos, `${poFilter.key} ${sort.key} ${sort.direction}`, focusedPOId ? (po) => po.id === focusedPOId : undefined);
   const storeChallans = storeFilter.rows;
+  const stockRates = view === 'store' ? dbStore.stockRates() : undefined;
   const pagedStore = usePagedRows(storeChallans, storeFilter.key, highlightedChallanId ? (c) => c.id === highlightedChallanId : undefined);
   const tabClass = (on: boolean) =>
     `px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border ${
@@ -347,7 +392,7 @@ export function ChallanList({ onNewChallan, onMergeChallan, onRaisePO, onReturnG
                 challan={challan}
                 po={challan.po_id ? dbStore.getPOs().find((p) => p.id === challan.po_id) : undefined}
                 highlighted={highlightedChallanId === challan.id}
-                showPO
+                rates={stockRates}
               />
             ))}
           </ul>

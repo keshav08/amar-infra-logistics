@@ -16,7 +16,7 @@ import { stillToFind, stockPickList, vehicleRest } from '@/lib/stock-issue';
 import { issuableStock } from '@/lib/stock-rights';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
-import { StockRateNote } from '@/components/stock/StockRateNote';
+import { StockAmountCell, StockRateCell } from '@/components/stock/StockRateCells';
 import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
@@ -695,11 +695,13 @@ export function StockIssueDialog({
                 !inStock && <p className="text-slate-500 dark:text-slate-400">Head Office holds nothing yet.</p>
               ) : (
                 <div className="space-y-1.5">
-                  <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_6rem_6rem_7.5rem_6rem_2.5rem] gap-2 px-2 text-slate-500 dark:text-slate-400 font-semibold" aria-hidden="true">
+                  <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_4.5rem_5rem_6.5rem_7rem_6rem_4.5rem_2.5rem] gap-2 px-2 text-slate-500 dark:text-slate-400 font-semibold" aria-hidden="true">
                     <span>Item</span>
-                    <span className="text-right">Still wanted</span>
+                    <span className="text-right">Wanted</span>
                     <span className="text-right">In hand</span>
                     <span>Send</span>
+                    <span className="text-right">Rate before GST</span>
+                    <span className="text-right">Amount</span>
                     <span className="text-right">Stock after</span>
                     <span />
                   </div>
@@ -712,12 +714,11 @@ export function StockIssueDialog({
                         <li
                           key={l.key}
                           data-testid={`stock-line-${l.key}`}
-                          className="grid grid-cols-[1fr_1fr_6.5rem_1fr_2.25rem] sm:grid-cols-[minmax(0,1fr)_6rem_6rem_7.5rem_6rem_2.5rem] gap-x-2 gap-y-1 items-center p-2 rounded-xl border border-slate-200 dark:border-slate-800"
+                          className="grid grid-cols-[1fr_1fr_6.5rem_1fr_2.25rem] sm:grid-cols-[minmax(0,1fr)_4.5rem_5rem_6.5rem_7rem_6rem_4.5rem_2.5rem] gap-x-2 gap-y-1 items-center p-2 rounded-xl border border-slate-200 dark:border-slate-800"
                         >
                           <span className="col-span-5 sm:col-span-1 font-semibold truncate">
                             {l.itemName}
                             {severalStores && storeOf(l) && <span className="block font-normal text-slate-500 dark:text-slate-400">{STORE_NAME[storeOf(l)!]}</span>}
-                            <StockRateNote rate={rateOf(l)} qty={l.qty} unit={l.unit} />
                           </span>
                           <span className="sm:text-right font-mono">
                             <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">Wanted</span>
@@ -746,7 +747,7 @@ export function StockIssueDialog({
                             }}
                             className={INPUT}
                           />
-                          <span className={`sm:text-right font-mono ${left < 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`} data-testid={`stock-after-${l.key}`}>
+                          <span className={`sm:order-2 sm:text-right font-mono ${left < 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`} data-testid={`stock-after-${l.key}`}>
                             <span className="sm:hidden block font-sans text-slate-500 dark:text-slate-400">After</span>
                             {formatQty(left)}
                           </span>
@@ -754,10 +755,19 @@ export function StockIssueDialog({
                             type="button"
                             onClick={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
                             aria-label={`Remove ${l.itemName}`}
-                            className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                            className="sm:order-3 h-9 w-9 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <Trash2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
                           </button>
+                          {/* On a phone the rate and the amount take a line of their own, below */}
+                          <span className="col-span-2 sm:col-span-1 sm:order-1 sm:text-right">
+                            <span className="sm:hidden block text-slate-500 dark:text-slate-400">Rate before GST</span>
+                            <StockRateCell rate={rateOf(l)} unit={l.unit} />
+                          </span>
+                          <span className="col-span-3 sm:col-span-1 sm:order-1 sm:text-right">
+                            <span className="sm:hidden block text-slate-500 dark:text-slate-400">Amount</span>
+                            <StockAmountCell rate={rateOf(l)} qty={l.qty} />
+                          </span>
                         </li>
                       );
                     })}

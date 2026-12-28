@@ -250,16 +250,19 @@ export function generateListPDF({
     const filterLines = doc.splitTextToSize(plain ? `${filterText} ${printed}.` : filterText, tableWidth) as string[];
     doc.text(filterLines, left, y);
     y += filterLines.length * 4 + 1;
-    block(y, 7, [30, 41, 59]);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
+    // A heading wider than its column goes on to a second line
+    const headings = columns.map((c, i) => doc.splitTextToSize(c.header, widths[i] - 2) as string[]);
+    const height = 7 + (Math.max(1, ...headings.map((h) => h.length)) - 1) * lineHeight;
+    block(y, height, [30, 41, 59]);
     if (plain) doc.setTextColor(15, 23, 42);
     else doc.setTextColor(255, 255, 255);
     columns.forEach((c, i) => {
       const right = c.align === 'right';
-      doc.text(c.header, right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4.8, { align: right ? 'right' : 'left' });
+      doc.text(headings[i], right ? xs[i] + widths[i] - 1.5 : xs[i] + 1.5, y + 4.8, { align: right ? 'right' : 'left' });
     });
-    y += 7;
+    y += height;
   };
   const room = (height: number) => {
     if (y + height <= bottom) return;

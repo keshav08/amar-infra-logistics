@@ -87,6 +87,8 @@ describe('2. Purchase Head verify & receive, under a Director switch (Sunny)', (
     expect(receivesAtSite(YOGESH, 'site-odi', sites, true)).toBe(true);
     expect(receivesAtSite(YOGESH, 'site-odi', sites, false)).toBe(false);
     expect(receivesAtSite(YOGESH, 'site-td', sites, true)).toBe(false);
+    // The same switch covers a Purchase Associate (28 Dec)
+    expect(receivesAtSite({ id: 'a', name: 'A', role: 'purchaser' }, 'site-odi', sites, false)).toBe(false);
     expect(receivesAtSite({ id: 'e', name: 'E', role: 'site_engineer' }, 'site-odi', sites, false)).toBe(true);
   });
 
@@ -103,7 +105,7 @@ describe('2. Purchase Head verify & receive, under a Director switch (Sunny)', (
         receivedById: YOGESH.id,
         receivedByName: YOGESH.name,
       });
-    expect(receive).toThrow(/turned off receiving by the Purchase Head/);
+    expect(receive).toThrow(/turned off receiving by the purchase team/);
     dbStore.setAllowPurchaseHeadGRN(true, KARAN);
     expect(receive()[0].vehicle_number).toBe('AUTO - 1234');
   });

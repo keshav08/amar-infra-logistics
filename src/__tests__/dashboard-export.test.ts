@@ -160,8 +160,14 @@ describe('the files', () => {
 describe('Excel and PDF on the other screens', () => {
   it('a list behind a figure, a day, a site’s day and a month hold what their screens show', () => {
     const sheet = figureListSheet({ def: FIGURE_LISTS.orders, rows: figureRows(data, 'orders', DECEMBER, TODAY), oneDayList: false });
-    expect(sheet.rows[0]).toEqual(['Date', 'Purchase order', 'Site', 'Party', 'Quantity, rate before GST', 'PO amount (Rs.)', 'Paid (Rs.)', 'Outstanding (Rs.)']);
-    expect(sheet.rows.at(-1)?.slice(0, 6)).toEqual(['Total of 2', '', '', '', '', 222220]);
+    expect(sheet.rows[0]).toEqual(['Date', 'Purchase order', 'Site', 'Party', 'Item', 'Quantity', 'Unit', 'Rate before GST (Rs.)', 'Item amount (Rs.)', 'PO amount (Rs.)', 'Paid (Rs.)', 'Outstanding (Rs.)']);
+    expect(sheet.rows.at(-1)?.slice(0, 10)).toEqual(['Total of 2', '', '', '', '', '', '', '', '', 222220]);
+    // A line for each item; the PO's own money is only on its first line, so a sum in Excel is right
+    const orders = figureRows(data, 'orders', DECEMBER, TODAY);
+    const body = sheet.rows.slice(1, -1);
+    expect(body).toHaveLength(orders.reduce((n, r) => n + r.lines!.length, 0));
+    expect(body.reduce((n, r) => n + (Number(r[9]) || 0), 0)).toBe(222220);
+    expect(body.every((r) => /^PO-/.test(String(r[1])) && Boolean(r[4]))).toBe(true);
     const day = daySheets(data, dayReport(data, '2026-12-11', TODAY), TODAY);
     expect(day.map((s) => s.name)).toEqual(['Day', 'Raised', 'Approved', 'Purchase orders', 'Deliveries', 'Invoices', 'Payments']);
     expect(day[5].rows.at(-1)).toContain(100000);

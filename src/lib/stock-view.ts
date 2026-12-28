@@ -1,8 +1,8 @@
-import { formatQty, subtractQty, sumQty } from './amounts';
+import { formatQty, roundMoney, subtractQty, sumMoney, sumQty } from './amounts';
 import { addsToStock, inOutOf, movementOrder, type HeadOfficeItem, type StockMovement, type StoreId } from './head-office-stock';
-import { generateListPDF, type ListPDFColumn } from './pdf-generator';
-import { formatDate, toLocalDateKey } from './utils';
-import type { XlsxSheet } from './xlsx-writer';
+import { generateListPDF, listPdfMoney, type ListPDFColumn } from './pdf-generator';
+import { formatDate, formatINR, formatRate, toLocalDateKey } from './utils';
+import type { XlsxCell, XlsxSheet } from './xlsx-writer';
 
 /**
  * The Stock page (client 11 Dec, item 2.5): the current stock, one row per item with its last movement, and each
@@ -251,58 +251,82 @@ export interface StockListOptions {
   levels?: Record<string, number>;
   /** The store shown, for the title. */
   store?: StockStore;
+  /** What an item was last bought at (or its opening stock's rate), before GST: a Rate and a Value column. */
+  rateOf?: StockRateOf;
+}
+
+export type StockRateOf = (item: HeadOfficeItem) => number | undefined;
+/** What is in hand at the item's rate; none without a rate, nor for a balance below 0. */
+export const stockValue = (item: Pick<HeadOfficeItem, 'inHand'>, rate: number | undefined) => (rate === undefined || item.inHand < 0 ? undefined : roundMoney(item.inHand * rate));
+/** What the items in hand are worth together, and how many of them have no rate to count. */
+export function stockWorth(items: readonly HeadOfficeItem[], rateOf: StockRateOf): { total: number; noRate: number } {
+  const held = items.filter((i) => i.inHand > 1e-9);
+  return { total: sumMoney(held.map((i) => stockValue(i, rateOf(i)) ?? 0)), noRate: held.filter((i) => rateOf(i) === undefined).length };
+}
+/** "Worth ₹2,000 before GST, 3 items without a rate not counted". */
+export function stockWorthText({ total, noRate }: { total: number; noRate: number }): string {
+  return `Worth ${formatINR(total)} before GST${noRate ? `, ${itemsText(noRate)} without a rate not counted` : ''}`;
 }
 
 const listTitle = (store: StockStore = 'all') => (store === 'td' ? 'T.D SPARE PARTS STOCK' : store === 'mess' ? 'MESS STORE STOCK' : store === 'ho' ? 'MAIN STORE STOCK' : 'HEAD OFFICE STOCK');
 
-/** The stock listed as an Excel sheet: Item | Unit | In hand | Last movement, with Minimum and Low when levels are set. */
-export function stockListSheet(items: readonly HeadOfficeItem[], { levels = {} }: StockListOptions = {}): XlsxSheet {
+/** The stock listed as an Excel sheet: Item | Unit | In hand | Rate | Value | Last movement, with Minimum and Low when levels are set. */
+export function stockListSheet(items: readonly HeadOfficeItem[], { levels = {}, rateOf }: StockListOptions = {}): XlsxSheet {
   const withMin = items.some((i) => minLevelOf(i, levels) > 0);
+  const columns: { header: string; width: number; cell: (i: HeadOfficeItem) => XlsxCell }[] = [
+    { header: 'Item', width: 36, cell: (i) => i.item },
+    { header: 'Unit', width: 8, cell: (i) => i.unit },
+    { header: 'In hand', width: 12, cell: (i) => i.inHand },
+    ...(rateOf
+      ? [
+          { header: 'Rate before GST (Rs.)', width: 21, cell: (i: HeadOfficeItem) => rateOf(i) ?? null },
+          { header: 'Value (Rs.)', width: 14, cell: (i: HeadOfficeItem) => stockValue(i, rateOf(i)) ?? null },
+        ]
+      : []),
+    ...(withMin
+      ? [
+          { header: 'Minimum', width: 10, cell: (i: HeadOfficeItem) => minLevelOf(i, levels) || null },
+          { header: 'Low', width: 6, cell: (i: HeadOfficeItem) => (isLow(i, levels) ? 'Low' : '') },
+        ]
+      : []),
+    { header: 'Last movement', width: 32, cell: (i) => lastMovement(i)?.text ?? '' },
+  ];
   return {
     name: 'Stock',
-    widths: withMin ? [36, 8, 12, 10, 6, 32] : [36, 8, 12, 32],
+    widths: columns.map((c) => c.width),
     boldRows: [0],
-    rows: [
-      withMin ? ['Item', 'Unit', 'In hand', 'Minimum', 'Low', 'Last movement'] : ['Item', 'Unit', 'In hand', 'Last movement'],
-      ...items.map((i) =>
-        withMin
-          ? [i.item, i.unit, i.inHand, minLevelOf(i, levels) || null, isLow(i, levels) ? 'Low' : '', lastMovement(i)?.text ?? '']
-          : [i.item, i.unit, i.inHand, lastMovement(i)?.text ?? '']
-      ),
-    ],
+    rows: [columns.map((c) => c.header), ...items.map((i) => columns.map((c) => c.cell(i)))],
   };
 }
 
-const LIST_COLUMNS: ListPDFColumn[] = [
-  { header: 'Item', width: 60 },
-  { header: 'Unit', width: 14 },
-  { header: 'In hand', width: 20, align: 'right' },
-  { header: 'Last movement', width: 50 },
-];
-
-const LIST_COLUMNS_MIN: ListPDFColumn[] = [
-  { header: 'Item', width: 56 },
-  { header: 'Unit', width: 12 },
-  { header: 'In hand', width: 18, align: 'right' },
-  { header: 'Minimum', width: 16, align: 'right' },
-  { header: 'Last movement', width: 42 },
-];
-
 /** The stock listed as a PDF, with what it was narrowed to in its filters line. */
-export function stockListPdf(items: readonly HeadOfficeItem[], { filters = [] as string[], printedAt = new Date(), levels = {}, store = 'all' }: StockListOptions & { filters?: string[]; printedAt?: Date } = {}) {
+export function stockListPdf(items: readonly HeadOfficeItem[], { filters = [] as string[], printedAt = new Date(), levels = {}, store = 'all', rateOf }: StockListOptions & { filters?: string[]; printedAt?: Date } = {}) {
   const withMin = items.some((i) => minLevelOf(i, levels) > 0);
+  const columns: (ListPDFColumn & { cell: (i: HeadOfficeItem) => string })[] = [
+    { header: 'Item', width: withMin ? 56 : 60, cell: (i) => i.item },
+    { header: 'Unit', width: 13, cell: (i) => i.unit },
+    { header: 'In hand', width: 18, align: 'right', cell: (i) => formatQty(i.inHand) },
+    ...(rateOf
+      ? [
+          { header: 'Rate (Rs.)', width: 20, align: 'right' as const, cell: (i: HeadOfficeItem) => { const rate = rateOf(i); return rate === undefined ? '' : formatRate(rate).replace('₹', ''); } },
+          { header: 'Value (Rs.)', width: 24, align: 'right' as const, cell: (i: HeadOfficeItem) => { const value = stockValue(i, rateOf(i)); return value === undefined ? '' : listPdfMoney(value); } },
+        ]
+      : []),
+    ...(withMin
+      ? [{ header: 'Minimum', width: 17, align: 'right' as const, cell: (i: HeadOfficeItem) => (minLevelOf(i, levels) ? `${formatQty(minLevelOf(i, levels))}${isLow(i, levels) ? ' (low)' : ''}` : '') }]
+      : []),
+    { header: 'Last movement', width: 44, cell: (i) => lastMovement(i)?.text ?? '' },
+  ];
   return generateListPDF({
     title: listTitle(store),
-    subtitle: `${itemsText(items.length)}, ${itemsInHand(items)} in hand`,
+    subtitle: `${itemsText(items.length)}, ${itemsInHand(items)} in hand${rateOf ? `. ${stockWorthText(stockWorth(items, rateOf)).replace('₹', 'Rs. ')}` : ''}`,
     filters,
-    columns: withMin ? LIST_COLUMNS_MIN : LIST_COLUMNS,
-    rows: items.map((i) =>
-      withMin
-        ? [i.item, i.unit, formatQty(i.inHand), minLevelOf(i, levels) ? `${formatQty(minLevelOf(i, levels))}${isLow(i, levels) ? ' (low)' : ''}` : '', lastMovement(i)?.text ?? '']
-        : [i.item, i.unit, formatQty(i.inHand), lastMovement(i)?.text ?? '']
-    ),
+    columns: columns.map(({ cell: _cell, ...c }) => c),
+    rows: items.map((i) => columns.map((c) => c.cell(i))),
     printedAt,
-    notes: ['Quantities only: issuing from stock charges no site. Each purchase counts where it was booked.'],
+    notes: [
+      `${rateOf ? "Rates are before GST: the item's last purchase rate, else its opening stock rate. " : 'Quantities only: '}${rateOf ? 'I' : 'i'}ssuing from stock charges no site. Each purchase counts where it was booked.`,
+    ],
   });
 }
 
