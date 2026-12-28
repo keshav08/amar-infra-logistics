@@ -84,9 +84,12 @@ export function seesStock(u: Pick<UserProfile, 'role'> | undefined | null): bool
   return Boolean(u && u.role !== 'site_engineer');
 }
 
-/** The Head Office stock card (T.D note 2): the Director, Purchase Heads and T.D see it; engineers do not. */
+/**
+ * The Head Office stock card and the Stock tab (T.D note 2): the Director, Purchase Heads, T.D and whoever keeps the
+ * mess or the main store see it, each their own store's; engineers and other Purchase Associates do not.
+ */
 export function seesStockCard(u: Account | undefined | null): boolean {
-  return Boolean(u && (u.role === 'director' || isViewOnly(u) || u.role === 'purchase_head' || isTransportAccount(u) || (takesTDSettings(u) && u.mess_store)));
+  return Boolean(u && (u.role === 'director' || isViewOnly(u) || u.role === 'purchase_head' || isTransportAccount(u) || (takesTDSettings(u) && u.mess_store) || mayIssueFromStock(u)));
 }
 
 /**
