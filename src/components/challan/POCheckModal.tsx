@@ -7,7 +7,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { checkTally, poEndToEnd, type CheckStatus, type POCheck } from '@/lib/po-check';
 import { formatQty } from '@/lib/amounts';
 import { formatDate, formatINR } from '@/lib/utils';
-import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { downloadChallanPDF } from '@/lib/our-papers';
 import type { PurchaseOrder } from '@/types';
 
 /**
@@ -195,7 +195,7 @@ export function POCheckModal({ po, onClose }: { po: PurchaseOrder; onClose: () =
                     aria-label={`Download challan ${c.challan_number}`}
                     onClick={() => {
                       const members = c.challan_group_id ? dbStore.getChallanGroup(c).map((m) => ({ challan: m, po: dbStore.getPOs().find((p) => p.id === m.po_id) })) : undefined;
-                      downloadDeliveryChallanPDF(members?.[0]?.challan ?? c, members?.[0]?.po ?? po, members);
+                      downloadChallanPDF(members?.[0]?.challan ?? c, members?.[0]?.po ?? po, members);
                     }}
                     className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
                   >

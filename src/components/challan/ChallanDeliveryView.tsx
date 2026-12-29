@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { MAX_PERSON_NAME } from '@/lib/utils';
 import { nextChallanNumber } from '@/lib/challan-group';
-import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { downloadChallanPDF } from '@/lib/our-papers';
 import { MergedChallanForm } from './MergedChallanForm';
 import { ExtraToStore } from './ExtraToStore';
 import { SameAsPO, SameAsPOQty, fillSameAsPO, sameAsPOPairs } from './SameAsPO';
@@ -619,7 +619,7 @@ export function ChallanDeliveryView({ preselectedPO, startMerged = false, onSucc
           <div className="flex flex-col sm:flex-row gap-2">
             <button
               type="button"
-              onClick={() => downloadDeliveryChallanPDF(savedChallan, savedPO, savedMembers.length > 1 ? savedMembers.map((c) => ({ challan: c, po: c.po_id ? savedPO : undefined })) : undefined)}
+              onClick={() => downloadChallanPDF(savedChallan, savedPO, savedMembers.length > 1 ? savedMembers.map((c) => ({ challan: c, po: c.po_id ? savedPO : undefined })) : undefined)}
               className="h-11 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-95"
             >
               <FileDown className="w-4 h-4" /> Download challan (PDF)

@@ -17,8 +17,8 @@ import {
   generatePOPDF,
   generateSanctionCertificatePDF,
   generateChallanGRNPDF,
-  downloadDeliveryChallanPDF,
 } from '@/lib/pdf-generator';
+import { downloadChallanPDF } from '@/lib/our-papers';
 import { useLightbox } from '@/context/LightboxContext';
 import { useAuth } from '@/context/AuthContext';
 import { buysOnlyDiesel } from '@/lib/diesel-buyer';
@@ -1379,7 +1379,7 @@ export function RequirementLifecycleModal({
                     </span>
                     <button
                       type="button"
-                      onClick={() => downloadDeliveryChallanPDF(c)}
+                      onClick={() => downloadChallanPDF(c)}
                       className="px-2 py-1 rounded-lg border border-line font-semibold flex items-center gap-1"
                     >
                       <Download className="w-3 h-3" aria-hidden="true" />

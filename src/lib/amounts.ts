@@ -30,6 +30,13 @@ export const roundRate = (value: number): number => roundTo(value, RATE_DECIMALS
  */
 export const rateBeforeGst = (rateInclGst: number, gstPercent: number): number => roundTo(((rateInclGst || 0) * 100) / (100 + (gstPercent || 0)), 6);
 
+/**
+ * A rate with its GST in it (Karan, 29 Dec: "after GST rakho", so the items add up to the PO): what the shop quoted when
+ * it was typed so, else worked out to the paisa. With no GST it is the same rate.
+ */
+export const rateWithGst = (line: { rate: number; gst_percent?: number; rate_incl_gst?: number }): number =>
+  line.rate > 0 && line.rate_incl_gst ? roundRate(line.rate_incl_gst) : line.gst_percent ? roundMoney(((line.rate || 0) * (100 + line.gst_percent)) / 100) : roundRate(line.rate || 0);
+
 /** Whole paise in an amount of money. */
 export const toPaise = (value: number): number => Math.round(roundMoney(value) * 100);
 

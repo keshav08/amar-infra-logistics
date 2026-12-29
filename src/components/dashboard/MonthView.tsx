@@ -6,7 +6,7 @@ import { formatQty } from '@/lib/amounts';
 import { figureSheets, MONTH_LISTS, MONTH_TABS, OTHER_SITES, STOCK_TABS } from '@/lib/dashboard-lists';
 import type { OwedAge } from '@/lib/dashboard-rows';
 import { highlightSheets, NEAR_BUDGET } from '@/lib/key-highlights';
-import { monthOverview, monthOverviewPdf, nextMonthOf, rateChange, type CloseCheck, type MonthOverview } from '@/lib/month-overview';
+import { monthOverview, monthOverviewPdf, nextMonthOf, rateChange, storeWords, type CloseCheck, type MonthOverview } from '@/lib/month-overview';
 import { monthlyReport, monthlyReportSheets, previousMonthOf } from '@/lib/monthly-report';
 import { sharePdf } from '@/lib/share-file';
 import { formatINR, formatRate, todayDateKey } from '@/lib/utils';
@@ -92,7 +92,7 @@ export function MonthView() {
       <div className="grid gap-4 sm:gap-6 lg:grid-cols-5">
         <Card
           title="Spend by site, and how much of each budget is used"
-          note={`${o.sites.length > TOP ? `The five sites that ordered the most, of ${o.sites.length}. ` : ''}The bar is the whole budget used so far. Choose a site to see its orders.`}
+          note={`${o.sites.length > TOP ? `The five sites that ordered the most, of ${o.sites.length}. ` : ''}The bar is the whole budget used so far; goods from store are beside it, not in it. Choose a site to see its orders.`}
           className="lg:col-span-3 lg:order-none order-2"
           testId="month-sites"
         >
@@ -111,6 +111,7 @@ export function MonthView() {
                     <span className={`block text-xs tabular-nums ${pct !== undefined && pct >= 100 ? toneClass.bad : pct !== undefined && pct >= NEAR_BUDGET ? toneClass.wait : 'text-fg-muted'}`}>
                       {pct === undefined ? 'No budget set' : `${pct}% of budget used`}
                     </span>
+                    {s.fromStore > 0 && <span className="block text-xs tabular-nums text-fg" data-testid="month-site-store">{storeWords(s)}</span>}
                   </button>
                 </li>
               );

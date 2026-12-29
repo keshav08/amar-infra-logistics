@@ -5,7 +5,7 @@ import { ChevronRight, FileSpreadsheet, Share2 } from 'lucide-react';
 import { DateField } from '@/components/common/DateField';
 import { filterFieldClass } from '@/components/common/ListFilterBar';
 import type { ActiveTab } from '@/components/layout/BottomNav';
-import { formatQty } from '@/lib/amounts';
+import { formatQty, sumMoney } from '@/lib/amounts';
 import { clockTime, DAY_TABS, figureSheets, type FigureListId } from '@/lib/dashboard-lists';
 import { oneDay } from '@/lib/dashboard-rows';
 import { dayName, dayReport, dayReportPdf, daySheets, siteDay, siteDayPdf, type DayReport, type SiteDay, type Stage } from '@/lib/day-report';
@@ -255,7 +255,7 @@ function SiteTable({ report, onOpenSite }: { report: DayReport; onOpenSite: (sit
           <thead>
             <tr className="border-b border-line text-xs text-fg-muted">
               <th scope="col" className="py-2 px-2 text-left font-bold">Site</th>
-              {['Raised', 'Ordered', 'Received', 'Paid', ...(report.isToday ? ['To approve'] : [])].map((h) => (
+              {['Raised', 'Ordered', 'Received', 'Paid', 'From store', ...(report.isToday ? ['To approve'] : [])].map((h) => (
                 <th key={h} scope="col" className="py-2 px-2 text-right font-bold">
                   {h}
                 </th>
@@ -274,6 +274,7 @@ function SiteTable({ report, onOpenSite }: { report: DayReport; onOpenSite: (sit
                 {amount(s.ordered)}
                 {amount(s.received)}
                 {amount(s.paid)}
+                {amount(s.fromStore)}
                 {report.isToday && <td className={`${cell} ${s.toApprove ? toneClass.wait : 'text-fg-muted'}`}>{s.toApprove}</td>}
               </tr>
             ))}
@@ -285,6 +286,7 @@ function SiteTable({ report, onOpenSite }: { report: DayReport; onOpenSite: (sit
               <td className={cell}>{formatINR(total('orders').amount)}</td>
               <td className={cell}>{formatINR(total('deliveries').amount)}</td>
               <td className={cell}>{formatINR(total('payments').amount)}</td>
+              <td className={cell}>{formatINR(sumMoney(report.sites.map((s) => s.fromStore)))}</td>
               {report.isToday && <td className={cell}>{report.toApprove}</td>}
             </tr>
           </tfoot>
@@ -301,7 +303,7 @@ function SiteTable({ report, onOpenSite }: { report: DayReport; onOpenSite: (sit
                 </span>
               </span>
               <span className={`block tabular-nums ${noteClass}`}>
-                {[s.raised ? `${s.raised} raised` : '', s.received ? `received ${formatINR(s.received)}` : 'nothing received', s.paid ? `paid ${formatINR(s.paid)}` : 'nothing paid', s.toApprove ? `${s.toApprove} to approve` : ''].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}
+                {[s.raised ? `${s.raised} raised` : '', s.received ? `received ${formatINR(s.received)}` : 'nothing received', s.paid ? `paid ${formatINR(s.paid)}` : 'nothing paid', s.fromStore ? `from store ${formatINR(s.fromStore)}` : '', s.toApprove ? `${s.toApprove} to approve` : ''].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}
               </span>
             </button>
           </li>
@@ -321,6 +323,7 @@ function SiteDayView({ day, dates, isToday, onBack, onOpenList }: { day: SiteDay
       note: `${plural(day.received.count, 'delivery', 'deliveries')}${day.received.count ? (day.received.short ? `, ${day.received.short} short` : ', none short') : ''}`,
     },
     { id: 'payments', name: 'Paid', figure: formatINR(day.paid.amount), note: plural(day.paid.count, 'payment') },
+    { id: 'stock-out', name: 'From store', figure: formatINR(day.fromStore.amount), note: `${plural(day.fromStore.count, 'item')}, before GST${day.fromStore.noRate ? `, ${day.fromStore.noRate} without a rate` : ''}` },
   ];
   return (
     <div className="space-y-4 sm:space-y-6" data-testid="site-day">
@@ -329,8 +332,8 @@ function SiteDayView({ day, dates, isToday, onBack, onOpenList }: { day: SiteDay
         <h1 className="text-xl sm:text-3xl font-extrabold text-fg">{day.site}</h1>
         <p className="text-sm text-fg-muted mt-0.5">{dates}</p>
       </div>
-      <section aria-label="The site's day in four figures" className={cardClass}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+      <section aria-label="The site's day in five figures" className={cardClass}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
           {heads.map((h) => (
             <button key={h.id} type="button" onClick={() => onOpenList(h.id)} className={`${opensClass} p-2`}>
               <span className="block text-xs font-bold text-fg-muted">{h.name}</span>

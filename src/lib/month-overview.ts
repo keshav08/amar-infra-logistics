@@ -12,6 +12,7 @@ import {
   paymentRows,
   returnRows,
   stockRows,
+  storeUseBySite,
   totalAmount,
   totalQty,
   type DashboardData,
@@ -52,6 +53,8 @@ export interface SiteSpendRow {
   siteId: string;
   site: string;
   amount: number;
+  /** Goods issued to it from our stores this month, before GST; not in `amount`. */
+  fromStore: number;
   /** Everything the site has spent so far against its budget; none when no budget is set. */
   budgetPct?: number;
 }
@@ -181,10 +184,13 @@ export function monthOverview(data: DashboardData, month: string, today: string)
 
   const used = budgetUsed(data);
   const siteTotals = new Map<string, SiteSpendRow>();
+  const issued = stockRows(data, range, 'out');
+  const siteTotal = (siteId: string, site: string) => siteTotals.get(siteId) ?? { siteId, site, amount: 0, fromStore: 0, budgetPct: used.get(siteId) };
   for (const r of orders) {
-    const held = siteTotals.get(r.siteId) ?? { siteId: r.siteId, site: r.site, amount: 0, budgetPct: used.get(r.siteId) };
+    const held = siteTotal(r.siteId, r.site);
     siteTotals.set(r.siteId, { ...held, amount: sumMoney([held.amount, r.amount]) });
   }
+  for (const [id, use] of storeUseBySite(issued)) if (use.amount > 0) siteTotals.set(id, { ...siteTotal(id, use.site), fromStore: use.amount });
 
   const owed = owedAt(data, range.to, today);
   const opening = owedAt(data, addDaysToDateKey(range.from, -1), today).total;
@@ -223,7 +229,7 @@ export function monthOverview(data: DashboardData, month: string, today: string)
       { id: 'billed', name: 'Billed', amount: billed, note: bills.length ? `${plural(bills.length, 'bill')} from ${plural(partiesOf(bills), 'party', 'parties')}, by bill date` : `No bill is dated in ${monthName(month)}` },
       { id: 'payments', name: 'Paid', amount: paid, note: against(paid, totalAmount(paymentRows(data, before)), previousLabel) },
     ],
-    sites: [...siteTotals.values()].sort((a, b) => b.amount - a.amount || a.site.localeCompare(b.site)),
+    sites: [...siteTotals.values()].sort((a, b) => b.amount - a.amount || b.fromStore - a.fromStore || a.site.localeCompare(b.site)),
     owed: {
       total: owed.total,
       ages,
@@ -243,7 +249,7 @@ export function monthOverview(data: DashboardData, month: string, today: string)
       ...(highest ? { highest: { vehicle: highest.entry, litres: highest.qty ?? 0 } } : {}),
     },
     stock: {
-      issues: stockRows(data, range, 'out').length,
+      issues: issued.length,
       receipts: stockRows(data, range, 'in').length,
       low: lowStockRows(data, today).length,
       counted: data.stockCounts.filter((c) => { const d = toLocalDateKey(c.counted_at ?? c.updated_at); return d >= range.from && d <= range.to; }).length,
@@ -260,6 +266,9 @@ export function rateChange(price: Pick<PriceRow, 'changePct' | 'previousRate'>):
   return `${price.changePct > 0 ? 'up' : 'down'} ${Math.abs(price.changePct).toFixed(1)}%`;
 }
 
+/** "Goods from store ₹500, ₹1,680 in all"; nothing when the store sent none. */
+export const storeWords = (s: Pick<SiteSpendRow, 'amount' | 'fromStore'>): string => (s.fromStore ? `Goods from store ${formatINR(s.fromStore)}, ${formatINR(sumMoney([s.amount, s.fromStore]))} in all` : '');
+
 /** The month on paper: every site and party that ordered, not only the five largest on the screen. */
 export function monthOverviewPdf(o: MonthOverview, printedAt = new Date()): jsPDF {
   const plain = (text: string) => text.replace(/₹/g, 'Rs. ');
@@ -273,7 +282,7 @@ export function monthOverviewPdf(o: MonthOverview, printedAt = new Date()): jsPD
     group(`Closing ${o.name}`),
     ...o.checks.map((c) => line(c.label, undefined, `${c.done}. ${c.note}`)),
     group('Spend by site'),
-    ...(o.sites.length ? o.sites.map((s) => line(s.site, s.amount, s.budgetPct === undefined ? 'No budget set' : `${s.budgetPct}% of budget used so far`)) : [line('Nothing was ordered', undefined)]),
+    ...(o.sites.length ? o.sites.map((s) => line(s.site, s.amount, [s.budgetPct === undefined ? 'No budget set' : `${s.budgetPct}% of budget used so far`, storeWords(s)].filter(Boolean).join('. '))) : [line('Nothing was ordered', undefined)]),
     group('Owed to parties, by age'),
     ...o.owed.ages.filter((a) => a.amount > 0).map((a) => line(a.age, a.amount, plural(a.bills, 'bill'))),
     line('Owed in all', o.owed.total),

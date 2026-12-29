@@ -13,7 +13,7 @@ import type {
   VendorCreditNote,
   VendorMaster,
 } from '@/types';
-import { formatQty, lineAmount, lineTax, roundMoney, subtractMoney, sumMoney, sumQty } from './amounts';
+import { formatQty, lineAmount, lineTax, rateWithGst, roundMoney, subtractMoney, sumMoney, sumQty } from './amounts';
 import { creditNoteReasonLabel, isCreditNoteActive } from './credit-notes';
 import { creditorsForOwner } from './creditors-view';
 import { isDieselLine } from './diesel-po';
@@ -74,10 +74,12 @@ export type Tone = 'plain' | 'good' | 'wait' | 'bad';
 /** One item of a purchase order, in columns of its own beside the order (Karan, 28 Dec: "thoda tabular, jaise Excel"). */
 export interface OrderLine {
   item: string;
-  qty: number;
+  /** None on the line for the PO's freight and charges. */
+  qty?: number;
   unit: string;
-  /** Before GST; none when the PO gives no rate. */
+  /** With GST; none when the PO gives no rate. */
   rate?: number;
+  /** With GST, so a PO's lines add up to its amount. */
   amount?: number;
 }
 
@@ -98,7 +100,7 @@ export interface FigureRow {
   qty?: number;
   unit?: string;
   rate?: number;
-  /** The rate of each item, before GST, in words: "₹360 per Bag", or on a PO "150 Bags at ₹360"; with the item's name where there are several. */
+  /** The rate of each item, with GST, in words: "₹360 per Bag", or on a PO "150 Bags at ₹360"; with the item's name where there are several. */
   rates?: string;
   /** On a PO: its items, one line each. */
   lines?: OrderLine[];
@@ -125,39 +127,46 @@ export const inTimeOrder = (a: FigureRow, b: FigureRow) => a.day.localeCompare(b
 
 /**
  * The rates of PO lines in words (Karan, 26 Dec evening: "End of the day vaale mein rate zarur show ho, report mein").
- * Before GST, as they are typed on the PO. One item: "₹360 per Bag"; several: each with its name.
+ * With GST, as the amount beside them is (Karan, 29 Dec). One item: "₹360 per Bag"; several: each with its name.
  */
-export function ratesText(lines: readonly { item_name: string; unit: string; rate: number }[]): string {
+export function ratesText(lines: readonly { item_name: string; unit: string; rate: number; gst_percent?: number; rate_incl_gst?: number }[]): string {
   const priced = lines.filter((l) => l.rate > 0);
   const oneItem = new Set(lines.map((l) => l.item_name.trim().toLowerCase())).size === 1;
-  return [...new Set(priced.map((l) => `${oneItem ? '' : `${l.item_name.trim()} `}${formatRate(l.rate)} per ${l.unit}`))].join('; ');
+  return [...new Set(priced.map((l) => `${oneItem ? '' : `${l.item_name.trim()} `}${formatRate(rateWithGst(l))} per ${l.unit}`))].join('; ');
 }
+
+type PricedItem = { item_name: string; unit: string; quantity: number; rate: number; gst_percent?: number; rate_incl_gst?: number };
 
 /**
  * A PO's quantities, each beside its own rate (Sunny, 28 Dec: "Qty bhi lana hai"): "150 Bags at ₹360", with the item's
  * name where there are several. Lines of one item at one rate are added up; an item with no rate still has its quantity.
  */
-export function qtyRatesText(lines: readonly { item_name: string; unit: string; quantity: number; rate: number }[]): string {
+export function qtyRatesText(lines: readonly PricedItem[]): string {
   const nameOf = (l: { item_name: string }) => l.item_name.trim().toLowerCase();
   const oneItem = new Set(lines.map(nameOf)).size === 1;
-  return [...indexBy(lines.filter((l) => l.quantity > 0), (l) => JSON.stringify([nameOf(l), l.unit, l.rate]))]
+  return [...indexBy(lines.filter((l) => l.quantity > 0), (l) => JSON.stringify([nameOf(l), l.unit, rateWithGst(l)]))]
     .map(([, [first, ...rest]]) => {
       const quantity = `${formatQty(sumQty([first, ...rest].map((l) => l.quantity)))} ${first.unit}`.trim();
-      return `${oneItem ? '' : `${first.item_name.trim()} `}${quantity}${first.rate > 0 ? ` at ${formatRate(first.rate)}` : ''}`;
+      return `${oneItem ? '' : `${first.item_name.trim()} `}${quantity}${first.rate > 0 ? ` at ${formatRate(rateWithGst(first))}` : ''}`;
     })
     .join('; ');
 }
 
-/** A PO's items as a table's lines. Lines of one item at one rate are added up, as in `qtyRatesText`. */
-export function orderLines(lines: readonly { item_name: string; unit: string; quantity: number; rate: number }[]): OrderLine[] {
-  return [...indexBy(lines.filter((l) => l.quantity > 0), (l) => JSON.stringify([l.item_name.trim().toLowerCase(), l.unit, l.rate]))].map(([, same]) => {
+/**
+ * A PO's items as a table's lines, with GST. Lines of one item at one rate are added up, as in `qtyRatesText`. Given the
+ * PO's total, what it has over its items (freight, charges, rounding) is a last line, so the lines add up to it.
+ */
+export function orderLines(lines: readonly PricedItem[], total?: number): OrderLine[] {
+  const items = [...indexBy(lines.filter((l) => l.quantity > 0), (l) => JSON.stringify([l.item_name.trim().toLowerCase(), l.unit, rateWithGst(l)]))].map(([, same]): OrderLine => {
     const [first] = same;
     const priced = first.rate > 0;
     return {
       item: first.item_name.trim(), qty: sumQty(same.map((l) => l.quantity)), unit: first.unit,
-      ...(priced ? { rate: first.rate, amount: sumMoney(same.map((l) => lineAmount(l.quantity, l.rate))) } : {}),
+      ...(priced ? { rate: rateWithGst(first), amount: sumMoney(same.flatMap((l) => [lineAmount(l.quantity, l.rate), lineTax(l.quantity, l.rate, l.gst_percent ?? 0)])) } : {}),
     };
   });
+  const rest = total === undefined ? 0 : subtractMoney(total, sumMoney(items.map((l) => l.amount)));
+  return rest === 0 ? items : [...items, { item: Math.abs(rest) < 1 ? 'Rounding' : 'Freight and other charges', unit: '', amount: rest }];
 }
 
 const siteLabel = (data: Pick<DashboardData, 'sites'>, id: string, saved?: string) => labelSite(id, data.sites, saved).siteName;
@@ -209,7 +218,7 @@ export function orderRows(data: DashboardData, range: DayRange): FigureRow[] {
     if (!isCommittedPO(po) || !within(day, range)) return [];
     return [{
       id: po.id, day, at: momentOn(po.created_at, day), entry: `${po.po_number}, ${joined(po.items.map((i) => i.item_name))}`, siteId: po.site_id, site: siteLabel(data, po.site_id, po.site_name),
-      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: qtyRatesText(po.items), lines: orderLines(po.items), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
+      party: po.vendor_name, person: po.created_by_name, amount: po.grand_total || 0, status: po.status, tone: po.status === 'Received' ? 'good' : 'plain', rates: qtyRatesText(po.items), lines: orderLines(po.items, po.grand_total || 0), number: po.po_number, poIds: [po.id], vendorId: po.vendor_id,
     }];
   });
 }
@@ -408,7 +417,7 @@ export function dieselRows(data: DashboardData, range: DayRange): FigureRow[] {
 
 /**
  * What went out of Head Office stock to sites, or came into it. What went out is valued at the rate the item was last
- * bought at, before GST, so a site's use of stock can be read in rupees (Karan, 28 Dec). No site is charged for it.
+ * bought at, before GST, so a site's use of stock can be read in rupees (Karan, 28 Dec). It is shown beside a site's spend, not in it.
  */
 export function stockRows(data: Pick<DashboardData, 'stock' | 'sites' | 'stockRate'>, range: DayRange, way: 'out' | 'in'): FigureRow[] {
   // A movement names its site by code
@@ -423,6 +432,23 @@ export function stockRows(data: Pick<DashboardData, 'stock' | 'sites' | 'stockRa
         qty: m.qty, unit: item.unit, ...(rate === undefined ? {} : { rate, amount: roundMoney(m.qty * rate) }), status: way === 'out' ? 'Sent to site' : m.kind === 'kept' ? 'Kept from a challan' : 'Received', tone: 'plain', group: STORE_SHORT[item.store],
       }];
     })
+  );
+}
+
+/**
+ * What each site was given from our stores, in rupees, by site id (Karan, 29 Dec: "store ka jo consumption hai, us site
+ * mein add hona chahiye"). Kept apart from the site's POs: the goods were already paid for on the store's own PO, so
+ * adding both into one company total would count them twice.
+ */
+export interface StoreUse {
+  site: string;
+  amount: number;
+  /** Issues whose item has no rate, and so are not in the amount. */
+  noRate: number;
+}
+export function storeUseBySite(rows: readonly FigureRow[]): Map<string, StoreUse> {
+  return new Map(
+    [...indexBy(rows.filter((r) => r.siteId), (r) => r.siteId)].map(([id, held]) => [id, { site: held[0].site, amount: totalAmount(held), noRate: held.filter((r) => r.amount === undefined).length }])
   );
 }
 

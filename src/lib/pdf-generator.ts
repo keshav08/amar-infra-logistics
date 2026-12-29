@@ -13,7 +13,7 @@ import { formatDate, formatDateTime } from './utils';
 import { typedSpecification } from './po-lines';
 import { billRefOf } from './finance';
 import { requirementDateOf } from './requirement-date';
-import { formatQty, poTotals, roundMoney, roundRate } from './amounts';
+import { formatQty, poTotals, roundMoney, roundRate, sumMoney } from './amounts';
 import { chargeRowsOf } from './po-charges';
 import { HEAD_OFFICE_FROM, INHOUSE_STORE_NAME } from './head-office-stock';
 import { AMAR_LOGO_ASPECT, AMAR_LOGO_PNG } from './amar-logo';
@@ -840,7 +840,9 @@ export function generateDeliveryChallanPDF(
   challan: Challan,
   po?: PurchaseOrder,
   /** A merged challan's POs (client 15 Dec, item 1): each PO's lines under its number, on one challan. */
-  members?: { challan: Challan; po?: PurchaseOrder }[]
+  members?: { challan: Challan; po?: PurchaseOrder }[],
+  /** The rate of a line from our own store, before GST (Karan, 29 Dec); a PO's goods get none. */
+  storeRate?: (challan: Challan, line: ChallanLine) => number | undefined
 ): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -893,8 +895,16 @@ export function generateDeliveryChallanPDF(
     l.qty_site_needs ?? l.qty_requirement ?? (l.po_line_id?.startsWith('req-') ? l.qty_required_po : undefined);
   // Stock issued by the Transport Department has no requirement per line to print
   const withRequirement = !fromStock || challan.lines.some((l) => requirementOf(l) !== undefined);
-  const itemWidth = withRequirement ? 76 : 100;
-  const unitX = withRequirement ? 104 : 128;
+  // Goods from our store carry their rate and amount, so the site's use can be read in rupees (Karan, 29 Dec)
+  const withRates = Boolean(storeRate) && blocks.some((b) => b.challan.lines.some((l) => storeRate!(b.challan, l) !== undefined));
+  const itemWidth = withRates ? (withRequirement ? 48 : 68) : withRequirement ? 76 : 100;
+  const unitX = withRates ? (withRequirement ? 75 : 95) : withRequirement ? 104 : 128;
+  const requirementX = withRates ? 110 : 140;
+  const sentX = withRates ? 124 : 162;
+  const rateX = 146;
+  const amountX = 172;
+  const storeAmounts: number[] = [];
+  let unrated = 0;
 
   const tableHead = () => {
     doc.setDrawColor(15, 23, 42);
@@ -908,8 +918,12 @@ export function generateDeliveryChallanPDF(
     doc.text('#', 16, y + 5);
     doc.text('Item Description', 24, y + 5);
     doc.text('Unit', unitX, y + 5);
-    if (withRequirement) doc.text('Requirement', 140, y + 5, { align: 'right' });
-    doc.text('Sent', 162, y + 5, { align: 'right' });
+    if (withRequirement) doc.text('Requirement', requirementX, y + 5, { align: 'right' });
+    doc.text('Sent', sentX, y + 5, { align: 'right' });
+    if (withRates) {
+      doc.text('Rate (Rs.)', rateX, y + 5, { align: 'right' });
+      doc.text('Amount (Rs.)', amountX, y + 5, { align: 'right' });
+    }
     doc.text('Received', right - 2, y + 5, { align: 'right' });
     y += 7;
   };
@@ -956,13 +970,31 @@ export function generateDeliveryChallanPDF(
       doc.text(name, 24, y + 6);
       doc.text(unitOf(line), unitX, y + 6);
       const requirement = requirementOf(line);
-      if (withRequirement) doc.text(requirement !== undefined ? formatQty(requirement) : '-', 140, y + 6, { align: 'right' });
+      if (withRequirement) doc.text(requirement !== undefined ? formatQty(requirement) : '-', requirementX, y + 6, { align: 'right' });
       doc.setFont('helvetica', 'bold');
-      doc.text(formatQty(line.qty_sent_site), 162, y + 6, { align: 'right' });
+      doc.text(formatQty(line.qty_sent_site), sentX, y + 6, { align: 'right' });
+      if (withRates) {
+        const rate = storeRate!(block.challan, line);
+        doc.setFont('helvetica', 'normal');
+        doc.text(rate === undefined ? '-' : pdfRate(rate), rateX, y + 6, { align: 'right' });
+        doc.text(rate === undefined ? '-' : pdfMoney(line.qty_sent_site * rate), amountX, y + 6, { align: 'right' });
+        if (rate !== undefined) storeAmounts.push(roundMoney(line.qty_sent_site * rate));
+        else if (block.challan.stock_issue || fromOwnStore) unrated++;
+      }
       doc.setDrawColor(...PRINT_LINE);
       doc.line(14, y + height, right, y + height);
       y += height;
     }
+  }
+
+  if (withRates) {
+    room(9);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Goods from store, total before GST${unrated ? ` (${unrated} without a rate)` : ''}`, 16, y + 6);
+    doc.text(pdfMoney(sumMoney(storeAmounts)), amountX, y + 6, { align: 'right' });
+    y += 9;
   }
 
   // The remarks box is always there: empty, it is for writing on paper
@@ -1002,8 +1034,8 @@ export function generateDeliveryChallanPDF(
 }
 
 /** Downloads the delivery challan as a PDF named after its number, from the screen it was saved on or the list. */
-export function downloadDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder, members?: { challan: Challan; po?: PurchaseOrder }[]): void {
-  generateDeliveryChallanPDF(challan, po, members).save(`Delivery-Challan-${challan.challan_number.replace(/[^\w.-]+/g, '-')}.pdf`);
+export function downloadDeliveryChallanPDF(challan: Challan, po?: PurchaseOrder, members?: { challan: Challan; po?: PurchaseOrder }[], storeRate?: (challan: Challan, line: ChallanLine) => number | undefined): void {
+  generateDeliveryChallanPDF(challan, po, members, storeRate).save(`Delivery-Challan-${challan.challan_number.replace(/[^\w.-]+/g, '-')}.pdf`);
 }
 
 export function generateChallanGRNPDF(challan: Challan, po?: PurchaseOrder): jsPDF {

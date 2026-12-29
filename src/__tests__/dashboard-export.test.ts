@@ -160,7 +160,7 @@ describe('the files', () => {
 describe('Excel and PDF on the other screens', () => {
   it('a list behind a figure, a day, a site’s day and a month hold what their screens show', () => {
     const sheet = figureListSheet({ def: FIGURE_LISTS.orders, rows: figureRows(data, 'orders', DECEMBER, TODAY), oneDayList: false });
-    expect(sheet.rows[0]).toEqual(['Date', 'Purchase order', 'Site', 'Party', 'Item', 'Quantity', 'Unit', 'Rate before GST (Rs.)', 'Item amount (Rs.)', 'PO amount (Rs.)', 'Paid (Rs.)', 'Outstanding (Rs.)']);
+    expect(sheet.rows[0]).toEqual(['Date', 'Purchase order', 'Site', 'Party', 'Item', 'Quantity', 'Unit', 'Rate with GST (Rs.)', 'Item amount (Rs.)', 'PO amount (Rs.)', 'Paid (Rs.)', 'Outstanding (Rs.)']);
     expect(sheet.rows.at(-1)?.slice(0, 10)).toEqual(['Total of 2', '', '', '', '', '', '', '', '', 222220]);
     // A line for each item; the PO's own money is only on its first line, so a sum in Excel is right
     const orders = figureRows(data, 'orders', DECEMBER, TODAY);

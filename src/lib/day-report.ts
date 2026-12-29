@@ -1,7 +1,7 @@
 import type { jsPDF } from 'jspdf';
 import type { PurchaseOrder } from '@/types';
 import { formatQty, subtractQty, sumMoney, sumQty } from './amounts';
-import { clockTime, DAY_TABS, FIGURE_LISTS, figureListPdf, figureRows, figureSheets, filterRows } from './dashboard-lists';
+import { clockTime, DAY_TABS, FIGURE_LISTS, figureListPdf, figureRows, figureSheets, filterRows, lineText } from './dashboard-lists';
 import {
   approvedRows,
   billRows,
@@ -16,6 +16,7 @@ import {
   paymentRows,
   raisedRows,
   stockRows,
+  storeUseBySite,
   totalAmount,
   totalQty,
   type DashboardData,
@@ -59,6 +60,8 @@ export interface SiteDayRow {
   ordered: number;
   received: number;
   paid: number;
+  /** Goods issued to it from our stores, before GST. */
+  fromStore: number;
   toApprove: number;
 }
 
@@ -83,7 +86,7 @@ export interface DayEvent {
   who: string;
   party: string;
   amount?: number;
-  /** What each item of a PO or a delivery costs, before GST. */
+  /** What each item of a PO or a delivery costs, with GST. */
   rates?: string;
   /** The items of a PO that has more than one, listed under the entry and not in its text. */
   lines?: OrderLine[];
@@ -208,7 +211,7 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
 
   const bySite = new Map<string, SiteDayRow>();
   const siteRow = (siteId: string, site: string) => {
-    const held = bySite.get(siteId) ?? { siteId, site, raised: 0, ordered: 0, received: 0, paid: 0, toApprove: 0 };
+    const held = bySite.get(siteId) ?? { siteId, site, raised: 0, ordered: 0, received: 0, paid: 0, fromStore: 0, toApprove: 0 };
     bySite.set(siteId, held);
     return held;
   };
@@ -218,6 +221,8 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
   add(orders, 'ordered');
   add(deliveries, 'received');
   add(payments, 'paid');
+  const issued = stockRows(data, range, 'out');
+  for (const [id, use] of storeUseBySite(issued)) siteRow(id, use.site).fromStore = use.amount;
   if (isToday) {
     const approvals = [
       ...data.requirements.filter((r) => r.status === 'Submitted'),
@@ -227,7 +232,7 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
     ];
     for (const r of approvals) siteRow(r.site_id, labelSite(r.site_id, data.sites, r.site_name).siteName).toApprove++;
   }
-  const sites = [...bySite.values()].sort((a, b) => b.ordered - a.ordered || b.received - a.received || b.paid - a.paid || b.raised + b.toApprove - (a.raised + a.toApprove) || a.site.localeCompare(b.site));
+  const sites = [...bySite.values()].sort((a, b) => b.ordered - a.ordered || b.received - a.received || b.paid - a.paid || b.fromStore - a.fromStore || b.raised + b.toApprove - (a.raised + a.toApprove) || a.site.localeCompare(b.site));
   const openSites = data.sites.filter((s) => s.approval_status === 'Approved' && s.active !== false && !isStorePlace(s.id));
 
   const modes = new Map<string, { mode: string; count: number; amount: number }>();
@@ -237,7 +242,6 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
   }
   const owed = owedAt(data, day, today);
   const diesel = dieselRows(data, range);
-  const issued = stockRows(data, range, 'out');
   const toApprove = approvalsIn(waiting);
   const owes: DayReport['owed'] = { total: owed.total, parties: owed.parties, owedBack: owed.owedBack, ...(isToday ? { due: dueTotals(data, today) } : {}) };
 
@@ -297,6 +301,8 @@ export interface SiteDay {
   ordered: DueTotal;
   received: DueTotal & { short: number };
   paid: DueTotal;
+  /** Goods issued to it from our stores, before GST. */
+  fromStore: DueTotal & { noRate: number };
   /** All the site has spent against its budget; none when it has no budget. */
   budgetUsedPct?: number;
   events: DayEvent[];
@@ -331,6 +337,7 @@ export function siteDay(data: DashboardData, siteId: string, day: string, today:
   const waiting = day === today ? waitingNow(data, today, siteId) : undefined;
   const count = (id: string) => waiting?.find((l) => l.id === id)?.count ?? 0;
   const tomorrow = addDaysToDateKey(today, 1);
+  const issued = mine(stockRows(data, range, 'out'));
   return {
     siteId,
     site: labelSite(siteId, data.sites).siteName,
@@ -338,6 +345,7 @@ export function siteDay(data: DashboardData, siteId: string, day: string, today:
     ordered: sum(mine(orderRows(data, range))),
     received: { ...sum(deliveries), short: deliveries.filter((d) => d.status === 'Came short').length },
     paid: sum(mine(paymentRows(data, range))),
+    fromStore: { ...sum(issued), noRate: storeUseBySite(issued).get(siteId)?.noRate ?? 0 },
     budgetUsedPct: budgetUsed(data).get(siteId),
     events: dayEvents(data, day).filter((e) => e.siteId === siteId && e.kind !== 'Approval'),
     ...(waiting
@@ -369,7 +377,7 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
     ...report.stages.map((s) => line(s.name, s.count, s.amount, plain([s.change === 'the same' ? `The same as ${against}` : `${s.change} than ${against}`, s.note].filter(Boolean).join('; ')))),
     group('Site by site (amount ordered)'),
     ...(report.sites.length
-      ? report.sites.map((s) => line(s.site, s.raised ? `${s.raised} raised` : '', s.ordered, plain(`Received ${formatINR(s.received)}; paid ${formatINR(s.paid)}${s.toApprove ? `; ${s.toApprove} to approve` : ''}`)))
+      ? report.sites.map((s) => line(s.site, s.raised ? `${s.raised} raised` : '', s.ordered, plain(`Received ${formatINR(s.received)}; paid ${formatINR(s.paid)}${s.fromStore ? `; from store ${formatINR(s.fromStore)}` : ''}${s.toApprove ? `; ${s.toApprove} to approve` : ''}`)))
       : [line('No site had an entry this day', '', undefined, '')]),
     ...(report.isToday ? [group('Still waiting'), ...report.waiting.map((w) => line(w.label, w.count, undefined, plain(w.note)))] : []),
     group('Money'),
@@ -383,7 +391,7 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
     ...(report.events.length
       ? report.events.flatMap((e) => [
           line(e.at ? clockTime(e.at) : 'No time', '', undefined, plain(`${e.text}${e.who ? ` ${e.who}` : ''}`)),
-          ...(e.lines ?? []).map((l) => line(`  ${l.item}`, `${formatQty(l.qty)} ${l.unit}`.trim(), l.amount, l.rate === undefined ? 'No rate' : plain(`at ${formatRate(l.rate)}, amount before GST`))),
+          ...(e.lines ?? []).map((l) => line(`  ${l.item}`, lineText(l, 'lineQty'), l.amount, l.rate === undefined ? (l.qty === undefined ? '' : 'No rate') : plain(`at ${formatRate(l.rate)} with GST`))),
         ])
       : [line('Nothing was entered for this day', '', undefined, '')]),
   ];
@@ -391,7 +399,7 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
     title: 'END OF DAY',
     subtitle: report.isToday ? 'Today so far' : 'Whole day',
     filters: [],
-    plain: { heading: formatDate(report.day), intro: `${dayName(report.day)}. Amounts include GST; rates are before GST.`, portrait: true },
+    plain: { heading: formatDate(report.day), intro: `${dayName(report.day)}. Amounts and PO rates include GST; goods from store are at rates before GST.`, portrait: true },
     columns: [
       { header: 'What', width: 28 },
       { header: 'Count', width: 11, align: 'right' },
@@ -405,8 +413,8 @@ export function dayReportPdf(report: DayReport, printedAt = new Date()): jsPDF {
 
 /** The day as an Excel file: its figures, its sites, and each of its six lists, the same as on the screen. */
 export function daySheets(data: DashboardData, report: DayReport, today: string): XlsxSheet[] {
-  const sites = report.sites.map((s): XlsxCell[] => [s.site, s.raised, s.ordered, s.received, s.paid, ...(report.isToday ? [s.toApprove] : [])]);
-  const headings = ['Site', 'Raised', 'Ordered (Rs.)', 'Received (Rs.)', 'Paid (Rs.)', ...(report.isToday ? ['To approve'] : [])];
+  const sites = report.sites.map((s): XlsxCell[] => [s.site, s.raised, s.ordered, s.received, s.paid, s.fromStore, ...(report.isToday ? [s.toApprove] : [])]);
+  const headings = ['Site', 'Raised', 'Ordered (Rs.)', 'Received (Rs.)', 'Paid (Rs.)', 'From store (Rs.)', ...(report.isToday ? ['To approve'] : [])];
   const top: XlsxCell[][] = [
     [`End of day, ${dayName(report.day)}`],
     ['Step', 'Number', 'Amount (Rs.)'],
@@ -416,7 +424,7 @@ export function daySheets(data: DashboardData, report: DayReport, today: string)
   ];
   return [
     ...highlightSheets(dayName(report.day), report.highlights),
-    { name: 'Day', rows: [...top, headings, ...sites], widths: [32, 12, 16, 16, 16, 12], boldRows: [0, 1, top.length] },
+    { name: 'Day', rows: [...top, headings, ...sites], widths: [32, 12, 16, 16, 16, 16, 12], boldRows: [0, 1, top.length] },
     ...figureSheets(data, DAY_TABS, oneDay(report.day), today),
   ];
 }

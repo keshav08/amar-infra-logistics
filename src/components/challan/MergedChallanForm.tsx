@@ -10,7 +10,7 @@ import { challanGroupProblem } from '@/lib/challan-group';
 import { formatQty, roundQty, subtractQty, sumQty } from '@/lib/amounts';
 import { formatDate, formatVehicleNumber, todayDateKey, vehicleNumberProblem } from '@/lib/utils';
 import { MAX_PERSON_NAME } from '@/lib/utils';
-import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { downloadChallanPDF } from '@/lib/our-papers';
 import { sortAZ } from '@/lib/sort-az';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
@@ -217,7 +217,7 @@ export function MergedChallanForm({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => downloadDeliveryChallanPDF(lead, members[0].po, members)}
+            onClick={() => downloadChallanPDF(lead, members[0].po, members)}
             className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-500 inline-flex items-center gap-1.5"
             data-testid="merged-challan-pdf"
           >

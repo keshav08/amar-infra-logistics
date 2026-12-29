@@ -37,6 +37,8 @@ import { creditorsForOwner } from '@/lib/creditors-view';
 import { posAwaitingInvoice } from '@/lib/invoice-queue';
 import { isDieselLine } from '@/lib/diesel-po';
 import { siteSpendLines, spendBySite } from '@/lib/site-spend';
+import { stockRows, storeUseBySite } from '@/lib/dashboard-rows';
+import { sumMoney } from '@/lib/amounts';
 import { atStorePlaces } from '@/lib/store-places';
 import { dateColumn, numberColumn, textColumn, useListSort } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
@@ -99,6 +101,10 @@ interface OwnerDashboardProps {
   /** Opens the Payments tab on this payment. */
   onOpenPaymentRow?: (paymentId: string) => void;
 }
+
+/** Every issue from our stores to a site, whatever its day. */
+const issuedFromStores = () =>
+  stockRows({ stock: dbStore.getHeadOfficeStock(), sites: dbStore.getSites(false), stockRate: dbStore.stockRates() }, { from: '0000-01-01', to: '9999-12-31' }, 'out');
 
 export function OwnerDashboard({
   selectedSiteId: _selectedSiteId,
@@ -190,6 +196,8 @@ export function OwnerDashboard({
   // What each site spent: its POs less what Head Office kept off them. Stock issues move quantities only (client 11 Dec, item 2.1)
   const spendLines = siteSpendLines({ pos: posInPeriod, grns: allGrns, sites: allSites });
   const siteSpend = spendBySite(spendLines);
+  // What our stores gave each site, at stock rates: shown beside its spend (Karan, 29 Dec), as the store's POs already hold the cost
+  const storeUse = storeUseBySite(issuedFromStores().filter((r) => isDateInRange(r.day)));
 
   // 3. Pending Approvals Calculations (payments, POs, users & sites)
   // Waiting for the Director: payments whose invoice is in and still to approve (approved ones wait on the purchase team)
@@ -263,6 +271,7 @@ export function OwnerDashboard({
       {
         poCount: number;
         spend: number;
+        fromStore: number;
         challanCount: number;
         budget: number;
         budgetPct: number;
@@ -279,6 +288,7 @@ export function OwnerDashboard({
       map[site.id] = {
         poCount: sitePOs.length,
         spend,
+        fromStore: storeUse.get(site.id)?.amount ?? 0,
         challanCount: siteChallans.length,
         budget,
         budgetPct,
@@ -286,7 +296,7 @@ export function OwnerDashboard({
     });
 
     return map;
-  }, [standardSites, posInPeriod, challansInPeriod, siteSpend]);
+  }, [standardSites, posInPeriod, challansInPeriod, siteSpend, storeUse]);
 
   const nearOrOverBudgetCount = useMemo(
     () => standardSites.filter((s) => (siteMetricsMap[s.id]?.budgetPct || 0) >= 85).length,
@@ -1081,6 +1091,7 @@ export function OwnerDashboard({
                   const m = siteMetricsMap[site.id] || {
                     poCount: 0,
                     spend: 0,
+                    fromStore: 0,
                     challanCount: 0,
                     budget: 0,
                     budgetPct: 0,
@@ -1088,6 +1099,7 @@ export function OwnerDashboard({
                   const sitePOsCount = m.poCount;
                   const siteChallansCount = m.challanCount;
                   const siteSpendValue = m.spend;
+                  const fromStore = m.fromStore;
                   const budget = m.budget;
                   const pct = Math.min(100, m.budgetPct);
 
@@ -1143,6 +1155,14 @@ export function OwnerDashboard({
                               {formatINR(siteSpendValue, true)}
                             </span>
                           </div>
+                          {fromStore > 0 && (
+                            <div className="flex items-center justify-between gap-2 text-xs" data-testid="site-from-store">
+                              <span className="text-slate-500 dark:text-slate-400">Goods from store</span>
+                              <span className="font-bold text-slate-900 dark:text-slate-100 text-right">
+                                {formatINR(fromStore, true)} <span className="font-normal text-slate-500 dark:text-slate-400">({formatINR(sumMoney([siteSpendValue, fromStore]), true)} in all)</span>
+                              </span>
+                            </div>
+                          )}
                           <div className="w-full bg-slate-100 dark:bg-elevated h-2 rounded-full overflow-hidden">
                             <div
                               className="bg-teal-600 dark:bg-teal-400 h-full rounded-full transition-all duration-500"
