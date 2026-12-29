@@ -1,3 +1,4 @@
+import { headIdsOf, headNamesOf } from './purchase-team';
 import type { UserProfile, UserRole, VendorMaster } from '@/types';
 import { sortNamesAZ } from '@/lib/sort-az';
 
@@ -49,17 +50,18 @@ const personWords = (name: string) =>
 /**
  * The creditor owner a new party gets: the Purchase Head adding it, or the Purchase Head an associate reports to,
  * written the way the vendor master already writes that person ("Yogesh Sir" is the owner "Yogesh"). The Director
- * is no creditor owner, so for the Director it is blank, to pick.
+ * is no creditor owner, so for the Director it is blank, to pick; so it is for an associate of several heads.
  */
 export function creditorOwnerFor(
-  user: Pick<UserProfile, 'id' | 'name' | 'role' | 'reports_to_head_id' | 'reports_to_head_name'>,
+  user: Pick<UserProfile, 'id' | 'name' | 'role' | 'reports_to_head_id' | 'reports_to_head_name' | 'reports_to_head_ids' | 'reports_to_head_names'>,
   users: readonly Pick<UserProfile, 'id' | 'name'>[],
   owners: readonly string[]
 ): string {
   if (user.role === 'director' || user.role === 'site_engineer') return '';
+  if (user.role === 'purchaser' && headIdsOf(user).length > 1) return '';
   const person =
     user.role === 'purchaser'
-      ? users.find((u) => u.id === user.reports_to_head_id)?.name || user.reports_to_head_name || user.name
+      ? users.find((u) => u.id === headIdsOf(user)[0])?.name || headNamesOf(user)[0] || user.name
       : user.name;
   const words = personWords(person);
   if (words.length === 0) return person.trim();

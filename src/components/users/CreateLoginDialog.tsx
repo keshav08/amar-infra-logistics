@@ -6,8 +6,10 @@ import { apiFetch } from '@/lib/api-client';
 import { dbStore } from '@/lib/db-store';
 import { useModalDismiss } from '@/lib/modal-stack';
 import { MATERIAL_TYPES, materialTypeLabel } from '@/lib/material-types';
+import { linkToHeads } from '@/lib/purchase-team';
 import { sortAZ } from '@/lib/sort-az';
 import type { UserRole } from '@/types';
+import { HeadPicks } from './HeadPicks';
 
 const digits = (value: string, max: number) => value.replace(/\D/g, '').slice(0, max);
 const field = 'w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold';
@@ -24,7 +26,7 @@ export function CreateLoginDialog({ roles, onClose, onDone }: { roles: { value: 
   const [again, setAgain] = useState('');
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [materials, setMaterials] = useState<string[]>([]);
-  const [headId, setHeadId] = useState('');
+  const [headIds, setHeadIds] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   useModalDismiss({ isOpen: true, onDismiss: onClose, modalId: 'create-login', priority: 40 });
@@ -45,7 +47,7 @@ export function CreateLoginDialog({ roles, onClose, onDone }: { roles: { value: 
     if (role === 'site_engineer' && siteIds.length === 0) return setError('Choose the sites this engineer looks after.');
     if (pin.length !== 4) return setError('A PIN is 4 digits.');
     if (pin !== again) return setError('The two PINs do not match.');
-    const head = heads.find((h) => h.id === headId);
+    const under = heads.filter((h) => headIds.includes(h.id));
     setSaving(true);
     try {
       const res = await apiFetch('/api/auth/accounts', {
@@ -58,7 +60,7 @@ export function CreateLoginDialog({ roles, onClose, onDone }: { roles: { value: 
           pin,
           ...(role === 'site_engineer' ? { assigned_site_ids: siteIds } : {}),
           ...(role === 'purchase_head' && materials.length ? { assigned_materials: materials } : {}),
-          ...(role === 'purchaser' && head ? { reports_to_head_id: head.id, reports_to_head_name: head.name, assigned_materials: head.assigned_materials } : {}),
+          ...(role === 'purchaser' && under.length ? linkToHeads(under) : {}),
         }),
       });
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
@@ -139,17 +141,10 @@ export function CreateLoginDialog({ roles, onClose, onDone }: { roles: { value: 
           </fieldset>
         )}
         {role === 'purchaser' && (
-          <label className="block space-y-1 font-semibold">
-            <span>Works under</span>
-            <select value={headId} onChange={(e) => setHeadId(e.target.value)} className={field}>
-              <option value="">Nobody in particular</option>
-              {heads.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <fieldset className="space-y-1">
+            <legend className="font-semibold">Works under (tick one or more; none ticked: nobody in particular)</legend>
+            <HeadPicks heads={heads} picked={headIds} onChange={setHeadIds} />
+          </fieldset>
         )}
         <div className="grid grid-cols-2 gap-2">
           <label className="block space-y-1 font-semibold">

@@ -31,12 +31,15 @@ import {
   EyeOff,
   Telescope,
   Truck,
+  Users,
 } from 'lucide-react';
 import { PinDialog } from '@/components/auth/PinDialog';
 import { DeleteUserDialog } from '@/components/users/DeleteUserDialog';
 import { HiddenDetailsDialog } from '@/components/users/HiddenDetailsDialog';
 import { ItemHeadsDialog } from '@/components/users/ItemHeadsDialog';
+import { PurchaseHeadsDialog } from '@/components/users/PurchaseHeadsDialog';
 import { TransportSettingsDialog } from '@/components/users/TransportSettingsDialog';
+import { headNamesOf } from '@/lib/purchase-team';
 import { tdBadges } from '@/lib/transport-dept';
 import { dateColumn, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
@@ -81,6 +84,9 @@ const USER_SORT_COLUMNS: SortColumn<UserProfile>[] = [
   textColumn('reviewedBy', 'Reviewed By', (u) => u.approved_by_name),
 ];
 
+/** "Works under Piyush Sir, Yogesh Sir", on an associate's row. */
+const worksUnder = (u: UserProfile) => (u.role === 'purchaser' && headNamesOf(u).length > 0 ? `Works under ${headNamesOf(u).join(', ')}` : '');
+
 function canReviewUser(reviewerRole: UserRole, targetRole: UserRole): boolean {
   if (reviewerRole === 'director') return true;
   if (reviewerRole === 'purchase_head') return targetRole === 'purchaser';
@@ -99,6 +105,8 @@ export function UserApprovalsView() {
   // The Director sets a Purchase Head's item heads (Changes.pdf point 7)
   const [hidingFor, setHidingFor] = useState<UserProfile | null>(null);
   const [headsFor, setHeadsFor] = useState<UserProfile | null>(null);
+  // and which Purchase Heads an associate works under (Sunny, 29 Dec)
+  const [teamFor, setTeamFor] = useState<UserProfile | null>(null);
   const [transportOpen, setTransportOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editName, setEditName] = useState('');
@@ -222,6 +230,7 @@ export function UserApprovalsView() {
           onDone={(message) => showToast(message, 'success')}
         />
       )}
+      {teamFor && <PurchaseHeadsDialog person={teamFor} actor={currentUser} onClose={() => setTeamFor(null)} onDone={(message) => showToast(message, 'success')} />}
       {creating && <CreateLoginDialog roles={ROLE_OPTIONS} onClose={() => setCreating(false)} onDone={(message) => showToast(message, 'success')} />}
       {transportOpen && (
         <TransportSettingsDialog actor={currentUser} onClose={() => setTransportOpen(false)} onDone={(message) => showToast(message, 'success')} />
@@ -391,6 +400,7 @@ export function UserApprovalsView() {
                             <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
                               {u.phone}
                             </div>
+                            {worksUnder(u) && <div className="text-xs text-slate-600 dark:text-slate-300">{worksUnder(u)}</div>}
                             {tdBadges(u).length > 0 && (
                               <div className="text-xs font-semibold text-teal-700 dark:text-teal-300">{tdBadges(u).join(' · ')}</div>
                             )}
@@ -490,6 +500,18 @@ export function UserApprovalsView() {
                               className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
                             >
                               <Boxes className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isDirector && u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() => setTeamFor(u)}
+                              aria-label={`Purchase Heads of ${u.name}`}
+                              title="Purchase Heads"
+                              className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                              data-testid="purchase-heads"
+                            >
+                              <Users className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {isDirector && (
@@ -593,6 +615,7 @@ export function UserApprovalsView() {
                                 )}
                               </div>
                             )}
+                            {!isEditingRow && worksUnder(u) && <div className="text-slate-600 dark:text-slate-300 max-w-56">{worksUnder(u)}</div>}
                             {!isEditingRow && tdBadges(u).length > 0 && (
                               <div className="text-xs font-semibold text-teal-700 dark:text-teal-300">{tdBadges(u).join(' · ')}</div>
                             )}
@@ -727,6 +750,18 @@ export function UserApprovalsView() {
                                   className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
                                 >
                                   <Boxes className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isDirector && u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTeamFor(u)}
+                                  aria-label={`Purchase Heads of ${u.name}`}
+                                  title="Purchase Heads"
+                                  className="p-1.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                                  data-testid="purchase-heads"
+                                >
+                                  <Users className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {isDirector && (

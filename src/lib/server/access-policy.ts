@@ -90,6 +90,8 @@ function colleagueView(user: UserProfile) {
     assigned_materials: user.assigned_materials,
     reports_to_head_id: user.reports_to_head_id,
     reports_to_head_name: user.reports_to_head_name,
+    reports_to_head_ids: user.reports_to_head_ids,
+    reports_to_head_names: user.reports_to_head_names,
     // Who is in T.D and who approves its requirements: a requirement the engineer raises for T.D is told to them (23 Dec)
     ...(user.transport_department ? { transport_department: true } : {}),
     ...(user.approves_td_requirements ? { approves_td_requirements: true } : {}),

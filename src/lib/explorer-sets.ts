@@ -16,6 +16,7 @@ import { rateItemKey } from './monthly-report';
 import { advanceLedgerDate } from './payment-ledger';
 import { changeText } from './po-revision';
 import { purchaseMoney } from './purchase-trail';
+import { headNamesOf } from './purchase-team';
 import { requirementDateOf } from './requirement-date';
 import { hidesAny, type Hidden } from './private-details';
 import { rateChecks, rateResults, type RateCheck } from './rate-check';
@@ -253,7 +254,7 @@ export const SETS: ExploreSet[] = [
   {
     id: 'people', topic: 'people', title: 'People', noun: ['login', 'logins'], dates: 'figures', by: 'role', measure: 'steps',
     note: 'The counts are for the dates chosen.',
-    fields: [text('person', 'Name'), text('role', 'Role'), PHONE, text('account', 'Login'), tags('site', 'Sites'), tags('material', 'Materials'), text('head', 'Works under'), num('steps', 'Steps taken'), num('requirements', 'Requirements raised'), num('orders', 'POs raised'), money('ordered', 'Ordered'), num('receipts', 'Deliveries received'), day('last', 'Last step')],
+    fields: [text('person', 'Name'), text('role', 'Role'), PHONE, text('account', 'Login'), tags('site', 'Sites'), tags('material', 'Materials'), tags('head', 'Works under'), num('steps', 'Steps taken'), num('requirements', 'Requirements raised'), num('orders', 'POs raised'), money('ordered', 'Ordered'), num('receipts', 'Deliveries received'), day('last', 'Last step')],
     cols: ['person', 'role', 'account', 'steps', 'requirements', 'orders', 'ordered', 'receipts', 'last'],
   },
   {
@@ -669,7 +670,7 @@ export class Explorer {
           const pos = ordered.get(key(u.name)) ?? [];
           return {
             id: u.id, ids: [u.id], raw: [withoutPin(u)],
-            cells: { person: tidy(u.name), role: ROLE_WORDS[u.role] ?? plainWords(u.role), phone: tidy(u.phone), account: u.account_status ?? 'Approved', site: names((u.assigned_site_ids ?? []).map((s) => this.site(s))), material: names(u.assigned_materials ?? []), head: tidy(u.reports_to_head_name), steps: mine.filter((d) => this.inRange(d)).length, requirements: asked.get(key(u.name))?.length ?? 0, orders: pos.length, ordered: sumMoney(pos.map((r) => r.cells.amount as number)), receipts: received.get(key(u.name))?.length ?? 0, last: mine.filter(Boolean).sort().at(-1) },
+            cells: { person: tidy(u.name), role: ROLE_WORDS[u.role] ?? plainWords(u.role), phone: tidy(u.phone), account: u.account_status ?? 'Approved', site: names((u.assigned_site_ids ?? []).map((s) => this.site(s))), material: names(u.assigned_materials ?? []), head: names(headNamesOf(u)), steps: mine.filter((d) => this.inRange(d)).length, requirements: asked.get(key(u.name))?.length ?? 0, orders: pos.length, ordered: sumMoney(pos.map((r) => r.cells.amount as number)), receipts: received.get(key(u.name))?.length ?? 0, last: mine.filter(Boolean).sort().at(-1) },
           };
         });
       }

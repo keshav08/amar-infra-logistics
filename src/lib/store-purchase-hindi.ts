@@ -70,6 +70,7 @@ export const STORE_HINDI: Record<string, string> = {
   'Waiting for the Director': 'डायरेक्टर की मंजूरी बाकी',
   'Purchase for {store}': '{store} के लिए खरीद',
   'For our own stock. No site has asked for it.': 'अपने स्टॉक के लिए। किसी साइट ने नहीं मांगा।',
+  'For which Purchase Head?': 'किस परचेज हेड के लिए?',
   'Raised by': 'किसने बनाया',
   'Party': 'पार्टी',
   'Advance already paid': 'एडवांस दे चुके',

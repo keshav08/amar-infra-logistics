@@ -1,4 +1,5 @@
 import { isViewOnlyRole } from '@/lib/view-only';
+import { headNamesOf } from '@/lib/purchase-team';
 import type { NotificationRecord, UserProfile, UserRole } from '@/types';
 import { lastTenDigits, publicUser, type AuthStore, type Credential } from './auth-store';
 import { hashPin, isValidPinFormat, isWeakPin, verifyPin } from './pin';
@@ -200,12 +201,27 @@ export interface RegistrationInput {
   assigned_materials?: unknown;
   reports_to_head_id?: unknown;
   reports_to_head_name?: unknown;
+  reports_to_head_ids?: unknown;
+  reports_to_head_names?: unknown;
 }
 
 const stringList = (value: unknown): string[] | undefined =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 100).slice(0, 50) : undefined;
 const shortText = (value: unknown, max = 100): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
+
+/** The Purchase Heads an associate works under. A phone on an older version sends one, with no lists. */
+function headLink(role: UserRole, input: RegistrationInput): Pick<UserProfile, 'reports_to_head_id' | 'reports_to_head_name' | 'reports_to_head_ids' | 'reports_to_head_names'> {
+  const associate = role === 'purchaser';
+  const ids = associate ? stringList(input.reports_to_head_ids) : undefined;
+  const names = associate ? stringList(input.reports_to_head_names) : undefined;
+  return {
+    reports_to_head_id: associate ? (ids?.[0] ?? shortText(input.reports_to_head_id)) : undefined,
+    reports_to_head_name: associate ? (names?.[0] ?? shortText(input.reports_to_head_name)) : undefined,
+    reports_to_head_ids: ids,
+    reports_to_head_names: names,
+  };
+}
 
 /**
  * A sign-up request. Every new account, a Director's included, waits for an existing Director to approve it
@@ -260,8 +276,7 @@ export async function registerAccount(
     assigned_site_ids: siteIds,
     site_id: siteIds?.[0],
     assigned_materials: role === 'purchase_head' ? stringList(input.assigned_materials) : undefined,
-    reports_to_head_id: role === 'purchaser' ? shortText(input.reports_to_head_id) : undefined,
-    reports_to_head_name: role === 'purchaser' ? shortText(input.reports_to_head_name) : undefined,
+    ...headLink(role, input),
     updated_at: at,
   };
   const previous = existing ? await store.credential(existing.id) : null;
@@ -286,7 +301,7 @@ export async function registerAccount(
     updated_at: at,
   });
   const notes = [note(['director'], 'dir')];
-  if (role === 'purchaser') notes.push(note(['purchase_head'], 'head', user.reports_to_head_name ? [user.reports_to_head_name] : undefined));
+  if (role === 'purchaser') notes.push(note(['purchase_head'], 'head', headNamesOf(user).length > 0 ? headNamesOf(user) : undefined));
   await store.addNotifications(notes);
 
   return { ok: true, user: publicUser(user) };
@@ -339,8 +354,7 @@ export async function createAccount(
     assigned_site_ids: siteIds,
     site_id: siteIds?.[0],
     assigned_materials: role === 'purchase_head' || role === 'purchaser' ? stringList(input.assigned_materials) : undefined,
-    reports_to_head_id: role === 'purchaser' ? shortText(input.reports_to_head_id) : undefined,
-    reports_to_head_name: role === 'purchaser' ? shortText(input.reports_to_head_name) : undefined,
+    ...headLink(role, input),
     updated_at: at,
   };
   const previous = existing ? await store.credential(existing.id) : null;

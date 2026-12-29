@@ -20,6 +20,9 @@ export interface UserProfile {
   assigned_materials?: string[]; // Material categories this Purchase Head manages
   reports_to_head_id?: string; // Purchase Head ID this Purchase Associate works under
   reports_to_head_name?: string; // Purchase Head display name
+  /** Every Purchase Head this Purchase Associate works under (Sunny, 29 Dec); the two above are the first of them. See lib/purchase-team. */
+  reports_to_head_ids?: string[];
+  reports_to_head_names?: string[];
   avatar?: string;
   /**
    * The Transport Department (client's note "Transport department.pdf", decision B). The Director sets these on the

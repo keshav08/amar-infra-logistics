@@ -10,7 +10,8 @@ import { DEMO_PIN, demoAccountForRole, IS_DEMO_SITE, SHOW_DEMO_LOGIN } from '@/l
 import { MATERIAL_TYPES, materialTypeLabel } from '@/lib/material-types';
 import { UserRole, SiteMaster, UserProfile } from '@/types';
 import { apiFetch } from '@/lib/api-client';
-import { sortAZ } from '@/lib/sort-az';
+import { headIdsOf, linkToHeads } from '@/lib/purchase-team';
+import { HeadPicks } from '@/components/users/HeadPicks';
 import { roleName } from '@/lib/role-name';
 import {
   User,
@@ -108,7 +109,7 @@ export function LoginModal({ variant }: LoginModalProps) {
   const [pendingNotice, setPendingNotice] = useState<string>('');
   const [assignedSiteIds, setAssignedSiteIds] = useState<string[]>([]);
   const [assignedMaterials, setAssignedMaterials] = useState<string[]>([]);
-  const [reportsToHeadId, setReportsToHeadId] = useState<string>('');
+  const [reportsToHeadIds, setReportsToHeadIds] = useState<string[]>([]);
   const [availableSites, setAvailableSites] = useState<Array<Pick<SiteMaster, 'id' | 'code' | 'name'>>>([]);
   const availableMaterials = MATERIAL_TYPES.map((t) => t.category);
   const [purchaseHeads, setPurchaseHeads] = useState<Array<Pick<UserProfile, 'id' | 'name' | 'assigned_materials'>>>([]);
@@ -222,9 +223,7 @@ export function LoginModal({ variant }: LoginModalProps) {
           ? availableMaterials
           : []
     );
-    setReportsToHeadId(
-      u.reports_to_head_id || (u.role === 'purchaser' ? purchaseHeads[0]?.id || '' : '')
-    );
+    setReportsToHeadIds(headIdsOf(u));
     setOpenScopeDropdown(null);
     setError('');
     setPendingNotice('');
@@ -268,23 +267,19 @@ export function LoginModal({ variant }: LoginModalProps) {
       setError('Please select at least one material category you head.');
       return;
     }
-    if (mode === 'register' && selectedRole === 'purchaser' && purchaseHeads.length > 0 && !reportsToHeadId) {
-      setError('Please select the Purchase Head you work under.');
+    const selectedHeads = purchaseHeads.filter((h) => reportsToHeadIds.includes(h.id));
+    if (mode === 'register' && selectedRole === 'purchaser' && purchaseHeads.length > 0 && selectedHeads.length === 0) {
+      setError('Please select at least one Purchase Head you work under.');
       return;
     }
 
-    const selectedHead = purchaseHeads.find((h) => h.id === reportsToHeadId);
     const roleScope =
       selectedRole === 'site_engineer'
         ? { assigned_site_ids: assignedSiteIds }
         : selectedRole === 'purchase_head'
           ? { assigned_materials: assignedMaterials }
-          : selectedRole === 'purchaser' && selectedHead
-            ? {
-                reports_to_head_id: selectedHead.id,
-                reports_to_head_name: selectedHead.name,
-                assigned_materials: selectedHead.assigned_materials,
-              }
+          : selectedRole === 'purchaser' && selectedHeads.length > 0
+            ? linkToHeads(selectedHeads)
             : {};
 
     setLoading(true);
@@ -686,46 +681,27 @@ export function LoginModal({ variant }: LoginModalProps) {
 
       {mode === 'register' && selectedRole === 'purchaser' && (
         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
-          <label
-            htmlFor="login-purchase-head"
-            className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
-          >
+          <div className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
             <Briefcase className="w-3.5 h-3.5 text-teal-500" />
             <span>
-              Working Under Purchase Head <span className="text-rose-500">*</span>
+              Working Under Purchase Head(s) <span className="text-rose-500">*</span>
             </span>
-          </label>
+          </div>
           {purchaseHeads.length === 0 ? (
             <p className="text-xs text-amber-600 dark:text-amber-400 font-semibold">
               No approved Purchase Head registered yet. Once a Purchase Head is approved, you can link directly to them.
             </p>
           ) : (
             <>
-              <select
-                id="login-purchase-head"
-                value={reportsToHeadId}
-                onChange={(e) => {
-                  setReportsToHeadId(e.target.value);
+              <HeadPicks
+                heads={purchaseHeads}
+                picked={reportsToHeadIds}
+                onChange={(ids) => {
+                  setReportsToHeadIds(ids);
                   setError('');
                 }}
-                className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
-              >
-                <option value="">Select Purchase Head...</option>
-                {sortAZ(purchaseHeads, (head) => head.name).map((head) => (
-                  <option key={head.id} value={head.id}>
-                    {head.name}
-                    {head.assigned_materials?.length
-                      ? ` (${head.assigned_materials.join(', ')})`
-                      : ''}
-                  </option>
-                ))}
-              </select>
-              {reportsToHeadId && (
-                <p className="text-xs text-teal-600 dark:text-teal-400 font-semibold">
-                  Scope inherits materials managed by{' '}
-                  {purchaseHeads.find((h) => h.id === reportsToHeadId)?.name}.
-                </p>
-              )}
+              />
+              <p className="text-xs text-slate-500 dark:text-slate-400">Tick more than one if you work under several.</p>
             </>
           )}
         </div>

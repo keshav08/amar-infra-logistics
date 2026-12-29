@@ -30,7 +30,7 @@ export const STORE_CHANGES = [
   'withdrawChallanEdit', 'rejectDirectDelivery', 'rejectChallan', 'receiveChallan', 'receivePODirect', 'addInvoice', 'addInvoiceGroup',
   'approveBillGroup', 'payBillGroup', 'closePOInvoicing', 'updateInvoiceStatus', 'addPurchaseReturn', 'updatePurchaseReturnStatus',
   'addVendorCreditNote', 'deleteVendorCreditNote', 'editPO', 'reapproveRevisedPO', 'overrideFinalChecklist', 'registerUser',
-  'approveUser', 'rejectUser', 'updateUserRole', 'setItemHeads', 'setHiddenDetails', 'setTransportSettings', 'mergeStockItems', 'separateStockItem',
+  'approveUser', 'rejectUser', 'updateUserRole', 'setItemHeads', 'setPurchaseHeads', 'setHiddenDetails', 'setTransportSettings', 'mergeStockItems', 'separateStockItem',
   'receiveIntoStock', 'addVehicle', 'updateVehicle', 'importFleet', 'issueFromStock', 'markRequirementComplete', 'addOpeningStock',
   'recordStockCount', 'moveStock', 'deleteStockCount', 'importOpeningStock', 'setOpeningGroup', 'setStockMinLevel',
   'correctOpeningStock', 'deleteEntry', 'updateUserScope', 'deleteUser',

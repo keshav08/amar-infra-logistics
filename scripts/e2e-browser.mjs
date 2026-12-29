@@ -2555,6 +2555,65 @@ try {
   await rest.shot('43b-store-challans-phone');
   const challansFit = await rest.ev('document.documentElement.scrollWidth <= innerWidth');
   check('28 Dec: a challan from the store lists each item with its rate, amount and total', /Cotton Waste 2412 3 Kg ₹80.*₹240.*Total before GST ₹240/.test(wasteIssued ?? '') && challansFit, JSON.stringify({ wasteIssued, challansFit }));
+
+  // ---- 29 Dec (Sunny): one Purchase Associate works under several Purchase Heads, set by the Director in Users ----
+  const teamAt = new Date().toISOString();
+  fake.db.put('siteprocure_users', { id: 'user-piyush-2912', name: 'Piyush Sir', phone: '9826112912', role: 'purchase_head', account_status: 'Approved', updated_at: teamAt });
+  for (const [id, person_id, person] of [['REQ-2912-Y', 'user-yogesh', 'Yogesh Sir'], ['REQ-2912-P', 'user-piyush-2912', 'Piyush Sir']]) {
+    fake.db.put('siteprocure_requirements', {
+      id, site_id: 'site-odi', site_name: 'OD-01 Narbhangpur Odisha', item_category: '', categories: [], items: [{ id: `${id}-1`, category: '', item_name: `Item ${id}`, quantity: 2, unit: 'Nos' }],
+      input_mode: 'typed', priority: 'normal', required_by_date: teamAt.slice(0, 10), requested_by_id: 'user-engineer', requested_by_name: 'Ramesh Mohanty', requested_by_phone: '9826100099',
+      status: 'Approved', purchase_person_id: person_id, purchase_person_name: person, created_at: teamAt, updated_at: teamAt,
+    });
+  }
+  const boss = await phone('team-director');
+  await boss.go('/login');
+  await boss.signIn('9876543210', 'Director', fake.PINS['user-karan']); await sleep(2500);
+  // The heads ticked in the dialog, each as "name: ticked"
+  const pickHeads = async (names) => {
+    await boss.ev(`[...document.querySelectorAll('[data-testid="purchase-heads"]')].find((b) => b.offsetParent && /Alok/.test(b.getAttribute('aria-label')))?.click(); true`); await sleep(600);
+    await boss.ev(`[...document.querySelectorAll('[data-testid="head-picks"] label')].forEach((l) => { const box = l.querySelector('input'); if (box.checked !== ${JSON.stringify(names)}.some((n) => l.textContent.includes(n))) box.click(); }); true`); await sleep(300);
+  };
+  const alok = () => fake.db.payload('siteprocure_users', 'user-purchaser');
+  await boss.tab('Users'); await sleep(1500);
+  await pickHeads(['Yogesh']);
+  await boss.ev(`document.querySelector('[data-testid="purchase-heads-dialog"] button[type="submit"]')?.click(); true`); await sleep(2500);
+  const oneHead = alok()?.reports_to_head_ids;
+  const team = await phone('team-associate');
+  const teamSees = async () => { await team.go('/'); await sleep(2000); await team.tab('Requests'); await sleep(1000); const text = await team.text(); return ['REQ-2912-Y', 'REQ-2912-P'].map((id) => text.includes(id)); };
+  await team.go('/login');
+  await team.signIn('9826144556', 'Purchase Associate', '6402'); await sleep(2500);
+  const seesOne = await teamSees();
+  await pickHeads(['Yogesh', 'Piyush']);
+  await boss.shot('44-purchase-heads-of-associate');
+  await boss.ev(`document.querySelector('[data-testid="purchase-heads-dialog"] button[type="submit"]')?.click(); true`); await sleep(2500);
+  await boss.shot('45-users-works-under');
+  const underShown = /Works under (Yogesh Sir, Piyush Sir|Piyush Sir, Yogesh Sir)/.test(await boss.text());
+  const seesBoth = await teamSees();
+  await team.shot('46-associate-sees-both');
+  check('29 Dec: the Director puts an associate under two Purchase Heads, saved to the server and shown in Users',
+    JSON.stringify(oneHead) === '["user-yogesh"]' && alok()?.reports_to_head_ids?.length === 2 && underShown, JSON.stringify({ oneHead, now: alok()?.reports_to_head_ids, underShown }));
+  check('29 Dec: the associate sees the requirements of both heads, and of one head while under one',
+    JSON.stringify([seesOne, seesBoth]) === '[[true,false],[true,true]]', JSON.stringify({ seesOne, seesBoth }));
+  // A store purchase of theirs says whose it is
+  await team.tab('POs'); await team.click('New PO'); await sleep(1500);
+  await team.clickSel('[data-testid="po-kind-store"]'); await sleep(600);
+  await team.clickSel('[data-testid="store-pick-Main"]'); await sleep(300);
+  if (await team.ev(`Boolean(document.getElementById('store-incharge'))`)) await team.type('#store-incharge', 'Piyush Sir');
+  await team.type('input[aria-label="Line 1 item name"]', 'Store Rope 2912');
+  await team.type('input[aria-label="Line 1 quantity"]', '3');
+  await team.set(`document.querySelector('[aria-label="Line 1 unit"]')`, 'Nos'); await sleep(200);
+  await team.type('input[aria-label="Line 1 rate"]', '100');
+  await team.set(`document.querySelector('[aria-label="Line 1 GST"]')`, '18'); await sleep(200);
+  await team.set(`document.querySelector('[data-testid="po-vendor-select"]')`, 'vendor-1'); await sleep(300);
+  const headChoices = await team.ev(`[...document.querySelectorAll('#store-head option')].map((o) => o.textContent)`);
+  await team.set(`document.getElementById('store-head')`, 'user-piyush-2912'); await sleep(300);
+  await team.ev(`document.getElementById('store-head')?.scrollIntoView({ block: 'center' }); true`);
+  await team.shot('47-store-purchase-for-head');
+  await team.click('Send for approval', 'button[type="submit"]'); await sleep(3000);
+  const ropePO = [...fake.db.entities.values()].find((r) => r.collection === 'siteprocure_pos' && r.payload.items?.some((i) => i.item_name === 'Store Rope 2912'))?.payload;
+  check('29 Dec: an associate under two heads picks whose store purchase it is, and the PO is saved under that head',
+    headChoices.length === 2 && ropePO?.purchase_person_id === 'user-piyush-2912', JSON.stringify({ headChoices, person: ropePO?.purchase_person_name, alert: await team.alert() }));
 } catch (err) {
   console.log('ERROR', err.message);
   results.push({ name: 'script', ok: false });

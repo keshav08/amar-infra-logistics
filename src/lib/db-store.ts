@@ -176,6 +176,7 @@ import { bankDetailsChanged, bankDetailsProblem, canEditBankDetails, hasBankDeta
 import { afterPush, showsRefusal, withDismissed, withServerCopy, type NotSavedEntry, type Rec } from './not-saved';
 import { recordKey, waitingOn, waitsToSend } from './waits-for';
 import { purchasePersons, requirementSubject } from './purchase-person';
+import { headIdsOf, headNamesOf, linkToHeads } from './purchase-team';
 import { isStorePurchase, itemsText, poDestination, siteOfStore, storeMaterialProblem, storeNameOf } from './store-purchase';
 import {
   TD_PERSON,
@@ -1532,6 +1533,11 @@ class DatabaseStore {
     return hasAccount ? [headName] : undefined;
   }
 
+  private namesOfHeadsToTell(associate: UserProfile): string[] | undefined {
+    const names = headNamesOf(associate).flatMap((name) => this.headTargetNames(name) ?? []);
+    return names.length > 0 ? names : undefined;
+  }
+
   /**
    * Ids of the approved Purchase Associates a head's team notice goes to: those working under the head, and those
    * working under no head, who hear every head's notices (QA 1313: Alok heard nothing once anyone was assigned).
@@ -1541,9 +1547,9 @@ class DatabaseStore {
     if (!headName) return undefined;
     const key = normaliseName(headName);
     const associates = this.users.filter((u) => u.role === 'purchaser' && (u.account_status || 'Approved') === 'Approved');
-    const assigned = associates.filter((u) => u.reports_to_head_name && normaliseName(u.reports_to_head_name) === key);
+    const assigned = associates.filter((u) => headNamesOf(u).some((name) => normaliseName(name) === key));
     if (assigned.length === 0) return undefined;
-    const unassigned = associates.filter((u) => !u.reports_to_head_name && !u.reports_to_head_id && !u.transport_department);
+    const unassigned = associates.filter((u) => headIdsOf(u).length === 0 && headNamesOf(u).length === 0 && !u.transport_department);
     return [...assigned, ...unassigned].map((u) => u.id);
   }
 
@@ -6267,6 +6273,8 @@ class DatabaseStore {
     assigned_materials?: string[];
     reports_to_head_id?: string;
     reports_to_head_name?: string;
+    reports_to_head_ids?: string[];
+    reports_to_head_names?: string[];
   }): UserProfile {
     this.init();
     const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
@@ -6287,6 +6295,8 @@ class DatabaseStore {
         existing.assigned_materials = input.assigned_materials;
         existing.reports_to_head_id = input.reports_to_head_id;
         existing.reports_to_head_name = input.reports_to_head_name;
+        existing.reports_to_head_ids = input.reports_to_head_ids;
+        existing.reports_to_head_names = input.reports_to_head_names;
         existing.updated_at = now;
         this.save(STORAGE_KEYS.USERS, this.users);
         this.notify();
@@ -6305,6 +6315,8 @@ class DatabaseStore {
       assigned_materials: input.assigned_materials,
       reports_to_head_id: input.reports_to_head_id,
       reports_to_head_name: input.reports_to_head_name,
+      reports_to_head_ids: input.reports_to_head_ids,
+      reports_to_head_names: input.reports_to_head_names,
       updated_at: now,
     };
 
@@ -6324,7 +6336,8 @@ class DatabaseStore {
         this.broadcastNotification({
           ...accountNote,
           targetRoles: ['purchase_head'],
-          targetNames: this.headTargetNames(newUser.reports_to_head_name),
+          // Every head they asked to work under; all heads when none of those has an account
+          targetNames: this.namesOfHeadsToTell(newUser),
         });
       }
     }
@@ -6429,6 +6442,34 @@ class DatabaseStore {
       comment: `Item heads of ${user.name}: ${itemHeadsOf(user).join(', ') || 'none'}${
         saved.length === 0 ? " (the client's sheet)" : ''
       } (were ${before.join(', ') || 'none'}).`,
+    });
+    this.notify();
+    return user;
+  }
+
+  /**
+   * The Director sets which Purchase Heads an associate works under: one, several or none (Sunny, 29 Dec). The
+   * associate then sees, orders and is told about the work of each of them.
+   */
+  public setPurchaseHeads(userId: string, headIds: string[], actor: Pick<UserProfile, 'id' | 'name' | 'role'>): UserProfile {
+    this.init();
+    if (actor.role !== 'director') throw new Error('Only the Director sets who an associate works under.');
+    const user = this.users.find((u) => u.id === userId);
+    if (!user || user.role !== 'purchaser') throw new Error('Purchase Heads are set for a Purchase Associate.');
+    const persons = purchasePersons(this.users);
+    const heads = [...new Set(headIds)].map((id) => persons.find((p) => p.id === id));
+    if (heads.some((h) => !h)) throw new Error('One of these Purchase Heads no longer has an account. Close this and open it again.');
+    const before = headNamesOf(user);
+    Object.assign(user, linkToHeads(heads as UserProfile[]), { updated_at: new Date().toISOString() });
+    this.save(STORAGE_KEYS.USERS, this.users);
+    this.logAudit({
+      entity_type: 'user',
+      entity_id: user.id,
+      action: 'PURCHASE_HEADS_SET',
+      actor_id: actor.id,
+      actor_name: actor.name,
+      actor_role: actor.role,
+      comment: `${user.name} works under: ${headNamesOf(user).join(', ') || 'nobody in particular'} (was ${before.join(', ') || 'nobody in particular'}).`,
     });
     this.notify();
     return user;
@@ -8143,8 +8184,6 @@ class DatabaseStore {
     scope: {
       assigned_site_ids?: string[];
       assigned_materials?: string[];
-      reports_to_head_id?: string;
-      reports_to_head_name?: string;
     }
   ): UserProfile | undefined {
     this.init();
@@ -8157,10 +8196,6 @@ class DatabaseStore {
     }
     if (scope.assigned_materials !== undefined) {
       user.assigned_materials = scope.assigned_materials;
-    }
-    if (scope.reports_to_head_id !== undefined) {
-      user.reports_to_head_id = scope.reports_to_head_id;
-      user.reports_to_head_name = scope.reports_to_head_name;
     }
     user.updated_at = new Date().toISOString();
     this.save(STORAGE_KEYS.USERS, this.users);

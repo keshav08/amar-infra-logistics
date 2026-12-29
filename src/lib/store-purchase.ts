@@ -1,6 +1,7 @@
 import type { ItemMaster, POLineItem, PurchaseOrder, SiteMaster, UserProfile } from '@/types';
 import { formatQty } from './amounts';
-import { getPOMaterialScope } from './access-scope';
+import { getPOMaterialScope, headForMaterials } from './access-scope';
+import { headsOf } from './purchase-team';
 import { HEAD_OFFICE_SITE_ID, STORE_SHORT, headOfficeSiteIds, isStoreId, stockItemKey, type StoreId } from './head-office-stock';
 import { isCategoryInMaterials, materialTypeLabel } from './material-types';
 import { TD_PERSON, isTransportAccount, isTransportSite, keepsStore } from './transport-dept';
@@ -97,12 +98,14 @@ export function storeMaterialProblem(lines: readonly Pick<POLineItem, 'item_name
 
 /**
  * The purchase person a store PO goes to: the head who raises it, or whose associate does; the Transport Department for a
- * T.D account. Nobody for a Director, or an associate of no head: the materials then decide, as on any PO.
+ * T.D account. Nobody for a Director, or an associate of no head: the materials then decide, as on any PO. An associate
+ * of several heads picks one (`pickedId`); until then it is the one who buys these materials.
  */
-export function storeBuyer(user: UserProfile, users: readonly UserProfile[]): Pick<UserProfile, 'id' | 'name'> | undefined {
+export function storeBuyer(user: UserProfile, users: readonly UserProfile[], materials: readonly (string | undefined)[] = [], pickedId?: string): Pick<UserProfile, 'id' | 'name'> | undefined {
   if (isTransportAccount(user)) return TD_PERSON;
   if (user.role === 'purchase_head') return user;
-  return user.role === 'purchaser' && user.reports_to_head_id ? users.find((u) => u.id === user.reports_to_head_id) : undefined;
+  if (user.role !== 'purchaser') return undefined;
+  return headsOf(user, users).find((h) => h.id === pickedId) ?? headForMaterials(user, users, materials);
 }
 
 /** The unit an item is kept in: as in the store's stock, else the item list's ("Unit" there means none was set). */

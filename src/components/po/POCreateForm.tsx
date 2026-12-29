@@ -16,7 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import type { SiteRequirement, POLineItem, PurchaseOrder, UserProfile, VendorMaster } from '@/types';
 import { formatINR, formatDate, playChime, todayDateKey } from '@/lib/utils';
-import { canCreatePOForRequirement } from '@/lib/access-scope';
+import { canCreatePOForRequirement, headForMaterials } from '@/lib/access-scope';
 import { requirementReference } from '@/lib/requirement-reference';
 import { poTakesVehicleNumber } from '@/lib/diesel-po';
 import { VehicleNumberField } from './VehicleNumberField';
@@ -194,9 +194,7 @@ export function POCreateForm({ flow: poFlowMode = 'requirement', sourceRequireme
     const found = dbStore.getPurchasePersonForRequirement(req);
     if (found) return found;
     if (currentUser.role === 'purchase_head') return currentUser;
-    if (currentUser.role === 'purchaser' && currentUser.reports_to_head_id) {
-      return dbStore.getUsers().find((u) => u.id === currentUser.reports_to_head_id);
-    }
+    if (currentUser.role === 'purchaser') return headForMaterials(currentUser, dbStore.getUsers(), (req.item_category ?? '').split(',').map((m) => m.trim()));
     return undefined;
   };
   const reqPerson = poFlowMode === 'requirement' ? personFor(activeRequirement) : undefined;
@@ -324,7 +322,7 @@ export function POCreateForm({ flow: poFlowMode = 'requirement', sourceRequireme
     const head = d.material ? dbStore.getPurchasePersonForRequirement({ item_category: d.material }) : undefined;
     // A full-rights account ordering another head's material keeps the PO in its own lists
     if (!head || isForPurchasePerson({ purchase_person_id: head.id }, currentUser) !== false) return head;
-    return currentUser.role === 'purchase_head' ? currentUser : dbStore.getUsers().find((u) => u.id === currentUser.reports_to_head_id);
+    return currentUser.role === 'purchase_head' ? currentUser : headForMaterials(currentUser, dbStore.getUsers(), [d.material]);
   };
   const person = personOf(draft);
   // After a refused submit, everything missing on every PO of the set, red where it is (client 15 Dec, item 8)
