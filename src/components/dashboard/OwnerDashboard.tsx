@@ -334,6 +334,8 @@ export function OwnerDashboard({
       numberColumn('pos', 'POs', (s) => siteMetricsMap[s.id]?.poCount ?? 0),
       numberColumn('deliveries', 'Deliveries', (s) => siteMetricsMap[s.id]?.challanCount ?? 0),
       numberColumn('spend', 'Period Spend', (s) => siteMetricsMap[s.id]?.spend ?? 0),
+      // Beside the spend, not in it (Karan, 29 Dec)
+      numberColumn('store', 'From store', (s) => siteMetricsMap[s.id]?.fromStore ?? 0),
       // A site with no budget shows "No budget set", so it goes last
       numberColumn('budget', 'Budget Used', (s) =>
         (siteMetricsMap[s.id]?.budget ?? 0) > 0 ? siteMetricsMap[s.id].budgetPct : null
@@ -871,13 +873,13 @@ export function OwnerDashboard({
                         {
                           name: 'Sites',
                           rows: [
-                            ['Code', 'Site', 'Incharge', 'POs', 'Deliveries', 'Spend (Rs.)', 'Budget (Rs.)', 'Budget used %'],
+                            ['Code', 'Site', 'Incharge', 'POs', 'Deliveries', 'Spend (Rs.)', 'Goods from store (Rs.)', 'Budget (Rs.)', 'Budget used %'],
                             ...sortedSites.map((s) => {
                               const m = siteMetricsMap[s.id];
-                              return [s.code, s.name, s.incharge_name, m?.poCount ?? 0, m?.challanCount ?? 0, m?.spend ?? 0, m?.budget || '', m?.budget ? m.budgetPct : ''];
+                              return [s.code, s.name, s.incharge_name, m?.poCount ?? 0, m?.challanCount ?? 0, m?.spend ?? 0, m?.fromStore ?? 0, m?.budget || '', m?.budget ? m.budgetPct : ''];
                             }),
                           ],
-                          widths: [10, 34, 24, 8, 11, 16, 16, 14],
+                          widths: [10, 34, 24, 8, 11, 16, 20, 16, 14],
                           boldRows: [0],
                           filterRows: sortedSites.length + 1,
                         },
@@ -939,6 +941,7 @@ export function OwnerDashboard({
                       const m = siteMetricsMap[site.id] || {
                         poCount: 0,
                         spend: 0,
+                        fromStore: 0,
                         challanCount: 0,
                         budget: 0,
                         budgetPct: 0,
@@ -980,6 +983,11 @@ export function OwnerDashboard({
                                 {m.budget > 0 ? `${m.budgetPct}% budget` : 'No budget set'}
                               </span>
                             </div>
+                            {m.fromStore > 0 && (
+                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-1" data-testid="site-from-store">
+                                Goods from store {formatINR(m.fromStore, true)}, {formatINR(sumMoney([m.spend, m.fromStore]), true)} in all
+                              </div>
+                            )}
                           </div>
                           <div className="text-right shrink-0">
                             <div className="font-black text-xs text-slate-900 dark:text-white">
@@ -1005,6 +1013,7 @@ export function OwnerDashboard({
                           <SortableTh sort={siteSort} column="pos" className="p-3.5" />
                           <SortableTh sort={siteSort} column="deliveries" className="p-3.5" />
                           <SortableTh sort={siteSort} column="spend" className="p-3.5" />
+                          <SortableTh sort={siteSort} column="store" className="p-3.5" />
                           <SortableTh sort={siteSort} column="budget" className="p-3.5" />
                           <th className="p-3.5 text-right">Action</th>
                         </tr>
@@ -1014,6 +1023,7 @@ export function OwnerDashboard({
                           const m = siteMetricsMap[site.id] || {
                             poCount: 0,
                             spend: 0,
+                            fromStore: 0,
                             challanCount: 0,
                             budget: 0,
                             budgetPct: 0,
@@ -1040,6 +1050,7 @@ export function OwnerDashboard({
                               <td className="p-3.5 font-black text-slate-900 dark:text-white">
                                 {formatINR(m.spend, true)}
                               </td>
+                              <td className="p-3.5 text-slate-900 dark:text-white">{m.fromStore > 0 ? formatINR(m.fromStore, true) : '—'}</td>
                               <td className="p-3.5">
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-xs font-bold ${

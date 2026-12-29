@@ -2569,9 +2569,14 @@ try {
   // Karan, 29 Dec: what the store gave a site is shown with the site's day and spend; the Purchase orders list has rates with GST
   await rest.go('/'); await sleep(2500);
   await rest.ev(`document.querySelector('[role="dialog"]') && window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(400);
+  await rest.click('Site', '[role="tab"]'); await sleep(1000);
   await rest.ev(`document.querySelector('[data-testid="site-from-store"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400);
   const tileStore = await rest.ev(`document.querySelector('[data-testid="site-from-store"]')?.innerText.replace(/\\s+/g, ' ') ?? ''`);
   await rest.shot('43c-site-goods-from-store');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  await rest.ev(`[...document.querySelectorAll('th')].find((h) => /From store/.test(h.textContent))?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await rest.shot('43c2-sites-table-from-store');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
   await rest.clickSel('[data-testid="home-view-day"]'); await sleep(800);
   await rest.ev(`document.querySelector('[data-testid="day-sites"]')?.scrollIntoView(); true`); await sleep(300);
   const dayStore = await rest.ev(`document.querySelector('[data-testid="day-sites"]')?.innerText ?? ''`);
