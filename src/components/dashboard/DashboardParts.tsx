@@ -5,10 +5,11 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { lineText } from '@/lib/dashboard-lists';
 import type { DashboardData, OrderLine, Tone } from '@/lib/dashboard-rows';
+import { atStorePlaces } from '@/lib/store-places';
 import type { Highlight } from '@/lib/key-highlights';
 import { dbStore } from '@/lib/db-store';
 import { visibleStock } from '@/lib/stock-rights';
-import type { UserProfile } from '@/types';
+import type { SiteRequirement, UserProfile } from '@/types';
 
 /** What the End of day and End of month screens share: their records, cards, buttons and the road strip. */
 
@@ -28,7 +29,7 @@ export function useRecordsVersion(): number {
 
 export function readDashboardData(currentUser: UserProfile | null | undefined): DashboardData {
   const account = currentUser ? (dbStore.getUsers().find((u) => u.id === currentUser.id) ?? currentUser) : undefined;
-  return {
+  return atStorePlaces({
     requirements: dbStore.getRequirements(),
     pos: dbStore.getPOs(),
     grns: dbStore.getGRNs(),
@@ -45,8 +46,8 @@ export function readDashboardData(currentUser: UserProfile | null | undefined): 
     stockRate: dbStore.stockRates(),
     stockCounts: dbStore.getStockCounts(),
     settings: dbStore.getAppSettings(),
-    awaitsOrder: (req) => dbStore.awaitsOrder(req),
-  };
+    awaitsOrder: (req: SiteRequirement) => dbStore.awaitsOrder(req),
+  });
 }
 
 /** One level down from a screen (a list, a site): it opens at its top, and going back returns to where one was. */

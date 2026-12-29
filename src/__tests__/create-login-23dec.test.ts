@@ -27,14 +27,20 @@ describe('the Director makes a login', () => {
     expect(userMap.size).toBe(0);
   });
 
-  it('never replaces a login in use; the same phone may have a view-only one beside it', async () => {
+  it('never replaces a login in use; the same phone may have an Auditor one beside it', async () => {
     const { store, userMap } = memoryAuthStore();
     await createAccount(store, input, karan);
     expect(await createAccount(store, { ...input, pin: '9517' }, karan)).toMatchObject({ ok: false, status: 409 });
     expect(await signIn(store)).toMatchObject({ ok: true });
-    expect(await createAccount(store, { ...input, role: 'viewer', pin: '7391' }, karan)).toMatchObject({ ok: true });
+    expect(await createAccount(store, { ...input, role: 'explorer', pin: '7391' }, karan)).toMatchObject({ ok: true });
     expect(userMap.size).toBe(2);
-    expect(await signIn(store, 'viewer', '7391')).toMatchObject({ ok: true, user: { role: 'viewer' } });
+    expect(await signIn(store, 'explorer', '7391')).toMatchObject({ ok: true, user: { role: 'explorer' } });
+  });
+
+  it('no longer makes a View only login (Karan, 28 Dec)', async () => {
+    const { store, userMap } = memoryAuthStore();
+    expect(await createAccount(store, { ...input, role: 'viewer' }, karan)).toMatchObject({ ok: false, status: 400 });
+    expect(userMap.size).toBe(0);
   });
 
   it('turns a waiting request into the login', async () => {

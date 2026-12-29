@@ -4,6 +4,7 @@ import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { GoodsReceiptNote } from '@/types';
 import { isViewOnly } from '@/lib/view-only';
+import { poPlaceName } from '@/lib/store-places';
 import { dbStore } from '@/lib/db-store';
 import { isGRNVisibleToUser } from '@/lib/access-scope';
 import { grnVerifierIds, isGRNVerifier, verifiersPending, waitsForVerifier } from '@/lib/grn-verify';
@@ -86,6 +87,8 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
   const poById = new Map(allPOs.map((p) => [p.id, p]));
   const poByNumber = new Map(allPOs.map((p) => [p.po_number, p]));
   const poOfGRN = (grn: GoodsReceiptNote) => poById.get(grn.po_id) ?? poByNumber.get(grn.po_number);
+  // A store purchase's receipt shows at its store, not at Head Office (Karan, 28 Dec)
+  const siteShown = (grn: GoodsReceiptNote) => poPlaceName(poOfGRN(grn)?.stock_store ? poOfGRN(grn)! : grn);
   const allGRNs = dbStore
     .getGRNs(selectedSiteId)
     .filter((grn) => {
@@ -108,7 +111,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
       const challan = challansByPO.get(grn.po_id)?.[0];
       return challan ? challan.challan_number : grn.vehicle_number;
     }),
-    textColumn('material', 'Material & Site', (grn) => `${grn.item_name} ${grn.site_name}`),
+    textColumn('material', 'Material & Site', (grn) => `${grn.item_name} ${siteShown(grn)}`),
     numberColumn('received', 'Received', (grn) => grn.qty_received),
     textColumn('validation', 'Validate Items Received', (grn) => grn.site_validation_status || 'Pending'),
   ];
@@ -122,10 +125,10 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
     return {
       owner: ownerOf(po?.vendor_id, po?.vendor_name),
       party: po?.vendor_name,
-      site: g.site_name,
+      site: siteShown(g),
       materials: [resolveMaterialCategory({ category: line?.category, item_name: g.item_name })],
       status: GRN_STATUS_LABELS[g.site_validation_status || 'Pending'],
-      text: [g.id, g.po_number, g.vehicle_number, g.item_name, g.site_name, po?.vendor_name],
+      text: [g.id, g.po_number, g.vehicle_number, g.item_name, siteShown(g), po?.vendor_name],
     };
   });
   const filteredGRNs = sort.apply(filter.rows);
@@ -351,7 +354,7 @@ export function GRNList({ onOpenAudit, selectedSiteId, onReturnGoods }: GRNListP
                         <td className="p-3 max-md:p-0 max-md:[grid-area:item] max-md:min-w-0 max-w-[160px] max-md:max-w-none">
                           <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate max-md:text-sm">{grn.item_name}</span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
-                            {grn.site_name}
+                            {siteShown(grn)}
                             {linkedPO?.vehicle_number && (
                               <span title="Vehicle on the PO"> • <span className="font-mono">{linkedPO.vehicle_number}</span></span>
                             )}

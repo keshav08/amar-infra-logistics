@@ -2318,6 +2318,16 @@ try {
   for (const s of stages) dayLists.push({ ...s, ...(await listOf(`[data-testid="${s.id}"]`)) });
   check('End of day: each of the six steps opens its own list with the same count, and Back returns to the day',
     stages.length === 6 && stages.some((s) => Number(s.count) > 0) && dayLists.every((l) => l.open && l.back && l.wide && l.summary.startsWith(`${l.count} `)), JSON.stringify(dayLists).slice(0, 700));
+  // Karan, 28 Dec: what is bought for the store shows at the store, not as Head Office
+  await owner.clickSel('[data-testid="day-stage-orders"]'); await sleep(500);
+  const storeOption = await owner.ev(`[...document.querySelectorAll('[data-testid="figure-list-site"] option')].map((o) => o.textContent).find((t) => t.startsWith('For store (Main)')) ?? ''`);
+  await owner.set(`document.querySelector('[data-testid="figure-list-site"]')`, 'store:Main'); await sleep(500);
+  const storeList = await owner.ev(`document.querySelector('[data-testid="figure-list"]')?.innerText ?? ''`);
+  await owner.shot('36a2-for-store');
+  await owner.ev('history.back()'); await sleep(600);
+  const storeLine = await owner.ev(`document.querySelector('[data-testid="day-sites"]')?.innerText.includes('For store (Main)') ?? false`);
+  check('28 Dec: a store purchase shows as "For store" in the day\'s orders, their site filter and the site totals', Boolean(storeOption) && storeList.includes(storePO().po_number) && storeLine,
+    JSON.stringify({ storeOption, storeLine, list: storeList.slice(0, 300) }));
   // Sunny, 26 Dec: key highlights lead both reports, and each opens what it speaks of
   const highlightsOpen = async () => {
     const ids = await owner.ev(`[...document.querySelectorAll('[data-testid^="highlight-"]')].map((e) => ({ id: e.dataset.testid, text: e.innerText }))`);

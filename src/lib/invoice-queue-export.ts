@@ -2,6 +2,7 @@ import type { VendorMaster } from '@/types';
 import { sumMoney } from './amounts';
 import { NO_COMPANY_LABEL } from './billing-company';
 import { ageingDays } from './finance';
+import { poPlaceName } from './store-places';
 import type { InvoiceQueueRow } from './invoice-queue';
 import { generateListPDF, listPdfMoney, type ListPDFColumn, type ListPDFRow } from './pdf-generator';
 import { formatDate } from './utils';
@@ -73,7 +74,7 @@ export function invoiceQueueCsv(rows: InvoiceQueueRow[], ownerOf: (row: InvoiceQ
   const blank = companyOf ? [''] : [];
   const groups = groupByOwner(rows, ownerOf);
   const lines: (string | number)[][] = groups.flatMap((g) => [
-    ...g.rows.map((r) => [g.owner, r.po.vendor_name, r.po.po_number, r.po.site_name, r.material, r.balanceToInvoice, receivedText(r), daysWaiting(r, now), ...(companyOf ? [companyOf(r) ?? NO_COMPANY_LABEL] : [])]),
+    ...g.rows.map((r) => [g.owner, r.po.vendor_name, r.po.po_number, poPlaceName(r.po), r.material, r.balanceToInvoice, receivedText(r), daysWaiting(r, now), ...(companyOf ? [companyOf(r) ?? NO_COMPANY_LABEL] : [])]),
     [`Subtotal: ${g.owner}`, posText(g.count), '', '', '', g.amount, '', '', ...blank],
   ]);
   lines.push(['Total', posText(rows.length), '', '', '', sumMoney(groups.map((g) => g.amount)), '', '', ...blank]);
@@ -98,7 +99,7 @@ export function invoiceQueuePdf(
   const groups = groupByOwner(rows, ownerOf);
   const body: ListPDFRow[] = groups.flatMap((g): ListPDFRow[] => [
     { kind: 'group', label: `${g.owner}: ${posText(g.count)} waiting for an invoice` },
-    ...g.rows.map((r) => [r.po.vendor_name, r.po.po_number, r.po.site_name, r.material, listPdfMoney(r.balanceToInvoice), receivedText(r), String(daysWaiting(r, now))]),
+    ...g.rows.map((r) => [r.po.vendor_name, r.po.po_number, poPlaceName(r.po), r.material, listPdfMoney(r.balanceToInvoice), receivedText(r), String(daysWaiting(r, now))]),
     { kind: 'subtotal', cells: [`Subtotal: ${g.owner}`, posText(g.count), '', '', listPdfMoney(g.amount), '', ''] },
   ]);
   return generateListPDF({

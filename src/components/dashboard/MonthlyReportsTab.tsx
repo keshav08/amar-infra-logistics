@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { FileSpreadsheet, TrendingDown, TrendingUp } from 'lucide-react';
 import { dbStore } from '@/lib/db-store';
+import { atStorePlaces } from '@/lib/store-places';
 import { formatINR, todayDateKey } from '@/lib/utils';
 import { formatQty } from '@/lib/amounts';
 import { monthLabel, monthlyReport, monthlyReportSheets, type SpendRow } from '@/lib/monthly-report';
@@ -12,7 +13,7 @@ import { PurchaseReports } from './PurchaseReports';
 /** The Director's monthly reports pack (enhancement 7): spend, rates against last month, and party deliveries. */
 export function MonthlyReportsTab() {
   const [month, setMonth] = useState(() => todayDateKey().slice(0, 7));
-  const report = monthlyReport({ pos: dbStore.getPOs(), grns: dbStore.getGRNs() }, month);
+  const report = monthlyReport(atStorePlaces({ pos: dbStore.getPOs(), grns: dbStore.getGRNs() }), month);
   const card = 'bg-surface border border-line rounded-2xl p-4 shadow-xs';
   const th = 'py-1.5 font-semibold text-slate-500 dark:text-slate-400';
 

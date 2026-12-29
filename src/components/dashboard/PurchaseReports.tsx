@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, FileSpreadsheet, FileText, Share2 } from 'lu
 import { DateField } from '@/components/common/DateField';
 import { filterFieldClass } from '@/components/common/ListFilterBar';
 import { dbStore } from '@/lib/db-store';
+import { atStorePlaces } from '@/lib/store-places';
 import { creditorOwnerOf, NO_OWNER_LABEL } from '@/lib/invoice-queue-export';
 import {
   dailyPurchases,
@@ -55,7 +56,7 @@ export function PurchaseReports() {
 
 function DailyPurchaseReport() {
   const [day, setDay] = useState(todayDateKey);
-  const report = dailyPurchases({ pos: dbStore.getPOs(), payments: dbStore.getPayments(), vendors: dbStore.getVendors() }, day);
+  const report = dailyPurchases(atStorePlaces({ pos: dbStore.getPOs(), payments: dbStore.getPayments(), vendors: dbStore.getVendors() }), day);
   const fileName = (extension: string) => `AmarInfra_Daily_Purchases_${day}.${extension}`;
   const none = report.count === 0;
   return (
@@ -143,7 +144,7 @@ function MonthlyOwnerReport() {
   const [openParty, setOpenParty] = useState<string | null>(null);
   const vendors = dbStore.getVendors();
   const report = monthlyByOwner(
-    { payments: dbStore.getPayments(), advances: dbStore.getAdvancePayments(), returns: dbStore.getPurchaseReturns(), vendors },
+    atStorePlaces({ pos: dbStore.getPOs(), payments: dbStore.getPayments(), advances: dbStore.getAdvancePayments(), returns: dbStore.getPurchaseReturns(), vendors }),
     month,
     owner || undefined
   );

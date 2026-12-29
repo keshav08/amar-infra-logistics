@@ -37,6 +37,7 @@ import { creditorsForOwner } from '@/lib/creditors-view';
 import { posAwaitingInvoice } from '@/lib/invoice-queue';
 import { isDieselLine } from '@/lib/diesel-po';
 import { siteSpendLines, spendBySite } from '@/lib/site-spend';
+import { atStorePlaces } from '@/lib/store-places';
 import { dateColumn, numberColumn, textColumn, useListSort } from '@/lib/list-sort';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import {
@@ -157,20 +158,31 @@ export function OwnerDashboard({
   const [showApprovalsDrawer, setShowApprovalsDrawer] = useState<boolean>(false);
 
   // 1. Raw Data from dbStore
-  const allSites = dbStore.getSites(false);
+  // What is bought for our own store is shown and added up at the store, not at Head Office (Karan, 28 Dec)
+  const placed = atStorePlaces({
+    pos: dbStore.getPOs(),
+    grns: dbStore.getGRNs(),
+    invoices: dbStore.getInvoices(),
+    payments: dbStore.getPayments(),
+    returns: dbStore.getPurchaseReturns(),
+    advances: dbStore.getAdvancePayments(),
+    creditNotes: dbStore.getCreditNotes(),
+    sites: dbStore.getSites(false),
+  });
+  const allSites = placed.sites;
   const approvedSites = allSites.filter((s) => s.approval_status === 'Approved');
   const pendingSites = dbStore.getPendingSites();
 
   const allPOs = dbStore.getPOs();
   const allChallans = dbStore.getChallans();
-  const allGrns = dbStore.getGRNs();
-  const allPayments = dbStore.getPayments();
+  const allGrns = placed.grns;
+  const allPayments = placed.payments;
   const allDieselLogs = dbStore.getDieselLogs();
   const allVendors = dbStore.getVendors();
   const allItems = dbStore.getItems();
 
   // 2. Period Filtered Collections
-  const posInPeriod = allPOs.filter((p) => isCommittedPO(p) && isDateInRange(poDateOf(p)));
+  const posInPeriod = placed.pos.filter((p) => isCommittedPO(p) && isDateInRange(poDateOf(p)));
   // Each step by its own date as entered, not the day it was logged (QA 1112, K2)
   const challansInPeriod = allChallans.filter((c) => isDateInRange(challanDateOf(c)));
   const paymentsInPeriod = allPayments.filter((p) => isDateInRange(p.payment_date || p.created_at));
@@ -195,12 +207,12 @@ export function OwnerDashboard({
   // Owed to creditors: invoiced less settled. The same function, over the same records, as the Payments screen and
   // the Creditors tab, so the three always agree.
   const creditors = creditorsForOwner({
-    pos: allPOs,
-    invoices: dbStore.getInvoices(),
+    pos: placed.pos,
+    invoices: placed.invoices,
     payments: allPayments,
-    returns: dbStore.getPurchaseReturns(),
-    advances: dbStore.getAdvancePayments(),
-    creditNotes: dbStore.getCreditNotes(),
+    returns: placed.returns,
+    advances: placed.advances,
+    creditNotes: placed.creditNotes,
   });
   const totalOutstandingPayables = creditors.total;
   // Received at site, not yet invoiced: not owed to creditors until the invoice is in, shown so the Director sees it
@@ -1854,7 +1866,7 @@ export function OwnerDashboard({
                 <MaterialPurchases
                   key={drilldownMaterialData.category}
                   category={drilldownMaterialData.category}
-                  pos={allPOs}
+                  pos={placed.pos}
                   isDateInRange={isDateInRange}
                   presetLabel={presetLabel}
                   onOpenPO={onNavigateToPO}
@@ -1881,7 +1893,7 @@ export function OwnerDashboard({
         <OwnerCreditorsTab
           allPayments={allPayments}
           allVendors={allVendors}
-          allPOs={allPOs}
+          allPOs={placed.pos}
           company={company}
           presetLabel={presetLabel}
           totalOutstandingPayables={totalOutstandingPayables}

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { SCREENS } from '@/lib/offline-screens';
 import { dbStore } from '@/lib/db-store';
+import { atStorePlaces } from '@/lib/store-places';
 import { formatINR, formatDate } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv-export';
 import { compareAZ, sortNamesAZ } from '@/lib/sort-az';
@@ -68,7 +69,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
   const [openRowId, setOpenRowId] = useState<string | null>(null);
   const sort = useListSort(PURCHASE_SORT_COLUMNS, 'raised');
 
-  const data = {
+  const data = atStorePlaces({
     requirements: dbStore.getRequirements(),
     pos: dbStore.getPOs(),
     challans: dbStore.getChallans(),
@@ -77,7 +78,7 @@ export function OwnerPurchasesTab({ isDateInRange, presetLabel, onNavigateTab, o
     payments: dbStore.getPayments(),
     returns: dbStore.getPurchaseReturns(),
     creditNotes: dbStore.getCreditNotes(),
-  };
+  });
   const everyRow = buildPurchaseRows(data);
   // The period's own purchases; those still open from other days are one tick away (Karan, 23 Dec)
   const { inPeriod, openFromOutside } = purchaseRowsForPeriod(everyRow, isDateInRange);

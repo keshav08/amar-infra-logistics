@@ -14,6 +14,7 @@ import { useModalDismiss } from '@/lib/modal-stack';
 import { addDaysToDateKey } from '@/lib/requirement-date';
 import { sharePdf } from '@/lib/share-file';
 import { sortAZ } from '@/lib/sort-az';
+import { isStorePlace } from '@/lib/store-places';
 import { formatINR, todayDateKey } from '@/lib/utils';
 import { downloadXlsx } from '@/lib/xlsx-writer';
 import { BackButton, Card, cardClass, fileSafe, headingClass, KeyHighlights, Line, mainButton, noteClass, opensClass, OrderLinesTable, plainButton, plural, RoadStrip, seeClass, Stepper, toneClass, useDashboardData, useDrill } from './DashboardParts';
@@ -57,7 +58,7 @@ export function DayView({ onNavigateTab }: { onNavigateTab: (tab: ActiveTab) => 
           <DateField value={day} onChange={(d) => d && setPicked(d)} max={today} aria-label="Day" data-testid="day-date" className="h-10 w-36 rounded-lg bg-transparent px-2 pr-9 text-sm font-bold text-fg focus:outline-none" />
         </Stepper>
         <select aria-label="Site" data-testid="day-site" value={siteId ?? ''} onChange={(e) => (e.target.value ? openSite(e.target.value) : closeSite())} className={`${filterFieldClass} h-11 sm:w-60 text-sm`}>
-          <option value="">All {openSites.length} sites</option>
+          <option value="">All {openSites.filter((s) => !isStorePlace(s.id)).length} sites</option>
           {siteId && !openSites.some((s) => s.id === siteId) && <option value={siteId}>{data.sites.find((s) => s.id === siteId)?.name ?? 'Site'}</option>}
           {openSites.map((s) => (
             <option key={s.id} value={s.id}>

@@ -3,6 +3,7 @@
 import { viewerFiles } from '@/lib/document-kind';
 import { NO_COMPANY, NO_COMPANY_LABEL, billingCompanies, companyOfPO } from '@/lib/billing-company';
 import { isViewOnly } from '@/lib/view-only';
+import { placeNameOf, poPlaceName } from '@/lib/store-places';
 import { DeleteEntryButton } from '@/components/common/DeleteEntry';
 import React, { useState } from 'react';
 import { Invoice, InvoiceDifferenceReason, InvoiceFile, InvoicingClosure, PaymentRecord } from '@/types';
@@ -218,7 +219,7 @@ export function InvoiceUploadPanel({
     textColumn('po', 'PO #', (inv) => inv.po_number),
     textColumn('grn', 'GRN', (inv) => grnIdsOfInvoice(inv)),
     textColumn('vendor', 'Vendor', (inv) => inv.vendor_name),
-    textColumn('site', 'Site', (inv) => inv.site_name),
+    textColumn('site', 'Site', (inv) => siteShown(inv)),
     // The bill's date, then the moment it was logged, so the same day keeps the latest on top
     dateColumn('date', 'Date', (inv) => `${inv.date ?? ''} ${inv.created_at ?? ''}`),
     numberColumn('amount', 'Amount', (inv) => inv.amount),
@@ -226,6 +227,8 @@ export function InvoiceUploadPanel({
     numberColumn('balance', 'Balance', (inv) => settlementOf(inv).balance),
     textColumn('status', 'Status', (inv) => settlementOf(inv).status),
   ];
+  // A store purchase's bill shows at its store, not at Head Office (Karan, 28 Dec)
+  const siteShown = (inv: Pick<Invoice, 'po_id' | 'site_name'>) => placeNameOf(inv, poById);
   // The company each bill is made to, from its PO (Sunny, 23 Dec: sort the invoices by it); away until a PO names one
   const companies = billingCompanies(dbStore.getAppSettings());
   const poById = new Map(dbStore.getPOs().map((p) => [p.id, p]));
@@ -242,10 +245,10 @@ export function InvoiceUploadPanel({
     return {
       owner: ownerOfParty(inv.vendor_id, inv.vendor_name),
       party: inv.vendor_name,
-      site: inv.site_name,
+      site: siteShown(inv),
       materials: po ? poMaterials(po) : [],
       status: settlementOf(inv).status,
-      text: [inv.invoice_number, inv.po_number, inv.vendor_name, inv.site_name, grnIdsOfInvoice(inv)],
+      text: [inv.invoice_number, inv.po_number, inv.vendor_name, siteShown(inv), grnIdsOfInvoice(inv)],
     };
   });
   // One vendor bill for several POs is shown whole when any of its POs matches, so its total stays the bill's
@@ -465,7 +468,7 @@ export function InvoiceUploadPanel({
                       </td>
                       {byCompany && <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{companyOfInvoice(inv) ?? NO_COMPANY_LABEL}</td>}
                       <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
-                        {inv.site_name}
+                        {siteShown(inv)}
                       </td>
                       <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
                         {formatDate(inv.date)}
@@ -1131,7 +1134,7 @@ export function InvoiceUploadPanel({
                   </div>
                   <div className="flex justify-between">
                     <span>Site:</span>
-                    <span>{activePO.site_name}</span>
+                    <span>{poPlaceName(activePO)}</span>
                   </div>
                   <div className="flex justify-between text-emerald-600 dark:text-emerald-400 tabular-nums">
                     <span>Advance Adjusted:</span>
@@ -1307,7 +1310,7 @@ export function InvoiceUploadPanel({
                           {!noChallan && <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{members.map((m) => grnIdsOfInvoice(m)).filter(Boolean).join(', ') || '—'}</td>}
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{first.vendor_name}</td>
                           {byCompany && <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{companyOfInvoice(first) ?? NO_COMPANY_LABEL}</td>}
-                          <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{[...new Set(members.map((m) => m.site_name))].join(', ')}</td>
+                          <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{[...new Set(members.map(siteShown))].join(', ')}</td>
                           <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{formatDate(first.date)}</td>
                           <td className="py-2.5 px-3 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">{formatINR(sumMoney(members.map((m) => m.amount)))}</td>
                           <td className="py-2.5 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">{formatINR(settled)}</td>
