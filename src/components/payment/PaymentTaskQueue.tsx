@@ -78,6 +78,7 @@ import {
   type LedgerRow,
 } from '@/lib/payment-ledger';
 import { billsOffThePO, paymentsLedgerCsv, paymentsLedgerPdf, paymentsPartyCsv, paymentsPartyPdf, rateDifferencePdf } from '@/lib/payments-ledger-export';
+import { placeNameOf } from '@/lib/store-places';
 import { downloadCsv } from '@/lib/csv-export';
 import { periodDescription } from '@/lib/period-presets';
 import { toLocalDateKey } from '@/lib/utils';
@@ -226,6 +227,10 @@ export function PaymentTaskQueue({
   // A record missing a name (an incomplete one from another device) must not stop the whole list from showing
   const getVendorMeta = vendorLookup(allVendors);
   const poById = new Map(allPOs.map((o) => [o.id, o]));
+  // A store purchase shows at its store, not at Head Office (Karan, 28 Dec); the files say the same
+  const siteShown = (r: { po_id?: string; site_name?: string }) => placeNameOf(r, poById);
+  const asShown = (rows: LedgerRow[]) =>
+    rows.map((r): LedgerRow => (r.kind === 'bill' ? { ...r, payment: { ...r.payment, site_name: siteShown(r.payment) } } : { ...r, advance: { ...r.advance, site_name: siteShown(r.advance) } }));
 
   // Check if user has permission to view category
   const hasCategoryPermission = (category?: string) => {
@@ -250,7 +255,7 @@ export function PaymentTaskQueue({
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     const matchParty = selectedParty === 'all' || p.vendor_name === selectedParty;
     const party = getVendorMeta(p);
-    const matchSite = selectedSite === 'all' || p.site_name === selectedSite;
+    const matchSite = selectedSite === 'all' || siteShown(p) === selectedSite;
     const matchOwner =
       selectedOwner === 'all' ||
       (party?.assigned_owner || '').toLowerCase().includes(selectedOwner.toLowerCase());
@@ -266,7 +271,7 @@ export function PaymentTaskQueue({
     const query = searchQuery.toLowerCase();
     const matchSearch =
       searchQuery === '' ||
-      [p.id, p.po_number, p.vendor_name, p.site_name, row.kind === 'bill' ? row.payment.bill_number : row.advance.utr_reference].some((field) =>
+      [p.id, p.po_number, p.vendor_name, siteShown(p), row.kind === 'bill' ? row.payment.bill_number : row.advance.utr_reference].some((field) =>
         (field ?? '').toLowerCase().includes(query)
       );
 
@@ -366,7 +371,7 @@ export function PaymentTaskQueue({
     return owner && owner !== 'General' ? owner : undefined;
   };
 
-  const distinctSites = sortNamesAZ([...new Set(allRows.flatMap((r) => recordOf(r).site_name || []))]);
+  const distinctSites = sortNamesAZ([...new Set(allRows.flatMap((r) => siteShown(recordOf(r)) || []))]);
   // Distinct Parties, Items, and Creditor Owners for Filter Dropdowns
   const distinctParties = sortNamesAZ(
     Array.from(new Set(allRows.map((r) => recordOf(r).vendor_name).filter((name): name is string => Boolean(name))))
@@ -591,7 +596,7 @@ export function PaymentTaskQueue({
       downloadCsv(exportFileName('Vendor_Ledger_By_Party', 'csv'), headers, rows);
       return;
     }
-    const { headers, rows } = paymentsLedgerCsv(filteredRows, {
+    const { headers, rows } = paymentsLedgerCsv(asShown(filteredRows), {
       ownerOf: ownerOfRow,
       poValueOf: (poId) => allPOs.find((o) => o.id === poId)?.grand_total,
     });
@@ -601,7 +606,7 @@ export function PaymentTaskQueue({
   const handleExportLedgerPDF = () => {
     if (filteredRows.length === 0) return;
     try {
-      paymentsLedgerPdf(filteredRows, { ownerOf: ownerOfRow, filters: activeFilterLabels() }).save(exportFileName('Payments_Ledger', 'pdf'));
+      paymentsLedgerPdf(asShown(filteredRows), { ownerOf: ownerOfRow, filters: activeFilterLabels() }).save(exportFileName('Payments_Ledger', 'pdf'));
     } catch (err) {
       console.error('Payments ledger PDF error:', err);
     }
@@ -611,7 +616,7 @@ export function PaymentTaskQueue({
   const handleExportPartyPDF = (withBills: boolean) => {
     if (parties.length === 0) return;
     try {
-      paymentsPartyPdf(parties, { ownerOfParty, withBills, filters: activeFilterLabels(), owner: selectedOwner !== 'all' ? selectedOwner : undefined }).save(
+      paymentsPartyPdf(parties.map((p) => ({ ...p, rows: asShown(p.rows) })), { ownerOfParty, withBills, filters: activeFilterLabels(), owner: selectedOwner !== 'all' ? selectedOwner : undefined }).save(
         exportFileName(withBills ? 'Payments_By_Party_With_Bills' : 'Payments_By_Party', 'pdf')
       );
     } catch (err) {
@@ -1191,6 +1196,7 @@ export function PaymentTaskQueue({
                       <AdvanceLedgerRow
                         key={a.id}
                         advance={a}
+                        site={siteShown(a)}
                         stage={row.stage}
                         amount={row.amount}
                         owner={owner && owner !== 'General' ? owner : undefined}
@@ -1236,7 +1242,7 @@ export function PaymentTaskQueue({
                           <span className="block max-md:truncate">{p.vendor_name}</span>
                           {p.receipt_without_photo && <NoPhotoTag reason={p.receipt_without_photo} className="mt-0.5 font-normal" />}
                           <span className="block text-xs text-slate-500 dark:text-slate-400 font-normal max-md:truncate">
-                            {p.site_name}
+                            {siteShown(p)}
                             {(() => {
                               const owner = getVendorMeta(p)?.assigned_owner;
                               return owner && owner !== 'General' ? ` • ${owner}` : '';
@@ -1954,6 +1960,7 @@ function PartyLedgerRow({
 
 function AdvanceLedgerRow({
   advance: a,
+  site,
   stage,
   amount,
   owner,
@@ -1964,6 +1971,7 @@ function AdvanceLedgerRow({
   onViewSlip,
 }: {
   advance: AdvancePaymentRecord;
+  site: string;
   stage: 'to_pay' | 'unbilled';
   /** The whole advance to pay, or the part of a paid one no bill has taken yet. */
   amount: number;
@@ -1999,7 +2007,7 @@ function AdvanceLedgerRow({
         <td className="p-3 max-md:p-0 max-md:[grid-area:party] max-md:min-w-0 font-bold text-slate-900 dark:text-slate-100">
           <span className="block max-md:truncate">{a.vendor_name}</span>
           <span className="block text-xs text-slate-500 dark:text-slate-400 font-normal max-md:truncate">
-            {a.site_name}
+            {site}
             {owner ? ` • ${owner}` : ''}
           </span>
         </td>

@@ -30,6 +30,7 @@ import { dueInfo } from './payment-due';
 import { generateListPDF, listPdfMoney, type ListPDFRow } from './pdf-generator';
 import { addDaysToDateKey } from './requirement-date';
 import { siteSpendLines, spendBySite } from './site-spend';
+import { isStorePlace } from './store-places';
 import { stuckWork } from './stuck-work';
 import { formatDate, formatINR, formatRate, toLocalDateKey } from './utils';
 import type { XlsxCell, XlsxSheet } from './xlsx-writer';
@@ -227,7 +228,7 @@ export function dayReport(data: DashboardData, day: string, today: string): DayR
     for (const r of approvals) siteRow(r.site_id, labelSite(r.site_id, data.sites, r.site_name).siteName).toApprove++;
   }
   const sites = [...bySite.values()].sort((a, b) => b.ordered - a.ordered || b.received - a.received || b.paid - a.paid || b.raised + b.toApprove - (a.raised + a.toApprove) || a.site.localeCompare(b.site));
-  const openSites = data.sites.filter((s) => s.approval_status === 'Approved' && s.active !== false);
+  const openSites = data.sites.filter((s) => s.approval_status === 'Approved' && s.active !== false && !isStorePlace(s.id));
 
   const modes = new Map<string, { mode: string; count: number; amount: number }>();
   for (const p of payments) {

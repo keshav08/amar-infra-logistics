@@ -8,6 +8,7 @@ import { Download, FileText, PackageCheck } from 'lucide-react';
 import { downloadCsv } from '@/lib/csv-export';
 import { NO_OWNER, NO_OWNER_LABEL, invoiceQueueCsv, invoiceQueuePdf } from '@/lib/invoice-queue-export';
 import { dateColumn, numberColumn, textColumn, useListSort, waitingColumn, type SortColumn } from '@/lib/list-sort';
+import { poPlaceName } from '@/lib/store-places';
 import { SortMenu, SortableTh } from '@/components/common/SortControls';
 import { ListFilterBar, filterFieldClass, useListFilter } from '@/components/common/ListFilterBar';
 import { ShowMore, usePagedRows } from '@/components/common/ShowMore';
@@ -31,7 +32,7 @@ interface InvoiceQueueTableProps {
 const QUEUE_SORT_COLUMNS: SortColumn<InvoiceQueueRow>[] = [
   textColumn('po', 'PO #', (r) => r.po.po_number),
   textColumn('vendor', 'Vendor', (r) => r.po.vendor_name),
-  textColumn('site', 'Site', (r) => r.po.site_name),
+  textColumn('site', 'Site', (r) => poPlaceName(r.po)),
   textColumn('material', 'Material received', (r) => r.material),
   numberColumn('poValue', 'PO value', (r) => r.poValue),
   numberColumn('received', 'Received (after returns)', (r) => r.receivedValue),
@@ -60,10 +61,10 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
     (r) => ({
       owner: ownerOf(r),
       party: r.po.vendor_name,
-      site: r.po.site_name,
+      site: poPlaceName(r.po),
       materials: poMaterials(r.po),
       status: r.partBills.length > 0 ? 'Part billed' : r.directBill ? 'Diesel, to bill' : r.po.status === 'Received' ? 'Received in full' : 'Partly received',
-      text: [r.po.po_number, r.po.vendor_name, r.po.site_name, r.material],
+      text: [r.po.po_number, r.po.vendor_name, poPlaceName(r.po), r.material],
     }),
     (r) => r.lastReceivedAt
   );
@@ -220,7 +221,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
                         </span>
                       </span>
                       <span className="block text-slate-500 dark:text-slate-400">
-                        {r.po.site_name}
+                        {poPlaceName(r.po)}
                         {byCompany && `, billed to ${companyOf(r) ?? 'no company chosen'}`}
                         {r.lastReceivedAt ? `, ${r.directBill ? 'ordered' : 'last received'} ${formatDate(r.lastReceivedAt)}` : ''}
                       </span>
@@ -272,7 +273,7 @@ export function InvoiceQueueTable({ rows, selectedPOId, onSelect, ownerOf, compa
                         </td>
                         <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 font-semibold">{r.po.vendor_name}</td>
                         {byCompany && <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">{companyOf(r) ?? NO_COMPANY_LABEL}</td>}
-                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">{r.po.site_name}</td>
+                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">{poPlaceName(r.po)}</td>
                         <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{r.material}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatINR(r.poValue)}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatINR(r.receivedValue)}</td>
