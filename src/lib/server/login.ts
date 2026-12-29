@@ -333,6 +333,8 @@ export async function createAccount(
   if (!isValidPinFormat(input.pin)) return refuse('A PIN is 4 digits.');
   if (isWeakPin(input.pin)) return refuse('Choose a PIN that is not 1234, one repeated digit, or a straight run.', 'WEAK_PIN');
   const role: UserRole = input.role;
+  // Taken off the sign-in screen (Karan, 28 Dec), so a new one could not sign in
+  if (role === 'viewer') return refuse('View only logins are no longer made. Choose Auditor instead.');
   const siteIds = role === 'site_engineer' ? stringList(input.assigned_site_ids) : undefined;
   if (role === 'site_engineer' && !siteIds?.length) return refuse('Choose the sites this engineer looks after.');
 

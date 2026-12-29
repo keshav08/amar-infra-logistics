@@ -73,13 +73,6 @@ const ROLE_OPTIONS: {
     icon: Crown,
   },
   {
-    role: 'viewer',
-    label: 'View only',
-    subtitle: 'Sees all, changes nothing',
-    approvalRule: '',
-    icon: Eye,
-  },
-  {
     role: 'explorer',
     label: 'Auditor',
     subtitle: 'Every record, any way',

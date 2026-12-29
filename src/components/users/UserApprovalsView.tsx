@@ -46,12 +46,12 @@ import { SortMenu, SortableTh } from '@/components/common/SortControls';
 
 type StatusFilter = 'Pending' | 'Approved' | 'Rejected' | 'All';
 
+/** The roles a Director gives. "View only" is no longer one of them (Karan, 28 Dec): the Auditor login sees every record. */
 const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: 'site_engineer', label: 'Site Engineer' },
   { value: 'purchase_head', label: 'Purchase Head' },
   { value: 'purchaser', label: 'Purchase Associate' },
   { value: 'director', label: 'Admin / Director' },
-  { value: 'viewer', label: 'View only' },
   { value: 'explorer', label: 'Auditor' },
 ];
 
@@ -66,6 +66,9 @@ const ROLE_META: Record<
   viewer: { label: 'View only', icon: Eye },
   explorer: { label: 'Auditor', icon: Telescope },
 };
+
+/** What the role box offers: an old View only login still shows its own role, until the Director picks another. */
+const roleOptionsFor = (role: UserRole) => (role === 'viewer' ? [...ROLE_OPTIONS, { value: role, label: ROLE_META[role].label }] : ROLE_OPTIONS);
 
 const STATUS_TEXT: Record<'Pending' | 'Approved' | 'Rejected', string> = {
   Pending: 'Pending',
@@ -437,7 +440,7 @@ export function UserApprovalsView() {
                         onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
                         className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
                       >
-                        {ROLE_OPTIONS.map((opt) => (
+                        {roleOptionsFor(u.role).map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>
@@ -648,7 +651,7 @@ export function UserApprovalsView() {
                             onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
                             className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500 cursor-pointer"
                           >
-                            {ROLE_OPTIONS.map((opt) => (
+                            {roleOptionsFor(u.role).map((opt) => (
                               <option key={opt.value} value={opt.value}>
                                 {opt.label}
                               </option>
