@@ -33,7 +33,8 @@ import {
   withStoreMaterials,
   type StoreDelivery,
 } from '@/lib/store-purchase';
-import { keepsStore, storeOfAccount } from '@/lib/transport-dept';
+import { headsOf } from '@/lib/purchase-team';
+import { isTransportAccount, keepsStore, storeOfAccount } from '@/lib/transport-dept';
 import type { POLineItem, PurchaseOrder } from '@/types';
 import { DateField } from '@/components/common/DateField';
 import { AddPartyModal } from './AddPartyModal';
@@ -49,6 +50,7 @@ interface KeptStorePurchase {
   store: StoreId;
   delivery: StoreDelivery;
   draft: PODraft;
+  headId: string;
 }
 let kept: KeptStorePurchase | null = null;
 const keep = (form: KeptStorePurchase | null) => {
@@ -92,6 +94,8 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
   });
   const [delivery, setDelivery] = useState<StoreDelivery>(() => kept?.delivery ?? deliveryFor(store));
   const [draft, setDraft] = useState<PODraft>(() => kept?.draft ?? newDraft('store', { challanRequired: false, terms: STORE_TERMS }));
+  // An associate of several Purchase Heads says whose purchase this is (Sunny, 29 Dec)
+  const [headId, setHeadId] = useState(kept?.headId ?? '');
   // The incharge shows as filled in, to be changed only when it is not right; with nobody known, the boxes are open
   const [changingDelivery, setChangingDelivery] = useState(false);
   const deliveryOpen = changingDelivery || !delivery.incharge.trim();
@@ -104,8 +108,8 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
   const [done, setDone] = useState<PurchaseOrder | null>(null);
 
   useEffect(() => {
-    if (!done) keep(typedIn(draft) ? { store, delivery, draft } : null);
-  }, [store, delivery, draft, done]);
+    if (!done) keep(typedIn(draft) ? { store, delivery, draft, headId } : null);
+  }, [store, delivery, draft, headId, done]);
 
   const leave = (go: () => void) => () =>
     confirmDiscard(!done && typedIn(draft) ? say('Discard this store purchase?') : null, () => {
@@ -147,6 +151,8 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
       ...(field === 'gst_percent' && !gstPicked.has(lines[index].id) ? { gstPicked: [...draft.gstPicked, lines[index].id] } : {}),
     });
   const { totals } = draftTotals(draft);
+  const teamHeads = currentUser.role === 'purchaser' && !isTransportAccount(account) ? headsOf(account, users) : [];
+  const buyer = storeBuyer(account, users, withStoreMaterials(lines.filter((l) => l.item_name.trim()), store, items).map((l) => l.category), headId);
 
   // A Purchase Head's own parties first, as on their other POs; every party is one tap away
   const own = currentUser.role === 'purchase_head' ? partiesOf(vendors, account.name, { heads: itemHeadsOf(account), people: users.map((u) => u.name) }) : [];
@@ -208,7 +214,6 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
       setErrorMsg('Head Office is not in the list of sites, so the store has nowhere to be kept under. Ask the Director to add it.');
       return;
     }
-    const buyer = storeBuyer(account, users);
     const charges = chargesToSave(draft.charges);
     const { fields } = poTotalsFields(orderLines, charges);
     const quotes = cleanQuotes(draft.quotes);
@@ -266,6 +271,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
   const startAgain = () => {
     keep(null);
     setDraft(newDraft('store', { challanRequired: false, terms: STORE_TERMS }));
+    setHeadId('');
     setTried(false);
     setDetailsOpen(false);
     setPoDate(todayDateKey());
@@ -281,7 +287,7 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
     <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl space-y-5 text-slate-100">
       {addingParty && (
         <AddPartyModal
-          owner={creditorOwnerFor(currentUser, users, creditorOwners(vendors))}
+          owner={creditorOwnerFor(teamHeads.length > 1 && buyer ? { ...buyer, role: 'purchase_head' } : currentUser, users, creditorOwners(vendors))}
           onAdded={(added) => {
             update({ vendorId: added.id, vendorSearch: '', showAllVendors: true });
             setAddingParty(false);
@@ -388,6 +394,20 @@ export function StorePurchaseForm({ onCancel: cancel, onBack: back, onOpenPO }: 
               <button type="button" onClick={() => setChangingDelivery(true)} className="min-h-[40px] px-2 text-sm font-bold text-teal-700 dark:text-teal-300 hover:underline">
                 {say('Change')}
               </button>
+            </div>
+          )}
+          {teamHeads.length > 1 && (
+            <div>
+              <label htmlFor="store-head" className="block text-slate-400 mb-1">
+                {say('For which Purchase Head?')}
+              </label>
+              <select id="store-head" value={buyer?.id ?? ''} onChange={(e) => setHeadId(e.target.value)} className={BOX} data-testid="store-head">
+                {teamHeads.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
         </section>

@@ -9,6 +9,7 @@ import {
 } from '@/types';
 import { isCategoryInMaterials, materialTypesHeadedBy } from './material-types';
 import { isForPurchasePerson } from './purchase-person';
+import { headsOf, materialsOfHeads } from './purchase-team';
 import { isTDOwnRequirement, keepsStore } from './transport-dept';
 import { isViewOnly, isViewOnlyRole } from './view-only';
 
@@ -73,12 +74,11 @@ export function getEffectiveMaterialScope(
       : null;
   }
   if (user.role === 'purchaser') {
-    if (user.reports_to_head_id) {
-      const head = allUsers.find((u) => u.id === user.reports_to_head_id);
-      if (head?.assigned_materials && head.assigned_materials.length > 0) {
-        return head.assigned_materials;
-      }
-    }
+    // Under several heads: what they all buy between them, and no limit when one of them has none
+    const heads = headsOf(user, allUsers);
+    const theirs = materialsOfHeads(heads);
+    if (theirs) return theirs;
+    if (heads.length > 1) return null;
     if (user.assigned_materials && user.assigned_materials.length > 0) {
       return user.assigned_materials;
     }
@@ -95,6 +95,20 @@ export function getPOMaterialScope(user: UserProfile): string[] | null {
   if (user.assigned_materials && user.assigned_materials.length > 0) return user.assigned_materials;
   const fromSheet = materialTypesHeadedBy(user.name).map((t) => t.category);
   return fromSheet.length > 0 ? fromSheet : null;
+}
+
+/**
+ * The Purchase Head an associate's own PO goes under when nothing else names one: of the heads they work under, the
+ * one who buys all these materials, else the first.
+ */
+export function headForMaterials(user: UserProfile, users: readonly UserProfile[], materials: readonly (string | undefined)[]): UserProfile | undefined {
+  const heads = headsOf(user, users);
+  const named = materials.filter((m): m is string => Boolean(m && m !== 'Miscellaneous'));
+  const buysAll = (head: UserProfile) => {
+    const scope = getPOMaterialScope(head);
+    return Boolean(scope) && named.every((m) => isCategoryInMaterials(m, scope!));
+  };
+  return (named.length > 0 ? heads.find(buysAll) : undefined) ?? heads[0];
 }
 
 /** The categories a requirement is for, from its summary, its category list and its lines. */
