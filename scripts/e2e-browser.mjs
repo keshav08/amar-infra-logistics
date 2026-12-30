@@ -2566,6 +2566,28 @@ try {
   const challansFit = await rest.ev('document.documentElement.scrollWidth <= innerWidth');
   check('28 Dec: a challan from the store lists each item with its rate, amount and total', /Cotton Waste 2412 3 Kg ₹80.*₹240.*Total before GST ₹240/.test(wasteIssued ?? '') && challansFit, JSON.stringify({ wasteIssued, challansFit }));
 
+  // Karan, 29 Dec: what the store gave a site is shown with the site's day and spend; the Purchase orders list has rates with GST
+  await rest.go('/'); await sleep(2500);
+  await rest.ev(`document.querySelector('[role="dialog"]') && window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(400);
+  await rest.click('Site', '[role="tab"]'); await sleep(1000);
+  await rest.ev(`document.querySelector('[data-testid="site-from-store"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(400);
+  const tileStore = await rest.ev(`document.querySelector('[data-testid="site-from-store"]')?.innerText.replace(/\\s+/g, ' ') ?? ''`);
+  await rest.shot('43c-site-goods-from-store');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  await rest.ev(`[...document.querySelectorAll('th')].find((h) => /From store/.test(h.textContent))?.scrollIntoView({ block: 'center' }); true`); await sleep(300);
+  await rest.shot('43c2-sites-table-from-store');
+  await rest.s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+  await rest.clickSel('[data-testid="home-view-day"]'); await sleep(800);
+  await rest.ev(`document.querySelector('[data-testid="day-sites"]')?.scrollIntoView(); true`); await sleep(300);
+  const dayStore = await rest.ev(`document.querySelector('[data-testid="day-sites"]')?.innerText ?? ''`);
+  await rest.shot('43d-day-from-store');
+  await rest.clickSel('[data-testid="day-stage-orders"]'); await sleep(600);
+  const orderHeads = await rest.ev(`document.querySelector('[data-testid="order-lines"]')?.innerText ?? ''`);
+  await rest.shot('43e-orders-rate-with-gst');
+  const useFits = await rest.ev('document.documentElement.scrollWidth <= innerWidth');
+  check('29 Dec: goods from store show with the site they went to, and the Purchase orders list has rates with GST',
+    /Goods from store ₹.* in all/.test(tileStore) && /from store ₹\d/i.test(dayStore) && /Rate with GST/.test(orderHeads) && useFits, JSON.stringify({ tileStore, dayStore: dayStore.slice(0, 400), orderHeads: orderHeads.slice(0, 120), useFits }));
+
   // ---- 29 Dec (Sunny): one Purchase Associate works under several Purchase Heads, set by the Director in Users ----
   const teamAt = new Date().toISOString();
   fake.db.put('siteprocure_users', { id: 'user-piyush-2912', name: 'Piyush Sir', phone: '9826112912', role: 'purchase_head', account_status: 'Approved', updated_at: teamAt });

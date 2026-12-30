@@ -144,6 +144,6 @@ describe('Karan 21 Dec evening (video): a Requirement column on every challan', 
     const view = src('src/components/challan/ChallanDeliveryView.tsx');
     expect(view).toContain('{ qty_requirement: siteNeedsOf(line) }');
     expect(view.indexOf("Requirement{tdChallan ? ' *' : ''}</th>")).toBeLessThan(view.indexOf('font-bold text-right">PO</th>'));
-    expect(src('src/lib/pdf-generator.ts')).toContain("doc.text('Requirement', 140");
+    expect(src('src/lib/pdf-generator.ts')).toContain("doc.text('Requirement', requirementX");
   });
 });

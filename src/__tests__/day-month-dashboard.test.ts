@@ -427,7 +427,7 @@ describe('the list behind a figure', () => {
     expect(of('B')).toEqual([1000, 0, 1000]);
     // 3,000 paid and 100 TDS on a bill of 3,800
     expect(of('N')).toEqual([3800, 3000, 700]);
-    expect(def.columns.map((c) => c.label)).toEqual(['Time', 'Purchase order', 'Site', 'Party', 'Item', 'Quantity', 'Rate before GST', 'Item amount', 'PO amount', 'Paid', 'Outstanding']);
+    expect(def.columns.map((c) => c.label)).toEqual(['Time', 'Purchase order', 'Site', 'Party', 'Item', 'Quantity', 'Rate with GST', 'Item amount', 'PO amount', 'Paid', 'Outstanding']);
     expect(def.filters.map((f) => f.key)).toContain('status');
     expect(footCells(def, whole)).toEqual({ amount: '₹14,800', paid: '₹3,500', balance: '₹11,200' });
   });

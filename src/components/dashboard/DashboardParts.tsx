@@ -190,7 +190,7 @@ export function BackButton({ label, onClick }: { label: string; onClick: () => v
 
 export const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
 
-/** A PO's items as a small table (Karan, 28 Dec: "tabular, jaise Excel"): item, quantity, rate, amount before GST. */
+/** A PO's items as a small table (Karan, 28 Dec: "tabular, jaise Excel"): item, quantity, rate and amount with GST. */
 export function OrderLinesTable({ lines }: { lines: readonly OrderLine[] }) {
   const cell = 'py-1 pl-2 align-top text-right tabular-nums';
   return (
@@ -199,7 +199,7 @@ export function OrderLinesTable({ lines }: { lines: readonly OrderLine[] }) {
         <tr>
           <th scope="col" className="py-1 text-left font-bold">Item</th>
           <th scope="col" className={`${cell} font-bold`}>Quantity</th>
-          <th scope="col" className={`${cell} font-bold`}>Rate before GST</th>
+          <th scope="col" className={`${cell} font-bold`}>Rate with GST</th>
           <th scope="col" className={`${cell} font-bold`}>Amount</th>
         </tr>
       </thead>

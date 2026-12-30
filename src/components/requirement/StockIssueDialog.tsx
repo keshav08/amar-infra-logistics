@@ -17,7 +17,7 @@ import { issuableStock } from '@/lib/stock-rights';
 import { NumberField } from '@/components/common/NumberField';
 import { DateField } from '@/components/common/DateField';
 import { StockAmountCell, StockRateCell } from '@/components/stock/StockRateCells';
-import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { downloadChallanPDF } from '@/lib/our-papers';
 import { openTab } from '@/lib/open-tab';
 import { useDiscardGuard, useModalDismiss } from '@/lib/modal-stack';
 import { clearDraft, discardQuestion, loadDraft, saveDraft } from '@/lib/form-drafts';
@@ -430,7 +430,7 @@ export function StockIssueDialog({
                       <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" /> Raise PO for the rest
                     </button>
                   )}
-                  <button type="button" onClick={() => downloadDeliveryChallanPDF(saved)} className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
+                  <button type="button" onClick={() => downloadChallanPDF(saved)} className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
                     <FileDown className="w-3.5 h-3.5" aria-hidden="true" /> Download challan PDF
                   </button>
                   <button type="button" onClick={viewStock} className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5">
@@ -656,7 +656,7 @@ export function StockIssueDialog({
                     type="button"
                     onClick={() => {
                       const c = tab.challanId ? dbStore.getChallanById(tab.challanId) : undefined;
-                      if (c) downloadDeliveryChallanPDF(c);
+                      if (c) downloadChallanPDF(c);
                     }}
                     className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold flex items-center gap-1.5"
                   >

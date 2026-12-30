@@ -64,8 +64,8 @@ const site = { key: 'site', label: 'Site', all: 'All sites' } as const;
 const owner = { key: 'owner', label: 'Creditor owner', all: 'All creditor owners' } as const;
 const party = { key: 'party', label: 'Party', all: 'All parties' } as const;
 const money: ListColumn = { key: 'amount', label: 'Amount', width: 12 };
-/** What each item costs, as typed on the PO (Karan, 26 Dec evening). */
-const rates: ListColumn = { key: 'rates', label: 'Rate before GST', width: 14 };
+/** What each item costs, with GST as the amount beside it is (Karan, 26 and 29 Dec). */
+const rates: ListColumn = { key: 'rates', label: 'Rate with GST', width: 14 };
 const col = (key: ListColumnKey, label: string, width: number): ListColumn => ({ key, label, width });
 
 export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
@@ -84,7 +84,7 @@ export const FIGURE_LISTS: Record<FigureListId, FigureListDef> = {
     // What is still to pay in place of the PO's status, which stays a filter (Karan, 26 Dec)
     // and each item on its own line with its quantity, rate and amount, as in Excel (Karan, 28 Dec)
     columns: [
-      col('when', 'Time', 7), col('entry', 'Purchase order', 10), col('site', 'Site', 11), col('party', 'Party', 11), col('lineItem', 'Item', 14), col('lineQty', 'Quantity', 8), col('lineRate', 'Rate before GST', 7), col('lineAmount', 'Item amount', 8),
+      col('when', 'Time', 7), col('entry', 'Purchase order', 10), col('site', 'Site', 11), col('party', 'Party', 11), col('lineItem', 'Item', 14), col('lineQty', 'Quantity', 8), col('lineRate', 'Rate with GST', 7), col('lineAmount', 'Item amount', 8),
       { ...money, label: 'PO amount', width: 8 }, col('paid', 'Paid', 8), col('balance', 'Outstanding', 8),
     ],
     filters: [site, owner, party, { key: 'status', label: 'Status', all: 'Every status' }],
@@ -323,7 +323,7 @@ export function lineText(line: OrderLine | undefined, key: OrderLineKey): string
     case 'lineItem':
       return line.item;
     case 'lineQty':
-      return `${formatQty(line.qty)} ${line.unit}`.trim();
+      return line.qty === undefined ? '' : `${formatQty(line.qty)} ${line.unit}`.trim();
     case 'lineRate':
       return line.rate === undefined ? '' : formatRate(line.rate);
     case 'lineAmount':
@@ -404,7 +404,7 @@ export function picksInWords(rows: readonly FigureRow[], def: FigureListDef, pic
 export const BALANCE_NOTE = 'Paid (advance and bills) and Outstanding are as of today. Outstanding also takes off TDS, retention, returns and credit notes, and counts billed goods at the bill amount.';
 
 /** Said under what was issued from stock, whose figures are worked out and not charged. */
-export const ISSUED_NOTE = "Rates are before GST: the item's last purchase rate on the day it was issued, or its opening stock rate. An item with neither has no amount and is not in the total. What came back later is not taken off. No site is charged.";
+export const ISSUED_NOTE = "Rates are before GST: the item's last purchase rate on the day it was issued, or its opening stock rate. An item with neither has no amount and is not in the total. What came back later is not taken off. A site's spend on its own POs does not include these.";
 /** What a list says about its own figures. */
 export const notesOf = (def: FigureListDef, rows: readonly FigureRow[]): string[] =>
   rows.length === 0 ? [] : [...(def.columns.some((c) => c.key === 'balance') ? [BALANCE_NOTE] : []), ...(def.id === 'stock-out' ? [ISSUED_NOTE] : [])];

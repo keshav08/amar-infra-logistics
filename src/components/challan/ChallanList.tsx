@@ -19,7 +19,7 @@ import { isDeliveredChallan } from '@/lib/finance';
 import { getLifecycleRecords, StageBadge } from '@/components/common/StageBadge';
 import type { Challan, PurchaseOrder, SiteRequirement } from '@/types';
 import { ChevronDown, ChevronRight, FileDown, Plus, RotateCcw, Truck, Warehouse } from 'lucide-react';
-import { downloadDeliveryChallanPDF } from '@/lib/pdf-generator';
+import { downloadChallanPDF } from '@/lib/our-papers';
 import { dateColumn, sortRows, textColumn, useListSort, type SortColumn } from '@/lib/list-sort';
 import { SortMenu } from '@/components/common/SortControls';
 import { formatQty, roundMoney, sumMoney } from '@/lib/amounts';
@@ -36,7 +36,7 @@ function downloadChallan(challan: Challan, po?: PurchaseOrder) {
   const members = challan.challan_group_id
     ? dbStore.getChallanGroup(challan).map((c) => ({ challan: c, po: dbStore.getPOs().find((p) => p.id === c.po_id) }))
     : undefined;
-  downloadDeliveryChallanPDF(members?.[0]?.challan ?? challan, members?.[0]?.po ?? po, members);
+  downloadChallanPDF(members?.[0]?.challan ?? challan, members?.[0]?.po ?? po, members);
 }
 
 /** How the PO cards can be sorted: by the PO's date (newest first) unless the "Sort by" menu says otherwise. */
@@ -96,7 +96,7 @@ function SourceChip({ challan }: { challan: Challan }) {
 
 /**
  * What a challan from our own store sent, item by item with its rate and amount (Karan, 28 Dec), so a site's use of
- * stock can be read in rupees. The rate is the last purchase's on the challan's day, before GST; the print has none.
+ * stock can be read in rupees. The rate is the last purchase's on the challan's day, before GST; the print has them too (Karan, 29 Dec).
  */
 function StoreLinesTable({ challan, rates }: { challan: Challan; rates: ReturnType<typeof dbStore.stockRates> }) {
   const day = challan.challan_date || challan.date || challan.created_at;
