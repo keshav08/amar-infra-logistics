@@ -6,6 +6,7 @@ import { BillingCompaniesSetting } from '@/components/admin/BillingCompaniesSett
 import { grnVerifierIds, verifierChoices } from '@/lib/grn-verify';
 import { listedDirectorNames } from '@/lib/directors';
 import { dbStore } from '@/lib/db-store';
+import { INDIAN_STATES } from '@/lib/indian-states';
 import { grnPhotosRequired } from '@/lib/grn-rules';
 import { purchaseHeadReceivesOn } from '@/lib/transport-dept';
 import { useAuth } from '@/context/AuthContext';
@@ -607,11 +608,7 @@ export function AdminSettingsModal({ isOpen, onClose }: AdminSettingsModalProps)
                     onChange={(e) => setSiteState(e.target.value)}
                     className="w-full h-9 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 text-slate-900 dark:text-slate-100"
                   >
-                    <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Jharkhand">Jharkhand</option>
-                    <option value="Madhya Pradesh">Madhya Pradesh</option>
-                    <option value="Maharashtra">Maharashtra</option>
-                    <option value="Odisha">Odisha</option>
+                    {INDIAN_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
                   </select>
                 </div>
                 <div>

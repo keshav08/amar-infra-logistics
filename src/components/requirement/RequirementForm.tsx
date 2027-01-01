@@ -3,6 +3,7 @@
 import type { RequirementPrefill } from '@/lib/restock';
 import React, { useState, useEffect } from 'react';
 import { dbStore } from '@/lib/db-store';
+import { INDIAN_STATES } from '@/lib/indian-states';
 import { isSiteVisibleToUser } from '@/lib/access-scope';
 import { useAuth } from '@/context/AuthContext';
 import { mayBackDate } from '@/lib/step-dates';
@@ -1032,11 +1033,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                     onChange={(e) => setNewSiteState(e.target.value)}
                     className="w-full h-10 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 font-semibold"
                   >
-                    <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Jharkhand">Jharkhand</option>
-                    <option value="Madhya Pradesh">Madhya Pradesh</option>
-                    <option value="Maharashtra">Maharashtra</option>
-                    <option value="Odisha">Odisha</option>
+                    {INDIAN_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
                   </select>
                 </div>
               </div>
@@ -1783,11 +1780,7 @@ export function RequirementForm({ onSuccess, preselectedSiteId: givenSiteId, pre
                     onChange={(e) => setPropSiteState(e.target.value)}
                     className="w-full h-10 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
                   >
-                    <option value="Chhattisgarh">Chhattisgarh</option>
-                    <option value="Jharkhand">Jharkhand</option>
-                    <option value="Madhya Pradesh">Madhya Pradesh</option>
-                    <option value="Maharashtra">Maharashtra</option>
-                    <option value="Odisha">Odisha</option>
+                    {INDIAN_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
                   </select>
                 </div>
               </div>
